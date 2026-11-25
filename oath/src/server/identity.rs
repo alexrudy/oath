@@ -1,9 +1,4 @@
 //! Identity extraction from an issued [`crate::TokenSet`].
-//!
-//! `oath` v1 doesn't verify the `id_token` signature. The bundled
-//! [`parse_id_token`] helper base64url-decodes the payload and parses
-//! the claims as [`IdClaims`]. Consumers compose their own resolver
-//! around it via [`IdentityResolver::new`].
 
 use std::error::Error as StdError;
 use std::fmt;

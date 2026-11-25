@@ -24,7 +24,7 @@ pub enum OIDCTokenError {
     #[error("no nonce provided")]
     NoNonce,
 
-    /// The [`TokenSet`] carried no `id_token` to parse.
+    /// The [`crate::TokenSet`] carried no `id_token` to parse.
     #[error("token set did not include an id_token")]
     MissingIdToken,
     /// The `id_token` was not three dot-separated segments.

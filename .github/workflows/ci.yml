@@ -108,6 +108,12 @@ jobs:
 
       - uses: extractions/setup-just@v4
 
+      - name: Install cargo-nextest
+        uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-nextest
+          locked: true
+
       - name: Build cargo tests
         run: just test-build
 

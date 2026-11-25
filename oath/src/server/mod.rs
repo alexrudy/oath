@@ -66,7 +66,7 @@
 //! 3. **Provider**: the callback must arrive on the route of the provider
 //!    the login was started with (IdP mix-up defense).
 //! 4. **State**, then the PKCE code exchange.
-//! 5. **ID token** ([`validate_id_token`]): if one was returned, `aud` must
+//! 5. **ID token** ([`crate::identity::IdClaimValidator`]): if one was returned, `aud` must
 //!    include the client id, `azp` (if present) must equal it, and `iss`
 //!    must equal the provider's issuer when known (opt out with
 //!    [`Provider::skip_issuer_validation`]). The signature, `exp`, and
