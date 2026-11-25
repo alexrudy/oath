@@ -142,7 +142,7 @@ pub mod token;
 
 pub use crate::client::{OAuth2Client, OAuth2RequestBuilder, RefreshStrategy};
 pub use crate::endpoint::{ClientAuthStyle, TokenEndpoint};
-pub use crate::error::{Error, TokenErrorCode, TokenErrorResponse};
+pub use crate::error::Error;
 pub use crate::grant::{
     AuthorizationCodeRequest, AuthorizationUrl, CallbackError, ClientCredentialsRequest,
     DeviceAuthorizationResponse, DeviceCodeRequest, PendingAuthorization, RefreshRequest,

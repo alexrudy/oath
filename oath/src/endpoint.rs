@@ -34,12 +34,13 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
+use oath_types::token::{TokenErrorCode, TokenErrorResponse};
 use secret::Secret;
 use thiserror::Error;
 use tower::ServiceExt as _;
 
 use crate::TokenResponse;
-use crate::error::{Error, MetadataError, TokenErrorCode, TokenErrorResponse};
+use crate::error::{Error, MetadataError};
 
 use oath_types::ScopeSet;
 use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
@@ -648,7 +649,7 @@ mod tests {
 
         match err {
             Error::TokenError(resp) => {
-                assert_eq!(resp.code, crate::error::TokenErrorCode::InvalidGrant);
+                assert_eq!(resp.code, TokenErrorCode::InvalidGrant);
                 assert_eq!(resp.error_description.as_deref(), Some("bad code"));
             }
             other => panic!("expected TokenError, got {other:?}"),

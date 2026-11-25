@@ -11,6 +11,7 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use oath::{
     AuthorizationUrl, CallbackError, PendingAuthorization, ScopeSet, StateToken, TokenEndpoint,
 };
+use oath_types::token::TokenErrorCode;
 use secret::Secret;
 
 fn json_body() -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -142,7 +143,7 @@ async fn callback_propagates_token_endpoint_errors() {
 
     match err {
         CallbackError::Exchange(oath::Error::TokenError(resp)) => {
-            assert_eq!(resp.code, oath::TokenErrorCode::InvalidGrant);
+            assert_eq!(resp.code, TokenErrorCode::InvalidGrant);
         }
         other => panic!("expected Exchange(TokenError), got {other:?}"),
     }

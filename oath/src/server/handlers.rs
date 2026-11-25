@@ -8,11 +8,12 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect};
 use cookie::{Cookie, CookieJar, Key, SameSite};
+use oath_types::token::TokenErrorCode;
 use serde::Deserialize;
 
+use crate::AuthorizationUrl;
 use crate::identity::IdClaimValidator;
 use crate::server::identity::IdTokenSet;
-use crate::{AuthorizationUrl, TokenErrorCode};
 
 use super::config::OAuth2RouterConfig;
 use super::error::ServerError;
