@@ -5,7 +5,7 @@ mod common;
 use common::ScriptedMock;
 
 use http::StatusCode;
-use oath::TokenEndpoint;
+use oath::{TokenEndpoint, error::MetadataError};
 use secret::Secret;
 
 fn endpoint(mock: ScriptedMock) -> TokenEndpoint {
@@ -128,5 +128,8 @@ async fn missing_device_uri_errors() {
         .unwrap();
 
     let err = endpoint.start_device_flow(None).await.unwrap_err();
-    assert!(matches!(err, oath::Error::MissingDeviceUri));
+    assert!(matches!(
+        err,
+        oath::Error::Metadata(MetadataError::MissingField("device_uri"))
+    ));
 }

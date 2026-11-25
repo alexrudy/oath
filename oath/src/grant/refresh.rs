@@ -1,7 +1,7 @@
 //! RFC 6749 §6 — Refresh Token grant.
 
-use crate::scope::ScopeSet;
 use crate::token::RefreshToken;
+use oath_types::ScopeSet;
 
 /// Request a new access token using a refresh token.
 #[derive(Debug, Clone)]

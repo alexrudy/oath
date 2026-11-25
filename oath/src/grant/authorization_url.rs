@@ -4,12 +4,13 @@ use api_client::uri::UriExtension as _;
 use http::Uri;
 
 use crate::endpoint::TokenEndpoint;
-use crate::error::Error;
+use crate::error::{Error, MetadataError};
 use crate::grant::pending::PendingAuthorization;
 use crate::nonce::Nonce;
-use crate::scope::{Scope, ScopeSet};
 use crate::state::StateToken;
+
 use oath_pkce::{PkceMethod, PkceVerifier};
+use oath_types::{Scope, ScopeSet};
 
 /// Builder for the `/authorize` URL the user-agent is redirected to at
 /// the start of the authorization-code flow (RFC 6749 §4.1.1).
@@ -119,7 +120,7 @@ impl<'a> AuthorizationUrl<'a> {
             .endpoint
             .auth_uri()
             .cloned()
-            .ok_or(Error::MissingAuthUri)?;
+            .ok_or(Error::Metadata(MetadataError::MissingField("auth_uri")))?;
 
         let state = self.state.unwrap_or_else(StateToken::generate);
         let verifier = self.verifier.unwrap_or_else(PkceVerifier::generate);
@@ -166,6 +167,8 @@ impl<'a> AuthorizationUrl<'a> {
 
 #[cfg(test)]
 mod tests {
+    use crate::error::MetadataError;
+
     use super::*;
     use api_client::mock::MockService;
     use secret::Secret;
@@ -232,7 +235,10 @@ mod tests {
             .build()
             .unwrap();
         let err = AuthorizationUrl::new(&endpoint).begin().unwrap_err();
-        assert!(matches!(err, Error::MissingAuthUri));
+        assert!(matches!(
+            err,
+            Error::Metadata(MetadataError::MissingField("auth_uri"))
+        ));
     }
 
     #[test]

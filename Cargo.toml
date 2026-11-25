@@ -1,6 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["oath", "ogateway", "olite", "otool", "ott", "otunnel", "ovalkey"]
+members = [
+    "oath",
+    "oath-types",
+    "ogateway",
+    "olite",
+    "otool",
+    "ott",
+    "otunnel",
+    "ovalkey",
+]
 
 [workspace.package]
 version = "0.11.0"

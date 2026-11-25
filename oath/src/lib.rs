@@ -136,14 +136,12 @@ pub mod grant;
 pub mod identity;
 pub mod nonce;
 pub mod provider;
-pub mod scope;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod state;
 pub mod token;
 
 pub use crate::client::{OAuth2Client, OAuth2RequestBuilder, RefreshStrategy};
-pub use crate::discovery::ProviderMetadata;
 pub use crate::endpoint::{ClientAuthStyle, TokenEndpoint};
 pub use crate::error::{Error, TokenErrorCode, TokenErrorResponse};
 pub use crate::grant::{
@@ -151,8 +149,8 @@ pub use crate::grant::{
     DeviceAuthorizationResponse, DeviceCodeRequest, PendingAuthorization, RefreshRequest,
     TokenRequest,
 };
-pub use crate::scope::{Scope, ScopeSet};
 pub use crate::state::StateToken;
 pub use crate::token::{AccessToken, RefreshToken, TokenResponse, TokenSet, TokenType};
 
 pub use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
+pub use oath_types::scopes::{Scope, ScopeSet};

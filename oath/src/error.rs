@@ -10,6 +10,19 @@ use serde::Deserialize;
 
 pub use crate::identity::OIDCTokenError;
 
+#[derive(Debug, thiserror::Error)]
+
+/// Errors related to the provider's metadata.
+pub enum MetadataError {
+    /// The metadata is missing a required field.
+    #[error("missing field: {0}")]
+    MissingField(&'static str),
+
+    /// The metadata URI is invalid.
+    #[error(transparent)]
+    InvalidUri(#[from] oath_types::uri::InvalidUri),
+}
+
 /// Errors produced by the `oath` crate.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -61,20 +74,9 @@ pub enum Error {
     #[error("OAuth2 token expired and could not be refreshed")]
     Expired,
 
-    /// The token endpoint was built without an `auth_uri`, but an
-    /// operation that requires one (e.g. building an
-    /// [`crate::grant::AuthorizationUrl`]) was attempted.
-    #[error("TokenEndpoint has no auth_uri configured")]
-    MissingAuthUri,
-
-    /// The token endpoint was built without a `device_uri`, but
-    /// [`crate::endpoint::TokenEndpoint::start_device_flow`] was called.
-    #[error("TokenEndpoint has no device_uri configured")]
-    MissingDeviceUri,
-
-    /// The token endpoint was built without the JWK Set uri
-    #[error("TokenEndpoint has no jwks_uri configured")]
-    MissingJwksUri,
+    /// An error occured handling TokenEndpoint settings
+    #[error(transparent)]
+    Metadata(#[from] MetadataError),
 
     /// Polling for a device-flow access token gave up before the user
     /// completed authorization. Returned when the server's stated

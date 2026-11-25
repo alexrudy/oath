@@ -5,7 +5,7 @@ mod common;
 
 use common::ScriptedMock;
 use http::{HeaderMap, HeaderValue, StatusCode};
-use oath::{ClientCredentialsRequest, ProviderMetadata, TokenEndpoint};
+use oath::{ClientCredentialsRequest, TokenEndpoint};
 use secret::Secret;
 
 fn json_headers() -> HeaderMap {
@@ -41,7 +41,7 @@ async fn fetches_and_parses_well_known_document() {
     let url: http::Uri = "https://example.com/.well-known/openid-configuration"
         .parse()
         .unwrap();
-    let metadata = ProviderMetadata::fetch_with_transport(url, mock.clone())
+    let metadata = oath::discovery::fetch_with_transport(url, mock.clone())
         .await
         .expect("fetch succeeds");
 
@@ -81,7 +81,7 @@ async fn builder_populates_endpoints_from_metadata() {
     let url: http::Uri = "https://example.com/.well-known/openid-configuration"
         .parse()
         .unwrap();
-    let metadata = ProviderMetadata::fetch_with_transport(url, mock.clone())
+    let metadata = oath::discovery::fetch_with_transport(url, mock.clone())
         .await
         .unwrap();
 
@@ -136,7 +136,7 @@ async fn fetch_propagates_4xx_as_bad_response() {
     let url: http::Uri = "https://example.com/.well-known/openid-configuration"
         .parse()
         .unwrap();
-    let err = ProviderMetadata::fetch_with_transport(url, mock)
+    let err = oath::discovery::fetch_with_transport(url, mock)
         .await
         .expect_err("404 is propagated");
 

@@ -1,6 +1,6 @@
 //! RFC 6749 §4.4 — Client Credentials grant.
 
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 /// Request a token via the Client Credentials grant.
 ///

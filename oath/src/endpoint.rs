@@ -38,10 +38,11 @@ use secret::Secret;
 use thiserror::Error;
 use tower::ServiceExt as _;
 
-use crate::error::{Error, TokenErrorCode, TokenErrorResponse};
+use crate::error::{Error, MetadataError, TokenErrorCode, TokenErrorResponse};
 use crate::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
-use crate::scope::ScopeSet;
 use crate::token::TokenResponse;
+
+use oath_types::ScopeSet;
 
 /// How the client credentials are presented to the token endpoint.
 ///
@@ -191,7 +192,7 @@ impl TokenEndpoint {
             .inner
             .device_uri
             .clone()
-            .ok_or(Error::MissingDeviceUri)?;
+            .ok_or(Error::Metadata(MetadataError::MissingField("device_uri")))?;
         let mut fields = Vec::with_capacity(1);
         if let Some(scope) = scope {
             fields.push(("scope", scope.to_string()));
@@ -418,8 +419,8 @@ impl TokenEndpointBuilder {
     /// populated optional endpoint fails to parse as a URI.
     pub fn from_metadata(
         mut self,
-        metadata: &crate::discovery::ProviderMetadata,
-    ) -> Result<Self, Error> {
+        metadata: &oath_types::discovery::ProviderMetadata,
+    ) -> Result<Self, MetadataError> {
         self.token_uri = Some(metadata.token_uri()?);
         if let Some(uri) = metadata.authorization_uri()? {
             self.auth_uri = Some(uri);
@@ -524,9 +525,10 @@ mod tests {
     use http::StatusCode;
 
     use crate::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
-    use crate::scope::ScopeSet;
     use crate::token::{RefreshToken, TokenType};
+
     use oath_pkce::PkceVerifier;
+    use oath_types::ScopeSet;
 
     fn token_uri() -> Uri {
         "https://example.com/oauth/token".parse().unwrap()

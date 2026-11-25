@@ -50,8 +50,9 @@ use tokio::sync::Mutex;
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
 use crate::grant::{ClientCredentialsRequest, RefreshRequest, TokenRequest};
-use crate::scope::ScopeSet;
 use crate::token::{AccessToken, RefreshToken, TokenResponse, TokenSet};
+
+use oath_types::ScopeSet;
 
 /// How an [`OAuth2Client`] obtains a fresh access token.
 #[derive(Debug, Clone)]

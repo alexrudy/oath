@@ -4,7 +4,8 @@ use http::{Uri, uri::InvalidUri};
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, ProviderMetadata, ScopeSet, TokenEndpoint, discovery::fetch_jwks};
+use crate::{Error, ScopeSet, TokenEndpoint, discovery::fetch_jwks, error::MetadataError};
+use oath_types::{discovery::ProviderMetadata, uri::parse_uri};
 
 /// Configuration for an OAuth provider endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,7 +156,7 @@ impl OAuthProviderConfig {
             ProviderEndpoints::Discover { issuer } => {
                 let well_known = ProviderMetadata::well_known_url(issuer);
                 tracing::info!(%issuer, %well_known, "fetching OIDC discovery metadata");
-                let metadata = ProviderMetadata::discover(issuer).await?;
+                let metadata = crate::discovery::discover(issuer).await?;
                 tracing::info!(
                     token_endpoint = %metadata.token_endpoint,
                     authorization_endpoint = ?metadata.authorization_endpoint,
@@ -163,7 +164,14 @@ impl OAuthProviderConfig {
                 );
 
                 let keys = if self.validate_id_tokens {
-                    Some(metadata.fetch_keys().await?)
+                    let uri = parse_uri(
+                        metadata.jwks_uri.as_deref().ok_or_else(|| {
+                            Error::Metadata(MetadataError::MissingField("jwks_uri"))
+                        })?,
+                        "jwks_uri",
+                    )
+                    .map_err(MetadataError::InvalidUri)?;
+                    Some(crate::discovery::fetch_jwks(uri).await?)
                 } else {
                     None
                 };

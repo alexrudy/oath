@@ -1871,6 +1871,7 @@ dependencies = [
  "jaws",
  "jiff",
  "oath-pkce",
+ "oath-types",
  "rand 0.10.4",
  "secret",
  "serde",
@@ -1896,6 +1897,16 @@ dependencies = [
  "secret",
  "serde",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oath-types"
+version = "0.11.0"
+dependencies = [
+ "http",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

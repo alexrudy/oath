@@ -18,7 +18,7 @@ use jiff::{SignedDuration as Duration, Timestamp};
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 /// Seconds subtracted from a token's stated expiry to account for clock
 /// drift between client and server. Matches the offset used by
