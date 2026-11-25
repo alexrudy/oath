@@ -1,0 +1,82 @@
+# Any setting can be overridden by an OTUNNEL_* environment variable,
+# with `__` between nested keys, e.g. OTUNNEL_PROVIDER__CLIENT_SECRET or
+# OTUNNEL_PROVIDERS__GOOGLE__CLIENT_ID (which configures [providers.google];
+# provider ids must be lowercase).
+
+[oath]
+# OAuth2 scopes to request. `openid` is required for the id_token-based
+# identity resolver; ott adds it defensively if you forget. Default:
+# "openid email profile".
+scopes = "openid email profile"
+
+secure_cookies = false
+
+[provider]
+# Required: client credentials issued by the provider.
+client_id = "otunnel"
+client_secret = ""
+
+# Display name shown on the "Sign in with X" button. Default: "OAuth".
+provider_name = "Bastion"
+
+# Public origin the redirect URI lives under. Combined with
+# `/auth/callback` to form the URL you register with the provider.
+# Default: "http://127.0.0.1:3000".
+external_origin = "http://127.0.0.1:3030"
+
+[provider.endpoints]
+# Provider endpoints: set EITHER `issuer` (discovery — recommended for
+# OIDC providers; ott fetches <issuer>/.well-known/openid-configuration
+# at startup) OR both `auth_uri` and `token_uri` explicitly.
+# issuer = "https://accounts.google.com"
+auth_uri  = "http://localhost:3000/api/oauth/authorize"
+token_uri = "http://localhost:3000/api/oauth/token"
+
+# Additional providers. `[provider]` above is mounted at /auth/login and
+# /auth/callback; each `[providers.<id>]` at /auth/<id>/login and
+# /auth/<id>/callback (register that redirect URI with the provider).
+# Fields are the same as `[provider]`, plus an optional `scopes` that
+# overrides `[oath] scopes`.
+#
+# Any provider (including `[provider]`) may set
+# `skip_issuer_validation = true` to stop checking ID tokens' `iss`
+# against the discovered issuer (`aud` is still checked). Only use it for
+# providers whose discovery document doesn't state the exact issuer, such
+# as Microsoft Entra's multi-tenant `common` endpoint.
+#
+# `iss_parameter` controls the RFC 9207 `iss` parameter on the login
+# callback: "auto" (default: checked when present, required when
+# discovery advertises support), "required", or "ignored" (opt out, for
+# providers that send a wrong one or advertise support but don't send it).
+#
+# [providers.google]
+# client_id = "..."
+# client_secret = "..."
+# provider_name = "Google"
+# external_origin = "http://127.0.0.1:3030"
+# [providers.google.endpoints]
+# issuer = "https://accounts.google.com"
+#
+# Which provider serves /auth/login. `[provider]`, if set, always does;
+# otherwise defaults to the only provider. With several providers and no
+# default, /auth/login shows a "Sign in with ..." page.
+# default_provider = "google"
+
+[server]
+# Where to bind the HTTP listener. Default: "127.0.0.1:3000".
+bind_addr = "127.0.0.1:3030"
+
+[sessions]
+key = "czQckxOIiK4pUqc2z1XsaG+YLSWg+cv7p3PueCMkx3ByjchuoGbh5G+E/NS0IlNeSKUAnNljfaHsJ9fcvpCFhQ=="
+
+# Where sessions and user profiles are kept. Default: in memory, so a
+# restart signs everyone out. Other backends need the cargo feature of the
+# same name.
+# [sessions.store]
+# backend = "sqlite"
+# path = "auth.sqlite3"
+#
+# [sessions.store]
+# backend = "valkey"
+# url = "redis://127.0.0.1:6379"
+# prefix = "oath" # optional
