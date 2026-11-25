@@ -508,6 +508,7 @@ dependencies = [
  "minijinja",
  "minijinja-autoreload",
  "moka",
+ "oath-pkce",
  "once_cell",
  "rand 0.10.4",
  "rsa",
@@ -2577,6 +2578,7 @@ name = "oath-pkce"
 version = "0.11.0"
 dependencies = [
  "base64 0.23.1",
+ "ctutils",
  "rand 0.10.4",
  "secret",
  "serde",

@@ -125,7 +125,6 @@ impl<'a> AuthorizationUrl<'a> {
         let state = self.state.unwrap_or_else(StateToken::generate);
         let verifier = self.verifier.unwrap_or_else(PkceVerifier::generate);
         let challenge = verifier.challenge_with(self.pkce_method);
-
         let mut params: Vec<(&str, String)> = Vec::with_capacity(7 + self.extra.len());
         params.push(("response_type", "code".to_owned()));
         params.push(("client_id", self.endpoint.client_id().to_owned()));

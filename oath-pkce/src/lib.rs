@@ -12,10 +12,11 @@
 //! assert_eq!(challenge.method, PkceMethod::S256);
 //! ```
 
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ctutils::CtEq as _;
 use rand::TryRng as _;
 use rand::rngs::SysRng;
 use secret::Secret;
@@ -30,6 +31,7 @@ pub const VERIFIER_MAX_LEN: usize = 128;
 
 /// Reasons a PKCE verifier may be rejected.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PkceError {
     /// Verifier is shorter than [`VERIFIER_MIN_LEN`].
     #[error("PKCE verifier must be at least {VERIFIER_MIN_LEN} characters")]
@@ -43,9 +45,24 @@ pub enum PkceError {
     InvalidChar(char),
 }
 
+/// An unknown PKCE method was encountered.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+#[error("unknown PKCE method: {raw}")]
+pub struct UnknownMethodError {
+    raw: String,
+}
+
+impl UnknownMethodError {
+    /// Creates a new `UnknownMethodError` with the given raw method string.
+    pub fn new(raw: String) -> Self {
+        Self { raw }
+    }
+}
+
 /// The `code_challenge_method` parameter of an OAuth2 authorization
 /// request (RFC 7636 §4.3).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PkceMethod {
     /// `plain`: challenge equals verifier. Use only when the server does
     /// not support `S256`.
@@ -55,12 +72,54 @@ pub enum PkceMethod {
     S256,
 }
 
-impl fmt::Display for PkceMethod {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl PkceMethod {
+    /// Returns the string representation of this method.
+    pub fn as_str(&self) -> &str {
+        match self {
             Self::Plain => "plain",
             Self::S256 => "S256",
-        })
+        }
+    }
+}
+
+impl FromStr for PkceMethod {
+    type Err = UnknownMethodError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "plain" => Ok(Self::Plain),
+            "S256" => Ok(Self::S256),
+            _ => Err(UnknownMethodError::new(s.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for PkceMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PkceMethod {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let method = String::deserialize(deserializer)?;
+        match method.as_str() {
+            "plain" => Ok(Self::Plain),
+            "S256" => Ok(Self::S256),
+            _ => Err(serde::de::Error::custom(UnknownMethodError::new(method))),
+        }
+    }
+}
+
+impl Serialize for PkceMethod {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -117,6 +176,22 @@ impl PkceVerifier {
     pub fn revealed(&self) -> &str {
         self.0.revealed()
     }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.0.revealed().as_bytes()
+    }
+
+    /// Verify the verifier against the given challenge.
+    pub fn verify(&self, challenge: &PkceChallenge) -> bool {
+        match challenge.method {
+            PkceMethod::S256 => {
+                let digest = Sha256::digest(self.as_bytes());
+                let computed = URL_SAFE_NO_PAD.encode(digest);
+                computed.as_bytes().ct_eq(challenge.value.as_bytes()).into()
+            }
+            PkceMethod::Plain => self.as_bytes().ct_eq(challenge.value.as_bytes()).into(),
+        }
+    }
 }
 
 fn validate(s: &str) -> Result<(), PkceError> {
@@ -143,6 +218,16 @@ pub struct PkceChallenge {
     pub method: PkceMethod,
     /// The challenge string itself. Not a secret — it appears in URLs.
     pub value: String,
+}
+
+impl PkceChallenge {
+    /// Create a new [`PkceChallenge`] with the given method and value.
+    pub fn new(method: PkceMethod, value: impl Into<String>) -> Self {
+        Self {
+            method,
+            value: value.into(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -221,5 +306,36 @@ mod tests {
     fn pkce_method_display() {
         assert_eq!(PkceMethod::S256.to_string(), "S256");
         assert_eq!(PkceMethod::Plain.to_string(), "plain");
+    }
+
+    #[test]
+    fn test_s256_success() {
+        let verifier = PkceVerifier::new(RFC_VERIFIER).unwrap();
+        let challenge = PkceChallenge::new(PkceMethod::S256, RFC_S256_CHALLENGE);
+        assert!(verifier.verify(&challenge));
+    }
+
+    #[test]
+    fn test_s256_failure() {
+        let challenge = PkceChallenge::new(
+            PkceMethod::S256,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(b"correct-verifier")),
+        );
+        let verifier = PkceVerifier::new("wrong-verifier".repeat(4)).unwrap();
+        assert!(!verifier.verify(&challenge));
+    }
+
+    #[test]
+    fn test_plain_success() {
+        let verifier = PkceVerifier::new("abc123-".repeat(7)).unwrap();
+        let challenge = PkceChallenge::new(PkceMethod::Plain, "abc123-".repeat(7));
+        assert!(verifier.verify(&challenge));
+    }
+
+    #[test]
+    fn test_plain_failure() {
+        let verifier = PkceVerifier::new("abc123-".repeat(7)).unwrap();
+        let challenge = PkceChallenge::new(PkceMethod::Plain, "xyz789-".repeat(7));
+        assert!(!verifier.verify(&challenge));
     }
 }

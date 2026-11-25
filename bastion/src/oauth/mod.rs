@@ -5,7 +5,7 @@ pub mod flows;
 pub mod handlers;
 pub mod jwks;
 pub mod metadata;
-pub mod pkce;
+// pub mod pkce;
 pub mod router;
 pub mod token;
 pub mod trust;

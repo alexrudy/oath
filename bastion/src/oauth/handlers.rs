@@ -10,7 +10,6 @@ use crate::oauth::authorize::{
     TokenExchangeGrantRequest, TokenRequest, TokenType,
 };
 use crate::oauth::flows::GrantParameters;
-use crate::oauth::pkce::verify_pkce;
 use crate::redirect::encode_redirect;
 use crate::scope::{Scope, ScopeSet};
 use crate::server::AppState;
@@ -24,6 +23,7 @@ use axum::{
 use base64::Engine;
 use http::Uri;
 use jaws::key::JsonWebKey;
+use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -226,7 +226,29 @@ fn verify_pkce_for_grant(
             let verifier = code_verifier.ok_or_else(|| {
                 Error::invalid_request("code_verifier is required for this authorization code")
             })?;
-            if verify_pkce(verifier, challenge, grant.code_challenge_method.as_deref()) {
+
+            let verifier = PkceVerifier::new(verifier.to_owned()).map_err(|e| {
+                tracing::debug!("invalid code_verifier: {e}");
+                Error::invalid_request("code_verifier is required for this authorization code")
+            })?;
+
+            let method = grant
+                .code_challenge_method
+                .as_deref()
+                .map(|m| {
+                    m.parse::<PkceMethod>().map_err(|_| {
+                        tracing::debug!("invalid code_challenge_method: {m}");
+                        Error::invalid_request(
+                            "code_verifier is required for this authorization code",
+                        )
+                    })
+                })
+                .transpose()?
+                .unwrap_or_default();
+
+            let challenge = PkceChallenge::new(method, challenge);
+
+            if verifier.verify(&challenge) {
                 Ok(())
             } else {
                 Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
@@ -856,7 +878,7 @@ mod tests {
         assert!(verify_pkce_for_grant(&client, &grant, None).is_err());
 
         // With an S256 challenge the verifier must match
-        let verifier = "verifier-string-1234567890";
+        let verifier = "verifier-string-must-be-long-enough-1234567890";
         let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(sha2::Sha256::digest(verifier.as_bytes()));
         grant.code_challenge = Some(challenge);
