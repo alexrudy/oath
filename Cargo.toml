@@ -27,6 +27,7 @@ camino = { version = "1", features = [] }
 clap = { version = "4.6.1", features = ["derive"] }
 config = { version = "0.15.19", features = ["toml", "json"] }
 cookie = "0.18"
+ctutils = "0.4"
 dashmap = "6"
 data-encoding = "2.10.0"
 eyre = "0.6"

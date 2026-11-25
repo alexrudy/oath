@@ -6,10 +6,10 @@ use http::Uri;
 use crate::endpoint::TokenEndpoint;
 use crate::error::{Error, MetadataError};
 use crate::grant::pending::PendingAuthorization;
-use crate::nonce::Nonce;
 use crate::state::StateToken;
 
 use oath_pkce::{PkceMethod, PkceVerifier};
+use oath_types::Nonce;
 use oath_types::{Scope, ScopeSet};
 
 /// Builder for the `/authorize` URL the user-agent is redirected to at

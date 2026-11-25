@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
-use crate::nonce::Nonce;
 use crate::state::StateToken;
 use crate::token::TokenSet;
 use oath_pkce::PkceVerifier;
+use oath_types::Nonce;
 use oath_types::grant::AuthorizationCodeRequest;
 
 /// State the caller must persist between sending the authorization

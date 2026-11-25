@@ -7,8 +7,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use dashmap::DashMap;
-use oath::identity::IdClaims;
 use oath::server::{Identity, IdentityError, IdentityResolver, ProviderId, UserStore};
+use oath_types::IdClaims;
 use serde::{Deserialize, Serialize};
 
 /// An authenticated user.

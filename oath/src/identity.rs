@@ -2,16 +2,17 @@
 //!
 //! Includes signature validation of the token against the provider's public key.
 
-use std::collections::BTreeMap;
-
 use jaws::{
     Token,
     key::{JWKSetVerifyErrorKind, VerifyJWKSet as _},
     token::Unverified,
 };
-use serde::{Deserialize, Serialize};
+use oath_types::{
+    Nonce,
+    identity::{Audience, IdClaims},
+};
 
-use crate::{TokenEndpoint, nonce::Nonce};
+use crate::TokenEndpoint;
 
 /// Reasons identity resolution can fail.
 #[derive(Debug, thiserror::Error)]
@@ -84,75 +85,6 @@ pub enum OIDCTokenError {
         #[from]
         source: JWKSetVerifyErrorKind,
     },
-}
-
-/// The audience of the token, either a single string or a list of strings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Audience {
-    /// A single audience string.
-    One(String),
-
-    /// A list of audience strings.
-    Many(Vec<String>),
-}
-
-/// A minimal subset of OIDC ID Token claims.
-///
-/// Unknown claims are captured in [`IdClaims::extra`] so
-/// provider-specific fields remain inspectable.
-///
-/// This object is only available when the OIDC ID token
-/// has been validated against the provider's public key.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct IdClaims {
-    /// Subject — the stable per-provider user identifier.
-    #[serde(default)]
-    pub sub: String,
-
-    /// The expiration time of the token.
-    #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
-    pub exp: Option<jiff::Timestamp>,
-
-    /// The issuer of the token.
-    #[serde(default)]
-    pub iss: Option<String>,
-
-    /// The audience of the token.
-    #[serde(default)]
-    pub aud: Option<Audience>,
-
-    /// The authorized party of the token.
-    #[serde(default)]
-    pub azp: Option<String>,
-
-    /// The nonce of the token.
-    #[serde(default)]
-    pub nonce: Option<String>,
-
-    /// User's email address, if disclosed.
-    #[serde(default)]
-    pub email: Option<String>,
-
-    /// Whether the email has been verified by the provider.
-    #[serde(default)]
-    pub email_verified: Option<bool>,
-
-    /// User's display name.
-    #[serde(default)]
-    pub name: Option<String>,
-
-    /// Provider's notion of a shorter username (e.g., GitHub login).
-    #[serde(default)]
-    pub preferred_username: Option<String>,
-
-    /// URL to a profile picture.
-    #[serde(default)]
-    pub picture: Option<String>,
-
-    /// Any additional claims the provider returned.
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 /// Configures the validation of identity claims.

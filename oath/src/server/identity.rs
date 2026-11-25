@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::identity::IdClaims;
-use crate::{AccessToken, RefreshToken, ScopeSet, TokenSet};
+use crate::{AccessToken, RefreshToken, TokenSet};
+use oath_types::{IdClaims, ScopeSet};
 
 use super::registry::ProviderId;
 
