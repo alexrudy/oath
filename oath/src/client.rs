@@ -50,7 +50,7 @@ use tokio::sync::Mutex;
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
 use crate::grant::{ClientCredentialsRequest, RefreshRequest, TokenRequest};
-use crate::token::{AccessToken, RefreshToken, TokenResponse, TokenSet};
+use crate::{AccessToken, RefreshToken, TokenResponse, TokenSet};
 
 use oath_types::ScopeSet;
 

@@ -1,29 +1,7 @@
 //! OIDC Discovery 1.0 / RFC 8414 metadata.
 //!
 //! [`ProviderMetadata`] models the JSON document a provider publishes
-//! at `<issuer>/.well-known/openid-configuration`. Use
-//! [`ProviderMetadata::discover`] (or [`ProviderMetadata::fetch_with_transport`]
-//! in tests) to load it, then feed it to
-//! [`crate::endpoint::TokenEndpointBuilder::from_metadata`] to populate
-//! a [`crate::TokenEndpoint`] without hand-typing each URL.
-//!
-//! ```no_run
-//! # use oath::{ProviderMetadata, TokenEndpoint};
-//! # use secret::Secret;
-//! # async fn discover() -> Result<TokenEndpoint, Box<dyn std::error::Error>> {
-//! let metadata = ProviderMetadata::discover(
-//!     &"https://accounts.google.com".parse()?,
-//! ).await?;
-//!
-//! let endpoint = TokenEndpoint::builder()
-//!     .from_metadata(&metadata)?
-//!     .client_id("my-app")
-//!     .client_secret(Secret::from("super-secret"))
-//!     .redirect_uri("https://app.example.com/auth/callback".parse()?)
-//!     .build()?;
-//! # Ok(endpoint)
-//! # }
-//! ```
+//! at `<issuer>/.well-known/openid-configuration`.
 
 use http::Uri;
 use serde::{Deserialize, Serialize};

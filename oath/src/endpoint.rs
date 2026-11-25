@@ -2,7 +2,7 @@
 //!
 //! [`TokenEndpoint`] knows how to POST a [`crate::grant::TokenRequest`]
 //! to the configured `/token` URL and parse the response back into a
-//! [`crate::token::TokenResponse`]. It does not own a [`crate::token::TokenSet`]
+//! [`oath_types::token::TokenResponse`]. It does not own a [`crate::token::TokenSet`]
 //! — refreshing a long-lived credential happens at the layer above
 //! (see [`crate::client::OAuth2Client`]).
 //!
@@ -38,9 +38,9 @@ use secret::Secret;
 use thiserror::Error;
 use tower::ServiceExt as _;
 
+use crate::TokenResponse;
 use crate::error::{Error, MetadataError, TokenErrorCode, TokenErrorResponse};
 use crate::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
-use crate::token::TokenResponse;
 
 use oath_types::ScopeSet;
 
@@ -525,7 +525,7 @@ mod tests {
     use http::StatusCode;
 
     use crate::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
-    use crate::token::{RefreshToken, TokenType};
+    use crate::{RefreshToken, TokenType};
 
     use oath_pkce::PkceVerifier;
     use oath_types::ScopeSet;

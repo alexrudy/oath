@@ -1,24 +1,22 @@
-//! OAuth2 token types.
+//! Client-specific OAuth2 token types
+//!
+//! The types here treat the tokens as opaque strings, with the expiry
+//! resolved into an absolute `expires_at` timestamp.
 //!
 //! - [`AccessToken`] is the live credential that implements
 //!   [`api_client::Authentication`]. It carries an optional expiry so the
 //!   higher-level client can decide whether to refresh before sending.
 //! - [`RefreshToken`] is a separate newtype to avoid mixing access and
 //!   refresh tokens in signatures.
-//! - [`TokenResponse`] models the wire shape returned by an OAuth2 token
-//!   endpoint (RFC 6749 §5.1).
 //! - [`TokenSet`] is the convenience bundle produced from a `TokenResponse`,
 //!   with the relative `expires_in` resolved into an absolute `expires_at`.
-
-use std::collections::BTreeMap;
 
 use api_client::Authentication;
 use http::HeaderValue;
 use jiff::{SignedDuration as Duration, Timestamp};
 use secret::Secret;
-use serde::{Deserialize, Serialize};
 
-use oath_types::ScopeSet;
+use oath_types::{ScopeSet, token::TokenResponse};
 
 /// Seconds subtracted from a token's stated expiry to account for clock
 /// drift between client and server. Matches the offset used by
@@ -115,74 +113,6 @@ impl RefreshToken {
     }
 }
 
-/// The `token_type` field of an OAuth2 token response (RFC 6749 §7.1).
-///
-/// `oath` only supports `Bearer` semantics today; unknown types are
-/// recorded but treated like `Bearer` when used.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TokenType {
-    /// `Bearer` per RFC 6750.
-    Bearer,
-    /// Any token type not recognized by this crate.
-    Other(String),
-}
-
-impl<'de> Deserialize<'de> for TokenType {
-    fn deserialize<D>(de: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = String::deserialize(de)?;
-        Ok(if raw.eq_ignore_ascii_case("bearer") {
-            TokenType::Bearer
-        } else {
-            TokenType::Other(raw)
-        })
-    }
-}
-
-impl Serialize for TokenType {
-    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
-        match self {
-            TokenType::Bearer => ser.serialize_str("Bearer"),
-            TokenType::Other(s) => ser.serialize_str(s),
-        }
-    }
-}
-
-/// A token endpoint response (RFC 6749 §5.1).
-///
-/// Unknown fields are captured in [`TokenResponse::extra`] so
-/// provider-specific extensions remain inspectable.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct TokenResponse {
-    /// The access token issued by the server.
-    pub access_token: Secret,
-
-    /// The type of the token (`Bearer` by convention).
-    pub token_type: TokenType,
-
-    /// Lifetime of the access token in seconds.
-    #[serde(default)]
-    pub expires_in: Option<u64>,
-
-    /// A refresh token that can be used to obtain new access tokens.
-    #[serde(default)]
-    pub refresh_token: Option<Secret>,
-
-    /// The scopes actually granted, as a space-separated string.
-    #[serde(default)]
-    pub scope: Option<ScopeSet>,
-
-    /// An OIDC ID token, if returned. Not validated by this crate.
-    #[serde(default)]
-    pub id_token: Option<String>,
-
-    /// Any additional fields returned by the server.
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
-}
-
 /// A processed view of a [`TokenResponse`] with an absolute expiry.
 #[derive(Debug, Clone)]
 pub struct TokenSet {
@@ -239,6 +169,7 @@ mod tests {
     use super::*;
     use crate::{AccessToken, TokenSet};
 
+    use oath_types::token::TokenType;
     use secret::Secret;
 
     #[test]
@@ -381,7 +312,7 @@ mod tests {
             refresh_token: Some(Secret::from("r")),
             scope: None,
             id_token: None,
-            extra: BTreeMap::new(),
+            extra: Default::default(),
         };
         let received = Timestamp::UNIX_EPOCH;
         let set = TokenSet::from_response_at(resp, received);

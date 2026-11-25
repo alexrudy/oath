@@ -1,8 +1,8 @@
-//! OIDC Discovery 1.0 / RFC 8414 metadata.
+//! OIDC Discovery 1.0 / RFC 8414 metadata fetching and processing.
 //!
 //! [`ProviderMetadata`] models the JSON document a provider publishes
 //! at `<issuer>/.well-known/openid-configuration`. Use
-//! [`ProviderMetadata::discover`] (or [`ProviderMetadata::fetch_with_transport`]
+//! [`discover`] (or [`fetch_with_transport`]
 //! in tests) to load it, then feed it to
 //! [`crate::endpoint::TokenEndpointBuilder::from_metadata`] to populate
 //! a [`crate::TokenEndpoint`] without hand-typing each URL.
@@ -11,7 +11,7 @@
 //! # use oath::{ProviderMetadata, TokenEndpoint};
 //! # use secret::Secret;
 //! # async fn discover() -> Result<TokenEndpoint, Box<dyn std::error::Error>> {
-//! let metadata = ProviderMetadata::discover(
+//! let metadata = discover(
 //!     &"https://accounts.google.com".parse()?,
 //! ).await?;
 //!
@@ -33,11 +33,12 @@ use http_body_util::BodyExt as _;
 use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use jaws::key::{JwkSet, PublicWebKey};
-use oath_types::discovery::ProviderMetadata;
 use oath_types::uri::parse_uri;
 use tower::ServiceExt as _;
 
 use crate::error::{Error, MetadataError};
+
+pub use oath_types::discovery::ProviderMetadata;
 
 /// Fetch metadata from `<issuer>/.well-known/openid-configuration`
 /// using a default TLS transport.
@@ -48,7 +49,7 @@ pub async fn discover(issuer: &Uri) -> Result<ProviderMetadata, Error> {
 
 /// Fetch metadata from an explicit URL using an injected transport.
 /// Used by tests with a `MockService`; production callers usually
-/// want [`ProviderMetadata::discover`].
+/// want [`discover`].
 pub async fn fetch_with_transport<S>(url: Uri, transport: S) -> Result<ProviderMetadata, Error>
 where
     S: tower::Service<

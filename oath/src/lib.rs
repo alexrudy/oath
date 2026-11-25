@@ -150,7 +150,9 @@ pub use crate::grant::{
     TokenRequest,
 };
 pub use crate::state::StateToken;
-pub use crate::token::{AccessToken, RefreshToken, TokenResponse, TokenSet, TokenType};
+pub use crate::token::{AccessToken, RefreshToken, TokenSet};
 
 pub use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
+pub use oath_types::discovery::ProviderMetadata;
 pub use oath_types::scopes::{Scope, ScopeSet};
+pub use oath_types::token::{TokenResponse, TokenType};

@@ -1905,6 +1905,7 @@ name = "oath-types"
 version = "0.11.0"
 dependencies = [
  "http",
+ "secret",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
