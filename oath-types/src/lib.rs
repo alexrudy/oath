@@ -1,7 +1,7 @@
 //! Common types for OAuth
 
 pub mod discovery;
-// pub mod grant;
+pub mod grant;
 // pub mod identity;
 pub mod scopes;
 pub mod token;

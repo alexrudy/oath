@@ -40,9 +40,9 @@ use tower::ServiceExt as _;
 
 use crate::TokenResponse;
 use crate::error::{Error, MetadataError, TokenErrorCode, TokenErrorResponse};
-use crate::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
 
 use oath_types::ScopeSet;
+use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
 
 /// How the client credentials are presented to the token endpoint.
 ///
@@ -524,11 +524,10 @@ mod tests {
     use api_client::mock::MockService;
     use http::StatusCode;
 
-    use crate::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
-    use crate::{RefreshToken, TokenType};
-
     use oath_pkce::PkceVerifier;
     use oath_types::ScopeSet;
+    use oath_types::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
+    use oath_types::token::TokenType;
 
     fn token_uri() -> Uri {
         "https://example.com/oauth/token".parse().unwrap()
@@ -624,7 +623,7 @@ mod tests {
         mock.add("/oauth/token", status, headers, body);
         let endpoint = endpoint_with(mock);
 
-        let refresh = RefreshToken::new(Secret::from("old-refresh"));
+        let refresh = Secret::from("old-refresh");
         let response = endpoint
             .exchange(RefreshRequest::new(refresh))
             .await

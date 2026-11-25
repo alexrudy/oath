@@ -1,18 +1,21 @@
 //! RFC 6749 §6 — Refresh Token grant.
 
-use crate::token::RefreshToken;
-use oath_types::ScopeSet;
+use secret::Secret;
+
+use crate::scopes::ScopeSet;
+
+use super::IntoFields;
 
 /// Request a new access token using a refresh token.
 #[derive(Debug, Clone)]
 pub struct RefreshRequest {
-    refresh_token: RefreshToken,
+    refresh_token: Secret,
     scope: Option<ScopeSet>,
 }
 
 impl RefreshRequest {
     /// Build a new refresh request from a stored refresh token.
-    pub fn new(refresh_token: RefreshToken) -> Self {
+    pub fn new(refresh_token: Secret) -> Self {
         Self {
             refresh_token,
             scope: None,
@@ -28,8 +31,10 @@ impl RefreshRequest {
         self.scope = Some(scope);
         self
     }
+}
 
-    pub(crate) fn into_fields(self) -> Vec<(&'static str, String)> {
+impl IntoFields for RefreshRequest {
+    fn into_fields(self) -> Vec<(&'static str, String)> {
         let mut fields = Vec::with_capacity(3);
         fields.push(("grant_type", "refresh_token".to_owned()));
         fields.push(("refresh_token", self.refresh_token.revealed().to_owned()));

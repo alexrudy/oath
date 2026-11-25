@@ -4,6 +4,8 @@ use http::Uri;
 
 use oath_pkce::PkceVerifier;
 
+use super::IntoFields;
+
 /// Request a token by exchanging an authorization code.
 ///
 /// `redirect_uri` is taken from the [`crate::endpoint::TokenEndpoint`]
@@ -11,9 +13,14 @@ use oath_pkce::PkceVerifier;
 /// [`redirect_uri`](Self::redirect_uri).
 #[derive(Debug, Clone)]
 pub struct AuthorizationCodeRequest {
-    pub(crate) code: String,
-    pub(crate) pkce_verifier: Option<PkceVerifier>,
-    pub(crate) redirect_uri: Option<Uri>,
+    /// The authorization code received from the authorization server.
+    pub code: String,
+
+    /// The PKCE verifier used to verify the code challenge.
+    pub pkce_verifier: Option<PkceVerifier>,
+
+    /// The redirect URI used to verify the code challenge.
+    pub redirect_uri: Option<Uri>,
 }
 
 impl AuthorizationCodeRequest {
@@ -45,8 +52,10 @@ impl AuthorizationCodeRequest {
         self.pkce_verifier = Some(verifier);
         self
     }
+}
 
-    pub(crate) fn into_fields(self) -> Vec<(&'static str, String)> {
+impl IntoFields for AuthorizationCodeRequest {
+    fn into_fields(self) -> Vec<(&'static str, String)> {
         let mut fields = Vec::with_capacity(3);
         fields.push(("grant_type", "authorization_code".to_owned()));
         fields.push(("code", self.code));

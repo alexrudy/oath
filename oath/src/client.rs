@@ -49,10 +49,10 @@ use tokio::sync::Mutex;
 
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
-use crate::grant::{ClientCredentialsRequest, RefreshRequest, TokenRequest};
 use crate::{AccessToken, RefreshToken, TokenResponse, TokenSet};
 
 use oath_types::ScopeSet;
+use oath_types::grant::{ClientCredentialsRequest, RefreshRequest, TokenRequest};
 
 /// How an [`OAuth2Client`] obtains a fresh access token.
 #[derive(Debug, Clone)]
@@ -89,7 +89,7 @@ impl RefreshStrategy {
                 refresh_token,
                 scope,
             } => {
-                let mut r = RefreshRequest::new(refresh_token.clone());
+                let mut r = RefreshRequest::new(refresh_token.clone().into());
                 if let Some(s) = scope {
                     r = r.scope(s.clone());
                 }

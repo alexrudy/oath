@@ -15,10 +15,13 @@
 use secret::Secret;
 use serde::Deserialize;
 
+use super::IntoFields;
+
 /// Token-endpoint request using the device-code grant.
 #[derive(Debug, Clone)]
 pub struct DeviceCodeRequest {
-    device_code: Secret,
+    /// The device code returned by [`DeviceAuthorizationResponse`].
+    pub device_code: Secret,
 }
 
 impl DeviceCodeRequest {
@@ -29,8 +32,10 @@ impl DeviceCodeRequest {
             device_code: device_code.into(),
         }
     }
+}
 
-    pub(crate) fn into_fields(self) -> Vec<(&'static str, String)> {
+impl IntoFields for DeviceCodeRequest {
+    fn into_fields(self) -> Vec<(&'static str, String)> {
         vec![
             (
                 "grant_type",

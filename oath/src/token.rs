@@ -113,6 +113,12 @@ impl RefreshToken {
     }
 }
 
+impl From<RefreshToken> for Secret {
+    fn from(token: RefreshToken) -> Self {
+        token.0
+    }
+}
+
 /// A processed view of a [`TokenResponse`] with an absolute expiry.
 #[derive(Debug, Clone)]
 pub struct TokenSet {

@@ -1,6 +1,8 @@
 //! RFC 6749 §4.4 — Client Credentials grant.
 
-use oath_types::ScopeSet;
+use crate::scopes::ScopeSet;
+
+use super::IntoFields;
 
 /// Request a token via the Client Credentials grant.
 ///
@@ -8,7 +10,8 @@ use oath_types::ScopeSet;
 /// rather than on behalf of a resource owner.
 #[derive(Debug, Clone, Default)]
 pub struct ClientCredentialsRequest {
-    scope: Option<ScopeSet>,
+    /// The scope of the request.
+    pub scope: Option<ScopeSet>,
 }
 
 impl ClientCredentialsRequest {
@@ -22,8 +25,10 @@ impl ClientCredentialsRequest {
         self.scope = Some(scope);
         self
     }
+}
 
-    pub(crate) fn into_fields(self) -> Vec<(&'static str, String)> {
+impl IntoFields for ClientCredentialsRequest {
+    fn into_fields(self) -> Vec<(&'static str, String)> {
         let mut fields = Vec::with_capacity(2);
         fields.push(("grant_type", "client_credentials".to_owned()));
         if let Some(scope) = self.scope {
