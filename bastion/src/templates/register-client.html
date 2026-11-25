@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Create Client - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body">
+
+                <h2 class="card-title text-center mb-4">Create Client</h2>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">
+                    {{ error }}
+                </div>
+                {% endif %}
+                <form id="registerForm" method="post">
+                    <div class="mb-3">
+                        <label for="name" class="form-label">Client Name</label>
+                        <input type="text" class="form-control" id="name" name="name" required autofocus>
+                        <div class="form-text">This will only be shown to users</div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="client_id" class="form-label">Client ID</label>
+                        <input type="text" class="form-control" id="client_id" name="client_id" required autofocus>
+                        <div class="form-text">This will be provided by OAuth clients</div>
+                    </div>
+                    <div class="mb-2">
+                        <label for="domain" class="form-label">Redirect Domain</label>
+                        <input type="text" class="form-control" id="domain" name="domain" required autofocus>
+                        <div class="form-text">Only redirects hosted at this domain will be allowed</div>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input type="checkbox" class="form-check-input" id="confidential" name="confidential" value="true">
+                        <label for="confidential" class="form-check-label">Confidential client</label>
+                        <div class="form-text">Generate a client secret. Public clients use PKCE instead.</div>
+                    </div>
+
+                    <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary">Register Client</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

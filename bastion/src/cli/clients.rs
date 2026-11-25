@@ -1,0 +1,99 @@
+use crate::config::Config;
+use crate::db::Database;
+use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
+use crate::oauth::OAuth2Manager;
+use clap::Subcommand;
+
+#[derive(Debug, Subcommand)]
+pub enum ClientsCommand {
+    Register {
+        id: String,
+        name: String,
+        domain: String,
+        /// Register a confidential client and generate a client secret
+        #[arg(long)]
+        confidential: bool,
+    },
+    Revoke {
+        id: String,
+    },
+    List,
+}
+
+impl ClientsCommand {
+    pub async fn execute(self, config: &Config, db: &Database) -> Result<()> {
+        match self {
+            ClientsCommand::Register {
+                id,
+                name,
+                domain,
+                confidential,
+            } => handle_register_client(config, db, id, name, domain, confidential).await,
+            ClientsCommand::Revoke { id } => handle_revoke_client(config, db, &id).await,
+            ClientsCommand::List => list_clients(db).await,
+        }
+    }
+}
+
+async fn handle_register_client(
+    config: &Config,
+    db: &Database,
+    id: String,
+    name: String,
+    domain: String,
+    confidential: bool,
+) -> Result<()> {
+    let secret = OAuth2Manager::new(config)
+        .register_client(db, &id, &domain, &name, confidential)
+        .await?;
+
+    println!("Registered client {name}");
+    if let Some(secret) = secret {
+        println!("Client secret (shown once): {}", secret.as_ref());
+    }
+
+    Ok(())
+}
+
+async fn handle_revoke_client(config: &Config, db: &Database, client_id: &str) -> Result<()> {
+    if !OAuth2Manager::new(config)
+        .delete_client(db, client_id)
+        .await?
+    {
+        return Err(Error::from(
+            OAuthError::builder(OAuthErrorKind::InvalidClient)
+                .client_id(client_id)
+                .context("client not found for revocation")
+                .build(),
+        ));
+    }
+
+    println!("Deleted client {client_id} and revoked its authorizations");
+
+    Ok(())
+}
+
+async fn list_clients(db: &Database) -> Result<()> {
+    let clients = db.clients().list().await?;
+    if clients.is_empty() {
+        println!("No clients found.");
+        return Ok(());
+    }
+
+    println!("Client ID  Name  Domain  Type");
+    for client in &clients {
+        println!(
+            "{}  {}  {}  {}",
+            client.client_id,
+            client.name,
+            client.domain,
+            if client.is_confidential() {
+                "confidential"
+            } else {
+                "public"
+            }
+        );
+    }
+
+    Ok(())
+}

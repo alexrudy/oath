@@ -1,0 +1,350 @@
+//! Typed page views.
+//!
+//! Each struct here binds a template to its rendering context via the
+//! [`View`] trait. Handlers build a view and render it
+//! with [`Render::view`](crate::templates::Render::view); the field set is the
+//! single source of truth for what the template receives, so a page can no
+//! longer silently omit a variable (a CSRF token, an error message) the way
+//! ad-hoc `context!` calls could.
+//!
+//! Recoverable form errors are modelled as a *successful* response: the handler
+//! re-renders the same view with `error` set, rather than returning an
+//! [`Err`](crate::error::Error). Unexpected/terminal errors return `Err` and are
+//! rendered by the middleware in [`crate::server`].
+
+use std::borrow::Cow;
+
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::auth::middleware::{AdminUser, AuthenticatedUser};
+use crate::auth::registration::RegistrationLinkInfo;
+use crate::models::account::AccountInfo;
+use crate::models::authorization::{AuthorizationInfo, OAuthClient};
+use crate::models::{Account, TrustedPublisher};
+use crate::scope::{Scope, ScopeSet};
+use crate::templates::View;
+
+/// Generic error page (`error.html`).
+///
+/// Rendered by the error-handling middleware for terminal/unexpected errors and
+/// directly by handlers for expected, content-specific failures (e.g. an
+/// invalid registration link) that want a tailored description and navbar.
+#[derive(Debug, Serialize)]
+pub struct ErrorView<'a> {
+    /// Short error title.
+    pub error: Cow<'a, str>,
+    /// Optional longer description. Absent when `None` so the template's
+    /// `{% if error_description is defined %}` guard behaves as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_description: Option<Cow<'a, str>>,
+    /// Authenticated user, when known, so the page renders the nav bar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<&'a AuthenticatedUser>,
+}
+
+impl View for ErrorView<'_> {
+    const TEMPLATE: &'static str = "error.html";
+}
+
+/// Not found page (`404.html`).
+#[derive(Debug, Serialize)]
+pub struct NotFoundView<'a> {
+    #[serde(flatten)]
+    pub error: ErrorView<'a>,
+}
+
+impl View for NotFoundView<'_> {
+    const TEMPLATE: &'static str = "404.html";
+}
+
+/// Home page (`index.html`).
+#[derive(Debug, Serialize)]
+pub struct IndexView<'a> {
+    pub user: Option<&'a AuthenticatedUser>,
+}
+
+impl View for IndexView<'_> {
+    const TEMPLATE: &'static str = "index.html";
+}
+
+/// Login page (`login.html`).
+///
+/// The same view backs the initial `GET` and the wrong-password re-render; the
+/// only difference is `error` and the HTTP status the handler attaches.
+#[derive(Debug, Serialize)]
+pub struct LoginView<'a> {
+    pub passwords_allowed: bool,
+    pub recovery_enabled: bool,
+    pub error: Option<Cow<'a, str>>,
+    pub return_to: Option<&'a str>,
+    pub csrf: String,
+}
+
+impl View for LoginView<'_> {
+    const TEMPLATE: &'static str = "login.html";
+}
+
+/// Registration page (`register.html`), also used for "add passkey" and
+/// "set password" flows. Inline validation errors re-render this view.
+#[derive(Debug, Serialize)]
+pub struct RegisterView<'a> {
+    pub create: bool,
+    /// `"password"` or `"passkey"`.
+    pub mode: &'a str,
+    pub needs_password: bool,
+    pub email: &'a str,
+    pub token: Uuid,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub return_to: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<&'a AuthenticatedUser>,
+}
+
+impl View for RegisterView<'_> {
+    const TEMPLATE: &'static str = "register.html";
+}
+
+/// "Check your email" confirmation page (`forgot.html`).
+#[derive(Debug, Serialize)]
+pub struct ForgotView<'a> {
+    /// `"password"` or `"passkey"`.
+    pub mode: &'a str,
+}
+
+impl View for ForgotView<'_> {
+    const TEMPLATE: &'static str = "forgot.html";
+}
+
+/// Account management page (`account.html`).
+#[derive(Debug, Serialize)]
+pub struct AccountView<'a> {
+    pub account: AccountInfo,
+    pub authorizations: Vec<AuthorizationInfo>,
+    pub user: &'a AuthenticatedUser,
+    pub page: &'static str,
+    pub passwords_allowed: bool,
+    pub csrf: String,
+}
+
+impl View for AccountView<'_> {
+    const TEMPLATE: &'static str = "account.html";
+}
+
+/// Admin account listing page (`accounts.html`).
+#[derive(Debug, Serialize)]
+pub struct AccountsView<'a> {
+    pub accounts: Vec<Account>,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+    pub csrf: String,
+}
+
+impl View for AccountsView<'_> {
+    const TEMPLATE: &'static str = "accounts.html";
+}
+
+/// A single account row (`account-list-item.html`), returned by HTMX toggles.
+#[derive(Debug, Serialize)]
+pub struct AccountListItemView<'a> {
+    pub account: AccountInfo,
+    pub user: &'a AuthenticatedUser,
+}
+
+impl View for AccountListItemView<'_> {
+    const TEMPLATE: &'static str = "account-list-item.html";
+}
+
+/// The account detail block (`account-detail-section.html`), returned by HTMX
+/// toggles on the detail page.
+#[derive(Debug, Serialize)]
+pub struct AccountDetailView<'a> {
+    pub account: AccountInfo,
+    pub user: &'a AuthenticatedUser,
+}
+
+impl View for AccountDetailView<'_> {
+    const TEMPLATE: &'static str = "account-detail-section.html";
+}
+
+/// A generated registration/reset link page (`registration-link.html`).
+#[derive(Debug, Serialize)]
+pub struct RegistrationLinkView<'a> {
+    /// `"Registration"` or `"Reset"`.
+    pub kind: &'static str,
+    pub link: RegistrationLinkInfo,
+    pub origin: &'a str,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for RegistrationLinkView<'_> {
+    const TEMPLATE: &'static str = "registration-link.html";
+}
+
+/// A scope as the consent page shows it.
+#[derive(Debug, Serialize)]
+pub struct ScopeInfo {
+    pub name: String,
+
+    /// What it lets the client do, for the scopes Bastion interprets. The rest
+    /// are the client's own, and the page can only name them.
+    pub description: Option<&'static str>,
+}
+
+impl ScopeInfo {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            description: Scope::from_name(name).map(Scope::description),
+        }
+    }
+}
+
+/// OAuth2 consent page (`authorize.html`).
+#[derive(Debug, Serialize)]
+pub struct AuthorizeView<'a> {
+    pub user: &'a AuthenticatedUser,
+    pub client_id: &'a str,
+    pub redirect_uri: &'a str,
+    pub state: Option<&'a str>,
+    pub scope: Option<&'a ScopeSet>,
+    pub scopes: Vec<ScopeInfo>,
+    pub nonce: Option<&'a str>,
+    pub code_challenge: Option<&'a str>,
+    pub code_challenge_method: Option<&'a str>,
+    pub csrf: String,
+}
+
+impl View for AuthorizeView<'_> {
+    const TEMPLATE: &'static str = "authorize.html";
+}
+
+/// OAuth client registration form (`register-client.html`).
+#[derive(Debug, Serialize)]
+pub struct RegisterClientView<'a> {
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+}
+
+impl View for RegisterClientView<'_> {
+    const TEMPLATE: &'static str = "register-client.html";
+}
+
+/// OAuth client view (`client.html`).
+#[derive(Debug, Serialize)]
+pub struct ClientView<'a> {
+    pub client: &'a OAuthClient,
+    pub publishers: Vec<TrustedPublisher>,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+    pub csrf: String,
+}
+
+impl View for ClientView<'_> {
+    const TEMPLATE: &'static str = "client.html";
+}
+
+/// OAuth client listing page (`clients.html`).
+#[derive(Debug, Serialize)]
+pub struct ClientsView<'a> {
+    pub clients: Vec<OAuthClient>,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+    pub csrf: String,
+}
+
+impl View for ClientsView<'_> {
+    const TEMPLATE: &'static str = "clients.html";
+}
+
+/// One-time client secret display (`client-secret.html`).
+#[derive(Debug, Serialize)]
+pub struct ClientSecretView<'a> {
+    pub client_id: &'a str,
+    pub client_secret: &'a str,
+    pub user: &'a AdminUser,
+}
+
+impl View for ClientSecretView<'_> {
+    const TEMPLATE: &'static str = "client-secret.html";
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClaimRule {
+    pub key: String,
+    pub value: String,
+}
+
+impl ClaimRule {
+    pub fn new(key: String, value: String) -> Self {
+        Self { key, value }
+    }
+}
+
+pub const LIFETIME_PRINTER: jiff::fmt::friendly::SpanPrinter =
+    jiff::fmt::friendly::SpanPrinter::new();
+
+pub const LIFETIME_PARSER: jiff::fmt::friendly::SpanParser = jiff::fmt::friendly::SpanParser::new();
+
+/// The editable fields of a trusted publisher, as the form shows them.
+#[derive(Debug, Default, Serialize)]
+pub struct PublisherFields {
+    pub issuer: String,
+    pub claims: Vec<ClaimRule>,
+    pub scope: Vec<String>,
+    pub lifetime: String,
+}
+
+impl From<&TrustedPublisher> for PublisherFields {
+    fn from(publisher: &TrustedPublisher) -> Self {
+        Self {
+            issuer: publisher.issuer.to_string(),
+            claims: publisher
+                .claims
+                .iter()
+                .map(|(name, value)| ClaimRule {
+                    key: name.to_string(),
+                    value: value.to_string(),
+                })
+                .collect(),
+            scope: publisher.scopes.to_vec(),
+            lifetime: LIFETIME_PRINTER.unsigned_duration_to_string(&publisher.lifetime),
+        }
+    }
+}
+
+/// Trusted publisher registration form (`register-publisher.html`).
+#[derive(Debug, Serialize)]
+pub struct RegisterPublisherView<'a> {
+    pub client: &'a OAuthClient,
+    pub fields: PublisherFields,
+    pub issuers: Vec<String>,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for RegisterPublisherView<'_> {
+    const TEMPLATE: &'static str = "register-publisher.html";
+}
+
+/// Trusted publisher edit form (`edit-publisher.html`).
+#[derive(Debug, Serialize)]
+pub struct EditPublisherView<'a> {
+    pub client: &'a OAuthClient,
+    pub publisher: &'a TrustedPublisher,
+    pub fields: PublisherFields,
+    pub issuers: Vec<String>,
+    pub error: Option<Cow<'a, str>>,
+    pub user: &'a AdminUser,
+    pub csrf: String,
+    pub page: &'static str,
+}
+
+impl View for EditPublisherView<'_> {
+    const TEMPLATE: &'static str = "edit-publisher.html";
+}

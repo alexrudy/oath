@@ -1,0 +1,114 @@
+{% if error %}
+<div class="alert alert-danger" role="alert">
+    {{ error }}
+</div>
+{% endif %}
+
+<div class="mb-4">
+    <label for="issuer" class="form-label">Issuer</label>
+    <select class="form-select" id="issuer" name="issuer" required>
+        {% for issuer in issuers %}
+        <option value="{{ issuer }}" {% if issuer == fields.issuer %}selected{% endif %}>{{ issuer }}</option>
+        {% endfor %}
+    </select>
+    <div class="form-text">The CI platform whose identity tokens are trusted.</div>
+</div>
+
+<div class="mb-4">
+    <label class="form-label">Required Claims</label>
+    <div class="form-text mb-2">
+        Every claim must match exactly for a token to be accepted, e.g.
+        <code>repository</code> = <code>owner/repo</code>.
+    </div>
+    <div id="claims" data-rows data-min="1">
+        {% for claim in fields.claims %}
+        <div class="input-group mb-2" data-row>
+            <input type="text" class="form-control font-monospace" name="claim-key" value="{{ claim.key }}" placeholder="claim" aria-label="Claim name">
+            <span class="input-group-text">=</span>
+            <input type="text" class="form-control font-monospace" name="claim-value" value="{{ claim.value }}" placeholder="value" aria-label="Claim value">
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim">&times;</button>
+        </div>
+        {% endfor %}
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-add="claims">+ Add claim</button>
+    <template id="claims-template">
+        <div class="input-group mb-2" data-row>
+            <input type="text" class="form-control font-monospace" name="claim-key" placeholder="claim" aria-label="Claim name">
+            <span class="input-group-text">=</span>
+            <input type="text" class="form-control font-monospace" name="claim-value" placeholder="value" aria-label="Claim value">
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim">&times;</button>
+        </div>
+    </template>
+</div>
+
+<div class="mb-4">
+    <label class="form-label">Scopes</label>
+    <div class="form-text mb-2">The scopes carried by tokens minted for this publisher.</div>
+    <div id="scopes" data-rows data-min="1">
+        {% for scope in fields.scope %}
+        <div class="input-group mb-2" data-row>
+            <input type="text" class="form-control font-monospace" name="scope" value="{{ scope }}" placeholder="scope" aria-label="Scope">
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope">&times;</button>
+        </div>
+        {% endfor %}
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-add="scopes">+ Add scope</button>
+    <template id="scopes-template">
+        <div class="input-group mb-2" data-row>
+            <input type="text" class="form-control font-monospace" name="scope" placeholder="scope" aria-label="Scope">
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope">&times;</button>
+        </div>
+    </template>
+</div>
+
+<div class="mb-4">
+    <label for="lifetime" class="form-label">Token Lifetime</label>
+    <input type="text" class="form-control" id="lifetime" name="lifetime" value="{{ fields.lifetime }}" placeholder="15m" required>
+    <div class="form-text">How long a minted token is valid, e.g. <code>15m</code> or <code>1h 30m</code>. At most 24 hours.</div>
+</div>
+
+<input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+
+<script>
+(function () {
+    const form = document.currentScript.closest("form");
+
+    function addRow(name) {
+        const container = document.getElementById(name);
+        const template = document.getElementById(name + "-template");
+        container.appendChild(template.content.cloneNode(true));
+        const inputs = container.querySelectorAll("[data-row]:last-child input");
+        if (inputs.length) inputs[0].focus();
+    }
+
+    // Always offer at least one row to fill in.
+    document.querySelectorAll("[data-rows]").forEach(function (container) {
+        if (!container.querySelector("[data-row]")) addRow(container.id);
+    });
+
+    form.addEventListener("click", function (event) {
+        const add = event.target.closest("[data-add]");
+        if (add) {
+            addRow(add.dataset.add);
+            return;
+        }
+        const remove = event.target.closest("[data-remove]");
+        if (remove) {
+            const row = remove.closest("[data-row]");
+            const container = row.parentElement;
+            row.remove();
+            if (!container.querySelector("[data-row]")) addRow(container.id);
+        }
+    });
+
+    // Rows left completely blank are dropped rather than rejected.
+    form.addEventListener("submit", function () {
+        form.querySelectorAll("[data-row]").forEach(function (row) {
+            const blank = Array.from(row.querySelectorAll("input")).every(function (input) {
+                return input.value.trim() === "";
+            });
+            if (blank) row.remove();
+        });
+    });
+})();
+</script>

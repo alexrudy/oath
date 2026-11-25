@@ -1,0 +1,16 @@
+//! End-to-end integration tests that drive the full Bastion HTTP application
+//! (router + real managers) over an in-memory database via `axum-test`.
+//!
+//! [`support::TestApp`] is the reusable scaffold: it builds an [`crate::server::AppState`]
+//! backed by an in-memory database with freshly generated signing/cookie keys, then wraps the
+//! application router in an `axum_test::TestServer` that persists cookies between requests
+//! (so a login in one request authenticates the next).
+
+mod support;
+
+mod account;
+mod auth;
+mod bearer;
+mod clients;
+mod oidc;
+mod trust;

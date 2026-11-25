@@ -1,0 +1,272 @@
+//! Session management for WebAuthn ceremonies and user sessions
+
+use std::time::Duration;
+
+use crate::config::Config;
+use crate::db::Database;
+use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::{AuthenticationSession, RegistrationSession};
+
+use uuid::Uuid;
+use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
+
+/// Manages WebAuthn ceremony sessions and user sessions
+#[derive(Debug)]
+pub struct SessionManager {
+    session_timeout: Duration,
+}
+
+impl SessionManager {
+    /// Create a new session manager
+    pub fn new(config: &Config) -> Self {
+        Self {
+            session_timeout: config.webauthn.session_timeout,
+        }
+    }
+
+    /// Store registration ceremony state
+    #[tracing::instrument(skip(self, db, state))]
+    pub async fn store_registration_state(
+        &self,
+        db: &Database,
+        token: Uuid,
+        account_id: Uuid,
+        passkey: String,
+        return_to: Option<String>,
+        state: &PasskeyRegistration,
+    ) -> Result<RegistrationSession> {
+        tracing::debug!("Storing registration state");
+
+        let session =
+            RegistrationSession::new(account_id, passkey, self.session_timeout, return_to);
+        db.sessions()
+            .store_registration(token, &session, state)
+            .await?;
+
+        Ok(session)
+    }
+
+    /// Load registration ceremony state
+    #[tracing::instrument(skip(self, db))]
+    pub async fn load_registration_state(
+        &self,
+        db: &Database,
+        token: Uuid,
+    ) -> Result<(RegistrationSession, PasskeyRegistration)> {
+        tracing::debug!("Loading registration state");
+
+        let (session, state) = db
+            .sessions()
+            .load_registration(token)
+            .await?
+            .ok_or_else(|| {
+                Error::from(
+                    AuthError::builder(AuthErrorKind::SessionExpired)
+                        .ceremony_type(CeremonyType::Registration)
+                        .context("registration session not found (expired or never started)")
+                        .build(),
+                )
+            })?;
+
+        // Check expiration
+        if session.is_expired() {
+            db.sessions().delete_registration(token).await?;
+            return Err(AuthError::builder(AuthErrorKind::SessionExpired)
+                .account_id(session.account_id)
+                .ceremony_type(CeremonyType::Registration)
+                .context("registration session expired")
+                .build()
+                .into());
+        }
+
+        Ok((session, state))
+    }
+
+    /// Delete registration ceremony state
+    #[tracing::instrument(skip(self, db))]
+    pub async fn delete_registration_state(&self, db: &Database, token: Uuid) -> Result<()> {
+        tracing::debug!("Deleting registration state");
+
+        db.sessions().delete_registration(token).await
+    }
+
+    /// Store authentication ceremony state
+    #[tracing::instrument(skip(self, db, state))]
+    pub async fn store_authentication_state(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        return_to: Option<String>,
+        state: &PasskeyAuthentication,
+    ) -> Result<AuthenticationSession> {
+        tracing::debug!("Storing authentication state");
+
+        let session = AuthenticationSession::new(account_id, self.session_timeout, return_to);
+        db.sessions().store_authentication(&session, state).await?;
+
+        Ok(session)
+    }
+
+    /// Load authentication ceremony state
+    #[tracing::instrument(skip(self, db))]
+    pub async fn load_authentication_state(
+        &self,
+        db: &Database,
+        session_id: Uuid,
+    ) -> Result<(AuthenticationSession, PasskeyAuthentication)> {
+        tracing::debug!("Loading authentication state");
+
+        let (session, state) = db
+            .sessions()
+            .load_authentication(session_id)
+            .await?
+            .ok_or_else(|| {
+                Error::from(
+                    AuthError::builder(AuthErrorKind::SessionExpired)
+                        .ceremony_type(CeremonyType::Authentication)
+                        .context("authentication session not found (expired or never started)")
+                        .build(),
+                )
+            })?;
+
+        // Check expiration
+        if session.is_expired() {
+            db.sessions().delete_authentication(session_id).await?;
+            return Err(AuthError::builder(AuthErrorKind::SessionExpired)
+                .account_id(session.account_id)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("authentication session expired")
+                .build()
+                .into());
+        }
+
+        Ok((session, state))
+    }
+
+    /// Delete authentication ceremony state
+    #[tracing::instrument(skip(self, db))]
+    pub async fn delete_authentication_state(&self, db: &Database, session_id: Uuid) -> Result<()> {
+        tracing::debug!("Deleting authentication state");
+
+        db.sessions().delete_authentication(session_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::db::testing::{passkey, webauthn};
+
+    async fn database() -> Database {
+        let database = Database::in_memory().await.unwrap();
+        database.migrate().await.unwrap();
+        database
+    }
+
+    #[test]
+    fn test_session_manager_creation() {
+        let config = Config::default();
+        let _manager = SessionManager::new(&config);
+    }
+
+    #[tokio::test]
+    async fn test_session_not_found() {
+        let config = Config::default();
+        let manager = SessionManager::new(&config);
+        let db = database().await;
+
+        let result = manager.load_authentication_state(&db, Uuid::now_v7()).await;
+
+        assert!(result.is_err());
+
+        let result = manager.load_registration_state(&db, Uuid::now_v7()).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_authentication_state_round_trip_and_delete() {
+        let manager = SessionManager::new(&Config::default());
+        let db = database().await;
+        let (_, state) = webauthn()
+            .start_passkey_authentication(&[passkey(b"credential")])
+            .unwrap();
+
+        let account_id = Uuid::now_v7();
+        let session = manager
+            .store_authentication_state(&db, account_id, Some("/next".into()), &state)
+            .await
+            .unwrap();
+
+        let (loaded, _) = manager
+            .load_authentication_state(&db, session.session_id)
+            .await
+            .unwrap();
+        assert_eq!(loaded.account_id, account_id);
+        assert_eq!(loaded.return_to.as_deref(), Some("/next"));
+
+        manager
+            .delete_authentication_state(&db, session.session_id)
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .load_authentication_state(&db, session.session_id)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_expired_sessions_are_rejected_and_swept() {
+        let config = Config::default();
+        let manager = SessionManager::new(&config);
+        let db = database().await;
+        let (_, state) = webauthn()
+            .start_passkey_authentication(&[passkey(b"credential")])
+            .unwrap();
+
+        let mut expired = AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(60), None);
+        expired.expires_at = expired.created_at - Duration::from_secs(1);
+        db.sessions()
+            .store_authentication(&expired, &state)
+            .await
+            .unwrap();
+
+        // Loading an expired session fails with a session-expired error...
+        let error = manager
+            .load_authentication_state(&db, expired.session_id)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().to_lowercase().contains("expired"),
+            "{error}"
+        );
+
+        // ...and removes it.
+        assert!(
+            db.sessions()
+                .load_authentication(expired.session_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Sweeping removes expired sessions that nobody loaded.
+        let mut also_expired =
+            AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(60), None);
+        also_expired.expires_at = also_expired.created_at - Duration::from_secs(1);
+        db.sessions()
+            .store_authentication(&also_expired, &state)
+            .await
+            .unwrap();
+        db.purge_expired().await.unwrap();
+        assert!(
+            db.sessions()
+                .load_authentication(also_expired.session_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}

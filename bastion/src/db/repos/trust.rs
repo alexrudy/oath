@@ -1,0 +1,155 @@
+use std::time::Duration;
+
+use uuid::Uuid;
+
+use crate::db::Database;
+use crate::db::entities::{TrustedPublisherRow, TrustedTokenRow};
+use crate::db::time;
+use crate::error::{Error, Result};
+use crate::models::TrustedPublisher;
+use crate::models::trust::TrustedToken;
+
+/// Trusted publishers and their associated trusted tokens.
+#[derive(Debug, Clone, Copy)]
+pub struct TrustedPublishers<'a> {
+    database: &'a Database,
+}
+
+impl<'a> TrustedPublishers<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// The publishers whose tokens are for this client.
+    pub async fn for_client(&self, client_id: &str) -> Result<Vec<TrustedPublisher>> {
+        let mut db = self.database.handle();
+        let rows = TrustedPublisherRow::filter_by_client_id(client_id)
+            .exec(&mut db)
+            .await?;
+        rows.into_iter().map(publisher_from_row).collect()
+    }
+
+    pub async fn get(&self, publisher_id: Uuid) -> Result<Option<TrustedPublisher>> {
+        let mut db = self.database.handle();
+        let row = TrustedPublisherRow::filter_by_id(publisher_id)
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(publisher_from_row).transpose()
+    }
+
+    pub async fn store(&self, publisher: &TrustedPublisher) -> Result<()> {
+        let mut db = self.database.handle();
+        TrustedPublisherRow::upsert_by_id(publisher.id)
+            .client_id(&publisher.client_id)
+            .claims(&publisher.claims)
+            .created_at(time::to_db(publisher.created_at))
+            .issuer(publisher.issuer.to_string())
+            .lifetime(publisher.lifetime.as_secs())
+            .scopes(publisher.scopes.to_vec())
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete the publisher and the record of every token it has handled.
+    pub async fn delete(&self, publisher_id: Uuid) -> Result<()> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        TrustedTokenRow::filter_by_publisher_id(publisher_id)
+            .delete()
+            .exec(&mut tx)
+            .await?;
+        TrustedPublisherRow::filter_by_id(publisher_id)
+            .delete()
+            .exec(&mut tx)
+            .await?;
+
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+fn publisher_from_row(row: TrustedPublisherRow) -> Result<TrustedPublisher> {
+    Ok(TrustedPublisher {
+        id: row.id,
+        issuer: row.issuer.parse().map_err(|e| {
+            Error::internal(format!(
+                "Stored issuer for trusted publisher {} is invalid: {e}",
+                row.id
+            ))
+        })?,
+        client_id: row.client_id,
+        claims: row.claims.0,
+        scopes: row.scopes.into(),
+        lifetime: Duration::from_secs(row.lifetime),
+        created_at: time::from_db(row.created_at)?,
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct TrustedTokens<'a> {
+    database: &'a Database,
+}
+
+impl<'a> TrustedTokens<'a> {
+    pub fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    pub async fn list(&self, publisher_id: Uuid) -> Result<Vec<TrustedToken>> {
+        let mut db = self.database.handle();
+        let rows = TrustedTokenRow::filter_by_publisher_id(publisher_id)
+            .exec(&mut db)
+            .await?;
+        rows.into_iter().map(token_from_row).collect()
+    }
+
+    pub async fn find(&self, publisher_id: Uuid, jti: &str) -> Result<Option<TrustedToken>> {
+        let mut db = self.database.handle();
+        let row = TrustedTokenRow::filter_by_publisher_id_and_jti(publisher_id, jti)
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(token_from_row).transpose()
+    }
+
+    pub async fn store(&self, token: TrustedToken) -> Result<()> {
+        let mut db = self.database.handle();
+        TrustedTokenRow::upsert_by_id(token.id)
+            .publisher_id(token.publisher)
+            .jti(token.jti)
+            .issued_at(time::to_db(token.issued_at))
+            .expires_at(time::to_db(token.expires_at))
+            .minted(token.minted.map(Into::into))
+            .presented(token.presented)
+            .request(token.request)
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_expired(&self) -> Result<()> {
+        let now = time::now();
+        let mut db = self.database.handle();
+        TrustedTokenRow::filter(TrustedTokenRow::fields().expires_at().le(now))
+            .delete()
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+}
+
+fn token_from_row(row: TrustedTokenRow) -> Result<TrustedToken> {
+    Ok(TrustedToken {
+        id: row.id,
+        publisher: row.publisher_id,
+        jti: row.jti,
+        issued_at: time::from_db(row.issued_at)?,
+        expires_at: time::from_db(row.expires_at)?,
+        minted: row.minted.map(|m| m.0),
+        presented: row.presented.0,
+        request: row.request.0,
+    })
+}

@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}Register - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body">
+                {% if create %}
+                <h2 class="card-title text-center mb-4">Create Account</h2>
+                {% elif mode == "password" %}
+                <h2 class="card-title text-center mb-4">Set Password</h2>
+                {% elif mode == "passkey" %}
+                <h2 class="card-title text-center mb-4">Register Passkey</h2>
+                {% endif %}
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">
+                    {{ error }}
+                </div>
+                {% endif %}
+                <form id="registerForm" method="post">
+
+                <div class="alert alert-info">
+                    <label for="email">Email:</label> <input type="text" id="email" name="email" value="{{ email }}" readonly><br>
+                    {% if needs_password %}
+                    Enter your registration code to register your passkey.
+                    {% endif %}
+                </div>
+
+                    {% if needs_password %}
+                    <div class="mb-3">
+                        <label for="registration-code" class="form-label">Registration Code</label>
+                        <input type="password" class="form-control" id="registration-code" name="registration-code" required autofocus>
+                        <div class="form-text">This registration code will only work once.</div>
+                    </div>
+                    {% endif %}
+                    {% if mode == "passkey" %}
+                    <div class="mb-2">
+                        <label for="passkey" class="form-label">Passkey Name</label>
+                        <input type="text" class="form-control" id="passkey" name="passkey" required>
+                        <div class="form-text">This will be used to identify your passkey.</div>
+                    </div>
+                    <div class="d-grid">
+                        <button type="submit" name="via" value="passkey" class="btn btn-primary">Register Passkey</button>
+                    </div>
+                    {% else %}
+                    {% if user %}
+                    <div class="mb-3">
+                        <label for="old-password" class="form-label">Old Password</label>
+                        <input type="password" class="form-control" id="old-password" name="old-password" required>
+                    </div>
+                    {% endif %}
+                    <div class="mb-3">
+                        <label for="password" class="form-label">Password</label>
+                        <input type="password" class="form-control" id="password" name="password" required>
+                        <label for="password-confirm" class="form-label">Confirm Password</label>
+                        <input type="password" class="form-control" id="password-confirm" name="password-confirm" required>
+                    </div>
+                    <div class="d-grid">
+                        <button type="submit" name="via" value="password" class="btn btn-primary">Register</button>
+                    </div>
+                    {% endif %}
+                    <input type="hidden" name="return-to" id="return-to" value="{{ return_to }}">
+                    <input type="hidden" name="token" id="token" value="{{ token }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/register.js"></script>
+{% endblock %}

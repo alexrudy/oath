@@ -1,0 +1,6 @@
+{{ email }},
+
+Reset your {{ method }} on {{ site.name }} using this link: {{ origin }}/register/{{ link.token }}
+{% if link.code %}
+Your registration code: {{ link.code }}
+{% endif %}

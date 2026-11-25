@@ -1,0 +1,240 @@
+//! Registration link model for account creation
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::models::account::normalize_email;
+use crate::passwords::PasswordHash;
+
+/// What a registration link does, and for which account.
+///
+/// Every mode names the account by id. A new account's id is chosen when the
+/// link is created, so the WebAuthn user handle, the ceremony and the saved
+/// account all agree on it. Only a new account needs an email, because an
+/// existing account already has one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum RegistrationMode {
+    NewAccount {
+        account: Uuid,
+        email: String,
+        code_hash: Option<PasswordHash>,
+    },
+    AddPasskey {
+        account: Uuid,
+    },
+    ResetPasskey {
+        account: Uuid,
+        code_hash: PasswordHash,
+    },
+    ResetPassword {
+        account: Uuid,
+        code_hash: Option<PasswordHash>,
+    },
+}
+
+/// A registration link for creating a new account
+///
+/// Contains a temporary password that allows the user to complete
+/// the WebAuthn registration ceremony. After registration, the
+/// password is no longer valid.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegistrationLink {
+    /// Unique token for this registration link
+    pub token: Uuid,
+
+    /// How this registration link/token should be used
+    pub registration: RegistrationMode,
+
+    /// Whether this link has been used
+    pub used: bool,
+
+    /// When this link was created
+    pub created_at: Timestamp,
+
+    /// When this link expires
+    pub expires_at: Timestamp,
+}
+
+impl RegistrationLink {
+    fn with_mode(registration: RegistrationMode, ttl: Duration) -> Self {
+        let now = Timestamp::now();
+        Self {
+            token: Uuid::new_v4(),
+            registration,
+            used: false,
+            created_at: now,
+            expires_at: now + ttl,
+        }
+    }
+
+    /// Create a new registration link for an account that does not exist yet.
+    /// The email is normalized; see [`normalize_email`].
+    pub fn new(email: String, password_hash: PasswordHash, ttl: Duration) -> Self {
+        Self::with_mode(
+            RegistrationMode::NewAccount {
+                account: Uuid::now_v7(),
+                email: normalize_email(&email),
+                code_hash: Some(password_hash),
+            },
+            ttl,
+        )
+    }
+
+    pub fn new_insecure(email: String, ttl: Duration) -> Self {
+        Self::with_mode(
+            RegistrationMode::NewAccount {
+                account: Uuid::now_v7(),
+                email: normalize_email(&email),
+                code_hash: None,
+            },
+            ttl,
+        )
+    }
+
+    pub fn add_passkey(account: Uuid, ttl: Duration) -> Self {
+        Self::with_mode(RegistrationMode::AddPasskey { account }, ttl)
+    }
+
+    pub fn reset_passkey(account: Uuid, code_hash: PasswordHash, ttl: Duration) -> Self {
+        Self::with_mode(RegistrationMode::ResetPasskey { account, code_hash }, ttl)
+    }
+
+    pub fn reset_password(account: Uuid, code_hash: Option<PasswordHash>, ttl: Duration) -> Self {
+        Self::with_mode(RegistrationMode::ResetPassword { account, code_hash }, ttl)
+    }
+
+    /// The account this link creates or changes.
+    pub fn account_id(&self) -> Uuid {
+        match &self.registration {
+            RegistrationMode::NewAccount { account, .. }
+            | RegistrationMode::AddPasskey { account }
+            | RegistrationMode::ResetPasskey { account, .. }
+            | RegistrationMode::ResetPassword { account, .. } => *account,
+        }
+    }
+
+    /// The email of the account to create, for a link that creates one. Links for
+    /// existing accounts have none: look the account up by [`Self::account_id`].
+    pub fn new_account_email(&self) -> Option<&str> {
+        match &self.registration {
+            RegistrationMode::NewAccount { email, .. } => Some(email.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Check if the link is expired
+    pub fn is_expired(&self) -> bool {
+        Timestamp::now() > self.expires_at
+    }
+
+    /// Check if the link is valid (not used and not expired)
+    pub fn is_valid(&self) -> bool {
+        !self.used && !self.is_expired()
+    }
+
+    /// Mark the link as used
+    pub fn mark_used(&mut self) {
+        self.used = true;
+    }
+
+    /// Check if the link requires a code (password reset or new account)
+    pub fn requires_code(&self) -> bool {
+        matches!(
+            &self.registration,
+            RegistrationMode::NewAccount {
+                code_hash: Some(_),
+                ..
+            } | RegistrationMode::ResetPasskey { .. }
+                | RegistrationMode::ResetPassword {
+                    code_hash: Some(_),
+                    ..
+                }
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_new_registration_link() {
+        let link = RegistrationLink::new(
+            "test@example.com".to_string(),
+            "hashed_password".to_string().into(),
+            Duration::from_hours(24 * 7),
+        );
+
+        assert_eq!(link.new_account_email(), Some("test@example.com"));
+        assert!(!link.used);
+        assert!(link.is_valid());
+        assert!(!link.is_expired());
+    }
+
+    #[test]
+    fn test_registration_link_expiry() {
+        let mut link = RegistrationLink::new(
+            "test@example.com".to_string(),
+            "hashed_password".to_string().into(),
+            Duration::ZERO,
+        );
+
+        link.expires_at = link.expires_at - Duration::from_hours(24); // Expired 1 day ago
+
+        assert!(link.is_expired());
+        assert!(!link.is_valid());
+    }
+
+    #[test]
+    fn test_registration_link_used() {
+        let mut link = RegistrationLink::new(
+            "test@example.com".to_string(),
+            "hashed_password".to_string().into(),
+            Duration::from_hours(24 * 7),
+        );
+
+        assert!(link.is_valid());
+
+        link.mark_used();
+        assert!(link.used);
+        assert!(!link.is_valid());
+    }
+
+    #[test]
+    fn test_registration_link_serialization() {
+        let link = RegistrationLink::new(
+            "test@example.com".to_string(),
+            "hashed_password".to_string().into(),
+            Duration::from_hours(24 * 7),
+        );
+
+        let json = serde_json::to_string(&link).unwrap();
+        let deserialized: RegistrationLink = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(link.token, deserialized.token);
+        assert_eq!(link.account_id(), deserialized.account_id());
+        assert_eq!(link.new_account_email(), deserialized.new_account_email());
+        assert_eq!(link.used, deserialized.used);
+    }
+
+    #[test]
+    fn a_new_account_link_normalizes_the_email_and_fixes_the_id() {
+        let link = RegistrationLink::new_insecure(
+            "  Alice@Example.COM ".to_string(),
+            Duration::from_hours(1),
+        );
+        assert_eq!(link.new_account_email(), Some("alice@example.com"));
+        assert_ne!(link.account_id(), Uuid::nil());
+    }
+
+    #[test]
+    fn a_link_for_an_existing_account_names_only_the_account() {
+        let account = Uuid::now_v7();
+        let link = RegistrationLink::add_passkey(account, Duration::from_hours(1));
+        assert_eq!(link.account_id(), account);
+        assert_eq!(link.new_account_email(), None);
+    }
+}

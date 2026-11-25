@@ -1,0 +1,9 @@
+[registration]
+allow_insecure = true
+allow_password_accounts = true
+
+[site]
+name = "Bastion Local"
+
+[trusted.issuers.github]
+refresh = "1h"

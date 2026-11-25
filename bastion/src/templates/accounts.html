@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Accounts - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">Accounts</h2>
+
+                <ul class="list-group">
+                {% for account in accounts %}
+                {% include "account-list-item.html" %}
+                {% endfor %}
+                </ul>
+
+                <hr />
+                <div>
+                    <h5>Create a new account</h5>
+                    <form id="newAccountForm" action="/new-registration" method="post" class="row row-cols-lg-auto g-3 align-items-center">
+                        <div class="col-12">
+                            <label for="email" class="visually-hidden">Email address</label>
+                            <div class="input-group">
+                                <div class="input-group-text">Email</div>
+                                <input type="email" class="form-control" id="email" name="email" required>
+                                <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+                            </div>
+                        </div>
+                        <div class="col-12">
+                            <button type="submit" class="btn btn-primary">Submit</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<meta name="csrf" content="{{ csrf }}">
+<script src="/static/htmx.js"></script>
+{% endblock %}

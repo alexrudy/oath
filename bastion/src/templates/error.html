@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}Error {% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body text-center">
+                <h2 class="card-title text-danger mb-4">Error</h2>
+                <p class="lead">{{ error }}</p>
+                {% if error_description is defined %}
+                <p class="text-muted">{{ error_description }}</p>
+                {% endif %}
+                <a href="/" class="btn btn-primary mt-3">Go Home</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

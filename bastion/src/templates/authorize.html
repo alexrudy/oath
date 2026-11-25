@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Authorize - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-4">Authorization Request</h2>
+
+                <div class="alert alert-info">
+                    <strong>{{ client_id }}</strong> wants to access your account.
+                </div>
+
+                <div class="mb-3">
+                    <p><strong>Signed in as:</strong> {{ user }}</p>
+                    <p><strong>Requested permissions:</strong></p>
+                    <ul>
+                        {% for s in scopes %}
+                        {% if s.description %}
+                        <li>{{ s.description }}</li>
+                        {% else %}
+                        <li><code>{{ s.name }}</code></li>
+                        {% endif %}
+                        {% else %}
+                        <li>Verify your identity</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+
+                <form method="post">
+                    <input type="hidden" name="client_id" value="{{ client_id }}">
+                    <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+                    <input type="hidden" name="state" value="{{ state }}">
+                    {% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
+                    {% if nonce %}<input type="hidden" name="nonce" value="{{ nonce }}">{% endif %}
+                    {% if code_challenge %}<input type="hidden" name="code_challenge" value="{{ code_challenge }}">{% endif %}
+                    {% if code_challenge_method %}<input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">{% endif %}
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" name="action" value="allow" class="btn btn-primary">
+                            Allow Access
+                        </button>
+                        <button type="submit" name="action" value="deny" class="btn btn-outline-secondary">
+                            Deny
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

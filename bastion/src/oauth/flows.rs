@@ -1,0 +1,695 @@
+//! OAuth2 authorization code flow implementation
+
+use std::time::Duration;
+
+use crate::config::Config;
+use crate::db::Database;
+use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, OAuthErrorKind, Result};
+use crate::models::authorization::AuthorizationInfo;
+use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
+use crate::passwords::Password;
+use crate::scope::ScopeSet;
+use http::Uri;
+use moka::future::Cache;
+use rand::RngExt as _;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use uuid::Uuid;
+
+/// Client-supplied parameters captured at authorization time and persisted into the
+/// authorization grant, so the token endpoint can honour them (OIDC scope/nonce, PKCE).
+#[derive(Debug, Default, Clone)]
+pub struct GrantParameters {
+    pub scope: Option<ScopeSet>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+}
+
+/// Manages OAuth2 authorization flows
+#[derive(Debug)]
+pub struct OAuth2Manager {
+    authorization_code_ttl: Duration,
+    clients: Cache<String, OAuthClient>,
+}
+
+impl OAuth2Manager {
+    /// Create a new OAuth2 manager
+    pub fn new(config: &Config) -> Self {
+        Self {
+            authorization_code_ttl: config.oauth.authorization_code_ttl,
+            clients: Cache::builder()
+                .max_capacity(128)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
+        }
+    }
+
+    async fn get_client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
+        self.clients
+            .try_get_with(client_id.to_string(), async {
+                db.clients().get(client_id).await?.ok_or_else(|| {
+                    OAuthError::builder(OAuthErrorKind::InvalidClient)
+                        .client_id(client_id)
+                        .context("client not found")
+                        .build()
+                        .into()
+                })
+            })
+            .await
+            .map_err(|e: std::sync::Arc<Error>| (*e).clone())
+    }
+
+    /// Look up a registered client (cached). Errors with `InvalidClient` if unknown.
+    pub async fn client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
+        self.get_client(db, client_id).await
+    }
+
+    /// Create an authorization grant (authorization code)
+    #[tracing::instrument(skip(self, db, params))]
+    pub async fn create_authorization_code(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        client_id: String,
+        redirect_uri: Uri,
+        params: GrantParameters,
+    ) -> Result<String> {
+        let client = self.get_client(db, &client_id).await?;
+
+        if !client.is_confidential()
+            && redirect_uri
+                .host()
+                .is_some_and(|host| host != client.domain)
+        {
+            tracing::debug!(
+                client=%client_id,
+                domain=%client.domain,
+                "Invalid client redirect host in request: {}",
+                redirect_uri.host().unwrap_or("-")
+            );
+            return Err(OAuthError::builder(OAuthErrorKind::InvalidRedirect)
+                .client_id(&client_id)
+                .redirect_uri(redirect_uri.to_string())
+                .context(format!(
+                    "redirect host {} does not match registered domain {}",
+                    redirect_uri.host().unwrap_or("-"),
+                    client.domain
+                ))
+                .build()
+                .into());
+        }
+
+        tracing::info!(
+            %account_id,
+            client_id = %client_id,
+            "Creating authorization code"
+        );
+
+        // Generate random authorization code
+        let code = generate_authorization_code();
+
+        let redirect_uri = if redirect_uri.host().is_none() {
+            let mut parts = redirect_uri.into_parts();
+            parts.authority = Some(
+                client
+                    .domain
+                    .parse()
+                    .expect("client domains must be valid authorities"),
+            );
+            Uri::from_parts(parts).unwrap()
+        } else {
+            redirect_uri
+        };
+
+        // Create authorization grant, recording OIDC/PKCE parameters
+        let mut grant = AuthorizationGrant::new(
+            code.clone(),
+            account_id,
+            client_id,
+            redirect_uri.to_string(),
+            self.authorization_code_ttl,
+        );
+        grant.scope = params.scope;
+        grant.nonce = params.nonce;
+        grant.code_challenge = params.code_challenge;
+        grant.code_challenge_method = params.code_challenge_method;
+
+        db.grants().create(&grant).await?;
+
+        Ok(code)
+    }
+
+    /// Exchange authorization code for an authorization grant
+    ///
+    /// A code can be exchanged only once, even when requests race: taking it
+    /// removes it. That holds even if the exchange then fails (the code has
+    /// expired, or was issued to a different client), so a stolen or guessed code
+    /// cannot be retried against other clients.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn exchange_authorization_code(
+        &self,
+        db: &Database,
+        code: &str,
+        client_id: &str,
+    ) -> Result<AuthorizationGrant> {
+        // Validate the client
+        let _ = self.get_client(db, client_id).await?;
+
+        tracing::info!(client_id = %client_id, "Exchanging authorization code");
+
+        let grant = db.grants().take(code).await?.ok_or_else(|| {
+            OAuthError::builder(OAuthErrorKind::InvalidGrant)
+                .client_id(client_id)
+                .context("authorization code not found")
+                .build()
+        })?;
+
+        // Validate the grant
+        if !grant.is_valid() {
+            return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+                .client_id(client_id)
+                .context("authorization code expired")
+                .build()
+                .into());
+        }
+
+        // Verify client_id matches
+        if grant.client_id != client_id {
+            return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+                .client_id(client_id)
+                .context(format!(
+                    "client_id mismatch: expected {}, got {}",
+                    grant.client_id, client_id
+                ))
+                .build()
+                .into());
+        }
+
+        Ok(grant)
+    }
+
+    /// Create or update authorization for a client, recording the granted scopes.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn authorize_client(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        client_id: String,
+        scopes: &ScopeSet,
+    ) -> Result<Authorization> {
+        // Validate the client
+        let _ = self.get_client(db, &client_id).await?;
+
+        tracing::info!(
+            %account_id,
+            client_id = %client_id,
+            "Authorizing client"
+        );
+
+        // Scopes are kept as they were when none are requested
+        db.authorizations()
+            .grant(account_id, &client_id, scopes)
+            .await?
+            .ok_or_else(|| {
+                AuthError::builder(AuthErrorKind::AccountNotFound)
+                    .account_id(account_id)
+                    .context("account not found to authorize a client")
+                    .build()
+                    .into()
+            })
+    }
+
+    /// Check if a client is authorized for a user
+    #[tracing::instrument(skip(self, db))]
+    pub async fn is_client_authorized(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        client_id: &str,
+    ) -> Result<bool> {
+        // Validate the client
+        let _ = self.get_client(db, client_id).await?;
+
+        db.authorizations().exists(account_id, client_id).await
+    }
+
+    /// Get authorization for a client
+    #[tracing::instrument(skip(self, db))]
+    #[allow(dead_code)]
+    pub async fn get_authorization(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        client_id: &str,
+    ) -> Result<Authorization> {
+        // Validate the client
+        let _ = self.get_client(db, client_id).await?;
+
+        db.authorizations()
+            .get(account_id, client_id)
+            .await?
+            .ok_or_else(|| {
+                OAuthError::builder(OAuthErrorKind::AuthorizationNotFound)
+                    .client_id(client_id)
+                    .context("authorization not found for user")
+                    .build()
+                    .into()
+            })
+    }
+
+    /// Register a client. When `confidential` is set, a random secret is generated,
+    /// hashed, and stored; the plaintext secret is returned so it can be shown once.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn register_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domain: &str,
+        name: &str,
+        confidential: bool,
+    ) -> Result<Option<Password>> {
+        let (client, secret) = if confidential {
+            let secret = Password::generate();
+            let client = OAuthClient::new_confidential(
+                client_id.into(),
+                redirect_domain.into(),
+                name.into(),
+                &secret,
+            )?;
+            (client, Some(secret))
+        } else {
+            (
+                OAuthClient::new(client_id.into(), redirect_domain.into(), name.into()),
+                None,
+            )
+        };
+
+        if !db.clients().create(&client).await? {
+            return Err(Error::invalid_request(format!(
+                "a client named '{client_id}' is already registered"
+            )));
+        }
+        // A cache entry for this id, from a client since deleted, must not outlive it.
+        self.clients.invalidate(&client.client_id).await;
+        Ok(secret)
+    }
+
+    /// Unregister a client, revoking every user's authorization of it. Returns
+    /// whether the client existed.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn delete_client(&self, db: &Database, client_id: &str) -> Result<bool> {
+        let existed = db.clients().delete(client_id).await?;
+        // A revoked client must stop working now, not when its cache entry ages out.
+        self.clients.invalidate(client_id).await;
+        Ok(existed)
+    }
+
+    /// Revoke authorization for a client
+    #[tracing::instrument(skip(self, db))]
+    #[allow(dead_code)]
+    pub async fn revoke_authorization(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        client_id: &str,
+    ) -> Result<()> {
+        tracing::info!(
+            %account_id,
+            client_id = %client_id,
+            "Revoking authorization"
+        );
+
+        if db.authorizations().revoke(account_id, client_id).await? {
+            Ok(())
+        } else {
+            Err(OAuthError::builder(OAuthErrorKind::AuthorizationNotFound)
+                .client_id(client_id)
+                .context("authorization not found for deletion")
+                .build()
+                .into())
+        }
+    }
+
+    /// List all authorizations for a user
+    #[tracing::instrument(skip(self, db))]
+    pub async fn list_authorizations(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+    ) -> Result<Vec<AuthorizationInfo>> {
+        let mut authorizations = Vec::new();
+        for auth in db.authorizations().list(account_id).await? {
+            if let Ok(client) = self.get_client(db, &auth.client_id).await {
+                authorizations.push(AuthorizationInfo {
+                    id: auth.id,
+                    client_name: client.name,
+                    granted_at: auth.granted_at,
+                    last_used: auth.last_used,
+                });
+            }
+        }
+
+        Ok(authorizations)
+    }
+}
+
+/// Generate a random authorization code
+fn generate_authorization_code() -> String {
+    const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const CODE_LEN: usize = 32;
+
+    let mut rng = UnwrapErr(SysRng);
+    (0..CODE_LEN)
+        .map(|_| {
+            let idx = rng.random_range(0..CHARSET.len());
+            CHARSET[idx] as char
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Account;
+
+    const EMAIL: &str = "test@example.com";
+    const ACCOUNT: Uuid = Uuid::from_u128(1);
+
+    /// A migrated in-memory database holding one account and one public client.
+    async fn setup() -> (OAuth2Manager, Database, OAuthClient) {
+        let manager = OAuth2Manager::new(&Config::default());
+        let db = Database::in_memory().await.unwrap();
+        db.migrate().await.unwrap();
+        db.accounts()
+            .save(&Account::with_id(ACCOUNT, EMAIL.to_string()))
+            .await
+            .unwrap();
+
+        let client = OAuthClient::new(
+            "my-client".into(),
+            "app.example.com".into(),
+            "My Client".into(),
+        );
+        db.clients().save(&client).await.unwrap();
+        (manager, db, client)
+    }
+
+    async fn issue_code(manager: &OAuth2Manager, db: &Database, client: &OAuthClient) -> String {
+        manager
+            .create_authorization_code(
+                db,
+                ACCOUNT,
+                client.client_id.clone(),
+                "https://app.example.com/callback".parse().unwrap(),
+                GrantParameters::default(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn test_generate_authorization_code() {
+        let code = generate_authorization_code();
+        assert_eq!(code.len(), 32);
+        assert!(code.chars().all(|c| c.is_alphanumeric()));
+    }
+
+    #[tokio::test]
+    async fn test_authorization_flow() {
+        let (manager, db, client) = setup().await;
+
+        let code = issue_code(&manager, &db, &client).await;
+        assert_eq!(code.len(), 32);
+
+        // Exchange code
+        let grant = manager
+            .exchange_authorization_code(&db, &code, &client.client_id)
+            .await
+            .unwrap();
+
+        assert_eq!(grant.account_id, ACCOUNT);
+        assert_eq!(grant.client_id, client.client_id);
+
+        // Code should be invalid after use
+        let result = manager
+            .exchange_authorization_code(&db, &code, &client.client_id)
+            .await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_unknown_code_is_invalid_grant() {
+        let (manager, db, client) = setup().await;
+
+        let error = manager
+            .exchange_authorization_code(&db, "not-a-code", &client.client_id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.oauth_error_code(), "invalid_grant");
+    }
+
+    #[tokio::test]
+    async fn test_code_for_another_client_is_spent_by_the_attempt() {
+        let (manager, db, client) = setup().await;
+        let other = OAuthClient::new("other".into(), "other.example.com".into(), "Other".into());
+        db.clients().save(&other).await.unwrap();
+
+        let code = issue_code(&manager, &db, &client).await;
+
+        let error = manager
+            .exchange_authorization_code(&db, &code, &other.client_id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.oauth_error_code(), "invalid_grant");
+
+        // The rightful client cannot use it afterwards either.
+        assert!(
+            manager
+                .exchange_authorization_code(&db, &code, &client.client_id)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_unknown_client_is_rejected() {
+        let (manager, db, _) = setup().await;
+
+        let error = manager
+            .create_authorization_code(
+                &db,
+                ACCOUNT,
+                "nobody".to_string(),
+                "https://app.example.com/callback".parse().unwrap(),
+                GrantParameters::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.oauth_error_code(), "invalid_client");
+    }
+
+    #[tokio::test]
+    async fn test_client_authorization() {
+        let (manager, db, client) = setup().await;
+
+        // Initially not authorized
+        let is_authorized = manager
+            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .await
+            .unwrap();
+        assert!(!is_authorized);
+
+        // Authorize client
+        manager
+            .authorize_client(
+                &db,
+                ACCOUNT,
+                client.client_id.clone(),
+                &vec!["openid".to_string()].into(),
+            )
+            .await
+            .unwrap();
+
+        // Now authorized
+        let is_authorized = manager
+            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .await
+            .unwrap();
+        assert!(is_authorized);
+
+        // It is listed, under the client's name
+        let listed = manager.list_authorizations(&db, ACCOUNT).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].client_name, "My Client");
+
+        // Revoke authorization
+        manager
+            .revoke_authorization(&db, ACCOUNT, &client.client_id)
+            .await
+            .unwrap();
+
+        // No longer authorized
+        let is_authorized = manager
+            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .await
+            .unwrap();
+        assert!(!is_authorized);
+
+        // Revoking again says there was nothing to revoke
+        let error = manager
+            .revoke_authorization(&db, ACCOUNT, &client.client_id)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_authorizing_for_an_unknown_account_fails() {
+        let (manager, db, client) = setup().await;
+
+        let error = manager
+            .authorize_client(
+                &db,
+                Uuid::now_v7(),
+                client.client_id.clone(),
+                &ScopeSet::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_authorization_code_persists_oidc_params() {
+        let (manager, db, client) = setup().await;
+
+        let code = manager
+            .create_authorization_code(
+                &db,
+                ACCOUNT,
+                client.client_id.clone(),
+                "https://app.example.com/callback".parse().unwrap(),
+                GrantParameters {
+                    scope: Some("openid email".to_string().into()),
+                    nonce: Some("n-123".to_string()),
+                    code_challenge: Some("chal".to_string()),
+                    code_challenge_method: Some("S256".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+
+        let grant = manager
+            .exchange_authorization_code(&db, &code, &client.client_id)
+            .await
+            .unwrap();
+
+        assert_eq!(grant.scope.as_ref(), Some(&"openid email".into()));
+        assert_eq!(grant.nonce.as_deref(), Some("n-123"));
+        assert_eq!(grant.code_challenge.as_deref(), Some("chal"));
+        assert_eq!(grant.code_challenge_method.as_deref(), Some("S256"));
+    }
+
+    #[tokio::test]
+    async fn test_register_confidential_client() {
+        let (manager, db, _) = setup().await;
+
+        let secret = manager
+            .register_client(&db, "conf-client", "app.example.com", "Conf", true)
+            .await
+            .unwrap();
+        assert!(secret.is_some());
+
+        let client = manager.client(&db, "conf-client").await.unwrap();
+        assert!(client.is_confidential());
+        assert!(client.verify_secret(secret.unwrap().as_ref()));
+
+        // Public registration returns no secret
+        let none = manager
+            .register_client(&db, "pub-client", "app.example.com", "Pub", false)
+            .await
+            .unwrap();
+        assert!(none.is_none());
+    }
+
+    /// A client's id is its identity. Registering over it would hand over a
+    /// client that users have authorized, so it is refused and nothing changes.
+    #[tokio::test]
+    async fn test_a_client_id_that_is_taken_is_refused() {
+        let (manager, db, _) = setup().await;
+
+        let secret = manager
+            .register_client(&db, "app", "old.example.com", "Old", true)
+            .await
+            .unwrap()
+            .unwrap();
+        // Prime the cache.
+        manager.client(&db, "app").await.unwrap();
+
+        for confidential in [true, false] {
+            let error = manager
+                .register_client(&db, "app", "evil.example.com", "Evil", confidential)
+                .await
+                .unwrap_err();
+            assert_eq!(error.oauth_error_code(), "invalid_request");
+            assert!(error.public_description().contains("already registered"));
+        }
+
+        let client = manager.client(&db, "app").await.unwrap();
+        assert_eq!(client.domain, "old.example.com");
+        assert_eq!(client.name, "Old");
+        assert!(client.verify_secret(secret.as_ref()), "the secret is kept");
+    }
+
+    /// To change a client, delete it and register it again. The new one must be
+    /// seen at once, not the deleted one from the cache.
+    #[tokio::test]
+    async fn test_a_deleted_client_can_be_registered_again_immediately() {
+        let (manager, db, _) = setup().await;
+
+        manager
+            .register_client(&db, "app", "old.example.com", "Old", false)
+            .await
+            .unwrap();
+        // Prime the cache.
+        assert_eq!(
+            manager.client(&db, "app").await.unwrap().domain,
+            "old.example.com"
+        );
+
+        assert!(manager.delete_client(&db, "app").await.unwrap());
+        manager
+            .register_client(&db, "app", "new.example.com", "New", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            manager.client(&db, "app").await.unwrap().domain,
+            "new.example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_deleting_a_client_stops_it_working_immediately() {
+        let (manager, db, client) = setup().await;
+        manager
+            .authorize_client(&db, ACCOUNT, client.client_id.clone(), &ScopeSet::default())
+            .await
+            .unwrap();
+        // Prime the cache.
+        manager.client(&db, &client.client_id).await.unwrap();
+
+        assert!(manager.delete_client(&db, &client.client_id).await.unwrap());
+        assert!(!manager.delete_client(&db, &client.client_id).await.unwrap());
+
+        let error = manager.client(&db, &client.client_id).await.unwrap_err();
+        assert_eq!(error.oauth_error_code(), "invalid_client");
+        assert!(
+            !db.authorizations()
+                .exists(ACCOUNT, &client.client_id)
+                .await
+                .unwrap()
+        );
+    }
+}

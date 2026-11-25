@@ -1,0 +1,61 @@
+use uuid::Uuid;
+
+use crate::db::entities::RevokedTokenRow;
+use crate::db::{Database, time};
+use crate::error::Result;
+
+/// Tokens that have been revoked before they expired, by `jti`.
+#[derive(Debug, Clone, Copy)]
+pub struct RevokedTokens<'a> {
+    database: &'a Database,
+}
+
+impl<'a> RevokedTokens<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// Whether the token with this `jti` has been revoked.
+    pub async fn is_revoked(&self, jti: Uuid) -> Result<bool> {
+        let mut db = self.database.handle();
+        let found = RevokedTokenRow::filter_by_jti(jti)
+            .select(RevokedTokenRow::fields().jti())
+            .first()
+            .exec(&mut db)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Revoke the token with this `jti`. Revoking twice is harmless and keeps
+    /// the time of the first revocation.
+    pub async fn revoke(&self, jti: Uuid) -> Result<()> {
+        let mut db = self.database.handle();
+        RevokedTokenRow::upsert_by_jti(jti)
+            .revoked_at(time::now())
+            .or_ignore()
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn revocation_is_recorded_and_idempotent() {
+        let database = Database::in_memory().await.unwrap();
+        database.migrate().await.unwrap();
+        let revoked = database.revoked_tokens();
+
+        let jti = Uuid::new_v4();
+        assert!(!revoked.is_revoked(jti).await.unwrap());
+
+        revoked.revoke(jti).await.unwrap();
+        revoked.revoke(jti).await.unwrap();
+
+        assert!(revoked.is_revoked(jti).await.unwrap());
+        assert!(!revoked.is_revoked(Uuid::new_v4()).await.unwrap());
+    }
+}

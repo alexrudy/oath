@@ -1,0 +1,7 @@
+<body>
+    <p>{{ email }}</p>
+    <p>Set up your account on {{ site.name }} using this link: <a href="{{ origin }}/register/{{ link.token }}">{{ origin }}/register/{{ link.token }}</a></p>
+    {% if link.code %}
+    <p>Your registration code: {{ link.code }}</p>
+    {% endif %}
+</body>

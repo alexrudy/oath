@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}{{ kind }} Link - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">{{ kind }} Link</h2>
+
+                <div class="mb-4">
+                    <h5>Email</h5>
+                    <p class="text-muted">
+                        {{ link.email }}
+                    </p>
+                </div>
+                <div class="mb-1">
+                    <h5>Link</h5>
+                    <p><a href="/register/{{ link.token }}"><pre>{{ origin }}/register/{{ link.token }}</pre></a></p>
+                </div>
+                {% if link.code %}
+                <div class="mb-1">
+                    <h5>Registration Code</h5>
+                    <p><pre>{{ link.code }}</pre></p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

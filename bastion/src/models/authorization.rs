@@ -1,0 +1,307 @@
+//! Authorization model for OAuth2 grants
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    passwords::{Password, PasswordHash},
+    scope::ScopeSet,
+};
+
+/// An authorization grant for a client application
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Authorization {
+    /// Unique ID for this authorization
+    pub id: Uuid,
+
+    /// The account that granted authorization
+    pub account_id: Uuid,
+
+    /// Client ID of the authorized application
+    pub client_id: String,
+
+    /// When authorization was granted
+    pub granted_at: Timestamp,
+
+    /// When authorization was last used
+    pub last_used: Timestamp,
+
+    /// Scopes granted (for future expansion)
+    pub scopes: ScopeSet,
+}
+
+impl Authorization {
+    /// Create a new authorization
+    pub fn new(account_id: Uuid, client_id: String) -> Self {
+        let now = Timestamp::now();
+        Self {
+            id: Uuid::now_v7(),
+            account_id,
+            client_id,
+            granted_at: now,
+            last_used: now,
+            scopes: vec!["openid".to_string()].into(),
+        }
+    }
+
+    /// Update last used timestamp
+    pub fn touch(&mut self) {
+        self.last_used = Timestamp::now();
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AuthorizationInfo {
+    pub id: Uuid,
+    pub client_name: String,
+    pub granted_at: Timestamp,
+    pub last_used: Timestamp,
+}
+
+/// An authorization grant that can be exchanged for tokens
+///
+/// This is a short-lived, single-use code provided during the OAuth2 flow
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthorizationGrant {
+    /// The authorization code
+    pub code: String,
+
+    /// The account the code was issued to
+    pub account_id: Uuid,
+
+    /// Client ID
+    pub client_id: String,
+
+    /// Redirect URI that was used
+    pub redirect_uri: String,
+
+    /// When this code was created
+    pub created_at: Timestamp,
+
+    /// When this code expires
+    pub expires_at: Timestamp,
+
+    /// Requested scope (space-delimited), if any
+    #[serde(default)]
+    pub scope: Option<ScopeSet>,
+
+    /// OIDC nonce to echo into the issued ID token
+    #[serde(default)]
+    pub nonce: Option<String>,
+
+    /// PKCE code challenge
+    #[serde(default)]
+    pub code_challenge: Option<String>,
+
+    /// PKCE code challenge method ("S256" or "plain")
+    #[serde(default)]
+    pub code_challenge_method: Option<String>,
+}
+
+impl AuthorizationGrant {
+    /// Create a new authorization grant
+    pub fn new(
+        code: String,
+        account_id: Uuid,
+        client_id: String,
+        redirect_uri: String,
+        ttl: Duration,
+    ) -> Self {
+        let now = Timestamp::now();
+        Self {
+            code,
+            account_id,
+            client_id,
+            redirect_uri,
+            created_at: now,
+            expires_at: now + ttl,
+            scope: None,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+        }
+    }
+
+    /// Check if the grant is expired
+    pub fn is_expired(&self) -> bool {
+        Timestamp::now() > self.expires_at
+    }
+
+    /// Check if the grant is valid (not expired and not used)
+    pub fn is_valid(&self) -> bool {
+        !self.is_expired()
+    }
+}
+
+/// A pre-registered OAuth client that can use bastion to authenticate.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuthClient {
+    /// Internal identifier for the client
+    pub client_id: String,
+
+    /// Approved hostname for oAuth redirect
+    pub domain: String,
+
+    /// User-facing name for this client
+    pub name: String,
+
+    /// When this client was created.
+    pub created_at: Timestamp,
+
+    /// Hashed client secret for confidential clients (None for public clients).
+    #[serde(default)]
+    pub client_secret: Option<PasswordHash>,
+}
+
+impl OAuthClient {
+    /// Create a new public client (no secret; relies on PKCE + redirect domain).
+    pub fn new(client_id: String, domain: String, name: String) -> Self {
+        Self {
+            client_id,
+            domain,
+            name,
+            created_at: Timestamp::now(),
+            client_secret: None,
+        }
+    }
+
+    /// Create a new confidential client, hashing the provided secret.
+    pub fn new_confidential(
+        client_id: String,
+        domain: String,
+        name: String,
+        secret: &Password,
+    ) -> Result<Self, crate::error::Error> {
+        Ok(Self {
+            client_secret: Some(secret.hash()?),
+            ..Self::new(client_id, domain, name)
+        })
+    }
+
+    /// Whether this client authenticates with a secret.
+    pub fn is_confidential(&self) -> bool {
+        self.client_secret.is_some()
+    }
+
+    /// Verify a presented plaintext secret against the stored hash.
+    ///
+    /// Returns `false` for public clients (which have no secret) and on mismatch.
+    pub fn verify_secret(&self, secret: &str) -> bool {
+        match &self.client_secret {
+            Some(hash) => hash.verify_str(secret).is_ok(),
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_new_authorization() {
+        let account_id = Uuid::now_v7();
+        let auth = Authorization::new(account_id, "my-app".to_string());
+
+        assert_eq!(auth.account_id, account_id);
+        assert_eq!(auth.client_id, "my-app");
+        assert_eq!(auth.scopes, vec!["openid".to_string()].into());
+        assert_eq!(auth.granted_at, auth.last_used);
+    }
+
+    #[test]
+    fn test_authorization_touch() {
+        let mut auth = Authorization::new(Uuid::now_v7(), "my-app".to_string());
+        let original_last_used = auth.last_used;
+
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        auth.touch();
+
+        assert!(auth.last_used > original_last_used);
+    }
+
+    #[test]
+    fn test_authorization_grant() {
+        let grant = AuthorizationGrant::new(
+            "code123".to_string(),
+            Uuid::now_v7(),
+            "my-app".to_string(),
+            "https://app.example.com/callback".to_string(),
+            Duration::from_mins(10),
+        );
+
+        assert_eq!(grant.code, "code123");
+        assert!(grant.is_valid());
+        assert!(!grant.is_expired());
+    }
+
+    #[test]
+    fn test_authorization_grant_expiry() {
+        let mut grant = AuthorizationGrant::new(
+            "code123".to_string(),
+            Uuid::now_v7(),
+            "my-app".to_string(),
+            "https://app.example.com/callback".to_string(),
+            Duration::ZERO,
+        );
+
+        // Expired 1 minute ago
+        grant.expires_at -= Duration::from_mins(1);
+
+        assert!(grant.is_expired());
+        assert!(!grant.is_valid());
+    }
+
+    #[test]
+    fn test_authorization_serialization() {
+        let auth = Authorization::new(Uuid::now_v7(), "my-app".to_string());
+        let json = serde_json::to_string(&auth).unwrap();
+        let deserialized: Authorization = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(auth.id, deserialized.id);
+        assert_eq!(auth.account_id, deserialized.account_id);
+        assert_eq!(auth.client_id, deserialized.client_id);
+    }
+
+    #[test]
+    fn test_public_client_has_no_secret() {
+        let client = OAuthClient::new("c".into(), "app.example.com".into(), "C".into());
+        assert!(!client.is_confidential());
+        assert!(!client.verify_secret("anything"));
+    }
+
+    #[test]
+    fn test_confidential_client_secret() {
+        let secret = Password::generate();
+        let presented = secret.as_ref().to_string();
+        let client = OAuthClient::new_confidential(
+            "c".into(),
+            "app.example.com".into(),
+            "C".into(),
+            &secret,
+        )
+        .unwrap();
+
+        assert!(client.is_confidential());
+        assert!(client.verify_secret(&presented));
+        assert!(!client.verify_secret("wrong-secret"));
+    }
+
+    #[test]
+    fn test_grant_oidc_fields_default_none() {
+        let grant = AuthorizationGrant::new(
+            "code".into(),
+            Uuid::now_v7(),
+            "c".into(),
+            "https://app.example.com/cb".into(),
+            Duration::from_mins(10),
+        );
+        assert!(grant.scope.is_none());
+        assert!(grant.nonce.is_none());
+        assert!(grant.code_challenge.is_none());
+        assert!(grant.code_challenge_method.is_none());
+    }
+}

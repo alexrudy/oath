@@ -1,0 +1,136 @@
+//! SQLite persistence layer.
+//!
+//! [`Database`] owns the connection pool. Toasty is confined to this module:
+//! [`entities`] defines the schema, and repositories (added alongside the
+//! managers that use them) convert between rows and the domain models in
+//! [`crate::models`].
+
+use std::fmt;
+
+use toasty_core::driver::operation::TransactionMode;
+
+use crate::config::DatabaseConfig;
+use crate::error::{Error, Result};
+
+pub mod entities;
+pub mod repos;
+pub mod time;
+
+#[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
+mod tests;
+
+/// Schema migrations, compiled into the binary from `toasty/`.
+///
+/// Regenerate after changing [`entities`] with `bastion db migration generate`
+/// (build with `--features migration-tools`).
+static MIGRATIONS: toasty::migration::MigrationSet = toasty::embed_migrations!("toasty");
+
+/// Outcome of [`Database::migrate`].
+pub use toasty::migration::MigrationReport;
+
+/// Handle to Bastion's database. Cheap to clone; clones share one pool.
+#[derive(Clone)]
+pub struct Database {
+    db: toasty::Db,
+}
+
+impl fmt::Debug for Database {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Database").finish_non_exhaustive()
+    }
+}
+
+impl Database {
+    /// Open the database file named by `config`, creating it (and its parent
+    /// directory) if needed. Does not apply migrations; see [`Database::migrate`].
+    pub async fn connect(config: &DatabaseConfig) -> Result<Self> {
+        if let Some(parent) = config.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            tokio::fs::create_dir_all(parent).await.map_err(|error| {
+                Error::config(format!(
+                    "Failed to create database directory {}: {error}",
+                    parent.display()
+                ))
+            })?;
+        }
+
+        let driver = toasty_driver_sqlite::Sqlite::open(&config.path);
+        let database = Self::build(driver).await?;
+        database.enable_wal().await?;
+
+        tracing::info!(path = %config.path.display(), "Opened database");
+        Ok(database)
+    }
+
+    /// A private, empty in-memory database for tests.
+    ///
+    /// In-memory SQLite is limited to a single connection, so concurrent work
+    /// serializes and a transaction holds the whole pool. Tests that need real
+    /// concurrency should use a file in a temporary directory and a
+    /// `#[tokio::test(flavor = "multi_thread")]` runtime: the Toasty SQLite
+    /// driver makes blocking calls on the async task, so a connection waiting
+    /// on a lock stalls a single-threaded runtime and the lock holder never
+    /// finishes.
+    #[cfg(test)]
+    pub async fn in_memory() -> Result<Self> {
+        Self::build(toasty_driver_sqlite::Sqlite::in_memory()).await
+    }
+
+    async fn build(driver: toasty_driver_sqlite::Sqlite) -> Result<Self> {
+        let db = toasty::Db::builder()
+            .models(toasty::models!(crate::*))
+            .build(driver)
+            .await?;
+        Ok(Self { db })
+    }
+
+    /// Apply any pending schema migrations. Safe to call on every startup.
+    pub async fn migrate(&self) -> Result<MigrationReport> {
+        let report = MIGRATIONS.apply(&self.db).await?;
+        tracing::info!(
+            applied = report.applied(),
+            skipped = report.skipped(),
+            "Database migrations complete"
+        );
+        Ok(report)
+    }
+
+    /// Switch the database file to write-ahead logging.
+    ///
+    /// WAL lets readers proceed during a write. The mode is stored in the
+    /// database file, so setting it once covers every later connection (the
+    /// Toasty SQLite driver offers no per-connection pragma hook).
+    async fn enable_wal(&self) -> Result<()> {
+        let mut db = self.handle();
+        toasty::sql::query("PRAGMA journal_mode = WAL")
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
+    /// Begin a transaction that takes SQLite's write lock immediately.
+    ///
+    /// Use this for any read-then-write sequence. A default (deferred)
+    /// transaction acquires the write lock at its first write, so two racing
+    /// transactions can both read the same state and then fail with
+    /// `SQLITE_BUSY` or, worse, both succeed on stale reads. Taking the lock up
+    /// front serializes them; the second waits (up to the busy timeout) and
+    /// sees the first's result.
+    ///
+    /// The transaction borrows `db`, which should be a handle from
+    /// [`Database::handle`]. Dropping it without committing rolls back.
+    pub(crate) async fn write_transaction(db: &mut toasty::Db) -> Result<toasty::Transaction<'_>> {
+        Ok(db
+            .transaction_builder()
+            .mode(TransactionMode::Immediate)
+            .begin()
+            .await?)
+    }
+
+    /// A clone of the underlying Toasty handle. Every Toasty operation takes
+    /// `&mut Db`, so repositories clone one per call; clones share the pool.
+    pub(crate) fn handle(&self) -> toasty::Db {
+        self.db.clone()
+    }
+}

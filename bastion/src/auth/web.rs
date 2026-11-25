@@ -1,0 +1,685 @@
+//! Authentication-related HTML page handlers
+
+use std::borrow::Cow;
+
+use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
+use crate::auth::registration::load_link;
+use crate::csrf::CsrfToken;
+use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::registration::RegistrationMode;
+use crate::models::{Account, RegistrationLink};
+use crate::passwords::{Passcode, Password, PasswordError};
+use crate::redirect::relative_redirect;
+use crate::server::AppState;
+use crate::views::{
+    AccountView, AccountsView, ErrorView, ForgotView, LoginView, RegisterView, RegistrationLinkView,
+};
+
+use axum::Form;
+use axum::response::Response;
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{Html, IntoResponse, Redirect},
+};
+use axum_extra::extract::PrivateCookieJar;
+use axum_extra::extract::cookie::Key;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Deserialize)]
+pub struct LoginQuery {
+    error: Option<String>,
+    return_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginForm {
+    pub email: String,
+    pub password: Password,
+    pub via: String,
+    pub return_to: Option<String>,
+    pub csrf: String,
+}
+
+/// Login page
+pub async fn login_page(
+    State(state): State<AppState>,
+    Query(params): Query<LoginQuery>,
+    token: CsrfToken,
+    user: Option<AuthenticatedUser>,
+) -> Result<Response> {
+    if user.is_some() {
+        let uri = relative_redirect(params.return_to.as_deref(), "/account/@me");
+        tracing::trace!("User already logged in, redirecting to {uri}");
+        return Ok(Redirect::to(&uri).into_response());
+    }
+
+    let html = state.templates.view(&LoginView {
+        passwords_allowed: state.config.registration.allow_password_accounts,
+        recovery_enabled: state.config.registration.recovery_enabled,
+        error: params.error.as_deref().map(Cow::from),
+        return_to: params.return_to.as_deref(),
+        csrf: token.generate(),
+    })?;
+
+    Ok(html.into_response())
+}
+
+pub async fn post_login(
+    State(state): State<AppState>,
+    token: CsrfToken,
+    jar: PrivateCookieJar<Key>,
+    user: Option<AuthenticatedUser>,
+    Form(login): Form<LoginForm>,
+) -> Result<Response> {
+    if user.is_some() {
+        let uri = relative_redirect(login.return_to.as_deref(), "/account/@me");
+        tracing::trace!("User already logged in, redirecting to {uri}");
+        return Ok(Redirect::to(&uri).into_response());
+    }
+
+    token.verify(&login.csrf)?;
+
+    if login.via != "password" {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .email(&login.email)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("invalid login method")
+            .build()
+            .into());
+    }
+
+    if !state.config.registration.allow_password_accounts {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .email(&login.email)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("passwords are disabled")
+            .build()
+            .into());
+    }
+
+    tracing::info!(email = %login.email, "Starting password authentication");
+
+    // Load account
+    let account: Account = state
+        .db
+        .accounts()
+        .get_by_email(&login.email)
+        .await?
+        .ok_or_else(|| {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .email(&login.email)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account not found for authentication")
+                .build()
+        })?;
+
+    // Check if account is active
+    if !account.is_active() {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .account_id(account.id)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("account is disabled")
+            .build()
+            .into());
+    }
+
+    let Some(password) = &account.password else {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .account_id(account.id)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("account does not allow passwords")
+            .build()
+            .into());
+    };
+
+    match password.verify(&login.password) {
+        Ok(()) => {
+            // Create session cookie (use refresh token TTL for session duration)
+            let jar = jar.add(cookie(account.id));
+
+            tracing::info!(
+                account_id = %account.id,
+                "Password authentication completed successfully"
+            );
+
+            let uri = relative_redirect(login.return_to.as_deref(), "/account/@me");
+            Ok((jar, Redirect::to(&uri)).into_response())
+        }
+        Err(PasswordError::Internal(msg)) => Err(Error::internal(msg)),
+        Err(PasswordError::Invalid) => {
+            // Recoverable: re-render the login form with an inline error. This is
+            // a successful response, not an `Err`, so it keeps the page's context
+            // (including a fresh CSRF token).
+            let html = state.templates.view(&LoginView {
+                passwords_allowed: state.config.registration.allow_password_accounts,
+                recovery_enabled: state.config.registration.recovery_enabled,
+                error: Some("Incorrect Password".into()),
+                return_to: login.return_to.as_deref(),
+                csrf: token.generate(),
+            })?;
+
+            Ok((StatusCode::UNAUTHORIZED, html).into_response())
+        }
+    }
+}
+
+pub async fn logout_page(
+    user: Option<AuthenticatedUser>,
+    Query(logout): Query<LoginQuery>,
+) -> impl IntoResponse {
+    let uri = relative_redirect(logout.return_to.as_deref(), "/");
+    match user {
+        Some(user) => (user.logout(), Redirect::to(&uri)).into_response(),
+        None => {
+            tracing::debug!("User was not logged in");
+            Redirect::to(&uri).into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterQuery {
+    error: Option<String>,
+    return_to: Option<String>,
+}
+
+/// Registration page
+pub async fn register_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    Path(token): Path<uuid::Uuid>,
+    Query(query): Query<RegisterQuery>,
+) -> Result<Response> {
+    // Load registration link
+    let link = load_link(&state.db, token).await?;
+
+    // Check if valid
+    if !link.is_valid() {
+        return invalid_link_page(&state, &link);
+    }
+
+    // The address shown on the page: the one a new account will have, or the
+    // current address of the account an existing-account link is for.
+    let existing_email = match &link.registration {
+        RegistrationMode::NewAccount { .. } | RegistrationMode::AddPasskey { .. } => None,
+        RegistrationMode::ResetPasskey { account, .. }
+        | RegistrationMode::ResetPassword { account, .. } => {
+            let Some(account) = state.db.accounts().get_by_id(*account).await? else {
+                tracing::warn!(account_id = %account, "Registration link is for an account that no longer exists");
+                return invalid_link_page(&state, &link);
+            };
+            Some(account.email)
+        }
+    };
+
+    let view = match &link.registration {
+        RegistrationMode::NewAccount {
+            email, code_hash, ..
+        } => RegisterView {
+            create: true,
+            mode: if state.config.registration.allow_password_accounts {
+                "password"
+            } else {
+                "passkey"
+            },
+            needs_password: code_hash.is_some(),
+            email: email.as_str(),
+            token,
+            error: query.error.as_deref().map(Cow::Borrowed),
+            return_to: query.return_to.as_deref(),
+            csrf: csrf.generate(),
+            user: None,
+        },
+
+        RegistrationMode::ResetPasskey { .. } => RegisterView {
+            create: false,
+            mode: "passkey",
+            needs_password: true,
+            email: existing_email.as_deref().unwrap_or_default(),
+            token,
+            error: query.error.as_deref().map(Cow::Borrowed),
+            return_to: query.return_to.as_deref(),
+            csrf: csrf.generate(),
+            user: None,
+        },
+
+        RegistrationMode::ResetPassword { .. } => RegisterView {
+            create: false,
+            mode: "password",
+            needs_password: false,
+            email: existing_email.as_deref().unwrap_or_default(),
+            token,
+            error: query.error.as_deref().map(Cow::Borrowed),
+            return_to: query.return_to.as_deref(),
+            csrf: csrf.generate(),
+            user: None,
+        },
+
+        RegistrationMode::AddPasskey { .. } => {
+            tracing::error!(
+                "Rejecting registration link for existing account via new account link path"
+            );
+            return invalid_link_page(&state, &link);
+        }
+    };
+
+    let html = state.templates.view(&view)?;
+    Ok(html.into_response())
+}
+
+/// Render the "registration link invalid" error page for a used/expired link.
+fn invalid_link_page(state: &AppState, link: &RegistrationLink) -> Result<Response> {
+    let html = state.templates.view(&ErrorView {
+        error: "Registration Link Invalid".into(),
+        error_description: Some(if link.used {
+            "This registration link has already been used.".into()
+        } else {
+            "This registration link has expired.".into()
+        }),
+        user: None,
+    })?;
+    Ok((StatusCode::BAD_REQUEST, html).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RegistrationForm {
+    pub email: String,
+    pub registration_code: Option<Passcode>,
+    pub password: Password,
+    pub password_confirm: Password,
+    pub token: Uuid,
+    pub via: String,
+    pub return_to: Option<String>,
+    pub csrf: String,
+}
+
+impl RegistrationForm {
+    pub fn validate(&self) -> Result<(), AuthError> {
+        if self.via != "password" {
+            return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+                .context("Invalid registration method")
+                .build());
+        }
+
+        if !self.password.matches(&self.password_confirm) {
+            tracing::trace!(%self.email, "passwords must match");
+            return Err(AuthError::builder(AuthErrorKind::PasswordMismatch)
+                .email(&self.email)
+                .ceremony_type(CeremonyType::Registration)
+                .context("Passwords must match")
+                .build());
+        }
+        Ok(())
+    }
+}
+
+pub async fn register_post(
+    State(state): State<AppState>,
+    mut jar: PrivateCookieJar<Key>,
+    csrf: CsrfToken,
+    Path(token): Path<Uuid>,
+    Form(registration): Form<RegistrationForm>,
+) -> Result<Response> {
+    // Load registration link
+    let link = load_link(&state.db, token).await?;
+
+    tracing::info!(token = %registration.token, "Finish registration");
+
+    match registration.validate() {
+        Ok(()) => {}
+        Err(e) if e.kind() == AuthErrorKind::PasswordMismatch => {
+            return register_error_page(
+                &state,
+                &registration,
+                token,
+                link.requires_code(),
+                "Passwords do not match",
+                csrf.generate(),
+            );
+        }
+        Err(e) => return Err(e.into()),
+    }
+
+    csrf.verify(&registration.csrf)?;
+
+    // Complete the registration ceremony
+    let account = match state
+        .registration_manager
+        .finish_password_registration(
+            &state.db,
+            registration.token,
+            registration.registration_code.as_ref(),
+            &registration.password,
+        )
+        .await
+    {
+        Ok(account) => account,
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::RegistrationLinkInvalid => {
+            return register_error_page(
+                &state,
+                &registration,
+                token,
+                link.requires_code(),
+                "Link has expired",
+                csrf.generate(),
+            );
+        }
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::InvalidCredentials => {
+            return register_error_page(
+                &state,
+                &registration,
+                token,
+                link.requires_code(),
+                "Invalid registration code",
+                csrf.generate(),
+            );
+        }
+        Err(e) => return Err(e),
+    };
+
+    tracing::info!(
+        token = %registration.token,
+        account_id = %account.id,
+        "Registration completed successfully"
+    );
+
+    jar = jar.add(cookie(account.id));
+
+    let uri = relative_redirect(registration.return_to.as_deref(), "/account/@me");
+    Ok((jar, Redirect::to(&uri)).into_response())
+}
+
+/// Re-render the password registration form with an inline error. The fresh
+/// `csrf` token is required so the next submission passes CSRF verification.
+fn register_error_page(
+    state: &AppState,
+    registration: &RegistrationForm,
+    token: Uuid,
+    needs_password: bool,
+    error: &'static str,
+    csrf: String,
+) -> Result<Response> {
+    let html = state.templates.view(&RegisterView {
+        create: true,
+        mode: "password",
+        needs_password,
+        email: registration.email.as_str(),
+        token,
+        error: Some(error.into()),
+        return_to: registration.return_to.as_deref(),
+        csrf,
+        user: None,
+    })?;
+    Ok((StatusCode::BAD_REQUEST, html).into_response())
+}
+
+/// Account management page
+pub async fn account_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AuthenticatedUser,
+    Path(account): Path<String>,
+) -> Result<Html<String>> {
+    let account_id = user.manage_account(&account)?;
+
+    // Load account
+    let account = state
+        .account_manager
+        .load_account(&state.db, account_id)
+        .await?;
+
+    // Load authorizations
+    let authorizations = state
+        .oauth_manager
+        .list_authorizations(&state.db, account.id)
+        .await?;
+
+    state.templates.view(&AccountView {
+        account: account.info(),
+        authorizations,
+        user: &user,
+        page: "profile",
+        passwords_allowed: state.config.registration.allow_password_accounts,
+        csrf: csrf.generate(),
+    })
+}
+
+pub async fn accounts_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+) -> Result<Html<String>> {
+    let accounts = state.account_manager.list_accounts(&state.db).await?;
+
+    state.templates.view(&AccountsView {
+        accounts,
+        user: &user,
+        page: "list-accounts",
+        csrf: csrf.generate(),
+    })
+}
+
+pub async fn new_passkey(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AuthenticatedUser,
+) -> Result<Response> {
+    let link = state
+        .registration_manager
+        .add_passkey(&state.db, user.id)
+        .await?;
+
+    let html = state.templates.view(&RegisterView {
+        create: false,
+        needs_password: false,
+        mode: "passkey",
+        email: user.email.as_str(),
+        token: link.token,
+        error: None,
+        return_to: None,
+        csrf: csrf.generate(),
+        user: Some(&user),
+    })?;
+
+    Ok(html.into_response())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewAccountFormRequest {
+    pub email: String,
+    pub csrf: String,
+}
+
+/// Page for creating a link to register a new account
+pub async fn registration_link_page(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Form(req): Form<NewAccountFormRequest>,
+) -> Result<Html<String>> {
+    csrf.verify(&req.csrf)?;
+
+    let link = state
+        .registration_manager
+        .new_account(&state.db, &req.email)
+        .await?;
+
+    state
+        .mail_manager
+        .registration(&link.email, &link, &state.config.server.origin)
+        .await?;
+
+    state.templates.view(&RegistrationLinkView {
+        user: &user,
+        link,
+        page: "registration-link",
+        origin: &state.config.server.origin,
+        kind: "Registration",
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResetAccountRequest {
+    account: Uuid,
+    csrf: String,
+}
+
+pub async fn reset_passkey_page(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Form(req): Form<ResetAccountRequest>,
+) -> Result<Html<String>> {
+    csrf.verify(&req.csrf)?;
+
+    let link = state
+        .registration_manager
+        .reset_account(&state.db, req.account)
+        .await?;
+
+    state
+        .mail_manager
+        .reset_passkey(&link.email, &link, &state.config.server.origin)
+        .await?;
+
+    state.templates.view(&RegistrationLinkView {
+        user: &user,
+        link,
+        page: "registration-link",
+        origin: &state.config.server.origin,
+        kind: "Reset",
+    })
+}
+
+pub async fn reset_password_page(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Form(req): Form<ResetAccountRequest>,
+) -> Result<Html<String>> {
+    csrf.verify(&req.csrf)?;
+
+    let link = state
+        .registration_manager
+        .reset_password(&state.db, req.account)
+        .await?;
+
+    state
+        .mail_manager
+        .reset_password(&link.email, &link, &state.config.server.origin)
+        .await?;
+
+    state.templates.view(&RegistrationLinkView {
+        user: &user,
+        link,
+        page: "registration-link",
+        origin: &state.config.server.origin,
+        kind: "Reset",
+    })
+}
+
+pub async fn set_password_page(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    csrf: CsrfToken,
+) -> Result<Html<String>> {
+    let link = state
+        .registration_manager
+        .set_password(&state.db, user.id)
+        .await?;
+
+    state.templates.view(&RegisterView {
+        create: false,
+        needs_password: false,
+        mode: "password",
+        email: user.email.as_str(),
+        token: link.token,
+        error: None,
+        return_to: None,
+        csrf: csrf.generate(),
+        user: Some(&user),
+    })
+}
+
+pub async fn forgot_post(
+    State(state): State<AppState>,
+    token: CsrfToken,
+    Form(login): Form<LoginForm>,
+) -> Result<Response> {
+    token.verify(&login.csrf)?;
+
+    if !(login.via == "forgot-password" || login.via == "forgot-passkey") {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .email(&login.email)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("invalid login method")
+            .build()
+            .into());
+    }
+
+    if !state.config.registration.allow_password_accounts && login.via == "forgot-password" {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .email(&login.email)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("passwords are disabled")
+            .build()
+            .into());
+    }
+
+    tracing::info!(email = %login.email, "Starting forgot auth flow");
+
+    // Load account
+    let account: Account = state
+        .db
+        .accounts()
+        .get_by_email(&login.email)
+        .await?
+        .ok_or_else(|| {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .email(&login.email)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account not found for authentication")
+                .build()
+        })?;
+
+    // Check if account is active
+    if !account.is_active() {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .account_id(account.id)
+            .ceremony_type(CeremonyType::Authentication)
+            .context("account is disabled")
+            .build()
+            .into());
+    }
+
+    if login.via == "forgot-password" {
+        let link = state
+            .registration_manager
+            .reset_password(&state.db, account.id)
+            .await?;
+        state
+            .mail_manager
+            .reset_password(&link.email, &link, &state.config.server.origin)
+            .await?;
+    } else if login.via == "forgot-passkey" {
+        let link = state
+            .registration_manager
+            .reset_account(&state.db, account.id)
+            .await?;
+
+        state
+            .mail_manager
+            .reset_passkey(&link.email, &link, &state.config.server.origin)
+            .await?;
+    };
+
+    let html = state.templates.view(&ForgotView {
+        mode: login.via.strip_prefix("forgot-").unwrap(),
+    })?;
+
+    Ok(html.into_response())
+}

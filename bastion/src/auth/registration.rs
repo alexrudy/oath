@@ -1,0 +1,633 @@
+//! Registration token manager
+
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::auth::account::account_not_found;
+use crate::config::{Config, RegistrationConfig};
+use crate::db::Database;
+use crate::db::repos::Completion;
+use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::registration::RegistrationMode;
+use crate::models::{Account, RegistrationLink};
+use crate::passwords::{Passcode, Password, PasswordError, PasswordHash};
+
+/// The error for a link that does not exist.
+pub(crate) fn link_not_found() -> Error {
+    AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+        .context("registration link not found")
+        .build()
+        .into()
+}
+
+/// The error for a link that exists but can no longer be used.
+pub(crate) fn link_unusable(link: &RegistrationLink) -> Error {
+    AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+        .account_id(link.account_id())
+        .ceremony_type(CeremonyType::Registration)
+        .context(if link.used {
+            "registration link already used"
+        } else {
+            "registration link expired"
+        })
+        .build()
+        .into()
+}
+
+/// Load a registration link, or fail as an invalid link if there is no such link.
+pub async fn load_link(db: &Database, token: Uuid) -> Result<RegistrationLink> {
+    db.registration_links()
+        .get(token)
+        .await?
+        .ok_or_else(link_not_found)
+}
+
+/// The saved account, or the error for why the link could not be completed.
+pub(crate) fn completed(outcome: Completion) -> Result<Account> {
+    match outcome {
+        Completion::Completed(account) => Ok(account),
+        Completion::NotFound => Err(link_not_found()),
+        Completion::Unusable(link) => Err(link_unusable(&link)),
+    }
+}
+
+/// Check the registration code against the link, if the link needs one.
+///
+/// This verifies a password hash, which is deliberately slow, so it is done
+/// before the link is completed rather than while the database is locked.
+fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
+    let account_id = link.account_id();
+    let code_hash = match &link.registration {
+        RegistrationMode::NewAccount { code_hash, .. }
+        | RegistrationMode::ResetPassword { code_hash, .. } => code_hash.as_ref(),
+        RegistrationMode::AddPasskey { .. } | RegistrationMode::ResetPasskey { .. } => {
+            tracing::error!(%account_id, "Passkey link used on password path");
+            return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                .account_id(account_id)
+                .ceremony_type(CeremonyType::Registration)
+                .context("link not valid for password")
+                .build()
+                .into());
+        }
+    };
+
+    let Some(code_hash) = code_hash else {
+        return Ok(());
+    };
+    let Some(code) = code else {
+        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .context("registration code required")
+            .build()
+            .into());
+    };
+
+    code_hash.verify_code(code).map_err(|error| match error {
+        PasswordError::Internal(msg) => Error::internal(msg),
+        PasswordError::Invalid => AuthError::builder(AuthErrorKind::InvalidCredentials)
+            .ceremony_type(CeremonyType::Registration)
+            .context("Invalid registration code")
+            .account_id(account_id)
+            .build()
+            .into(),
+    })
+}
+
+/// What using `link` on the password path does to the account: the new account
+/// with this password, or the existing account with its password replaced.
+fn account_with_password(
+    link: &RegistrationLink,
+    existing: Option<Account>,
+    hash: PasswordHash,
+) -> Result<Account> {
+    let mut account = match &link.registration {
+        RegistrationMode::NewAccount { account, email, .. } => {
+            if existing.is_some() {
+                return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                    .account_id(*account)
+                    .ceremony_type(CeremonyType::Registration)
+                    .context("link not valid for existing account")
+                    .build()
+                    .into());
+            }
+            Account::with_id(*account, email.clone())
+        }
+        RegistrationMode::ResetPassword {
+            account: account_id,
+            ..
+        } => {
+            // The link names the account it was issued for. If that account has
+            // since been deleted and re-registered under the same email, the
+            // link must not reset the new owner's password.
+            existing
+                .filter(|account| account.id == *account_id)
+                .ok_or_else(|| {
+                    AuthError::builder(AuthErrorKind::AccountNotFound)
+                        .account_id(*account_id)
+                        .ceremony_type(CeremonyType::Registration)
+                        .context("account not found for password reset")
+                        .build()
+                })?
+        }
+        RegistrationMode::AddPasskey { account, .. }
+        | RegistrationMode::ResetPasskey { account, .. } => {
+            return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                .account_id(*account)
+                .ceremony_type(CeremonyType::Registration)
+                .context("link not valid for password")
+                .build()
+                .into());
+        }
+    };
+    account.password = Some(hash);
+    Ok(account)
+}
+
+/// The account with this id, or the error for it not existing.
+async fn existing_account(db: &Database, account: Uuid) -> Result<Account> {
+    db.accounts()
+        .get_by_id(account)
+        .await?
+        .ok_or_else(|| account_not_found(account, "account not found for registration link"))
+}
+
+/// Manages account CRUD operations and modifications for registration tokens
+#[derive(Debug)]
+pub struct RegistrationManager {
+    config: RegistrationConfig,
+}
+
+struct PasswordInfo {
+    code: Passcode,
+    hash: PasswordHash,
+}
+
+impl PasswordInfo {
+    fn new() -> Result<Self> {
+        // Generate random password
+        let code = Passcode::generate();
+        let hash = code.hash()?;
+
+        Ok(Self { code, hash })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RegistrationLinkInfo {
+    /// The account the link is for. For a new account, the id it will have.
+    pub account_id: Uuid,
+    /// The address to send the link to: the new account's, or the existing
+    /// account's current one.
+    pub email: String,
+    pub token: Uuid,
+    pub code: Option<Passcode>,
+}
+
+impl RegistrationManager {
+    pub fn new(config: &Config) -> Self {
+        Self {
+            config: config.registration.clone(),
+        }
+    }
+
+    /// Create registration info for a new account
+    #[tracing::instrument(skip(self, db))]
+    pub async fn new_account(&self, db: &Database, email: &str) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating new account registration link");
+
+        // Check if account already exists
+        if db.accounts().email_exists(email).await? {
+            return Err(crate::error::Error::invalid_request(
+                "Account already exists".to_string(),
+            ));
+        }
+
+        let (link, password) = if self.config.allow_insecure {
+            let link =
+                RegistrationLink::new_insecure(email.to_owned(), self.config.new_account_ttl);
+            (link, None)
+        } else {
+            let password = PasswordInfo::new()?;
+            // Create registration link
+            let link = RegistrationLink::new(
+                email.to_owned(),
+                password.hash.clone(),
+                self.config.new_account_ttl,
+            );
+            (link, Some(password))
+        };
+
+        // Save registration link
+        db.registration_links().save(&link).await?;
+
+        Ok(RegistrationLinkInfo {
+            account_id: link.account_id(),
+            email: link.new_account_email().unwrap_or(email).to_owned(),
+            token: link.token,
+            code: password.map(|p| p.code),
+        })
+    }
+
+    pub async fn reset_password(
+        &self,
+        db: &Database,
+        account: Uuid,
+    ) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating password reset link");
+
+        let email = existing_account(db, account).await?.email;
+
+        let code = if self.config.allow_insecure {
+            Some(Passcode::generate())
+        } else {
+            None
+        };
+
+        let link = RegistrationLink::reset_password(
+            account,
+            code.as_ref().map(|p| p.hash()).transpose()?,
+            self.config.password_reset_ttl,
+        );
+
+        db.registration_links().save(&link).await?;
+
+        Ok(RegistrationLinkInfo {
+            account_id: account,
+            email,
+            token: link.token,
+            code,
+        })
+    }
+
+    pub async fn set_password(&self, db: &Database, account: Uuid) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating password reset flow");
+
+        let email = existing_account(db, account).await?.email;
+
+        let link = RegistrationLink::reset_password(account, None, self.config.password_reset_ttl);
+
+        db.registration_links().save(&link).await?;
+
+        Ok(RegistrationLinkInfo {
+            account_id: account,
+            email,
+            token: link.token,
+            code: None,
+        })
+    }
+
+    /// Finish password registration
+    ///
+    /// Verifies the credential from the browser and creates the account.
+    #[tracing::instrument(skip(self, db, code, password))]
+    pub async fn finish_password_registration(
+        &self,
+        db: &Database,
+        token: Uuid,
+        code: Option<&Passcode>,
+        password: &Password,
+    ) -> Result<Account> {
+        tracing::info!("Finishing password registration");
+
+        // Read the link first, to reject a bad one before doing any slow work.
+        let link = load_link(db, token).await?;
+        if !link.is_valid() {
+            return Err(link_unusable(&link));
+        }
+
+        // Slow checks happen here, not while the database is locked.
+        check_code(&link, code)?;
+        let hash = password.hash()?;
+
+        // Then the account is written and the link spent in one transaction, so
+        // a failure cannot leave one without the other, and a link used twice
+        // at once completes only once.
+        let account = completed(
+            db.registration_links()
+                .complete(token, |link, existing| {
+                    account_with_password(link, existing, hash)
+                })
+                .await?,
+        )?;
+
+        tracing::info!(account_id = %account.id, "Password set for account");
+
+        Ok(account)
+    }
+
+    #[tracing::instrument(skip(self, db))]
+    pub async fn reset_account(
+        &self,
+        db: &Database,
+        account: Uuid,
+    ) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating account reset link");
+
+        let email = existing_account(db, account).await?.email;
+
+        let password = PasswordInfo::new()?;
+
+        // Create registration link
+        let link =
+            RegistrationLink::reset_passkey(account, password.hash, self.config.reset_account_ttl);
+
+        // Save registration link
+        db.registration_links().save(&link).await?;
+
+        Ok(RegistrationLinkInfo {
+            account_id: account,
+            email,
+            token: link.token,
+            code: Some(password.code),
+        })
+    }
+
+    pub async fn add_passkey(&self, db: &Database, account: Uuid) -> Result<RegistrationLink> {
+        existing_account(db, account).await?;
+
+        let link = RegistrationLink::add_passkey(account, self.config.add_passkey_ttl);
+
+        db.registration_links().save(&link).await?;
+        Ok(link)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::config::Config;
+
+    const TTL: Duration = Duration::from_secs(3600);
+
+    async fn database() -> Database {
+        let database = Database::in_memory().await.unwrap();
+        database.migrate().await.unwrap();
+        database
+    }
+
+    fn insecure_manager() -> RegistrationManager {
+        let mut config = Config::default();
+        config.registration.allow_insecure = true;
+        RegistrationManager::new(&config)
+    }
+
+    fn hash(password: &str) -> PasswordHash {
+        Password::from(password.to_string()).hash().unwrap()
+    }
+
+    fn kind(error: &Error) -> AuthErrorKind {
+        match error {
+            Error::Auth(error) => error.kind(),
+            other => panic!("expected an auth error, got {other}"),
+        }
+    }
+
+    #[test]
+    fn a_new_account_link_creates_an_account_with_the_password() {
+        let link = RegistrationLink::new_insecure("Alice@Example.com".into(), TTL);
+
+        let account = account_with_password(&link, None, hash("hunter2")).unwrap();
+        assert_eq!(account.email, "alice@example.com");
+        assert_eq!(account.id, link.account_id());
+        assert!(
+            account
+                .verify_password(&Password::from("hunter2".to_string()))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_new_account_link_refuses_an_existing_account() {
+        let link = RegistrationLink::new_insecure("alice@example.com".into(), TTL);
+        let existing = Account::new("alice@example.com".into());
+
+        let error = account_with_password(&link, Some(existing), hash("x")).unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+
+    #[test]
+    fn a_reset_link_replaces_the_password_of_the_account_it_was_issued_for() {
+        let mut account = Account::new("alice@example.com".into());
+        account
+            .set_password(&Password::from("old".to_string()))
+            .unwrap();
+        let link = RegistrationLink::reset_password(account.id, None, TTL);
+
+        let reset = account_with_password(&link, Some(account.clone()), hash("new")).unwrap();
+        assert_eq!(reset.id, account.id);
+        assert!(
+            reset
+                .verify_password(&Password::from("new".to_string()))
+                .is_ok()
+        );
+        assert!(
+            reset
+                .verify_password(&Password::from("old".to_string()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_reset_link_does_not_apply_to_a_different_account_with_the_same_email() {
+        let old_owner = Account::new("alice@example.com".into());
+        let link = RegistrationLink::reset_password(old_owner.id, None, TTL);
+
+        // The account was deleted and registered again: new id, same email.
+        let new_owner = Account::new("alice@example.com".into());
+        let error = account_with_password(&link, Some(new_owner), hash("x")).unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+
+        let error = account_with_password(&link, None, hash("x")).unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+    }
+
+    #[test]
+    fn passkey_links_do_not_work_on_the_password_path() {
+        let id = Uuid::now_v7();
+        let links = [
+            RegistrationLink::add_passkey(id, TTL),
+            RegistrationLink::reset_passkey(id, Passcode::generate().hash().unwrap(), TTL),
+        ];
+        for link in links {
+            let error = account_with_password(&link, None, hash("x")).unwrap_err();
+            assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+            let error = check_code(&link, None).unwrap_err();
+            assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+        }
+    }
+
+    #[test]
+    fn the_registration_code_is_checked_when_the_link_needs_one() {
+        let code = Passcode::generate();
+        let link = RegistrationLink::new("a@example.com".into(), code.hash().unwrap(), TTL);
+
+        assert!(check_code(&link, Some(&code)).is_ok());
+
+        let missing = check_code(&link, None).unwrap_err();
+        assert_eq!(kind(&missing), AuthErrorKind::InvalidCredentials);
+
+        let wrong = Passcode::generate();
+        let error = check_code(&link, Some(&wrong)).unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
+
+        // A link without a code accepts anything.
+        let open = RegistrationLink::new_insecure("a@example.com".into(), TTL);
+        assert!(check_code(&open, None).is_ok());
+        assert!(check_code(&open, Some(&wrong)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn finishing_registration_creates_the_account_and_spends_the_link() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let link = manager.new_account(&db, "alice@example.com").await.unwrap();
+
+        let password = Password::from("hunter2".to_string());
+        let account = manager
+            .finish_password_registration(&db, link.token, None, &password)
+            .await
+            .unwrap();
+        assert_eq!(account.email, "alice@example.com");
+        assert_eq!(account.id, link.account_id);
+
+        let stored = db
+            .accounts()
+            .get_by_email("alice@example.com")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.id, account.id);
+        assert!(stored.verify_password(&password).is_ok());
+        assert!(
+            db.registration_links()
+                .get(link.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .used
+        );
+
+        // The link cannot be used again.
+        let error = manager
+            .finish_password_registration(&db, link.token, None, &password)
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_code_neither_creates_an_account_nor_spends_the_link() {
+        let db = database().await;
+        let manager = RegistrationManager::new(&Config::default());
+        let link = manager.new_account(&db, "alice@example.com").await.unwrap();
+        let code = link.code.clone().expect("a secure link has a code");
+
+        let password = Password::from("hunter2".to_string());
+        let error = manager
+            .finish_password_registration(&db, link.token, Some(&Passcode::generate()), &password)
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
+        assert!(
+            !db.accounts()
+                .email_exists("alice@example.com")
+                .await
+                .unwrap()
+        );
+
+        // The right code still works afterwards.
+        manager
+            .finish_password_registration(&db, link.token, Some(&code), &password)
+            .await
+            .unwrap();
+        assert!(
+            db.accounts()
+                .email_exists("alice@example.com")
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_reset_leaves_its_link_usable() {
+        let db = database().await;
+        let manager = insecure_manager();
+
+        let original = Account::new("alice@example.com".into());
+        db.accounts().save(&original).await.unwrap();
+        let link = manager.set_password(&db, original.id).await.unwrap();
+
+        // The account is replaced before the link is used.
+        db.accounts().delete(original.id).await.unwrap();
+        let replacement = Account::new("alice@example.com".into());
+        db.accounts().save(&replacement).await.unwrap();
+
+        let password = Password::from("hunter2".to_string());
+        let error = manager
+            .finish_password_registration(&db, link.token, None, &password)
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+
+        // The new account's password was not touched, and the link is unspent.
+        let current = db
+            .accounts()
+            .get_by_id(replacement.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(current.password.is_none());
+        assert!(
+            !db.registration_links()
+                .get(link.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .used
+        );
+    }
+
+    #[tokio::test]
+    async fn links_for_an_unknown_account_are_not_created() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let nobody = Uuid::now_v7();
+
+        let error = manager.reset_password(&db, nobody).await.unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+        let error = manager.set_password(&db, nobody).await.unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+        let error = manager.reset_account(&db, nobody).await.unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+        let error = manager.add_passkey(&db, nobody).await.unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+    }
+
+    #[tokio::test]
+    async fn reset_links_are_sent_to_the_accounts_own_address() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let account = Account::new("alice@example.com".into());
+        db.accounts().save(&account).await.unwrap();
+
+        let link = manager.reset_password(&db, account.id).await.unwrap();
+        assert_eq!(link.account_id, account.id);
+        assert_eq!(link.email, "alice@example.com");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_link_is_an_invalid_link() {
+        let db = database().await;
+        let error = insecure_manager()
+            .finish_password_registration(
+                &db,
+                Uuid::now_v7(),
+                None,
+                &Password::from("x".to_string()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+}

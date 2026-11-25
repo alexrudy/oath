@@ -1,0 +1,378 @@
+//! End-to-end tests for the password authentication and registration flows.
+
+use axum::http::{StatusCode, header};
+use http::Uri;
+use serde::Serialize;
+
+use super::support::TestApp;
+
+#[tokio::test]
+async fn login_succeeds_and_grants_a_session() {
+    let app = TestApp::spawn().await;
+    app.seed_account("alice@example.com", "correct-horse", false)
+        .await;
+
+    let resp = app.login("alice@example.com", "correct-horse").await;
+    assert!(
+        resp.status_code().is_redirection(),
+        "expected a redirect after login, got {}",
+        resp.status_code()
+    );
+
+    // The session cookie is now retained, so a protected page loads.
+    let me = app.server.get("/account/@me").await;
+    assert_eq!(me.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn login_with_wrong_password_is_rejected() {
+    let app = TestApp::spawn().await;
+    app.seed_account("bob@example.com", "right-password", false)
+        .await;
+
+    let resp = app.login("bob@example.com", "wrong-password").await;
+    assert_eq!(resp.status_code(), StatusCode::UNAUTHORIZED);
+
+    // No session was established, so the protected page bounces to login.
+    let me = app.server.get("/account/@me").await;
+    assert!(
+        me.status_code().is_redirection(),
+        "expected redirect to login, got {}",
+        me.status_code()
+    );
+    assert!(
+        me.header(header::LOCATION)
+            .to_str()
+            .unwrap()
+            .starts_with("/login"),
+        "expected redirect to /login"
+    );
+}
+
+#[tokio::test]
+async fn login_with_unknown_account_is_rejected() {
+    let app = TestApp::spawn().await;
+
+    let resp = app.login("nobody@example.com", "whatever").await;
+    assert_eq!(resp.status_code(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn account_page_requires_authentication() {
+    let app = TestApp::spawn().await;
+
+    // An unauthenticated browser navigation is redirected to the login page
+    // (carrying a `return_to`) rather than receiving a bare 401.
+    let resp = app.server.get("/account/@me").await;
+    assert!(
+        resp.status_code().is_redirection(),
+        "expected redirect to login, got {}",
+        resp.status_code()
+    );
+    let location = resp.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+    assert!(
+        location.starts_with("/login"),
+        "expected redirect to /login, got {location}"
+    );
+    assert!(
+        location.contains("return_to="),
+        "expected a return_to parameter, got {location}"
+    );
+}
+
+#[tokio::test]
+async fn password_registration_via_link_creates_account() {
+    let app = TestApp::spawn().await;
+
+    // An admin would normally create this link; with insecure registration enabled it
+    // does not require an emailed code.
+    let link = app
+        .state
+        .registration_manager
+        .new_account(&app.state.db, "carol@example.com")
+        .await
+        .expect("create registration link");
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct RegisterBody<'a> {
+        email: &'a str,
+        password: &'a str,
+        password_confirm: &'a str,
+        token: String,
+        via: &'a str,
+        csrf: &'a str,
+    }
+
+    let csrf = app.csrf();
+    let resp = app
+        .server
+        .post(&format!("/register/{}", link.token))
+        .form(&RegisterBody {
+            email: "carol@example.com",
+            password: "a-good-password",
+            password_confirm: "a-good-password",
+            token: link.token.to_string(),
+            via: "password",
+            csrf: &csrf,
+        })
+        .await;
+    assert!(
+        resp.status_code().is_redirection(),
+        "expected a redirect after registration, got {} ({})",
+        resp.status_code(),
+        resp.text()
+    );
+
+    // Registration logs the new user in, so the protected page is reachable.
+    let me = app.server.get("/account/@me").await;
+    assert_eq!(me.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn password_forgot_reset_via_link() {
+    let app = TestApp::spawn().await;
+
+    app.seed_account("dan@example.com", "a-forgotten-password", false)
+        .await;
+
+    let csrf = app.csrf();
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct ForgotBody<'a> {
+        email: &'a str,
+        password: &'a str,
+        via: &'a str,
+        csrf: &'a str,
+    }
+
+    let resp = app
+        .server
+        .post("/forgot")
+        .form(&ForgotBody {
+            email: "dan@example.com",
+            password: "",
+            via: "forgot-password",
+            csrf: &csrf,
+        })
+        .await;
+    assert!(resp.status_code().is_success());
+
+    let mut messages = app
+        .state
+        .db
+        .outbox()
+        .list(Some("dan@example.com"))
+        .await
+        .unwrap();
+    assert_eq!(messages.len(), 1);
+    let message = messages.pop().unwrap();
+    assert_eq!(message.recipient, "dan@example.com");
+
+    let link = message
+        .text
+        .split_whitespace()
+        .filter(|word| word.starts_with("http://"))
+        .next()
+        .unwrap();
+    let endpoint = link.parse::<Uri>().unwrap().path().to_owned();
+    let token = endpoint.split('/').last().unwrap();
+
+    let code = message
+        .text
+        .split('\n')
+        .find(|line| line.contains("code:"))
+        .and_then(|line| line.split(':').nth(1))
+        .unwrap_or_default();
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct RegisterBody<'a> {
+        email: &'a str,
+        password: &'a str,
+        password_confirm: &'a str,
+        registration_code: Option<&'a str>,
+        token: String,
+        via: &'a str,
+        csrf: &'a str,
+    }
+
+    let resp = app
+        .server
+        .post(&endpoint)
+        .form(&RegisterBody {
+            email: "dan@example.com",
+            password: "a-new-password",
+            password_confirm: "a-new-password",
+            registration_code: Some(code),
+            token: token.into(),
+            via: "password",
+            csrf: &app.csrf(),
+        })
+        .await;
+    assert!(resp.status_code().is_redirection());
+}
+
+#[tokio::test]
+async fn login_ignores_email_case() {
+    let app = TestApp::spawn().await;
+    app.seed_account("Dave@Example.com", "correct-horse", false)
+        .await;
+
+    let resp = app.login("DAVE@example.COM", "correct-horse").await;
+    assert!(
+        resp.status_code().is_redirection(),
+        "expected a redirect after login, got {}",
+        resp.status_code()
+    );
+
+    let me = app.server.get("/account/@me").await;
+    assert_eq!(me.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn session_for_a_deleted_account_is_logged_out_not_an_error() {
+    let app = TestApp::spawn().await;
+    let erin = app
+        .seed_account("erin@example.com", "correct-horse", false)
+        .await;
+    app.login("erin@example.com", "correct-horse").await;
+    assert_eq!(
+        app.server.get("/account/@me").await.status_code(),
+        StatusCode::OK
+    );
+
+    app.state
+        .account_manager
+        .delete_account(&app.state.db, erin.id)
+        .await
+        .expect("delete account");
+
+    // The still-valid cookie now belongs to nobody: protected pages bounce to
+    // login instead of failing with a server error...
+    let me = app.server.get("/account/@me").await;
+    assert!(
+        me.status_code().is_redirection(),
+        "expected redirect to login, got {}",
+        me.status_code()
+    );
+    assert!(
+        me.header(header::LOCATION)
+            .to_str()
+            .unwrap()
+            .starts_with("/login")
+    );
+
+    // ...and the login page itself shows the form rather than redirecting away.
+    assert_eq!(app.server.get("/login").await.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn disabling_an_account_ends_its_existing_sessions() {
+    let mut app = TestApp::spawn().await;
+    let frank = app
+        .seed_account("frank@example.com", "correct-horse", false)
+        .await;
+    app.login("frank@example.com", "correct-horse").await;
+    assert_eq!(
+        app.server.get("/account/@me").await.status_code(),
+        StatusCode::OK
+    );
+
+    app.state
+        .account_manager
+        .disable_account(&app.state.db, frank.id)
+        .await
+        .expect("disable account");
+
+    let me = app.server.get("/account/@me").await;
+    assert!(
+        me.status_code().is_redirection(),
+        "expected redirect to login, got {}",
+        me.status_code()
+    );
+
+    // And a fresh password login (with no stale cookie) is refused too. A 401
+    // on a page navigation is rendered as a redirect back to the login page.
+    app.server.clear_cookies();
+    let retry = app.login("frank@example.com", "correct-horse").await;
+    assert!(retry.status_code().is_redirection());
+    assert!(
+        retry
+            .header(header::LOCATION)
+            .to_str()
+            .unwrap()
+            .starts_with("/login"),
+        "a disabled account must be sent back to the login page"
+    );
+
+    // No session was established.
+    let me = app.server.get("/account/@me").await;
+    assert!(
+        me.header(header::LOCATION)
+            .to_str()
+            .unwrap()
+            .starts_with("/login")
+    );
+}
+
+/// Submit the password registration form for `token`.
+async fn submit_registration(
+    app: &TestApp,
+    token: uuid::Uuid,
+    email: &str,
+    password: &str,
+) -> axum_test::TestResponse {
+    #[derive(Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct RegisterBody<'a> {
+        email: &'a str,
+        password: &'a str,
+        password_confirm: &'a str,
+        token: String,
+        via: &'a str,
+        csrf: &'a str,
+    }
+
+    let csrf = app.csrf();
+    app.server
+        .post(&format!("/register/{token}"))
+        .form(&RegisterBody {
+            email,
+            password,
+            password_confirm: password,
+            token: token.to_string(),
+            via: "password",
+            csrf: &csrf,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_registration_link_cannot_be_used_twice() {
+    let mut app = TestApp::spawn().await;
+    let link = app
+        .state
+        .registration_manager
+        .new_account(&app.state.db, "gail@example.com")
+        .await
+        .expect("create registration link");
+    let email = "gail@example.com";
+
+    let first = submit_registration(&app, link.token, email, "the-first-password").await;
+    assert!(first.status_code().is_redirection(), "{}", first.text());
+
+    // A second submission, from anywhere, is refused...
+    app.server.clear_cookies();
+    let second = submit_registration(&app, link.token, email, "an-attackers-password").await;
+    assert_eq!(second.status_code(), StatusCode::BAD_REQUEST);
+
+    // ...and does not change the account the first one created.
+    let login = app.login(email, "the-first-password").await;
+    assert!(login.status_code().is_redirection());
+    app.server.clear_cookies();
+    let login = app.login(email, "an-attackers-password").await;
+    assert!(!login.status_code().is_redirection());
+}

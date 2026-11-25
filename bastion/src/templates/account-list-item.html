@@ -1,0 +1,48 @@
+<li class="list-group-item d-flex justify-content-between align-items-center">
+    <div>
+        <a href="/account/{{ account.id }}">{{ account.email }}</a>
+        {% if account.admin %}
+        <span class="badge text-bg-danger">admin</span>
+        {% endif %}
+        {% if account.status == "active" %}
+        <span class="badge text-bg-success">active</span>
+        {% else %}
+        <span class="badge text-bg-secondary">inactive</span>
+        {% endif %}
+    </div>
+    <div class="btn-group btn-group-sm" role="group">
+        <!-- Toggle Admin Status -->
+        {% if account.admin %}
+        <button type="button" class="btn btn-outline-warning"
+                hx-post="/account/{{ account.id }}/toggle-admin"
+                hx-target="closest li" hx-swap="outerHTML"
+                {% if account.id == user.id %} disabled {% endif %}
+        >
+            Demote Admin
+        </button>
+        {% else %}
+        <button type="button" class="btn btn-outline-primary"
+                hx-post="/account/{{ account.id }}/toggle-admin"
+                hx-target="closest li" hx-swap="outerHTML">
+            Make Admin
+        </button>
+        {% endif %}
+
+        <!-- Toggle Active Status -->
+        {% if account.status == "active" %}
+        <button type="button" class="btn btn-outline-secondary"
+                hx-post="/account/{{ account.id }}/toggle-status"
+                hx-target="closest li" hx-swap="outerHTML"
+                {% if account.id == user.id %} disabled {% endif %}>
+            Disable
+        </button>
+        {% else %}
+        <button type="button" class="btn btn-outline-success"
+                hx-post="/account/{{ account.id }}/toggle-status"
+                hx-target="closest li" hx-swap="outerHTML"
+                {% if account.id == user.id %} disabled {% endif %}>
+            Enable
+        </button>
+        {% endif %}
+    </div>
+</li>

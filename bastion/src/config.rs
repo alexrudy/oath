@@ -1,0 +1,392 @@
+//! Configuration for Bastion OAuth2 provider
+
+use crate::{
+    db::Database,
+    error::{Error, Result},
+    mail::{DatabaseMailer, Mailer},
+    models::TrustedIssuer,
+    oauth::trust::ExpectedParameters,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+
+/// Main configuration for Bastion
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Server configuration
+    pub server: ServerConfig,
+
+    /// Database configuration
+    pub database: DatabaseConfig,
+
+    /// WebAuthn configuration
+    pub webauthn: WebAuthnConfig,
+
+    /// OAuth2 configuration
+    pub oauth: OAuthConfig,
+
+    /// Account registration configuration
+    pub registration: RegistrationConfig,
+
+    /// Trusted publishing configuration
+    pub trusted: TrustedPublishingConfig,
+
+    /// Site configuration
+    pub site: SiteConfig,
+
+    /// Mail Configuration
+    pub mail: MailConfig,
+}
+
+impl Config {
+    /// Load configuration from a file
+    pub fn from_file(path: impl Into<PathBuf>) -> Result<Self> {
+        let path = path.into();
+        let settings = config::Config::builder()
+            .add_source(config::File::from(path))
+            .add_source(config::Environment::with_prefix("BASTION"))
+            .build()
+            .map_err(|e| Error::config(e.to_string()))?;
+
+        // Cloud storage is gone; say so rather than silently ignoring the section.
+        if settings.get::<config::Value>("storage").is_ok() {
+            tracing::warn!(
+                "The [storage] configuration section is no longer used and is ignored; \
+                 data now lives in the SQLite database named by [database].path"
+            );
+        }
+
+        settings
+            .try_deserialize()
+            .map_err(|e| Error::config(e.to_string()))
+    }
+}
+
+/// Server configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerConfig {
+    /// Host to bind to
+    pub host: String,
+
+    /// Port to bind to
+    pub port: u16,
+
+    /// Public origin URL (must be HTTPS in production)
+    pub origin: String,
+
+    /// CSRF token TTL
+    #[serde(default = "default_csrf_ttl", with = "humantime_serde")]
+    pub csrf_ttl: Duration,
+}
+
+fn default_csrf_ttl() -> Duration {
+    Duration::from_hours(24 * 14)
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_string(),
+            port: 3000,
+            origin: "http://localhost:3000".to_string(),
+            csrf_ttl: default_csrf_ttl(),
+        }
+    }
+}
+
+/// Database configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatabaseConfig {
+    /// Path of the SQLite database file. Created if it does not exist.
+    pub path: PathBuf,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            path: PathBuf::from("bastion.db"),
+        }
+    }
+}
+
+/// Registration link configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegistrationConfig {
+    #[serde(default = "default_new_account_ttl", with = "humantime_serde")]
+    pub new_account_ttl: Duration,
+
+    #[serde(default = "default_reset_account_ttl", with = "humantime_serde")]
+    pub reset_account_ttl: Duration,
+
+    #[serde(default = "default_new_passkey_ttl", with = "humantime_serde")]
+    pub add_passkey_ttl: Duration,
+
+    #[serde(default = "default_reset_password_ttl", with = "humantime_serde")]
+    pub password_reset_ttl: Duration,
+
+    #[serde(default)]
+    pub allow_insecure: bool,
+
+    #[serde(default)]
+    pub allow_password_accounts: bool,
+
+    #[serde(default)]
+    pub recovery_enabled: bool,
+}
+
+impl Default for RegistrationConfig {
+    fn default() -> Self {
+        Self {
+            new_account_ttl: default_new_account_ttl(),
+            reset_account_ttl: default_reset_account_ttl(),
+            add_passkey_ttl: default_new_passkey_ttl(),
+            password_reset_ttl: default_reset_password_ttl(),
+            allow_insecure: false,
+            allow_password_accounts: false,
+            recovery_enabled: false,
+        }
+    }
+}
+
+fn default_new_account_ttl() -> Duration {
+    Duration::from_hours(24 * 7)
+}
+
+fn default_reset_account_ttl() -> Duration {
+    Duration::from_mins(15)
+}
+
+fn default_new_passkey_ttl() -> Duration {
+    Duration::from_mins(10)
+}
+
+fn default_reset_password_ttl() -> Duration {
+    Duration::from_mins(30)
+}
+
+/// WebAuthn configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebAuthnConfig {
+    /// Relying Party name
+    pub rp_name: String,
+
+    /// Relying Party ID (domain)
+    pub rp_id: String,
+
+    /// Origin URL (must match server origin)
+    pub origin: String,
+
+    /// Session timeout
+    #[serde(default = "default_session_timeout", with = "humantime_serde")]
+    pub session_timeout: Duration,
+
+    /// Session Cleanup
+    #[serde(default = "default_session_cleanup", with = "humantime_serde")]
+    pub session_cleanup: Duration,
+}
+
+fn default_session_cleanup() -> Duration {
+    Duration::from_hours(12)
+}
+
+fn default_session_timeout() -> Duration {
+    Duration::from_mins(10)
+}
+
+impl Default for WebAuthnConfig {
+    fn default() -> Self {
+        Self {
+            rp_name: "Bastion OAuth".to_string(),
+            rp_id: "localhost".to_string(),
+            origin: "http://localhost:3000".to_string(),
+            session_timeout: default_session_timeout(),
+            session_cleanup: default_session_cleanup(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiteConfig {
+    pub name: String,
+}
+
+impl Default for SiteConfig {
+    fn default() -> Self {
+        Self {
+            name: String::from("Bastion OAuth"),
+        }
+    }
+}
+
+/// OAuth2 configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuthConfig {
+    /// Issuer URL
+    pub issuer: String,
+
+    /// Access token TTL in seconds (default: 12 hours)
+    #[serde(default = "default_access_token_ttl", with = "humantime_serde")]
+    pub access_token_ttl: Duration,
+
+    /// Refresh token TTL in seconds (default: 14 days)
+    #[serde(default = "default_refresh_token_ttl", with = "humantime_serde")]
+    pub refresh_token_ttl: Duration,
+
+    /// Authorization code TTL in seconds (default: 10 minutes)
+    #[serde(default = "default_authorization_code_ttl", with = "humantime_serde")]
+    pub authorization_code_ttl: Duration,
+
+    /// ID token TTL in seconds (default: 1 hour)
+    #[serde(default = "default_id_token_ttl", with = "humantime_serde")]
+    pub id_token_ttl: Duration,
+
+    /// ID token TTL in seconds (default: 1 hour)
+    #[serde(default = "default_grant_token_ttl", with = "humantime_serde")]
+    pub grant_token_ttl: Duration,
+
+    /// Registration link TTL in days (default: 7 days)
+    #[serde(default = "default_registration_link_ttl", with = "humantime_serde")]
+    pub registration_link_ttl: Duration,
+}
+
+fn default_access_token_ttl() -> Duration {
+    Duration::from_hours(12)
+}
+
+fn default_refresh_token_ttl() -> Duration {
+    Duration::from_hours(24 * 14)
+}
+
+fn default_authorization_code_ttl() -> Duration {
+    Duration::from_mins(10)
+}
+
+fn default_id_token_ttl() -> Duration {
+    Duration::from_hours(1)
+}
+
+fn default_grant_token_ttl() -> Duration {
+    Duration::from_hours(1)
+}
+
+fn default_registration_link_ttl() -> Duration {
+    Duration::from_hours(24 * 7)
+}
+
+impl Default for OAuthConfig {
+    fn default() -> Self {
+        Self {
+            issuer: "http://localhost:3000".to_string(),
+            access_token_ttl: default_access_token_ttl(),
+            refresh_token_ttl: default_refresh_token_ttl(),
+            authorization_code_ttl: default_authorization_code_ttl(),
+            id_token_ttl: default_id_token_ttl(),
+            grant_token_ttl: default_grant_token_ttl(),
+            registration_link_ttl: default_registration_link_ttl(),
+        }
+    }
+}
+
+/// Where outgoing mail goes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum MailBackend {
+    /// Record mail in the database's outbox (nothing is delivered). Read it with
+    /// `bastion mail outbox`.
+    Database,
+}
+
+impl MailBackend {
+    pub async fn build(&self, db: &Database) -> Result<Arc<dyn Mailer + Send + Sync>> {
+        match self {
+            MailBackend::Database => Ok(Arc::new(DatabaseMailer::new(db.clone()))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailConfig {
+    pub from: String,
+    pub backend: MailBackend,
+}
+
+impl Default for MailConfig {
+    fn default() -> Self {
+        Self {
+            from: "noreply@localhost".to_string(),
+            backend: MailBackend::Database,
+        }
+    }
+}
+
+/// How Bastion trusts one external OIDC issuer.
+///
+/// The issuer itself (its `iss` URL) is known to Bastion by [`TrustedIssuer`]. Its
+/// signing keys are found by OIDC discovery (`{iss}/.well-known/openid-configuration`),
+/// so nothing more need be configured; `jwks_uri` overrides that for an issuer
+/// which does not publish a discovery document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrustedIssuerConfig {
+    /// Expected claims for the trusted issuer.
+    #[serde(default)]
+    pub claims: ExpectedParameters,
+
+    /// The JWKS URI for the trusted issuer, instead of the one its discovery
+    /// document names.
+    #[serde(default)]
+    pub jwks_uri: Option<String>,
+
+    /// How often the issuer's keys are fetched again. Keys are also fetched
+    /// early when a token is signed by a key Bastion does not know, so this
+    /// only bounds how long a withdrawn key stays trusted.
+    #[serde(default = "default_jwks_refresh", with = "humantime_serde")]
+    pub refresh: Duration,
+}
+
+fn default_jwks_refresh() -> Duration {
+    Duration::from_hours(1)
+}
+
+impl Default for TrustedIssuerConfig {
+    fn default() -> Self {
+        Self {
+            claims: ExpectedParameters::default(),
+            jwks_uri: None,
+            refresh: default_jwks_refresh(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct TrustedPublishingConfig {
+    /// Map of trusted issuers to their configuration.
+    pub issuers: HashMap<TrustedIssuer, TrustedIssuerConfig>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_config() {
+        let config = Config::default();
+
+        assert_eq!(config.server.host, "127.0.0.1");
+        assert_eq!(config.server.port, 3000);
+        assert_eq!(config.oauth.access_token_ttl.as_secs(), 43200);
+        assert_eq!(config.oauth.refresh_token_ttl.as_secs(), 1209600);
+    }
+
+    #[test]
+    fn test_config_serialization() {
+        let config = Config::default();
+        let toml = toml::to_string(&config).unwrap();
+
+        // Verify it contains expected sections
+        assert!(toml.contains("[server]"));
+        assert!(toml.contains("[database]"));
+        assert!(toml.contains("[webauthn]"));
+        assert!(toml.contains("[oauth]"));
+    }
+}

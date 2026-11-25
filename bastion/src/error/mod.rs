@@ -1,0 +1,240 @@
+//! Error types for Bastion OAuth2 provider
+
+use std::borrow::Cow;
+
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+use thiserror::Error;
+
+mod auth;
+mod common;
+mod oauth;
+
+pub use auth::{AuthError, AuthErrorKind, CeremonyType};
+pub use common::CommonError;
+pub use oauth::{OAuthError, OAuthErrorKind};
+
+/// Main error type for Bastion
+#[derive(Debug, Error, Clone)]
+pub enum Error {
+    /// OAuth-related errors
+    #[error(transparent)]
+    OAuth(#[from] OAuthError),
+
+    /// Authentication and WebAuthn errors
+    #[error(transparent)]
+    Auth(#[from] AuthError),
+
+    /// Common infrastructure errors
+    #[error(transparent)]
+    Common(#[from] CommonError),
+}
+
+impl Error {
+    /// Convert error to HTTP status code
+    pub fn status_code(&self) -> StatusCode {
+        match self {
+            Error::OAuth(e) => e.status_code(),
+            Error::Auth(e) => e.status_code(),
+            Error::Common(CommonError::InvalidRequest(_)) => StatusCode::BAD_REQUEST,
+            Error::Common(CommonError::Csrf(_)) => StatusCode::BAD_REQUEST,
+            Error::Common(CommonError::Unauthorized) => StatusCode::UNAUTHORIZED,
+            Error::Common(CommonError::Forbidden) => StatusCode::FORBIDDEN,
+            Error::Common(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    /// Convert error to OAuth2 error code
+    pub fn oauth_error_code(&self) -> &'static str {
+        match self {
+            Error::OAuth(e) => e.oauth_error_code(),
+            Error::Auth(e) => e.oauth_error_code(),
+            Error::Common(CommonError::InvalidRequest(_)) => "invalid_request",
+            Error::Common(CommonError::Csrf(_)) => "invalid_request",
+            Error::Common(CommonError::Unauthorized) => "access_denied",
+            Error::Common(CommonError::Forbidden) => "access_denied",
+            Error::Common(_) => "server_error",
+        }
+    }
+
+    pub fn user_description(&self) -> Cow<'static, str> {
+        match self {
+            Error::OAuth(e) => e.kind().description().to_owned().into(),
+            Error::Auth(e) => e.kind().to_string().into(),
+            Error::Common(CommonError::Unauthorized) => "Unauthorized".into(),
+            Error::Common(CommonError::Forbidden) => "Forbidden".into(),
+            Error::Common(CommonError::InvalidRequest(_)) => "Invalid Request".into(),
+            Error::Common(CommonError::Csrf(_)) => "Invalid Request".into(),
+            Error::Common(_) => "Server Error".into(),
+        }
+    }
+
+    /// The description that is safe to send to an API caller.
+    ///
+    /// [`Error::invalid_request`] messages describe the request itself (a
+    /// missing parameter, say) and are written for the caller, so they are kept.
+    /// Every other error is reduced to [`Error::user_description`]: their
+    /// context and source describe what the server evaluated, not what the
+    /// caller sent.
+    pub fn public_description(&self) -> Cow<'static, str> {
+        match self {
+            Error::Common(CommonError::InvalidRequest(message)) => message.clone().into(),
+            _ => self.user_description(),
+        }
+    }
+
+    // Helper constructors for common error patterns
+    pub fn invalid_request(msg: impl Into<String>) -> Self {
+        Error::Common(CommonError::InvalidRequest(msg.into()))
+    }
+
+    pub fn unauthorized() -> Self {
+        Error::Common(CommonError::Unauthorized)
+    }
+
+    pub fn forbidden() -> Self {
+        Error::Common(CommonError::Forbidden)
+    }
+
+    pub fn internal(msg: impl Into<String>) -> Self {
+        Error::Common(CommonError::Internal(msg.into()))
+    }
+
+    pub fn config(msg: impl Into<String>) -> Self {
+        Error::Common(CommonError::Config(msg.into()))
+    }
+
+    pub fn csrf(msg: impl Into<String>) -> Self {
+        Error::Common(CommonError::Csrf(msg.into()))
+    }
+
+    pub fn mail(msg: impl Into<String>) -> Self {
+        Error::Common(CommonError::Mail(msg.into()))
+    }
+}
+
+impl Error {
+    /// Render this error as the JSON body used by API (`/api`) endpoints.
+    ///
+    /// This is the canonical machine-readable representation
+    /// (`{ "error", "error_description" }`). HTML, login-redirect and HTMX
+    /// presentations are chosen by the response-rendering middleware in
+    /// [`crate::server`], which calls this for requests that want JSON.
+    ///
+    /// The description is [`Error::public_description`]: callers are told what
+    /// kind of failure happened, never the internal context or source (which
+    /// can name expected values, claim contents, or which check failed). The
+    /// full error is logged by the middleware instead.
+    pub fn as_json_response(&self) -> Response {
+        let body = Json(json!({
+            "error": self.oauth_error_code(),
+            "error_description": self.public_description(),
+        }));
+
+        (self.status_code(), body).into_response()
+    }
+}
+
+/// Convert an [`enum@Error`] into an HTTP response.
+///
+/// The error is stashed in the response extensions with only its status code on
+/// the body; the top-level middleware ([`crate::server::render_errors`]) removes
+/// it and renders the presentation appropriate to the request (JSON for `/api`,
+/// an HTML error page, a login redirect for unauthenticated navigations, or an
+/// HTMX-aware response). The bare status is a safe fallback if that layer is
+/// ever absent (e.g. a handler invoked directly in a test).
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let mut response = self.status_code().into_response();
+        response.extensions_mut().insert(self);
+        response
+    }
+}
+
+// Convenience conversions from external types
+impl From<toasty::Error> for Error {
+    fn from(error: toasty::Error) -> Self {
+        Error::Common(CommonError::from(error))
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Error::Common(CommonError::from(error))
+    }
+}
+
+impl From<webauthn_rs::prelude::WebauthnError> for Error {
+    fn from(error: webauthn_rs::prelude::WebauthnError) -> Self {
+        Error::Auth(AuthError::from(error))
+    }
+}
+
+/// Result type alias for Bastion operations
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_error_status_codes() {
+        assert_eq!(
+            Error::Auth(
+                AuthError::builder(AuthErrorKind::AccountNotFound)
+                    .email("test")
+                    .build()
+            )
+            .status_code(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            Error::Auth(AuthError::builder(AuthErrorKind::InvalidCredentials).build())
+                .status_code(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            Error::invalid_request("bad").status_code(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            Error::internal("oops").status_code(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[test]
+    fn test_oauth_error_codes() {
+        assert_eq!(
+            Error::invalid_request("test").oauth_error_code(),
+            "invalid_request"
+        );
+        assert_eq!(Error::unauthorized().oauth_error_code(), "access_denied");
+        assert_eq!(
+            Error::OAuth(OAuthError::new(OAuthErrorKind::InvalidGrant)).oauth_error_code(),
+            "invalid_grant"
+        );
+    }
+
+    #[test]
+    fn test_error_conversion() {
+        let oauth_err = OAuthError::builder(OAuthErrorKind::InvalidClient)
+            .client_id("test")
+            .build();
+        let err: Error = oauth_err.into();
+        assert_eq!(err.oauth_error_code(), "invalid_client");
+    }
+
+    #[test]
+    fn test_helper_constructors() {
+        let err = Error::invalid_request("test");
+        assert!(matches!(err, Error::Common(CommonError::InvalidRequest(_))));
+
+        let err = Error::unauthorized();
+        assert!(matches!(err, Error::Common(CommonError::Unauthorized)));
+    }
+}

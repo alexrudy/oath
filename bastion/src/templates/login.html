@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}Login - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-4">Sign In</h2>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">
+                    {{ error }}
+                </div>
+                {% endif %}
+
+                <form id="loginForm" method="post">
+                    <div class="mb-3">
+                        <label for="email" class="form-label">Email address</label>
+                        <input type="email" class="form-control" id="email" name="email" required autofocus>
+                    </div>
+
+                    {% if passwords_allowed %}
+                    <div class="mb-3">
+                        <label for="password" class="form-label">Password</label>
+                        <input type="password" class="form-control" id="password" name="password">
+                    </div>
+                    {% endif %}
+                    {% if return_to %}
+                    <input type="hidden" id="returnTo" name="return_to" value="{{ return_to }}">
+                    {% endif %}
+                    <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}">
+
+                    <div>
+                        {% if passwords_allowed %}
+                            <button type="submit" name="via" value="password" class="btn btn-primary">Sign in with Password</button>
+                            <button type="submit" name="via" value="passkey" class="btn btn-outline-primary">Sign In with Passkey</button>
+                            {% if recovery_enabled %}
+                            <button type="submit" name="via" value="forgot-password" class="btn btn-outline-secondary" formaction="/forgot">Forgot Password?</button>
+                            {% endif %}
+                        {% else %}
+                            <button type="submit" name="via" value="passkey" class="btn btn-primary">Sign In with Passkey</button>
+                            {% if recovery_enabled %}
+                            <button type="submit" name="via" value="forgot-password" class="btn btn-outline-secondary" formaction="/forgot">Lost Passkey?</button>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                </form>
+
+
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/login.js"></script>
+{% endblock %}

@@ -1,0 +1,138 @@
+//! WebAuthn credential storage models
+//!
+//! Since WebAuthn state objects implement serde, we can serialize them directly.
+//! However, we wrap them in our own types to add metadata.
+
+use std::time::Duration;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+// Note: We don't import the WebAuthn types here directly since they're generic.
+// Instead, we'll use them via the auth module when needed.
+
+/// WebAuthn session for registration ceremony
+///
+/// This is stored in-memory or in a temporary cache during the registration flow.
+/// The actual WebAuthn state is kept in the auth module.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegistrationSession {
+    /// Session ID
+    pub session_id: Uuid,
+
+    /// The account being created, or changed, by this ceremony
+    pub account_id: Uuid,
+
+    /// When this session was created
+    pub created_at: Timestamp,
+
+    /// When this session expires
+    pub expires_at: Timestamp,
+
+    /// User-defined passkey name
+    pub passkey: String,
+
+    /// Where to redirect the user after successful registration
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl RegistrationSession {
+    /// Create a new registration session
+    pub fn new(
+        account_id: Uuid,
+        passkey: String,
+        ttl: Duration,
+        return_to: Option<String>,
+    ) -> Self {
+        let now = Timestamp::now();
+        Self {
+            session_id: Uuid::now_v7(),
+            account_id,
+            created_at: now,
+            expires_at: now + ttl,
+            passkey,
+            return_to,
+        }
+    }
+
+    /// Check if session is expired
+    pub fn is_expired(&self) -> bool {
+        Timestamp::now() > self.expires_at
+    }
+}
+
+/// WebAuthn session for authentication ceremony
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthenticationSession {
+    /// Session ID
+    pub session_id: Uuid,
+
+    /// The account being authenticated
+    pub account_id: Uuid,
+
+    /// When this session was created
+    pub created_at: Timestamp,
+
+    /// When this session expires
+    pub expires_at: Timestamp,
+
+    /// Return URL to redirect to after successful authentication
+    pub return_to: Option<String>,
+}
+
+impl AuthenticationSession {
+    /// Create a new authentication session
+    pub fn new(account_id: Uuid, ttl: Duration, return_to: Option<String>) -> Self {
+        let now = Timestamp::now();
+        Self {
+            session_id: Uuid::now_v7(),
+            account_id,
+            created_at: now,
+            expires_at: now + ttl,
+            return_to,
+        }
+    }
+
+    /// Check if session is expired
+    pub fn is_expired(&self) -> bool {
+        Timestamp::now() > self.expires_at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_registration_session() {
+        let account_id = Uuid::now_v7();
+        let session = RegistrationSession::new(
+            account_id,
+            "Passkey".to_string(),
+            Duration::from_mins(10),
+            None,
+        );
+        assert_eq!(session.account_id, account_id);
+        assert!(!session.is_expired());
+    }
+
+    #[test]
+    fn test_authentication_session() {
+        let account_id = Uuid::now_v7();
+        let session = AuthenticationSession::new(account_id, Duration::from_mins(10), None);
+        assert_eq!(session.account_id, account_id);
+        assert!(!session.is_expired());
+    }
+
+    #[test]
+    fn test_session_expiry() {
+        let mut session =
+            RegistrationSession::new(Uuid::now_v7(), "Passkey".to_string(), Duration::ZERO, None);
+        // Expired 1 minute ago
+        session.expires_at -= Duration::from_mins(1);
+
+        assert!(session.is_expired());
+    }
+}

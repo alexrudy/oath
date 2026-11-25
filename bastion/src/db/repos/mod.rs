@@ -1,0 +1,105 @@
+//! Repositories: the only code that talks to Toasty.
+//!
+//! Each repository is a cheap, borrowed view onto a [`Database`] (obtained from
+//! a method on it, such as [`Database::accounts`]). Repositories take and return
+//! domain types and own the conversion to and from [`entities`](super::entities).
+//! They do persistence only: business rules (expiry checks, password
+//! verification, who may do what) stay in the managers that call them. Where an
+//! operation must be atomic (consuming a one-time code, changing an account
+//! under a concurrent update) the repository does it in one transaction.
+
+mod accounts;
+mod authorizations;
+mod clients;
+mod grants;
+mod keys;
+mod outbox;
+mod registration_links;
+mod revoked_tokens;
+mod sessions;
+mod trust;
+
+pub use accounts::Accounts;
+pub use authorizations::Authorizations;
+pub use clients::Clients;
+pub use grants::Grants;
+pub use keys::{Keys, WebKeys};
+pub use outbox::{Outbox, SentMessage};
+pub use registration_links::{Completion, RegistrationLinks};
+pub use revoked_tokens::RevokedTokens;
+pub use sessions::Sessions;
+pub use trust::{TrustedPublishers, TrustedTokens};
+
+use super::Database;
+
+impl Database {
+    /// Delete everything that has expired: ceremony sessions, authorization codes
+    /// and registration links. Safe to run at any time.
+    pub async fn purge_expired(&self) -> crate::error::Result<()> {
+        self.sessions().delete_expired().await?;
+        self.grants().delete_expired().await?;
+        self.registration_links().delete_expired().await?;
+        self.trusted_tokens().delete_expired().await?;
+        Ok(())
+    }
+
+    /// Accounts and their passkeys.
+    pub fn accounts(&self) -> Accounts<'_> {
+        Accounts::new(self)
+    }
+
+    /// The applications each account has authorized.
+    pub fn authorizations(&self) -> Authorizations<'_> {
+        Authorizations::new(self)
+    }
+
+    /// Registered OAuth clients.
+    pub fn clients(&self) -> Clients<'_> {
+        Clients::new(self)
+    }
+
+    /// OAuth authorization codes.
+    pub fn grants(&self) -> Grants<'_> {
+        Grants::new(self)
+    }
+
+    /// Signing and cookie keys.
+    pub fn keys(&self) -> Keys<'_> {
+        Keys::new(self)
+    }
+
+    /// Mail recorded by the database mailer.
+    pub fn outbox(&self) -> Outbox<'_> {
+        Outbox::new(self)
+    }
+
+    /// One-time account registration and recovery links.
+    pub fn registration_links(&self) -> RegistrationLinks<'_> {
+        RegistrationLinks::new(self)
+    }
+
+    /// Revoked tokens.
+    pub fn revoked_tokens(&self) -> RevokedTokens<'_> {
+        RevokedTokens::new(self)
+    }
+
+    /// In-flight WebAuthn ceremonies.
+    pub fn sessions(&self) -> Sessions<'_> {
+        Sessions::new(self)
+    }
+
+    /// Trusted publishers.
+    pub fn trusted_publishers(&self) -> TrustedPublishers<'_> {
+        TrustedPublishers::new(self)
+    }
+
+    /// Trusted Tokens
+    pub fn trusted_tokens(&self) -> TrustedTokens<'_> {
+        TrustedTokens::new(self)
+    }
+
+    /// Web Key sets
+    pub fn web_keys(&self) -> WebKeys<'_> {
+        WebKeys::new(self)
+    }
+}

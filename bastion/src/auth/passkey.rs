@@ -1,0 +1,471 @@
+//! Passkey authentication using WebAuthn
+
+use crate::auth::registration::{completed, link_unusable, load_link};
+use crate::config::Config;
+use crate::db::Database;
+use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::registration::RegistrationMode;
+use crate::models::{Account, RegistrationLink};
+use crate::passwords::{Passcode, PasswordError};
+use uuid::Uuid;
+use webauthn_rs::prelude::*;
+
+/// What using `link` on the passkey path does to the account: the new account
+/// with this passkey, or the existing account with the passkey added.
+fn account_with_passkey(
+    link: &RegistrationLink,
+    existing: Option<Account>,
+    passkey: Passkey,
+    name: String,
+) -> Result<Account> {
+    let missing_account = |account_id: Uuid| {
+        AuthError::builder(AuthErrorKind::AccountNotFound)
+            .account_id(account_id)
+            .ceremony_type(CeremonyType::Registration)
+            .context("account not found for passkey addition")
+            .build()
+    };
+
+    let mut account = match &link.registration {
+        RegistrationMode::NewAccount { account, email, .. } => {
+            if existing.is_some() {
+                return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                    .account_id(*account)
+                    .ceremony_type(CeremonyType::Registration)
+                    .context("link not valid for existing account")
+                    .build()
+                    .into());
+            }
+            Account::with_id(*account, email.clone())
+        }
+        RegistrationMode::AddPasskey {
+            account: account_id,
+        }
+        | RegistrationMode::ResetPasskey {
+            account: account_id,
+            ..
+        } => {
+            // The link names the account it was issued for. If that account has
+            // since been deleted and re-registered under the same email, the
+            // link must not add a passkey to the new owner's account.
+            existing
+                .filter(|account| account.id == *account_id)
+                .ok_or_else(|| missing_account(*account_id))?
+        }
+        RegistrationMode::ResetPassword { account, .. } => {
+            tracing::error!(account_id = %account, "Reset password link used on passkey path");
+            return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                .account_id(*account)
+                .ceremony_type(CeremonyType::Registration)
+                .context("link not valid for passkey addition")
+                .build()
+                .into());
+        }
+    };
+    account.add_passkey(passkey, name);
+    Ok(account)
+}
+
+/// The email of an existing account, which the authenticator shows as the name
+/// of the passkey. Errors if the account is gone.
+async fn existing_account_email(db: &Database, account_id: Uuid) -> Result<String> {
+    Ok(db
+        .accounts()
+        .get_by_id(account_id)
+        .await?
+        .ok_or_else(|| {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .account_id(account_id)
+                .ceremony_type(CeremonyType::Registration)
+                .context("account not found to register a passkey")
+                .build()
+        })?
+        .email)
+}
+
+/// Manages WebAuthn passkey registration and authentication
+#[derive(Debug)]
+pub struct PasskeyManager {
+    webauthn: Webauthn,
+}
+
+impl PasskeyManager {
+    /// Create a new passkey manager
+    pub fn new(config: &Config) -> Result<Self> {
+        let rp_id = config.webauthn.rp_id.clone();
+        let rp_origin = Url::parse(&config.webauthn.origin)
+            .map_err(|e| Error::config(format!("Invalid WebAuthn origin: {}", e)))?;
+
+        let builder = WebauthnBuilder::new(&rp_id, &rp_origin)
+            .map_err(|e| Error::config(format!("Failed to create WebAuthn builder: {}", e)))?;
+
+        let webauthn = builder
+            .rp_name(&config.webauthn.rp_name)
+            .build()
+            .map_err(|e| Error::config(format!("Failed to build WebAuthn: {}", e)))?;
+
+        Ok(Self { webauthn })
+    }
+
+    /// Start passkey registration ceremony
+    ///
+    /// Validates the registration link and temporary password, then initiates
+    /// the WebAuthn registration ceremony. Returns the id of the account the
+    /// ceremony is for, which is also its WebAuthn user handle.
+    #[tracing::instrument(skip(self, db, registration_code))]
+    pub async fn start_token_registration(
+        &self,
+        db: &Database,
+        token: Uuid,
+        registration_code: &Passcode,
+    ) -> Result<(Uuid, CreationChallengeResponse, PasskeyRegistration)> {
+        tracing::info!("Starting passkey registration");
+
+        // Load registration link
+        let link = load_link(db, token).await?;
+
+        // Validate link
+        if !link.is_valid() {
+            let kind = if link.used {
+                AuthErrorKind::RegistrationLinkUsed
+            } else {
+                AuthErrorKind::RegistrationLinkInvalid
+            };
+            return Err(AuthError::builder(kind)
+                .account_id(link.account_id())
+                .ceremony_type(CeremonyType::Registration)
+                .context(if link.used {
+                    "registration link already used"
+                } else {
+                    "registration link expired or invalid"
+                })
+                .build()
+                .into());
+        }
+
+        // The WebAuthn user handle is the account id. The email is only the name
+        // the authenticator shows, so it is looked up here for an existing
+        // account.
+        let account_id = link.account_id();
+        let user_name = match &link.registration {
+            RegistrationMode::NewAccount {
+                email, code_hash, ..
+            } => {
+                if let Some(code_hash) = code_hash {
+                    code_hash
+                        .verify_code(registration_code)
+                        .map_err(|err| match err {
+                            PasswordError::Internal(msg) => crate::error::Error::internal(msg),
+                            PasswordError::Invalid => {
+                                AuthError::builder(AuthErrorKind::InvalidCredentials)
+                                    .ceremony_type(CeremonyType::Registration)
+                                    .account_id(account_id)
+                                    .context("password verification failed")
+                                    .build()
+                                    .into()
+                            }
+                        })?;
+                }
+
+                // Check if account already exists
+                if db.accounts().email_exists(email).await? {
+                    return Err(Error::invalid_request("Account already exists"));
+                }
+
+                email.clone()
+            }
+
+            RegistrationMode::ResetPasskey { account, code_hash } => {
+                code_hash
+                    .verify_code(registration_code)
+                    .map_err(|err| match err {
+                        PasswordError::Internal(msg) => crate::error::Error::internal(msg),
+                        PasswordError::Invalid => {
+                            AuthError::builder(AuthErrorKind::InvalidCredentials)
+                                .ceremony_type(CeremonyType::Registration)
+                                .account_id(*account)
+                                .context("password verification failed")
+                                .build()
+                                .into()
+                        }
+                    })?;
+
+                existing_account_email(db, *account).await?
+            }
+            RegistrationMode::AddPasskey { account } => {
+                existing_account_email(db, *account).await?
+            }
+            RegistrationMode::ResetPassword { account, .. } => {
+                return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
+                    .account_id(*account)
+                    .ceremony_type(CeremonyType::Registration)
+                    .context("link not valid for passkey addition")
+                    .build()
+                    .into());
+            }
+        };
+
+        // Start WebAuthn registration
+        let (challenge, registration_state) = self.webauthn.start_passkey_registration(
+            account_id, &user_name, &user_name,
+            None, // No exclude credentials for new registration
+        )?;
+
+        tracing::debug!(%account_id, "Registration challenge created");
+
+        Ok((account_id, challenge, registration_state))
+    }
+
+    /// Finish passkey registration ceremony
+    ///
+    /// Verifies the credential from the browser and creates the account.
+    #[tracing::instrument(skip(self, db, reg))]
+    pub async fn finish_token_registration(
+        &self,
+        db: &Database,
+        token: Uuid,
+        reg: &RegisterPublicKeyCredential,
+        state: PasskeyRegistration,
+        name: &str,
+    ) -> Result<Account> {
+        tracing::info!("Finishing passkey registration");
+
+        // Read the link first, to reject a bad one before doing any slow work.
+        let link = load_link(db, token).await?;
+        if !link.is_valid() {
+            return Err(link_unusable(&link));
+        }
+
+        // Verify the credential, before the database is locked.
+        let passkey = self.webauthn.finish_passkey_registration(reg, &state)?;
+        let name = name.to_string();
+
+        // Then the account is written and the link spent in one transaction, so
+        // a failure cannot leave one without the other, and a link used twice
+        // at once completes only once.
+        let account = completed(
+            db.registration_links()
+                .complete(token, move |link, existing| {
+                    account_with_passkey(link, existing, passkey, name)
+                })
+                .await?,
+        )?;
+
+        tracing::info!(account_id = %account.id, "Passkey set for account");
+
+        Ok(account)
+    }
+
+    /// Start passkey authentication ceremony
+    ///
+    /// Initiates WebAuthn authentication for the account with this email: the
+    /// email is only how a person says who they are. Returns the id of the
+    /// account, which the rest of the ceremony uses.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn start_authentication(
+        &self,
+        db: &Database,
+        email: &str,
+    ) -> Result<(Uuid, RequestChallengeResponse, PasskeyAuthentication)> {
+        tracing::info!(email = %email, "Starting passkey authentication");
+
+        // Load account
+        let account: Account = db.accounts().get_by_email(email).await?.ok_or_else(|| {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .email(email)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account not found for authentication")
+                .build()
+        })?;
+
+        // Check if account is active
+        if !account.is_active() {
+            return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+                .account_id(account.id)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account is disabled")
+                .build()
+                .into());
+        }
+
+        // Get passkeys for authentication
+        let passkeys = account.passkeys();
+
+        if passkeys.is_empty() {
+            return Err(Error::invalid_request("Account has no registered passkeys"));
+        }
+
+        // Start WebAuthn authentication
+        let (challenge, auth_state) = self.webauthn.start_passkey_authentication(&passkeys)?;
+
+        tracing::debug!(account_id = %account.id, "Authentication challenge created");
+
+        Ok((account.id, challenge, auth_state))
+    }
+
+    /// Finish passkey authentication ceremony
+    ///
+    /// Verifies the authentication assertion and updates the account.
+    #[tracing::instrument(skip(self, db, state, auth))]
+    pub async fn finish_authentication(
+        &self,
+        db: &Database,
+        account_id: Uuid,
+        auth: &PublicKeyCredential,
+        state: PasskeyAuthentication,
+    ) -> Result<Account> {
+        tracing::info!(%account_id, "Finishing passkey authentication");
+
+        let missing_account = || {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .account_id(account_id)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account not found for authentication completion")
+                .build()
+        };
+
+        // Verify the authentication
+        let auth_result = self.webauthn.finish_passkey_authentication(auth, &state)?;
+
+        let account = if auth_result.needs_update() {
+            // Update the passkey counter on the stored account itself, so a
+            // concurrent change to the account is not overwritten.
+            db.accounts()
+                .update(account_id, |account| {
+                    account.update_passkey(&auth_result)?;
+                    Ok(account.clone())
+                })
+                .await?
+        } else {
+            db.accounts().get_by_id(account_id).await?
+        }
+        .ok_or_else(missing_account)?;
+
+        tracing::info!(%account_id, "Authentication successful");
+
+        Ok(account)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn test_passkey_manager_creation() {
+        let config = Config::default();
+        let manager = PasskeyManager::new(&config);
+        assert!(manager.is_ok());
+    }
+
+    const TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+
+    fn kind(error: &Error) -> AuthErrorKind {
+        match error {
+            Error::Auth(error) => error.kind(),
+            other => panic!("expected an auth error, got {other}"),
+        }
+    }
+
+    #[test]
+    fn a_new_account_link_creates_an_account_with_the_passkey() {
+        let link = RegistrationLink::new_insecure("Alice@Example.com".into(), TTL);
+
+        let account = account_with_passkey(
+            &link,
+            None,
+            crate::db::testing::passkey(b"laptop-key"),
+            "laptop".into(),
+        )
+        .unwrap();
+        assert_eq!(account.email, "alice@example.com");
+        assert_eq!(account.id, link.account_id());
+        assert_eq!(account.passkeys.len(), 1);
+        assert_eq!(account.passkeys[0].name, "laptop");
+    }
+
+    #[test]
+    fn a_new_account_link_refuses_an_existing_account() {
+        let link = RegistrationLink::new_insecure("alice@example.com".into(), TTL);
+        let existing = Account::new("alice@example.com".into());
+
+        let error = account_with_passkey(
+            &link,
+            Some(existing),
+            crate::db::testing::passkey(b"laptop-key"),
+            "laptop".into(),
+        )
+        .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+
+    #[test]
+    fn add_and_reset_links_add_a_passkey_to_the_account_they_were_issued_for() {
+        let account = Account::new("alice@example.com".into());
+        let links = [
+            RegistrationLink::add_passkey(account.id, TTL),
+            RegistrationLink::reset_passkey(account.id, Passcode::generate().hash().unwrap(), TTL),
+        ];
+
+        for link in links {
+            let updated = account_with_passkey(
+                &link,
+                Some(account.clone()),
+                crate::db::testing::passkey(b"new-key--"),
+                "new".into(),
+            )
+            .unwrap();
+            assert_eq!(updated.id, account.id);
+            assert_eq!(updated.passkeys.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_passkey_link_does_not_apply_to_a_different_account_with_the_same_email() {
+        let old_owner = Account::new("alice@example.com".into());
+        let link = RegistrationLink::add_passkey(old_owner.id, TTL);
+
+        // The account was deleted and registered again: new id, same email.
+        let new_owner = Account::new("alice@example.com".into());
+        for existing in [Some(new_owner), None] {
+            let error = account_with_passkey(
+                &link,
+                existing,
+                crate::db::testing::passkey(b"new-key--"),
+                "new".into(),
+            )
+            .unwrap_err();
+            assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
+        }
+    }
+
+    #[test]
+    fn a_password_reset_link_does_not_work_on_the_passkey_path() {
+        let link = RegistrationLink::reset_password(Uuid::now_v7(), None, TTL);
+
+        let error = account_with_passkey(
+            &link,
+            None,
+            crate::db::testing::passkey(b"new-key--"),
+            "new".into(),
+        )
+        .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+
+    #[tokio::test]
+    async fn test_start_registration_invalid_link() {
+        let config = Config::default();
+        let manager = PasskeyManager::new(&config).unwrap();
+        let db = Database::in_memory().await.unwrap();
+        db.migrate().await.unwrap();
+
+        let result = manager
+            .start_token_registration(&db, Uuid::now_v7(), &Passcode::generate())
+            .await;
+
+        // Should fail because registration link doesn't exist
+        assert!(result.is_err());
+    }
+}

@@ -1,0 +1,40 @@
+use toasty::Deferred;
+use uuid::Uuid;
+
+use super::{AuthorizationRow, PasskeyRow};
+
+/// A user account.
+///
+/// Passkeys and authorizations live in their own tables and are attached to the
+/// domain [`Account`](crate::models::Account) when it is loaded. Deleting an
+/// account cascades to both (Toasty deletes `has_many` children).
+///
+/// Load the relations with `.include(AccountRow::fields().passkeys())`; reading
+/// an un-included relation with `.get()` panics.
+#[derive(Debug, toasty::Model)]
+#[table = "accounts"]
+pub struct AccountRow {
+    #[key]
+    pub id: Uuid,
+
+    /// Always stored lower-cased; see the accounts repository.
+    #[unique]
+    pub email: String,
+
+    /// `active` or `disabled`.
+    pub status: String,
+
+    pub admin: bool,
+
+    /// PHC-format password hash (`$argon2id$...`); `NULL` when no password is
+    /// set. See `PasswordHash::as_phc` and `PasswordHash::from_phc`.
+    pub password: Option<String>,
+
+    pub created_at: i64,
+
+    #[has_many(pair = account)]
+    pub passkeys: Deferred<Vec<PasskeyRow>>,
+
+    #[has_many(pair = account)]
+    pub authorizations: Deferred<Vec<AuthorizationRow>>,
+}

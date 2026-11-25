@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}Account - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">Manage Account</h2>
+
+                {% include "account-detail-section.html" %}
+
+                <div class="mb-4">
+                    <h5>Passkeys</h5>
+                    <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
+                        {% for passkey in account.passkeys %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="mb-1">{{ passkey.name }}</h6>
+                                <small class="text-muted">Registered {{ passkey.created_at }}</small>
+                            </div>
+                            <div>
+                                <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/passkeys/{{ passkey.id }}">Revoke</button>
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    <div class="my-2">
+                    {% if user.id == account.id %}
+                        <a href="/new-passkey" class="btn btn-outline-secondary">Add a new Passkey</a>
+                    {% else %}
+                        <form action="/reset/passkey" method="post" id="accountResetForm">
+                            <input type="hidden" id="account" name="account" value="{{ account.id }}" />
+                            <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+                            <button type="submit" class="btn btn-outline-warning">Reset Passkeys</button>
+                        </form>
+                    {% endif %}
+                    </div>
+                </div>
+
+                {% if passwords_allowed or account.password %}
+                <div class="mb-4">
+                    <h5>Password</h5>
+                    {% if user.id == account.id %}
+                        <a href="/set-password" class="btn btn-outline-secondary">Set password</a>
+                    {% else %}
+                        <form action="/reset/password" method="post" id="passwordResetForm">
+                            <input type="hidden" id="account" name="account" value="{{ account.id }}" />
+                            <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+                            <button type="submit" class="btn btn-outline-warning">Reset Password</button>
+                        </form>
+                    {% endif %}
+                    {% if account.password %}
+                        <div class="my-2">
+                            <button type="submit" class="btn btn-outline-danger" hx-delete="/account/{{ account.id }}/password">Revoke password</button>
+                        </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                <hr>
+
+                <h5>Authorized Applications</h5>
+                {% if authorizations %}
+                <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
+                    {% for auth in authorizations %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="mb-1">{{ auth.client_name }}</h6>
+                            <small class="text-muted">Granted {{ auth.granted_at }}</small>
+                            <small class="text-muted">Last Used {{ auth.last_used }}</small>
+                        </div>
+                        <div>
+                            <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/authorizations/{{ auth.id }}">Revoke</button>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-muted">No authorized applications.</p>
+                {% endif %}
+
+                {% if user.id == account.id %}
+                <hr>
+                <a href="/logout" class="btn btn-outline-secondary">Sign Out</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<meta name="csrf" content="{{ csrf }}">
+<script src="/static/htmx.js"></script>
+{% endblock %}

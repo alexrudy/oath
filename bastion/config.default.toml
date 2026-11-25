@@ -1,0 +1,49 @@
+[server]
+host = "127.0.0.1"
+port = 3000
+origin = "http://localhost:3000"
+csrf_ttl = "14days"
+
+[database]
+path = "bastion.db"
+
+[webauthn]
+rp_name = "Bastion OAuth"
+rp_id = "localhost"
+origin = "http://localhost:3000"
+session_timeout = "10m"
+session_cleanup = "12h"
+
+[oauth]
+issuer = "http://localhost:3000"
+access_token_ttl = "12h"
+refresh_token_ttl = "14days"
+authorization_code_ttl = "10m"
+id_token_ttl = "1h"
+registration_link_ttl = "7days"
+
+[registration]
+new_account_ttl = "7days"
+reset_account_ttl = "15m"
+add_passkey_ttl = "10m"
+password_reset_ttl = "30m"
+allow_insecure = false
+allow_password_accounts = false
+
+[site]
+name = "Bastion OAuth"
+
+[mail]
+from = "noreply@localhost"
+backend = "Database"
+
+# Trusted publishing: external OIDC issuers whose tokens may be exchanged.
+# Bastion finds an issuer's signing keys through its OIDC discovery document,
+# and refetches them when they are older than `refresh` or a token needs a key
+# it has not seen.
+#
+# [trusted.issuers.github]
+# refresh = "1h"
+# # Only for an issuer without a discovery document:
+# # jwks_uri = "https://token.actions.githubusercontent.com/.well-known/jwks"
+# [trusted.issuers.github.claims]

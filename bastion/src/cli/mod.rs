@@ -1,0 +1,63 @@
+//! CLI commands for Bastion OAuth2 provider
+
+pub mod accounts;
+pub mod clients;
+pub mod config;
+pub mod db;
+pub mod keys;
+pub mod mail;
+pub mod server;
+pub mod sessions;
+
+use clap::{Parser, Subcommand};
+
+/// Bastion OAuth2 Provider
+#[derive(Debug, Parser)]
+#[command(name = "bastion")]
+#[command(about = "Private OAuth2 provider with passkey authentication", long_about = None)]
+pub struct Cli {
+    /// Path to configuration file
+    #[arg(short, long, value_name = "FILE")]
+    pub config: Option<String>,
+
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+/// Available commands
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Start the OAuth2 server
+    Server(server::ServerCommand),
+
+    /// Create a new account registration link
+    NewAccount(accounts::NewAccountCommand),
+
+    /// Account management commands
+    #[command(subcommand)]
+    Accounts(accounts::AccountsCommand),
+
+    /// Key generation utilities
+    #[command(subcommand)]
+    Keys(keys::KeysCommand),
+
+    /// Client management utilities
+    #[command(subcommand)]
+    Clients(clients::ClientsCommand),
+
+    /// Session management utilities
+    #[command(subcommand)]
+    Sessions(sessions::SessionsCommand),
+
+    /// Database management commands
+    #[command(subcommand)]
+    Db(db::DbCommand),
+
+    /// Inspect mail recorded by the database mailer
+    #[command(subcommand)]
+    Mail(mail::MailCommand),
+
+    /// Configuration utilities
+    #[command(subcommand)]
+    Config(config::ConfigCommand),
+}

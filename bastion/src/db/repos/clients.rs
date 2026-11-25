@@ -1,0 +1,301 @@
+use crate::db::entities::{AuthorizationRow, OAuthClientRow, TrustedPublisherRow, TrustedTokenRow};
+use crate::db::{Database, time};
+use crate::error::{Error, Result};
+use crate::models::OAuthClient;
+use crate::passwords::PasswordHash;
+
+/// Registered OAuth clients.
+#[derive(Debug, Clone, Copy)]
+pub struct Clients<'a> {
+    database: &'a Database,
+}
+
+impl<'a> Clients<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// The client with this id, if registered.
+    pub async fn get(&self, client_id: &str) -> Result<Option<OAuthClient>> {
+        let mut db = self.database.handle();
+        let row = OAuthClientRow::filter_by_client_id(client_id)
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(client_from_row).transpose()
+    }
+
+    /// Every registered client, ordered by id. Rows that fail to decode are
+    /// logged and skipped.
+    pub async fn list(&self) -> Result<Vec<OAuthClient>> {
+        let mut db = self.database.handle();
+        let rows = OAuthClientRow::all().exec(&mut db).await?;
+
+        let mut clients = Vec::with_capacity(rows.len());
+        for row in rows {
+            let client_id = row.client_id.clone();
+            match client_from_row(row) {
+                Ok(client) => clients.push(client),
+                Err(error) => tracing::warn!(%client_id, %error, "Failed to decode client"),
+            }
+        }
+        clients.sort_by(|a, b| a.client_id.cmp(&b.client_id));
+        Ok(clients)
+    }
+
+    /// Register the client, unless one with this id is already registered.
+    /// Returns whether it was registered.
+    ///
+    /// A client's id is its identity, so it is never replaced: replacing it would
+    /// hand whoever registers over it the secret and redirect domain of a client
+    /// that users have authorized and that publishers mint tokens for. To change a
+    /// client, delete it and register it again.
+    pub async fn create(&self, client: &OAuthClient) -> Result<bool> {
+        if self.get(&client.client_id).await?.is_some() {
+            return Ok(false);
+        }
+
+        let mut db = self.database.handle();
+        let created = OAuthClientRow::create()
+            .client_id(&client.client_id)
+            .domain(&client.domain)
+            .name(&client.name)
+            .client_secret(
+                client
+                    .client_secret
+                    .as_ref()
+                    .map(|hash| hash.as_phc().to_string()),
+            )
+            .created_at(time::to_db(client.created_at))
+            .exec(&mut db)
+            .await;
+
+        match created {
+            Ok(_) => Ok(true),
+            // Another registration can take the id between the check above and
+            // this write. The key refuses this one: not a fault, just a refusal.
+            Err(error) => {
+                if self.get(&client.client_id).await?.is_some() {
+                    Ok(false)
+                } else {
+                    Err(error.into())
+                }
+            }
+        }
+    }
+
+    /// Store the client, replacing any existing client with the same id. For
+    /// setting up tests: see [`Clients::create`] for registering.
+    #[cfg(test)]
+    pub async fn save(&self, client: &OAuthClient) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::upsert_by_client_id(&client.client_id)
+            .domain(&client.domain)
+            .name(&client.name)
+            .client_secret(
+                client
+                    .client_secret
+                    .as_ref()
+                    .map(|hash| hash.as_phc().to_string()),
+            )
+            .created_at(time::to_db(client.created_at))
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
+
+    /// Unregister the client and revoke every user's authorization of it.
+    /// Returns whether the client existed.
+    ///
+    /// Authorizations and trusted publishers go with the client: otherwise
+    /// registering a new client under the same id later would silently inherit the
+    /// old one's consent, and its publishers' right to mint tokens for it.
+    pub async fn delete(&self, client_id: &str) -> Result<bool> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        let Some(row) = OAuthClientRow::filter_by_client_id(client_id)
+            .first()
+            .exec(&mut tx)
+            .await?
+        else {
+            return Ok(false);
+        };
+
+        AuthorizationRow::filter_by_client_id(client_id)
+            .delete()
+            .exec(&mut tx)
+            .await?;
+
+        // Publishers mint tokens for the client, so they go with it, along with
+        // the record of the tokens they handled.
+        for publisher in TrustedPublisherRow::filter_by_client_id(client_id)
+            .exec(&mut tx)
+            .await?
+        {
+            TrustedTokenRow::filter_by_publisher_id(publisher.id)
+                .delete()
+                .exec(&mut tx)
+                .await?;
+            publisher.delete().exec(&mut tx).await?;
+        }
+        row.delete().exec(&mut tx).await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+}
+
+fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
+    let client_secret = row
+        .client_secret
+        .map(PasswordHash::from_phc)
+        .transpose()
+        .map_err(|error| {
+            Error::internal(format!(
+                "Stored secret for client {} is invalid: {error:?}",
+                row.client_id
+            ))
+        })?;
+
+    Ok(OAuthClient {
+        client_id: row.client_id,
+        domain: row.domain,
+        name: row.name,
+        created_at: time::from_db(row.created_at)?,
+        client_secret,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Account;
+    use crate::passwords::Password;
+    use crate::scope::ScopeSet;
+
+    async fn database() -> Database {
+        let database = Database::in_memory().await.unwrap();
+        database.migrate().await.unwrap();
+        database
+    }
+
+    #[tokio::test]
+    async fn public_and_confidential_clients_round_trip() {
+        let database = database().await;
+        let clients = database.clients();
+
+        clients
+            .save(&OAuthClient::new(
+                "public".into(),
+                "app.example.com".into(),
+                "Public".into(),
+            ))
+            .await
+            .unwrap();
+        let secret = Password::generate();
+        clients
+            .save(
+                &OAuthClient::new_confidential(
+                    "confidential".into(),
+                    "app.example.com".into(),
+                    "Confidential".into(),
+                    &secret,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let public = clients.get("public").await.unwrap().unwrap();
+        assert!(!public.is_confidential());
+        assert_eq!(public.domain, "app.example.com");
+
+        let confidential = clients.get("confidential").await.unwrap().unwrap();
+        assert!(confidential.is_confidential());
+        assert!(confidential.verify_secret(secret.as_ref()));
+        assert!(!confidential.verify_secret("wrong"));
+
+        assert!(clients.get("missing").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn saving_replaces_and_listing_is_sorted() {
+        let database = database().await;
+        let clients = database.clients();
+
+        for id in ["zebra", "apple"] {
+            clients
+                .save(&OAuthClient::new(
+                    id.into(),
+                    "a.example.com".into(),
+                    id.into(),
+                ))
+                .await
+                .unwrap();
+        }
+        clients
+            .save(&OAuthClient::new(
+                "apple".into(),
+                "b.example.com".into(),
+                "Renamed".into(),
+            ))
+            .await
+            .unwrap();
+
+        let listed = clients.list().await.unwrap();
+        let ids: Vec<&str> = listed.iter().map(|c| c.client_id.as_str()).collect();
+        assert_eq!(ids, ["apple", "zebra"]);
+        assert_eq!(listed[0].name, "Renamed");
+        assert_eq!(listed[0].domain, "b.example.com");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_client_revokes_its_authorizations() {
+        let database = database().await;
+        let alice = Account::new("alice@example.com".into());
+        database.accounts().save(&alice).await.unwrap();
+        for id in ["doomed", "kept"] {
+            database
+                .clients()
+                .save(&OAuthClient::new(
+                    id.into(),
+                    "a.example.com".into(),
+                    id.into(),
+                ))
+                .await
+                .unwrap();
+            database
+                .authorizations()
+                .grant(alice.id, id, &ScopeSet::default())
+                .await
+                .unwrap();
+        }
+
+        assert!(database.clients().delete("doomed").await.unwrap());
+        assert!(!database.clients().delete("doomed").await.unwrap());
+
+        assert!(database.clients().get("doomed").await.unwrap().is_none());
+        let remaining = database.authorizations().list(alice.id).await.unwrap();
+        let ids: Vec<&str> = remaining.iter().map(|a| a.client_id.as_str()).collect();
+        assert_eq!(ids, ["kept"]);
+
+        // A new client reusing the id starts with no consent.
+        database
+            .clients()
+            .save(&OAuthClient::new(
+                "doomed".into(),
+                "evil.example.com".into(),
+                "x".into(),
+            ))
+            .await
+            .unwrap();
+        assert!(
+            !database
+                .authorizations()
+                .exists(alice.id, "doomed")
+                .await
+                .unwrap()
+        );
+    }
+}

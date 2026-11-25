@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{{ site.name }}{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="bg-light">
+    <nav class="navbar navbar-expand-lg bg-dark" data-bs-theme="dark">
+        <div class="container-fluid">
+            <a href="/" class="navbar-brand mb-0 h1">🔐 {{ site.name }}</a>
+            {% if user %}
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
+              <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbar">
+                <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                {% if user.admin %}
+                <li class="nav-item">
+                    <a href="/accounts" class="nav-link {% if page == 'list-accounts' %}active{% endif %}">Accounts</a>
+                </li>
+                <li class="nav-item">
+                    <a href="/clients" class="nav-link {% if page in ['clients', 'client'] %}active{% endif %}">OAuth Clients</a>
+                </li>
+                {% endif %}
+                <li class="nav-item">
+                    <a href="/account/@me" class="nav-link {% if page == 'profile' %}active{% endif %}">Profile</a>
+                </li>
+                <li class="nav-item">
+                    <a href="/logout" class="nav-link">Logout</a>
+                </li>
+                </ul>
+            </div>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="container mt-5">
+        {% block content %}{% endblock %}
+    </div>
+
+    <script src="https://unpkg.com/htmx.org@2.0.0"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script
+        src="https://cdn.jsdelivr.net/npm/js-base64@3.7.4/base64.min.js"
+        >
+    </script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

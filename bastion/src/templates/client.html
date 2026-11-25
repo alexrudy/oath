@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Client - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">Manage Client</h2>
+
+                {% include "client-detail-section.html" %}
+
+                <div class="mb-4">
+                    <h5>Trusted Publishers</h5>
+                    <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
+                        {% for publisher in publishers %}
+                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                            <div>
+                                <h6 class="mb-1">{{ publisher.issuer }}</h6>
+                                {% for name, value in publisher.claims|items %}
+                                <div><small><kbd>{{ name }}</kbd> = {{ value }}</small></div>
+                                {% endfor %}
+                                <div><small>Scopes: <kbd>{{ publisher.scopes }}</kbd></small></div>
+                                <small class="text-muted">Registered {{ publisher.created_at }}</small>
+                            </div>
+                            <div>
+                                <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens.">Delete</button>
+                            </div>
+                        </li>
+                        {% else %}
+                        <li class="list-group-item text-muted">No trusted publishers</li>
+                        {% endfor %}
+                    </ul>
+                    <div class="my-2">
+                        <a href="/clients/{{ client.client_id }}/publishers/new" class="btn btn-sm btn-outline-primary">Add Publisher</a>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<meta name="csrf" content="{{ csrf }}">
+<script src="/static/htmx.js"></script>
+{% endblock %}
