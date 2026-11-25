@@ -47,7 +47,7 @@ async fn upstream() -> (Uri, Recorder) {
         }
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let authority = format!("http://{}", listener.local_addr().unwrap().to_string())
+    let authority = format!("http://{}", listener.local_addr().unwrap())
         .parse()
         .unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -236,7 +236,7 @@ async fn upstream_failure_is_a_500() {
     // Bind and drop a listener to get a port nothing is listening on.
     let closed: Uri = {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        format!("http://{}", listener.local_addr().unwrap().to_string())
+        format!("http://{}", listener.local_addr().unwrap())
             .parse()
             .unwrap()
     };
@@ -260,7 +260,7 @@ async fn upstream_failure_is_a_500() {
 /// then echoes whatever it receives.
 async fn echo_upgrade_upstream() -> Uri {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let authority = format!("http://{}", listener.local_addr().unwrap().to_string())
+    let authority = format!("http://{}", listener.local_addr().unwrap())
         .parse()
         .unwrap();
     tokio::spawn(async move {
