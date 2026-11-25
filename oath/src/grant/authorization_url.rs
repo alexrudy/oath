@@ -7,9 +7,9 @@ use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
 use crate::grant::pending::PendingAuthorization;
 use crate::nonce::Nonce;
-use crate::pkce::{PkceMethod, PkceVerifier};
 use crate::scope::{Scope, ScopeSet};
 use crate::state::StateToken;
+use oath_pkce::{PkceMethod, PkceVerifier};
 
 /// Builder for the `/authorize` URL the user-agent is redirected to at
 /// the start of the authorization-code flow (RFC 6749 §4.1.1).

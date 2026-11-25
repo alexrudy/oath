@@ -96,9 +96,9 @@ impl From<DeviceCodeRequest> for TokenRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pkce::PkceVerifier;
     use crate::scope::ScopeSet;
     use crate::token::RefreshToken;
+    use oath_pkce::PkceVerifier;
     use secret::Secret;
 
     fn fields_for(request: impl Into<TokenRequest>, redirect: Option<&Uri>) -> String {

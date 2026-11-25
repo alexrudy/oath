@@ -5,7 +5,7 @@
 //! authorization URL; it derives deterministically from the verifier.
 //!
 //! ```
-//! use oath::pkce::{PkceMethod, PkceVerifier};
+//! use oath_pkce::{PkceMethod, PkceVerifier};
 //!
 //! let verifier = PkceVerifier::generate();
 //! let challenge = verifier.challenge();

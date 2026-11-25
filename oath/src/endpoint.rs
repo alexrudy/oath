@@ -524,9 +524,9 @@ mod tests {
     use http::StatusCode;
 
     use crate::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
-    use crate::pkce::PkceVerifier;
     use crate::scope::ScopeSet;
     use crate::token::{RefreshToken, TokenType};
+    use oath_pkce::PkceVerifier;
 
     fn token_uri() -> Uri {
         "https://example.com/oauth/token".parse().unwrap()

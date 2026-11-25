@@ -2,7 +2,7 @@
 
 use http::Uri;
 
-use crate::pkce::PkceVerifier;
+use oath_pkce::PkceVerifier;
 
 /// Request a token by exchanging an authorization code.
 ///
