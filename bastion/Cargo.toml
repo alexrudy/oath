@@ -6,61 +6,58 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-argon2 = "0.6"
-async-trait = "0.1"
-axum = { version = "0.8.9", features = ["json", "original-uri"] }
-axum-extra = { version = "0.12.6", features = ["cookie-signed", "cookie-private", "cookie"] }
-base64 = "0.22"
-camino = { version = "1.2.6", features = ["serde1"] }
-clap = { version = "4.6.7", features = ["derive"] }
-config = { version = "0.15.27", features = ["toml", "json"] }
-data-encoding = "2.11.1"
-der = { version = "0.7.10", features = ["derive", "pem"] }
-form_urlencoded = "1.2.3"
-http = "1.5.0"
-humantime = "2.4.0"
-humantime-serde = "1.1.1"
-hyperdriver = { version = "0.12.8", features = ["tls", "tls-ring"] }
-http-body-util = "0.1.5"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-jaws = { version = "3.0.0-rc1", features = ["claims"] }
-jiff = { version = "1", features = ["serde", "alloc"] }
-mime_guess = "2.0.5"
-minijinja = "2.24.0"
-minijinja-autoreload = { version = "2.24.0", optional = true }
-moka = { version = "0.12.16", features = ["future"] }
+argon2.workspace = true
+async-trait.workspace = true
+axum = { workspace = true, features = ["json", "original-uri"] }
+axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
+base64.workspace = true
+camino = { workspace = true, features = ["serde1"] }
+clap = { workspace = true, features = ["derive"] }
+config = { workspace = true, features = ["toml", "json"] }
+data-encoding.workspace = true
+der = { workspace = true, features = ["derive", "pem"] }
+form_urlencoded.workspace = true
+http.workspace = true
+humantime.workspace = true
+humantime-serde.workspace = true
+hyperdriver.workspace = true
+http-body-util.workspace = true
+rustls.workspace = true
+jaws.workspace = true
+jiff = { workspace = true, features = ["serde", "alloc"] }
+mime_guess.workspace = true
+minijinja.workspace = true
+minijinja-autoreload = { workspace = true, optional = true }
+moka = { workspace = true, features = ["future"] }
 oath-pkce.path = "../oath-pkce"
-once_cell = "1.21"
-rand = "0.10"
-rsa = { version = "0.10.0-rc.18" }
-rust-embed = "8.13.0"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0"
-sha2 = { version = "0.11", features = ["oid"] }
-subtle = "2.6.1"
-thiserror = "2.0"
+rand.workspace = true
+rust-embed.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
+thiserror.workspace = true
 time = "0.3.55"
-toasty = { version = "0.11", default-features = false, features = ["sqlite", "serde", "migration"] }
-toasty-cli = { version = "0.11", optional = true }
-toasty-core = "0.11"
-toasty-driver-sqlite = "0.11"
-tokio = { version = "1", features = ["full"] }
-toml = "*"
-tower = "0.5.3"
-tower-http = { version = "0.6.11", features = ["cors", "trace"] }
-tracing = "0.1.44"
-tracing-error = "0.2"
-tracing-subscriber = "0.3"
-urlencoding = "2.1"
-uuid = { version = "1.29.2", features = ["v7", "serde"] }
-webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
-webauthn-rs-proto = "0.5"
-zeroize = "1"
+toasty = { workspace = true, default-features = false, features = ["sqlite", "serde", "migration"] }
+toasty-cli = { workspace = true, optional = true }
+toasty-core.workspace = true
+toasty-driver-sqlite.workspace = true
+tokio = { workspace = true, features = ["full"] }
+toml.workspace = true
+tower.workspace = true
+tower-http = { workspace = true, features = ["cors", "trace"] }
+tracing.workspace = true
+tracing-error.workspace = true
+tracing-subscriber.workspace = true
+urlencoding.workspace = true
+uuid = { workspace = true, features = ["v7", "serde"] }
+webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
+webauthn-rs-proto.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
-toml = "0.8"
-axum-test = "17"
-tempfile = "3"
+toml.workspace = true
+axum-test.workspace = true
+tempfile.workspace = true
 
 [features]
 autoreload = ["dep:minijinja-autoreload"]

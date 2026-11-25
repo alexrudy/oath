@@ -805,10 +805,12 @@ impl ExpectedParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::oauth::{
         TokenManager,
         testing::{ExternalIssuer, capture_logs, publisher},
     };
+    use jaws::crypto::rsa;
 
     /// What a caller sees for every refused exchange.
     fn assert_bare_invalid_grant(error: &Error) {

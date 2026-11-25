@@ -1,12 +1,13 @@
 //! Shared scaffolding for the end-to-end tests.
 
+use std::sync::LazyLock;
+
 use axum_extra::extract::cookie::Key;
 use axum_test::{TestResponse, TestServer};
-use once_cell::sync::Lazy;
+use jaws::crypto::rsa::PrivateKey;
+use jaws::crypto::rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use rsa::PrivateKey;
-use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use serde::Serialize;
 
 use crate::auth::middleware::cookie_key_to_pem;
@@ -20,7 +21,7 @@ use crate::server::{AppState, create_router};
 
 /// RSA private key (PEM) generated once and shared across tests — RSA key generation is slow,
 /// so paying for it per-test would dominate the suite runtime.
-static RSA_PRIVATE_KEY: Lazy<String> = Lazy::new(|| {
+static RSA_PRIVATE_KEY: LazyLock<String> = LazyLock::new(|| {
     let mut rng = UnwrapErr(SysRng);
     let private = PrivateKey::new(&mut rng, 2048).expect("generate RSA private key");
     private
@@ -30,7 +31,7 @@ static RSA_PRIVATE_KEY: Lazy<String> = Lazy::new(|| {
 });
 
 /// Cookie key generated once
-static TEST_COOKIE_KEY: Lazy<Key> = Lazy::new(Key::generate);
+static TEST_COOKIE_KEY: LazyLock<Key> = LazyLock::new(Key::generate);
 
 /// A fully wired Bastion application under test.
 pub struct TestApp {

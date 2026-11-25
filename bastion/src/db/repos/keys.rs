@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use rsa::PrivateKey;
-use rsa::pkcs8::DecodePrivateKey as _;
+use jaws::crypto::rsa;
+use jaws::crypto::rsa::PrivateKey;
+use jaws::crypto::rsa::pkcs8::DecodePrivateKey as _;
 
 use crate::db::entities::JWT_PRIVATE_KEY;
 use crate::db::entities::SigningKeyRow;

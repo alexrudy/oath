@@ -3,18 +3,18 @@
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::Duration;
 
 use jaws::Token;
+use jaws::crypto::rsa;
+use jaws::crypto::rsa::PrivateKey;
+use jaws::crypto::rsa::pkcs1v15::SigningKey;
+use jaws::crypto::sha2::Sha256;
 use jaws::key::{JsonWebKey, JwkSet, PublicWebKey};
 use jiff::Timestamp;
-use once_cell::sync::Lazy;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use rsa::PrivateKey;
-use rsa::pkcs1v15::SigningKey;
-use sha2::Sha256;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 
@@ -23,8 +23,8 @@ use crate::db::Database;
 use crate::models::{TrustedIssuer, TrustedPublisher, WebKeySet};
 
 /// Key generation is slow, so the two keys are made once for the whole test run.
-static TRUSTED: Lazy<ExternalIssuer> = Lazy::new(ExternalIssuer::generate);
-static OTHER: Lazy<ExternalIssuer> = Lazy::new(ExternalIssuer::generate);
+static TRUSTED: LazyLock<ExternalIssuer> = LazyLock::new(ExternalIssuer::generate);
+static OTHER: LazyLock<ExternalIssuer> = LazyLock::new(ExternalIssuer::generate);
 
 /// An external OIDC issuer: signs tokens, and publishes the keys to verify them.
 #[derive(Clone)]

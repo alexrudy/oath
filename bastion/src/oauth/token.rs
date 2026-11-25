@@ -1,19 +1,21 @@
 //! Token generation and validation using JWT
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use jaws::Token;
+use jaws::crypto::rsa;
+use jaws::crypto::rsa::PublicKey;
+use jaws::crypto::rsa::pkcs1v15::{SigningKey, VerifyingKey};
+use jaws::crypto::rsa::signature::Keypair;
+use jaws::crypto::sha2::Sha256;
+use jaws::key::JsonWebKey;
 
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{OAuthError, OAuthErrorKind, Result};
 use crate::models::{IdTokenClaims, OauthClaims, TokenClaims, TokenPair, TokenProperties};
 use crate::scope::ScopeSet;
-use jaws::Token;
-use jaws::key::JsonWebKey;
-use rsa::PublicKey;
-use rsa::pkcs1v15::{SigningKey, VerifyingKey};
-use rsa::signature::Keypair;
-use sha2::Sha256;
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TokenKind {

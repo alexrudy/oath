@@ -6,10 +6,10 @@ use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::error::{Error, Result};
 use axum_extra::extract::cookie::Key;
 use clap::{Args, Subcommand};
+use jaws::crypto::rsa::PrivateKey;
+use jaws::crypto::rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use rsa::PrivateKey;
-use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 
 /// Key management subcommands
 #[derive(Debug, Subcommand)]

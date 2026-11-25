@@ -20,8 +20,11 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+argon2 = "0.6"
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8" }
+axum-extra = { version = "0.12.6" }
+axum-test = "17"
 base64 = "0.23"
 bytes = "1"
 camino = { version = "1", features = [] }
@@ -30,22 +33,29 @@ config = { version = "0.15.19", features = ["toml", "json"] }
 cookie = "0.18"
 ctutils = "0.4"
 dashmap = "6"
-data-encoding = "2.10.0"
+data-encoding = "2.11.1"
+der = { version = "0.7.10", features = ["derive", "pem"] }
 eyre = "0.6"
+form_urlencoded = "1.2.3"
 futures = "0.3"
 http = "1"
 http-body-util = "*"
+humantime = "2.4.0"
+humantime-serde = "1.1.1"
 hyper = "1"
 hyproxy = "~0.13"
 jaws = { version = "3.0.0-rc1", features = ["rand", "spki", "der"] }
 jiff = { version = "1" }
 mime_guess = "2.0.5"
 minijinja = { version = "2", features = ["loader"] }
+minijinja-autoreload = { version = "2.24.0" }
+moka = { version = "0.12.16", features = ["future"] }
 parking_lot = "0.12"
 rand = "0.10"
 redis = { version = "1.7", default-features = false, features = ["tokio-comp", "connection-manager"] }
 rusqlite = "0.40"
 rust-embed = "8.11.0"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
@@ -53,12 +63,21 @@ sha2 = "0.11"
 systemd-connector = "0.1"
 tempfile = "3"
 thiserror = "2"
+toasty = { version = "0.11", default-features = false, features = ["sqlite", "serde", "migration"] }
+toasty-cli = { version = "0.11" }
+toasty-core = "0.11"
+toasty-driver-sqlite = "0.11"
 toml = "1.1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["set-header"] }
 tracing = "0.1"
+tracing-error = "0.2"
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+urlencoding = "2.1"
+uuid = { version = "1", features = ["v4", "v7"] }
+webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
+webauthn-rs-proto = "0.5"
+zeroize = "1"
 
 # Workspace crates
 oath = { path = "oath" }

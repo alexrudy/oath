@@ -4,12 +4,13 @@ use std::time::Duration;
 use axum::extract::FromRequestParts;
 use http::request::Parts;
 use jaws::Token;
+use jaws::crypto::rsa;
+use jaws::crypto::sha2;
 use jiff::Timestamp;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::{PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::config::Config;
@@ -65,8 +66,8 @@ pub enum TokenType {
 #[derive(Debug, Clone)]
 pub struct CsrfManager {
     token_ttl: Duration,
-    signing_key: Arc<SigningKey<Sha256>>,
-    verifying_key: Arc<rsa::pkcs1v15::VerifyingKey<Sha256>>,
+    signing_key: Arc<SigningKey<sha2::Sha256>>,
+    verifying_key: Arc<rsa::pkcs1v15::VerifyingKey<sha2::Sha256>>,
 }
 
 impl CsrfManager {
@@ -83,8 +84,8 @@ impl CsrfManager {
         let public_key: PublicKey = private_key.to_public_key();
 
         // Create signing and verifying keys
-        let signing_key = SigningKey::<Sha256>::new(private_key);
-        let verifying_key = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public_key);
+        let signing_key = SigningKey::<sha2::Sha256>::new(private_key);
+        let verifying_key = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(public_key);
 
         tracing::debug!(ttl=?config.server.csrf_ttl, "new csrf token manager");
         Ok(Self {
