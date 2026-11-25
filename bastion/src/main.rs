@@ -16,7 +16,6 @@ mod oauth;
 mod parameters;
 mod passwords;
 mod redirect;
-mod scope;
 mod server;
 mod r#static;
 mod templates;

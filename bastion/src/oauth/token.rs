@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::error::{OAuthError, OAuthErrorKind, Result};
 use crate::models::{IdTokenClaims, OauthClaims, TokenClaims, TokenPair, TokenProperties};
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TokenKind {
@@ -337,7 +337,7 @@ mod tests {
             .generate_token_pair(
                 "user-123".to_string(),
                 "my-app".to_string(),
-                Some("openid".into()),
+                Some("openid".parse().unwrap()),
             )
             .unwrap();
 
@@ -388,7 +388,7 @@ mod tests {
             .generate_token_pair(
                 "user-123".to_string(),
                 "my-app".to_string(),
-                Some("openid".into()),
+                Some("openid".parse().unwrap()),
             )
             .unwrap();
 
@@ -411,7 +411,7 @@ mod tests {
             .generate_token_pair(
                 "user-123".to_string(),
                 "my-app".to_string(),
-                Some("openid".into()),
+                Some("openid".parse().unwrap()),
             )
             .unwrap();
 
@@ -450,7 +450,7 @@ mod tests {
             .generate_token_pair(
                 "user-123".to_string(),
                 "my-app".to_string(),
-                Some("openid".into()),
+                Some("openid".parse().unwrap()),
             )
             .unwrap();
 

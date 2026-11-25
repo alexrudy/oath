@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::scope::{Scope, ScopeSet};
+use oath_types::{Scope, ScopeSet};
 
 /// Longest allowed token lifetime (7 days)
 const MAX_TOKEN_LIFETIME: Duration = Duration::from_hours(24 * 7);
@@ -204,7 +204,7 @@ impl OauthClaims {
     }
 
     /// Whether the granted scope contains a scope Bastion interprets.
-    pub fn has_scope(&self, scope: Scope) -> bool {
+    pub fn has_scope(&self, scope: &Scope) -> bool {
         self.scope.as_ref().is_some_and(|s| s.has(scope))
     }
 }
@@ -305,11 +305,11 @@ mod tests {
         let claims = OauthClaims::access_token(
             "user-123".to_string(),
             "my-app".to_string(),
-            Some(vec!["openid", "email"].into()),
+            Some("openid email".parse().unwrap()),
         );
 
         assert_eq!(claims.sub, "user-123");
-        assert!(claims.has_scope(Scope::OpenId));
+        assert!(claims.has_scope(&Scope::OPENID));
         assert_eq!(claims.aud, "my-app");
         assert!(claims.is_access_token());
         assert!(!claims.is_refresh_token());
@@ -320,7 +320,7 @@ mod tests {
         let claims = OauthClaims::refresh_token(
             "user-123".to_string(),
             "my-app".to_string(),
-            Some("openid".into()),
+            Some("openid".parse().unwrap()),
         );
 
         assert!(claims.is_refresh_token());
@@ -360,7 +360,7 @@ mod tests {
             OauthClaims::access_token(
                 "user-123".to_string(),
                 "my-app".to_string(),
-                Some("openid".into()),
+                Some("openid".parse().unwrap()),
             ),
             &TokenProperties::new("https://auth.example.com".to_string())
                 .with_ttl(Duration::from_hours(1)),
@@ -393,17 +393,21 @@ mod tests {
     #[test]
     fn test_has_scope() {
         let claims = TokenClaims::new(
-            OauthClaims::access_token("sub".into(), "aud".into(), Some("openid publish".into())),
+            OauthClaims::access_token(
+                "sub".into(),
+                "aud".into(),
+                Some("openid publish".parse().unwrap()),
+            ),
             &TokenProperties::new("iss".into()).with_ttl(Duration::from_hours(1)),
         );
-        assert!(claims.has_scope(Scope::OpenId));
-        assert!(!claims.has_scope(Scope::Email));
+        assert!(claims.has_scope(&Scope::OPENID));
+        assert!(!claims.has_scope(&Scope::EMAIL));
 
         let none = TokenClaims::new(
             OauthClaims::access_token("sub".into(), "aud".into(), None),
             &TokenProperties::new("iss".into()).with_ttl(Duration::from_hours(1)),
         );
-        assert!(!none.has_scope(Scope::OpenId));
+        assert!(!none.has_scope(&Scope::OPENID));
     }
 
     #[test]

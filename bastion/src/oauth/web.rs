@@ -6,7 +6,6 @@ use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{Error, OAuthErrorKind, Result};
 use crate::models::authorization::OAuthClient;
 use crate::models::{TrustedIssuer, TrustedPublisher};
-use crate::scope::ScopeSet;
 use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClaimRule, ClientSecretView, ClientView, ClientsView, EditPublisherView,
@@ -23,6 +22,7 @@ use axum::{
     response::{Html, Redirect},
 };
 use jiff::Timestamp;
+use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -319,9 +319,11 @@ impl EditPublisherForm {
 
         let mut scopes = ScopeSet::default();
         for scope in &self.scope {
-            scopes
-                .parse_add(scope)
-                .map_err(|error| format!("Invalid scope: {error}"))?;
+            scopes.push(
+                scope
+                    .parse()
+                    .map_err(|error| format!("Invalid scope: {error}"))?,
+            );
         }
 
         let lifetime = LIFETIME_PARSER

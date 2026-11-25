@@ -8,9 +8,9 @@ use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, OAuthErrorKind, 
 use crate::models::authorization::AuthorizationInfo;
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::passwords::Password;
-use crate::scope::ScopeSet;
 use http::Uri;
 use moka::future::Cache;
+use oath_types::ScopeSet;
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -507,7 +507,7 @@ mod tests {
                 &db,
                 ACCOUNT,
                 client.client_id.clone(),
-                &vec!["openid".to_string()].into(),
+                &"openid".parse().unwrap(),
             )
             .await
             .unwrap();
@@ -572,7 +572,7 @@ mod tests {
                 client.client_id.clone(),
                 "https://app.example.com/callback".parse().unwrap(),
                 GrantParameters {
-                    scope: Some("openid email".to_string().into()),
+                    scope: Some("openid email".parse().unwrap()),
                     nonce: Some("n-123".to_string()),
                     code_challenge: Some("chal".to_string()),
                     code_challenge_method: Some("S256".to_string()),
@@ -586,7 +586,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(grant.scope.as_ref(), Some(&"openid email".into()));
+        assert_eq!(grant.scope.as_ref(), Some(&"openid email".parse().unwrap()));
         assert_eq!(grant.nonce.as_deref(), Some("n-123"));
         assert_eq!(grant.code_challenge.as_deref(), Some("chal"));
         assert_eq!(grant.code_challenge_method.as_deref(), Some("S256"));

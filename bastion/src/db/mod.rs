@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 
 pub mod entities;
 pub mod repos;
+pub mod scope;
 pub mod time;
 
 #[cfg(test)]

@@ -2,11 +2,12 @@ use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
 
 use jaws::{Token, token::Signed};
 use jiff::Timestamp;
+use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 use uuid::Uuid;
 
-use crate::{models::OauthClaims, parameters::Parameters, scope::ScopeSet};
+use crate::{models::OauthClaims, parameters::Parameters};
 
 use super::TokenClaims;
 
@@ -259,7 +260,7 @@ mod tests {
             OauthClaims::access_token(
                 "workload:github:1".into(),
                 "pkg".into(),
-                Some("publish".into()),
+                Some("publish".parse().unwrap()),
             ),
             &TokenProperties::new("https://bastion.example".into())
                 .with_ttl(Duration::from_secs(600))
@@ -270,7 +271,7 @@ mod tests {
         assert_eq!(claims.aud, "pkg");
         assert_eq!(claims.iss, "https://bastion.example");
         assert_eq!(claims.account_id(), None, "a workload is not an account");
-        assert_eq!(claims.scope, Some("publish".into()));
+        assert_eq!(claims.scope, Some("publish".parse().unwrap()));
         assert_eq!(claims.iat, now);
         assert_eq!(claims.nbf, Some(now));
         assert_eq!(claims.exp, now + Duration::from_secs(600));
@@ -287,7 +288,7 @@ mod tests {
     fn minted_claims_serialize_with_numeric_dates() {
         let claims = TokenClaims::new_at(
             Timestamp::from_second(1_700_000_000).unwrap(),
-            OauthClaims::access_token("s".into(), "a".into(), Some("x".into())),
+            OauthClaims::access_token("s".into(), "a".into(), Some("x".parse().unwrap())),
             &TokenProperties::new("i".into())
                 .with_ttl(Duration::from_secs(60))
                 .with_nbf(Some(Duration::from_secs(30))),

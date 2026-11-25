@@ -23,9 +23,10 @@ use crate::{
     db::{Database, entities::COOKIE_KEY},
     error::{Error, OAuthErrorKind},
     models::TrustedPublisher,
-    scope::{Scope, ScopeSet},
     server::AppState,
 };
+
+use oath_types::{Scope, ScopeSet};
 
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
@@ -101,7 +102,7 @@ impl AuthenticatedActor {
     /// service that consumes the token, and are for it to check. And this is how a
     /// token is held to what it was *granted*: it is not how Bastion decides who
     /// may call an endpoint (see [`crate::scope`]).
-    pub fn require_scope(&self, scope: Scope) -> Result<(), Error> {
+    pub fn require_scope(&self, scope: &Scope) -> Result<(), Error> {
         if self.scope.has(scope) {
             Ok(())
         } else {
@@ -612,10 +613,11 @@ mod test {
         ActorKind, AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, basic_credentials,
         bearer_token, cookie, cookie_key_from_pem, cookie_key_to_pem, session_account_id,
     };
-    use crate::{error::Error, scope::Scope};
+    use crate::error::Error;
     use axum_extra::extract::PrivateCookieJar;
     use axum_extra::extract::cookie::{Cookie, Key};
     use http::{Request, header::AUTHORIZATION, request::Parts};
+    use oath_types::Scope;
     use uuid::Uuid;
 
     #[test]
@@ -773,7 +775,7 @@ mod test {
             id,
             account: Some(id),
             kind: ActorKind::User,
-            scope: scope.into(),
+            scope: scope.parse().unwrap(),
             audience: "web-app".into(),
             token: Uuid::now_v7(),
         }
@@ -782,8 +784,8 @@ mod test {
     #[test]
     fn an_actor_is_held_to_its_scope() {
         let actor = actor("openid publish");
-        assert!(actor.require_scope(Scope::OpenId).is_ok());
-        assert!(actor.require_scope(Scope::Email).is_err());
+        assert!(actor.require_scope(&Scope::OPENID).is_ok());
+        assert!(actor.require_scope(&Scope::EMAIL).is_err());
     }
 
     #[test]
@@ -791,14 +793,14 @@ mod test {
         // `email` is not implied by anything else, and `publish` is not a scope
         // Bastion interprets, so no scope Bastion checks is satisfied by it.
         let actor = actor("publish");
-        for scope in Scope::ALL {
-            assert!(actor.require_scope(*scope).is_err(), "{scope}");
+        for scope in &[Scope::OPENID, Scope::EMAIL] {
+            assert!(actor.require_scope(scope).is_err(), "{scope}");
         }
     }
 
     #[test]
     fn an_actor_with_no_scope_may_do_nothing_that_needs_one() {
-        assert!(actor("").require_scope(Scope::OpenId).is_err());
+        assert!(actor("").require_scope(&Scope::OPENID).is_err());
     }
 
     fn basic(header: &str) -> Result<Option<(String, String)>, Error> {

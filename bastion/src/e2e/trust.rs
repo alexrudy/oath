@@ -255,7 +255,7 @@ async fn each_publisher_of_a_client_grants_its_own_scopes() {
     library
         .claims
         .insert("repository".into(), "me/library".into());
-    library.scopes = "publish:library".into();
+    library.scopes = "publish:library".parse().unwrap();
     app.state
         .db
         .trusted_publishers()

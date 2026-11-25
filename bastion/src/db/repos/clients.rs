@@ -172,7 +172,7 @@ mod tests {
     use super::*;
     use crate::models::Account;
     use crate::passwords::Password;
-    use crate::scope::ScopeSet;
+    use oath_types::ScopeSet;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();

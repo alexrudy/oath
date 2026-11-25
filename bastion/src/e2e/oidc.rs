@@ -5,7 +5,7 @@ use axum::http::{StatusCode, header};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 use super::support::{TestApp, decode_jwt_payload, query_param};
 

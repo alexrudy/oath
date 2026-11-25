@@ -118,7 +118,7 @@ pub fn publisher(client_id: &str) -> TrustedPublisher {
         issuer: TrustedIssuer::GitHub,
         client_id: client_id.into(),
         claims: [("repository".to_string(), "me/repo".to_string())].into(),
-        scopes: "publish read".into(),
+        scopes: "publish read".parse().unwrap(),
         lifetime: Duration::from_secs(600),
         created_at: Timestamp::now(),
     }

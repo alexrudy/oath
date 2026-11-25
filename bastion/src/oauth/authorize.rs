@@ -4,7 +4,7 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 /// OAuth2 authorization request parameters
 #[derive(Debug, Clone, Serialize, Deserialize)]

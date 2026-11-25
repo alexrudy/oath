@@ -509,6 +509,7 @@ dependencies = [
  "minijinja-autoreload",
  "moka",
  "oath-pkce",
+ "oath-types",
  "rand 0.10.4",
  "rust-embed",
  "rustls",

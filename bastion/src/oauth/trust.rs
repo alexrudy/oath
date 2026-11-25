@@ -19,7 +19,7 @@ use crate::models::{
 };
 use crate::oauth::token::TokenKind;
 use crate::parameters::{Parameters, ScalarValue};
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 use super::TokenManager;
 use super::jwks::JwksFetcher;
@@ -309,7 +309,7 @@ impl TrustedPublisherManager {
         client_id: &str,
         token: &str,
         audience: Option<&str>,
-        scope: &Option<ScopeSet>,
+        scope: Option<&ScopeSet>,
         request: RequestInfo,
     ) -> Result<MintedToken> {
         let now = Timestamp::now();
@@ -868,7 +868,7 @@ mod tests {
             }
         }
 
-        async fn mint(&self, token: &str, scope: Option<&str>) -> Result<String> {
+        async fn mint(&self, token: &str, scope: Option<&ScopeSet>) -> Result<String> {
             self.mint_for("pkg", token, scope).await
         }
 
@@ -876,7 +876,7 @@ mod tests {
             &self,
             client_id: &str,
             token: &str,
-            scope: Option<&str>,
+            scope: Option<&ScopeSet>,
         ) -> Result<String> {
             self.manager
                 .mint_publisher_token(
@@ -885,7 +885,7 @@ mod tests {
                     client_id,
                     token,
                     None,
-                    &scope.map(ScopeSet::from),
+                    scope,
                     RequestInfo::default(),
                 )
                 .await
@@ -897,7 +897,7 @@ mod tests {
             &self,
             client_id: &str,
             repository: &str,
-            scopes: &str,
+            scopes: ScopeSet,
         ) -> TrustedPublisher {
             let mut other = publisher(client_id);
             other.claims.insert("repository".into(), repository.into());
@@ -1160,13 +1160,23 @@ mod tests {
     async fn scopes_beyond_the_publishers_are_invalid_scope() {
         let fx = Fixture::new().await;
 
-        fx.mint(&fx.token("a"), Some("publish")).await.unwrap();
-        fx.mint(&fx.token("b"), Some("publish read")).await.unwrap();
+        fx.mint(&fx.token("a"), Some("publish".parse().unwrap()).as_ref())
+            .await
+            .unwrap();
+        fx.mint(
+            &fx.token("b"),
+            Some("publish read".parse().unwrap()).as_ref(),
+        )
+        .await
+        .unwrap();
         fx.mint(&fx.token("c"), None).await.unwrap();
 
         for requested in ["publish admin", "admin", "publish read admin"] {
             let error = fx
-                .mint(&fx.token(&format!("d-{requested}")), Some(requested))
+                .mint(
+                    &fx.token(&format!("d-{requested}")),
+                    Some(requested.parse().unwrap()).as_ref(),
+                )
                 .await
                 .unwrap_err();
             assert_eq!(error.oauth_error_code(), "invalid_scope");
@@ -1184,7 +1194,7 @@ mod tests {
         let forged = ExternalIssuer::untrusted().token(&fx.audience, "forged-scope");
 
         let error = fx
-            .mint(&forged, Some("admin everything"))
+            .mint(&forged, Some("admin everything".parse().unwrap()).as_ref())
             .await
             .unwrap_err();
         assert_bare_invalid_grant(&error);
@@ -1204,7 +1214,7 @@ mod tests {
                         "pkg",
                         &token,
                         audience,
-                        &None,
+                        None,
                         RequestInfo::default(),
                     )
                     .await
@@ -1267,7 +1277,7 @@ mod tests {
                 "pkg",
                 &token,
                 Some("pkg"),
-                &None,
+                None,
                 RequestInfo::default(),
             )
             .await
@@ -1298,7 +1308,7 @@ mod tests {
         library
             .claims
             .insert("repository".into(), "me/library".into());
-        library.scopes = "publish:library".into();
+        library.scopes = "publish:library".parse().unwrap();
         fx.db.trusted_publishers().store(&library).await.unwrap();
 
         let from_repo = fx.mint(&fx.token("repo"), None).await.unwrap();
@@ -1324,10 +1334,14 @@ mod tests {
     #[tokio::test]
     async fn scopes_are_those_of_the_matching_publisher_alone() {
         let fx = Fixture::new().await;
-        fx.also_trust("pkg", "me/library", "publish:library").await;
+        fx.also_trust("pkg", "me/library", "publish:library".parse().unwrap())
+            .await;
 
         let error = fx
-            .mint(&fx.token("wrong-ceiling"), Some("publish:library"))
+            .mint(
+                &fx.token("wrong-ceiling"),
+                Some("publish:library".parse().unwrap()).as_ref(),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.oauth_error_code(), "invalid_scope");
@@ -1339,7 +1353,9 @@ mod tests {
     async fn a_token_that_two_publishers_claim_is_refused() {
         let (logs, _guard) = capture_logs();
         let fx = Fixture::new().await;
-        let twin = fx.also_trust("pkg", "me/repo", "publish").await;
+        let twin = fx
+            .also_trust("pkg", "me/repo", "publish".parse().unwrap())
+            .await;
 
         let error = fx.mint(&fx.token("twice"), None).await.unwrap_err();
         assert_bare_invalid_grant(&error);
@@ -1363,7 +1379,8 @@ mod tests {
     #[tokio::test]
     async fn a_publisher_cannot_mint_for_another_client() {
         let fx = Fixture::new().await;
-        fx.also_trust("registry", "me/elsewhere", "publish").await;
+        fx.also_trust("registry", "me/elsewhere", "publish".parse().unwrap())
+            .await;
 
         for client in ["registry", "ghost", ""] {
             let error = fx
@@ -1423,7 +1440,9 @@ mod tests {
     async fn a_token_no_publisher_claims_is_logged_with_each_candidates_reason() {
         let (logs, _guard) = capture_logs();
         let fx = Fixture::new().await;
-        let library = fx.also_trust("pkg", "me/library", "publish").await;
+        let library = fx
+            .also_trust("pkg", "me/library", "publish".parse().unwrap())
+            .await;
 
         let mut claims = fx.issuer.claims(&fx.audience, "unclaimed");
         claims["repository"] = "me/other".into();

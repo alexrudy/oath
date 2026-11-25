@@ -7,6 +7,7 @@
 
 use axum::{Json, Router, http::StatusCode, routing::get};
 use axum_test::TestServer;
+use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -14,7 +15,6 @@ use uuid::Uuid;
 use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser};
 use crate::models::AccountStatus;
 use crate::oauth::testing::{ExternalIssuer, publisher};
-use crate::scope::Scope;
 use crate::server::{AppState, create_router, render_errors};
 
 use super::support::TestApp;
@@ -40,7 +40,7 @@ async fn actor_only(actor: AuthenticatedActor) -> Json<Value> {
 }
 
 async fn email(actor: AuthenticatedActor) -> Result<Json<Value>, crate::error::Error> {
-    actor.require_scope(Scope::Email)?;
+    actor.require_scope(&Scope::EMAIL)?;
     Ok(Json(json!({ "emailed": true })))
 }
 
@@ -99,7 +99,11 @@ impl Fixture {
         self.app
             .state
             .token_manager
-            .generate_token_pair(account.to_string(), "web-app".into(), scope.map(Into::into))
+            .generate_token_pair(
+                account.to_string(),
+                "web-app".into(),
+                scope.map(|s| s.parse().unwrap()),
+            )
             .expect("generate tokens")
     }
 
@@ -127,7 +131,7 @@ impl Fixture {
         &self,
         issuer: &ExternalIssuer,
         client_id: &str,
-        scope: &str,
+        scope: ScopeSet,
     ) -> String {
         if self
             .app
@@ -142,7 +146,7 @@ impl Fixture {
             self.client(client_id).await;
         }
         let mut publisher = publisher(client_id);
-        publisher.scopes = scope.into();
+        publisher.scopes = scope;
         self.app
             .state
             .db
@@ -242,7 +246,9 @@ async fn a_user_token_makes_an_actor_for_that_user() {
 async fn a_publisher_token_makes_an_actor_for_its_client_and_no_account() {
     let issuer = ExternalIssuer::trusted();
     let fx = Fixture::trusting(Some(&issuer)).await;
-    let token = fx.publisher_token(&issuer, "pkg", "publish read").await;
+    let token = fx
+        .publisher_token(&issuer, "pkg", "publish read".parse().unwrap())
+        .await;
 
     let response = fx
         .server
@@ -406,7 +412,9 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
         }
     };
 
-    let token = fx.publisher_token(&issuer, "pkg", "publish").await;
+    let token = fx
+        .publisher_token(&issuer, "pkg", "publish".parse().unwrap())
+        .await;
     assert_eq!(probe(token.clone()).await, StatusCode::OK);
     let publisher = state
         .db
@@ -426,7 +434,9 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
         "publisher deleted"
     );
 
-    let token = fx.publisher_token(&issuer, "pkg", "publish").await;
+    let token = fx
+        .publisher_token(&issuer, "pkg", "publish".parse().unwrap())
+        .await;
     assert_eq!(probe(token.clone()).await, StatusCode::OK);
     state
         .oauth_manager
@@ -616,7 +626,9 @@ async fn userinfo_refuses_what_it_cannot_describe() {
     assert_eq!(challenge(&response), r#"Bearer error="insufficient_scope""#);
 
     // A workload has no user to describe, even with the scope.
-    let workload = fx.publisher_token(&issuer, "pkg", "openid").await;
+    let workload = fx
+        .publisher_token(&issuer, "pkg", "openid".parse().unwrap())
+        .await;
     let response = fx
         .server
         .get("/api/oauth/userinfo")
@@ -714,7 +726,9 @@ async fn a_resource_server_introspects_the_tokens_minted_for_its_publishers() {
     let fx = Fixture::trusting(Some(&issuer)).await;
     let registry = fx.client("pkg").await;
     let other = fx.client("other-registry").await;
-    let token = fx.publisher_token(&issuer, "pkg", "publish:lib read").await;
+    let token = fx
+        .publisher_token(&issuer, "pkg", "publish:lib read".parse().unwrap())
+        .await;
 
     let response = introspect(&fx, Some(&basic("pkg", &registry)), &token).await;
     assert_eq!(response.status_code(), StatusCode::OK);

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use oath_types::{Scope, ScopeSet};
 use uuid::Uuid;
 
 use crate::db::Database;
@@ -46,7 +47,7 @@ impl<'a> TrustedPublishers<'a> {
             .created_at(time::to_db(publisher.created_at))
             .issuer(publisher.issuer.to_string())
             .lifetime(publisher.lifetime.as_secs())
-            .scopes(publisher.scopes.to_vec())
+            .scopes(publisher.scopes.to_vec_string())
             .exec(&mut db)
             .await?;
         Ok(())
@@ -82,7 +83,14 @@ fn publisher_from_row(row: TrustedPublisherRow) -> Result<TrustedPublisher> {
         })?,
         client_id: row.client_id,
         claims: row.claims.0,
-        scopes: row.scopes.into(),
+        scopes: row
+            .scopes
+            .iter()
+            .map(|s| {
+                s.parse::<Scope>()
+                    .map_err(|e| Error::internal(format!("invalid scope {s:?} in db: {e}")))
+            })
+            .collect::<Result<ScopeSet, _>>()?,
         lifetime: Duration::from_secs(row.lifetime),
         created_at: time::from_db(row.created_at)?,
     })

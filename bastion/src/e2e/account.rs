@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::db::entities::PasskeyRow;
 use crate::db::testing::passkey;
 use crate::models::Account;
-use crate::scope::ScopeSet;
+use oath_types::ScopeSet;
 
 use super::support::TestApp;
 

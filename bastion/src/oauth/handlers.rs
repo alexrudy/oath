@@ -11,7 +11,6 @@ use crate::oauth::authorize::{
 };
 use crate::oauth::flows::GrantParameters;
 use crate::redirect::encode_redirect;
-use crate::scope::{Scope, ScopeSet};
 use crate::server::AppState;
 use axum::extract::OriginalUri;
 use axum::{
@@ -24,6 +23,7 @@ use base64::Engine;
 use http::Uri;
 use jaws::key::JsonWebKey;
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
+use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -312,10 +312,10 @@ fn build_id_token(
     nonce: Option<String>,
 ) -> Result<Option<String>> {
     let scopes = scope.cloned().unwrap_or_default();
-    if !scopes.has(Scope::OpenId) {
+    if !scopes.has(&Scope::OPENID) {
         return Ok(None);
     }
-    let (email, email_verified) = if scopes.has(Scope::Email) {
+    let (email, email_verified) = if scopes.has(&Scope::EMAIL) {
         // Accounts are invite/registration-link gated, so treat email as verified.
         (Some(account.email.clone()), Some(true))
     } else {
@@ -560,7 +560,7 @@ async fn handle_token_exchange_grant(
             resource,
             &exchange.subject_token,
             exchange.audience.as_deref(),
-            &exchange.scope,
+            exchange.scope.as_ref(),
             request,
         )
         .await?;
@@ -798,7 +798,7 @@ pub async fn userinfo(
     if actor.kind != ActorKind::User {
         return Err(Error::unauthorized());
     }
-    actor.require_scope(Scope::OpenId)?;
+    actor.require_scope(&Scope::OPENID)?;
 
     // The extractor has checked that the account is active; load it for its email.
     let account = state
@@ -806,7 +806,7 @@ pub async fn userinfo(
         .load_account(&state.db, actor.id)
         .await?;
 
-    let (email, email_verified) = if actor.scope.has(Scope::Email) {
+    let (email, email_verified) = if actor.scope.has(&Scope::EMAIL) {
         (Some(account.email.clone()), Some(true))
     } else {
         (None, None)

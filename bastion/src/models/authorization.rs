@@ -3,13 +3,11 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    passwords::{Password, PasswordHash},
-    scope::ScopeSet,
-};
+use crate::passwords::{Password, PasswordHash};
 
 /// An authorization grant for a client application
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +41,7 @@ impl Authorization {
             client_id,
             granted_at: now,
             last_used: now,
-            scopes: vec!["openid".to_string()].into(),
+            scopes: [Scope::OPENID].into_iter().collect(),
         }
     }
 
@@ -208,7 +206,7 @@ mod tests {
 
         assert_eq!(auth.account_id, account_id);
         assert_eq!(auth.client_id, "my-app");
-        assert_eq!(auth.scopes, vec!["openid".to_string()].into());
+        assert_eq!(auth.scopes, "openid".parse().unwrap());
         assert_eq!(auth.granted_at, auth.last_used);
     }
 

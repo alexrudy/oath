@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -22,7 +23,6 @@ use crate::auth::registration::RegistrationLinkInfo;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::{AuthorizationInfo, OAuthClient};
 use crate::models::{Account, TrustedPublisher};
-use crate::scope::{Scope, ScopeSet};
 use crate::templates::View;
 
 /// Generic error page (`error.html`).
@@ -194,10 +194,10 @@ pub struct ScopeInfo {
 }
 
 impl ScopeInfo {
-    pub fn new(name: &str) -> Self {
+    pub fn new(scope: &Scope) -> Self {
         Self {
-            name: name.to_string(),
-            description: Scope::from_name(name).map(Scope::description),
+            name: scope.to_string(),
+            description: scope.description(),
         }
     }
 }
@@ -310,7 +310,7 @@ impl From<&TrustedPublisher> for PublisherFields {
                     value: value.to_string(),
                 })
                 .collect(),
-            scope: publisher.scopes.to_vec(),
+            scope: publisher.scopes.to_vec_string(),
             lifetime: LIFETIME_PRINTER.unsigned_duration_to_string(&publisher.lifetime),
         }
     }

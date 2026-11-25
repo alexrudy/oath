@@ -7,8 +7,11 @@
 use axum::{Json, extract::State};
 use serde::Serialize;
 
-use crate::scope::Scope;
 use crate::server::AppState;
+use oath_types::Scope;
+
+/// The set of scopes interpreted by Bastion.
+pub const SUPPORTED: [Scope; 2] = [Scope::OPENID, Scope::EMAIL];
 
 // ============================================================================
 // OpenID Connect Discovery
@@ -61,7 +64,7 @@ impl OpenIdConfiguration {
             id_token_signing_alg_values_supported: vec!["RS256".to_string()],
             // Only the scopes Bastion interprets. Others pass through it (see
             // `crate::scope`), but they belong to the services that consume tokens.
-            scopes_supported: Scope::ALL.iter().map(|s| s.to_string()).collect(),
+            scopes_supported: SUPPORTED.iter().map(|s| s.to_string()).collect(),
             token_endpoint_auth_methods_supported: vec![
                 "client_secret_basic".to_string(),
                 "client_secret_post".to_string(),
@@ -149,7 +152,7 @@ mod tests {
         assert!(meta.scopes_supported.contains(&"openid".to_string()));
         assert_eq!(
             meta.scopes_supported,
-            Scope::ALL.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            SUPPORTED.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             "discovery advertises exactly the scopes Bastion interprets"
         );
         assert_eq!(

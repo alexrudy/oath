@@ -30,6 +30,7 @@ minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
 oath-pkce.path = "../oath-pkce"
+oath-types.path = "../oath-types"
 rand.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -63,6 +64,8 @@ tempfile.workspace = true
 autoreload = ["dep:minijinja-autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["dep:toasty-cli"]
+tls-ring = ["hyperdriver/tls-ring"]
+tls-aws-lc = ["hyperdriver/tls-aws-lc"]
 
 [lints]
 workspace = true

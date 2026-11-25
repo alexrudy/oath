@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Deref;
 use std::str::FromStr;
 
 use serde::de::{self, Visitor};
@@ -31,6 +32,50 @@ pub enum ScopeError {
 pub struct Scope(Cow<'static, str>);
 
 impl Scope {
+    /// `openid`: the client may learn who the user is, and gets an ID token.
+    ///
+    /// This is the scope an authorization with none requested defaults to, and
+    /// the only one `userinfo` needs. It reveals the account's stable id (`sub`)
+    /// and nothing else.
+    ///
+    /// # Safety
+    ///
+    /// "openid" is a valid scope token.
+    #[allow(unsafe_code)]
+    pub const OPENID: Self = unsafe { Self::unchecked_new("openid") };
+
+    /// `email`: the ID token and `userinfo` also carry the user's email address.
+    ///
+    /// Only meaningful with [`Scope::OpenId`]. Emails are not stable identifiers
+    /// (a user can change theirs), so clients must key on `sub`, not the address.
+    ///
+    /// # Safety
+    ///
+    /// "email" is a valid scope token.
+    #[allow(unsafe_code)]
+    pub const EMAIL: Self = unsafe { Self::unchecked_new("email") };
+
+    /// Create a [`Scope`] from a string without validating it against the RFC 6749 §3.3 charset.
+    ///
+    /// # Safety
+    ///
+    /// Panics if `value` contains characters outside the RFC 6749 §3.3 charset.
+    #[allow(unsafe_code)]
+    pub const unsafe fn unchecked_new(value: &'static str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+
+    /// What the scope lets a client do, as the consent page tells the user.
+    pub fn description(&self) -> Option<&'static str> {
+        if self == &Scope::OPENID {
+            return Some("Verify your identity");
+        }
+        if self == &Scope::EMAIL {
+            return Some("Access your email address");
+        }
+        None
+    }
+
     /// Construct a [`Scope`] from any string-like value, validating
     /// against the RFC 6749 §3.3 charset.
     pub fn new(value: impl Into<Cow<'static, str>>) -> Result<Self, ScopeError> {
@@ -134,6 +179,34 @@ impl ScopeSet {
     /// Whether the set contains no scopes.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether the set holds a scope that Bastion interprets.
+    pub fn has(&self, scope: &Scope) -> bool {
+        self.0.iter().any(|s| s == scope)
+    }
+
+    /// Returns `true` if this scope set permits the requested scope set.
+    pub fn permits_scope_set(&self, requested: &ScopeSet) -> bool {
+        requested.0.iter().all(|s| self.0.contains(s))
+    }
+
+    /// Returns a clone of the scopes in this set.
+    pub fn to_vec(&self) -> Vec<Scope> {
+        self.0.clone()
+    }
+
+    /// Returns a clone of the scopes in this set, as strings.
+    pub fn to_vec_string(&self) -> Vec<String> {
+        self.0.iter().map(|s| s.to_string()).collect()
+    }
+}
+
+impl Deref for ScopeSet {
+    type Target = [Scope];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

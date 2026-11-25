@@ -1,6 +1,8 @@
+use oath_types::ScopeSet;
+
 use crate::db::entities::AuthorizationGrantRow;
-use crate::db::{Database, time};
-use crate::error::Result;
+use crate::db::{Database, scope, time};
+use crate::error::{Error, Result};
 use crate::models::AuthorizationGrant;
 
 /// OAuth authorization codes: short-lived, single-use grants.
@@ -76,7 +78,14 @@ fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
         redirect_uri: row.redirect_uri.clone(),
         created_at: time::from_db(row.created_at)?,
         expires_at: time::from_db(row.expires_at)?,
-        scope: row.scope.clone().map(Into::into),
+        scope: row
+            .scope
+            .as_deref()
+            .map(|s| {
+                s.parse()
+                    .map_err(|e| Error::internal(format!("invalid scope set {s:?} stored: {e}")))
+            })
+            .transpose()?,
         nonce: row.nonce.clone(),
         code_challenge: row.code_challenge.clone(),
         code_challenge_method: row.code_challenge_method.clone(),
@@ -112,7 +121,7 @@ mod tests {
         let grants = database.grants();
 
         let mut original = grant("code-1", Duration::from_secs(600));
-        original.scope = Some("openid email".into());
+        original.scope = Some("openid email".parse().unwrap());
         original.nonce = Some("nonce".into());
         original.code_challenge = Some("challenge".into());
         original.code_challenge_method = Some("S256".into());
@@ -122,7 +131,7 @@ mod tests {
         assert_eq!(taken.account_id, Uuid::from_u128(1));
         assert_eq!(taken.client_id, "app");
         assert_eq!(taken.redirect_uri, "https://app.example.com/callback");
-        assert_eq!(taken.scope.as_ref(), Some(&"openid email".into()));
+        assert_eq!(taken.scope.as_ref(), Some(&"openid email".parse().unwrap()));
         assert_eq!(taken.nonce.as_deref(), Some("nonce"));
         assert_eq!(taken.code_challenge.as_deref(), Some("challenge"));
         assert_eq!(taken.code_challenge_method.as_deref(), Some("S256"));

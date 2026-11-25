@@ -1,10 +1,10 @@
 use uuid::Uuid;
 
 use crate::db::entities::{AccountRow, AuthorizationRow};
-use crate::db::{Database, time};
-use crate::error::Result;
+use crate::db::{Database, scope, time};
+use crate::error::{Error, Result};
 use crate::models::Authorization;
-use crate::scope::ScopeSet;
+use oath_types::{Scope, ScopeSet};
 
 /// The applications each account has authorized.
 ///
@@ -86,7 +86,7 @@ impl<'a> Authorizations<'a> {
         let row = AuthorizationRow::upsert_by_account_id_and_client_id(account_id, client_id)
             .on_create(|row| {
                 row.id(new.id)
-                    .scopes(created_scopes.to_vec())
+                    .scopes(created_scopes.to_vec_string())
                     .granted_at(time::to_db(new.granted_at))
                     .last_used(last_used)
             })
@@ -95,7 +95,7 @@ impl<'a> Authorizations<'a> {
                 if scopes.is_empty() {
                     row
                 } else {
-                    row.scopes(scopes.to_vec())
+                    row.scopes(scopes.to_vec_string())
                 }
             })
             .exec(&mut tx)
@@ -162,12 +162,14 @@ fn authorization_from_row(row: &AuthorizationRow) -> Result<Authorization> {
         client_id: row.client_id.clone(),
         granted_at: time::from_db(row.granted_at)?,
         last_used: time::from_db(row.last_used)?,
-        scopes: row.scopes.clone().into(),
+        scopes: scope::from_db(row.scopes.iter().map(|s| s.as_str()))?,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use oath_types::scopes::ScopeError;
+
     use super::*;
     use crate::models::Account;
 
@@ -185,7 +187,11 @@ mod tests {
     }
 
     fn scopes(scopes: &[&str]) -> ScopeSet {
-        scopes.iter().map(|s| s.to_string()).collect()
+        scopes
+            .iter()
+            .map(|s| s.parse())
+            .collect::<Result<ScopeSet, _>>()
+            .unwrap()
     }
 
     #[tokio::test]
@@ -201,7 +207,7 @@ mod tests {
             .unwrap();
         assert_eq!(granted.account_id, alice);
         assert_eq!(granted.client_id, "app");
-        assert_eq!(granted.scopes, vec!["openid"].into());
+        assert_eq!(granted.scopes, "openid".parse().unwrap());
 
         assert!(authorizations.exists(alice, "app").await.unwrap());
         assert!(!authorizations.exists(alice, "other").await.unwrap());
@@ -219,7 +225,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(first.scopes, vec!["openid", "email"].into());
+        assert_eq!(first.scopes, "openid email".parse().unwrap());
 
         // No scopes given: keep the ones granted before.
         let again = authorizations
@@ -228,7 +234,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(again.id, first.id);
-        assert_eq!(again.scopes, vec!["openid", "email"].into());
+        assert_eq!(again.scopes, "openid email".parse().unwrap());
         assert_eq!(again.granted_at, first.granted_at);
         assert!(again.last_used >= first.last_used);
 
@@ -239,7 +245,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(narrowed.id, first.id);
-        assert_eq!(narrowed.scopes, vec!["openid"].into());
+        assert_eq!(narrowed.scopes, "openid".parse().unwrap());
 
         assert_eq!(authorizations.count(alice).await.unwrap(), 1);
     }

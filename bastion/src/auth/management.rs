@@ -2,7 +2,6 @@
 
 use crate::error::{Error, Result};
 use crate::models::Authorization;
-use crate::scope::ScopeSet;
 use crate::server::AppState;
 use crate::views::{AccountDetailView, AccountListItemView};
 use crate::{auth::middleware::AuthenticatedUser, models::account::PasskeyInfo};
@@ -12,6 +11,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::CredentialID;
@@ -498,6 +498,8 @@ pub async fn hx_revoke_password(
 
 #[cfg(test)]
 mod tests {
+    use oath_types::Scope;
+
     use super::*;
     use crate::models::Authorization;
 
@@ -508,7 +510,7 @@ mod tests {
 
         assert_eq!(info.id, auth.id);
         assert_eq!(info.client_id, "my-app");
-        assert_eq!(info.scopes, vec!["openid"].into());
+        assert_eq!(info.scopes, ScopeSet::from_iter([Scope::OPENID]));
     }
 
     #[test]
