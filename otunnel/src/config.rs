@@ -1,12 +1,9 @@
-use std::{
-    net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
-};
+use std::path::Path;
 
 use config::ConfigError;
 use hyperdriver::client::conn::transport::tcp::TcpTransportConfig;
 use oath::server::OAuth2RouterConfig;
-use otool::config::{ProvidersConfig, SessionsConfig};
+use otool::config::{ProvidersConfig, ServerConfig, SessionsConfig};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,51 +27,10 @@ pub struct Config {
 }
 
 impl Config {
-    /// Load configuration from a file, overridden by `OTUNNEL_*`
-    /// environment variables (see [`env_source`]).
-    pub fn from_file(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
-        let path = path.into();
-        let settings = config::Config::builder()
-            .add_source(config::File::from(path))
-            .add_source(env_source())
-            .build()?;
-        settings.try_deserialize()
-    }
-
-    /// Load configuration from `OTUNNEL_*` environment variables only (see
-    /// [`env_source`]).
-    pub fn from_env() -> Result<Self, ConfigError> {
-        let settings = config::Config::builder().add_source(env_source()).build()?;
-
-        settings.try_deserialize()
-    }
-}
-
-/// `OTUNNEL_*` environment variables, with `__` separating nested keys:
-/// `OTUNNEL_SERVER__BIND_ADDR` is `server.bind_addr`, and
-/// `OTUNNEL_PROVIDERS__GOOGLE__CLIENT_ID` is `providers.google.client_id`.
-///
-/// Values stay strings (no type guessing), so numeric client ids aren't
-/// turned into integers. Keys are lowercased, which matches provider ids
-/// (always lowercase): `…__GOOGLE__…` configures `[providers.google]`.
-fn env_source() -> config::Environment {
-    config::Environment::with_prefix("OTUNNEL")
-        .prefix_separator("_")
-        .separator("__")
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ServerConfig {
-    /// The address to bind the server to.
-    pub bind_addr: SocketAddr,
-}
-
-impl Default for ServerConfig {
-    fn default() -> Self {
-        Self {
-            bind_addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0),
-        }
+    /// Load configuration from an optional file, overridden by
+    /// `OTUNNEL_*` environment variables (see [`otool::config::env_source`]).
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        otool::config::load("OTUNNEL", path)
     }
 }
 
@@ -176,7 +132,7 @@ mod tests {
         ];
         let config: Config = config::Config::builder()
             .add_source(
-                env_source().source(Some(
+                otool::config::env_source("OTUNNEL").source(Some(
                     vars.iter()
                         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                         .collect(),

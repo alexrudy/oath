@@ -2652,9 +2652,7 @@ dependencies = [
  "systemd-connector",
  "tokio",
  "tower",
- "tower-http",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -2759,6 +2757,7 @@ version = "0.11.0"
 dependencies = [
  "async-trait",
  "axum",
+ "config",
  "cookie",
  "dashmap",
  "data-encoding",
@@ -2777,7 +2776,9 @@ dependencies = [
  "tokio",
  "toml",
  "tower",
+ "tower-http",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2785,12 +2786,12 @@ name = "ott"
 version = "0.11.0"
 dependencies = [
  "axum",
- "base64 0.23.1",
  "camino",
+ "clap",
+ "config",
  "cookie",
  "data-encoding",
  "eyre",
- "futures",
  "http",
  "jiff 1.0.3",
  "mime_guess",
@@ -2798,15 +2799,11 @@ dependencies = [
  "oath",
  "otool",
  "rust-embed",
- "secret",
  "serde",
  "serde_json",
  "tokio",
- "toml",
  "tower",
- "tower-http",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -2817,7 +2814,6 @@ dependencies = [
  "clap",
  "config",
  "cookie",
- "eyre",
  "http",
  "hyper",
  "hyperdriver",
@@ -2829,7 +2825,6 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 

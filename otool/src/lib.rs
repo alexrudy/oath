@@ -3,6 +3,8 @@
 //! It wraps [`oath::server`] with the configuration and glue shared by
 //! the gateway-style apps in this workspace (`ogateway`, `otunnel`):
 //!
+//! - [`config::load`] and [`config::ServerConfig`]: file plus
+//!   `{PREFIX}_*` environment loading, and the listener's bind address.
 //! - [`config::ProvidersConfig`]: `[provider]`, `[providers.<id>]`, and
 //!   `default_provider`, meant to be `#[serde(flatten)]`ed into an app's
 //!   config; [`config::SessionsConfig`] for the cookie key, TTL, and
@@ -18,13 +20,18 @@
 //!   that load the signed-in [`user::AppUser`] (provider, `sub`, and
 //!   display name) from the session cookie.
 //!
+//! - [`middleware::standard_layers`] and [`telemetry::init_tracing`]:
+//!   the shared tower stack and tracing setup.
+//!
 //! By default sessions and users live in memory and are lost on restart;
 //! with the `sqlite` or `valkey` feature, `[sessions.store]` can keep
 //! them in a SQLite database or a Valkey server instead.
 
 use std::time::Duration;
 
-use oath::server::{OAuth2Router, Provider, ProviderId};
+use oath::server::{IdentityResolver, OAuth2Router, Provider, ProviderId};
+use oath::{Scope, ScopeSet};
+use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 use self::config::{OAuthProviderConfig, ProvidersConfigError};
@@ -35,8 +42,10 @@ pub mod auth;
 pub mod chooser;
 pub mod config;
 pub mod cookies;
+pub mod middleware;
 pub mod state;
 pub mod store;
+pub mod telemetry;
 pub mod user;
 
 pub use self::chooser::{login_chooser, router_with_chooser};
@@ -100,13 +109,29 @@ pub enum ProviderSetupError {
 pub async fn build_router<C>(
     state: &AppState,
 ) -> Result<OAuth2Router<Sessions, Users, C>, BuildError> {
-    build_router_with_timeout(state, PROVIDER_SETUP_TIMEOUT).await
+    build_router_with(state, user::identity_resolver()).await
 }
 
-async fn build_router_with_timeout<C>(
-    state: &AppState,
+/// Like [`build_router`], for apps that keep their own profile type `P`
+/// in the user store and map ID token claims to it with `identity`.
+pub async fn build_router_with<P, C>(
+    state: &AppState<P>,
+    identity: IdentityResolver<P>,
+) -> Result<OAuth2Router<Sessions, Users<P>, C>, BuildError>
+where
+    P: Clone + Send + Sync + Serialize + DeserializeOwned + 'static,
+{
+    build_router_with_timeout(state, identity, PROVIDER_SETUP_TIMEOUT).await
+}
+
+async fn build_router_with_timeout<P, C>(
+    state: &AppState<P>,
+    identity: IdentityResolver<P>,
     timeout: Duration,
-) -> Result<OAuth2Router<Sessions, Users, C>, BuildError> {
+) -> Result<OAuth2Router<Sessions, Users<P>, C>, BuildError>
+where
+    P: Clone + Send + Sync + Serialize + DeserializeOwned + 'static,
+{
     let providers = &state.providers;
     providers.validate()?;
     let router_config = &state.oauth_router;
@@ -144,10 +169,11 @@ async fn build_router_with_timeout<C>(
     let mut oauth = OAuth2Router::multi_provider(
         state.sessions_store.clone(),
         state.users_store.clone(),
-        user::identity_resolver(),
+        identity,
         state.cookie_key.clone(),
     )
-    .config(router_config.clone());
+    .config(router_config.clone())
+    .scopes(effective_scopes(&router_config.scopes));
 
     let mut failures = Vec::new();
     for (planned, result) in planned.into_iter().zip(results) {
@@ -156,8 +182,15 @@ async fn build_router_with_timeout<C>(
                 let provider = if planned.is_root {
                     Provider::root(endpoint)
                 } else {
-                    Provider::new(planned.id, endpoint)
+                    Provider::new(planned.id.clone(), endpoint)
                 };
+                tracing::info!(
+                    provider = %planned.id,
+                    login = %provider.login_path(router_config),
+                    redirect_uri = ?planned.config.redirect_uri(&planned.callback_path)
+                        .map(|uri| uri.to_string()),
+                    "OAuth provider registered",
+                );
                 oauth = oauth.provider(customize(provider, planned.config));
             }
             Err(source) => {
@@ -205,7 +238,7 @@ fn customize(provider: Provider, config: &OAuthProviderConfig) -> Provider {
         .with_display_name(config.provider_name.clone())
         .with_iss_parameter(config.iss_parameter);
     if let Some(scopes) = &config.scopes {
-        provider = provider.with_scopes(scopes.clone());
+        provider = provider.with_scopes(ensure_openid(scopes.clone()));
     }
     if config.skip_issuer_validation {
         provider = provider.skip_issuer_validation();
@@ -213,9 +246,48 @@ fn customize(provider: Provider, config: &OAuthProviderConfig) -> Provider {
     provider
 }
 
+/// The scopes to request by default: `openid email profile` when none are
+/// configured, and always including `openid`.
+fn effective_scopes(configured: &ScopeSet) -> ScopeSet {
+    if configured.iter().next().is_none() {
+        return ["openid", "email", "profile"]
+            .into_iter()
+            .map(Scope::from_static)
+            .collect();
+    }
+    ensure_openid(configured.clone())
+}
+
+/// Identity comes from the ID token, which the provider only returns when
+/// `openid` is among the requested scopes, so add it if it's missing.
+fn ensure_openid(scopes: ScopeSet) -> ScopeSet {
+    if scopes.iter().any(|s| s.as_str() == "openid") {
+        return scopes;
+    }
+    std::iter::once(Scope::from_static("openid"))
+        .chain(scopes.iter().cloned())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scopes_default_and_include_openid() {
+        let names = |s: ScopeSet| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            names(effective_scopes(&ScopeSet::new())),
+            ["openid", "email", "profile"]
+        );
+        let custom: ScopeSet = "email groups".parse().unwrap();
+        assert_eq!(
+            names(effective_scopes(&custom)),
+            ["openid", "email", "groups"]
+        );
+        let custom: ScopeSet = "groups openid".parse().unwrap();
+        assert_eq!(names(effective_scopes(&custom)), ["groups", "openid"]);
+    }
 
     fn discover(issuer: &str) -> OAuthProviderConfig {
         serde_json::from_value(serde_json::json!({
@@ -273,9 +345,13 @@ mod tests {
         .await
         .unwrap();
 
-        let oauth = build_router_with_timeout::<http::Uri>(&state, Duration::from_millis(200))
-            .await
-            .unwrap();
+        let oauth = build_router_with_timeout::<_, http::Uri>(
+            &state,
+            user::identity_resolver(),
+            Duration::from_millis(200),
+        )
+        .await
+        .unwrap();
         let ids: Vec<_> = oauth.providers().map(|p| p.id().to_string()).collect();
         assert_eq!(ids, ["fast"]);
         drop(listener);

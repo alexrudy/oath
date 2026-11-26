@@ -27,11 +27,11 @@ pub struct AppState<P = UserProfile> {
     pub users_store: Users<P>,
 }
 
-impl AppState {
+impl<P> AppState<P> {
     /// Creates a new `AppState`, opening the stores configured in
     /// `sessions.store`. Sessions expire after `sessions.ttl`.
     pub async fn new(
-        router: OAuth2RouterConfig,
+        mut router: OAuth2RouterConfig,
         providers: ProvidersConfig,
         sessions: SessionsConfig,
     ) -> Result<Self, StoreError> {
@@ -39,6 +39,7 @@ impl AppState {
             .ttl
             .try_into()
             .map_err(|_| StoreError::NegativeTtl)?;
+        router.session_ttl = ttl;
         let Stores {
             sessions: sessions_store,
             users: users_store,

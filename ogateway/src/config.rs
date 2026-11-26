@@ -1,7 +1,4 @@
-use std::{
-    net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
-};
+use std::path::Path;
 
 use config::ConfigError;
 use oath::server::OAuth2RouterConfig;
@@ -26,45 +23,19 @@ pub struct Config {
 }
 
 impl Config {
-    /// Load configuration from a file, overridden by `OGATEWAY_*`
-    /// environment variables (see [`env_source`]).
-    pub fn from_file(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
-        let path = path.into();
-        let settings = config::Config::builder()
-            .add_source(config::File::from(path))
-            .add_source(env_source())
-            .build()?;
-        settings.try_deserialize()
+    /// Load configuration from an optional file, overridden by
+    /// `OGATEWAY_*` environment variables (see [`otool::config::env_source`]).
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        otool::config::load("OGATEWAY", path)
     }
-
-    /// Load configuration from `OGATEWAY_*` environment variables only
-    /// (see [`env_source`]).
-    pub fn from_env() -> Result<Self, ConfigError> {
-        let settings = config::Config::builder().add_source(env_source()).build()?;
-
-        settings.try_deserialize()
-    }
-}
-
-/// `OGATEWAY_*` environment variables, with `__` separating nested keys:
-/// `OGATEWAY_SERVER__BIND_ADDR` is `server.bind_addr`, and
-/// `OGATEWAY_PROVIDERS__GOOGLE__CLIENT_ID` is
-/// `providers.google.client_id`.
-///
-/// Values stay strings (no type guessing), so numeric client ids aren't
-/// turned into integers. Keys are lowercased, which matches provider ids
-/// (always lowercase): `…__GOOGLE__…` configures `[providers.google]`.
-fn env_source() -> config::Environment {
-    config::Environment::with_prefix("OGATEWAY")
-        .prefix_separator("_")
-        .separator("__")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
-    /// The address to bind the server to.
-    pub bind_addr: SocketAddr,
+    /// Where to listen (`bind_addr`).
+    #[serde(flatten)]
+    pub listen: otool::config::ServerConfig,
 
     /// Where to read the request's public origin from. Each provider's
     /// redirect URI is that origin joined to its callback path, which
@@ -87,7 +58,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            bind_addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0),
+            listen: Default::default(),
             origin: None,
             trusted_header: None,
             verify_route: "/verify".into(),
@@ -238,7 +209,7 @@ mod tests {
     }
 
     fn env(vars: &[(&str, &str)]) -> config::Environment {
-        env_source().source(Some(
+        otool::config::env_source("OGATEWAY").source(Some(
             vars.iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
@@ -322,7 +293,7 @@ mod tests {
         assert!(!cfg.oath.secure_cookies);
         assert_eq!(cfg.oath.scopes.to_string(), "openid");
         assert_eq!(cfg.sessions.key.encode(), SESSION_KEY);
-        assert_eq!(cfg.server.bind_addr.to_string(), "127.0.0.1:3030");
+        assert_eq!(cfg.server.listen.bind_addr.to_string(), "127.0.0.1:3030");
         assert_eq!(cfg.server.verify_route, "/proxy/verify");
         assert_eq!(
             cfg.server.origin().unwrap(),

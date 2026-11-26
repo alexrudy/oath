@@ -59,5 +59,9 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"
 tracing-subscriber.workspace = true
 url.workspace = true
 
+[[test]]
+name = "server_login"
+required-features = ["server", "json-file-user-store"]
+
 [lints]
 workspace = true

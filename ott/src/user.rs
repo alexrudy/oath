@@ -40,6 +40,12 @@ pub struct AppUser {
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+impl otool::user::Profile for AppUser {
+    fn display_name(&self) -> Option<&str> {
+        self.display_name.as_deref()
+    }
+}
+
 /// Default identity resolver: parse the `id_token` and project the
 /// claims into an [`AppUser`]. The username is the `sub`; the user store
 /// keeps each provider's users separate.

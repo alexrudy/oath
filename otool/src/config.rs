@@ -1,15 +1,83 @@
 //! Configuration for otool-based applications.
 
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::BTreeMap,
+    fmt, io,
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+};
 
 use cookie::Key;
 use jiff::{Span, ToSpan};
 use oath::server::ProviderId;
 pub use oath::{provider::OAuthProviderConfig, server::OAuth2RouterConfig};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 use crate::store::StoreConfig;
+
+/// Load an app's configuration.
+///
+/// Reads the file at `path` (format chosen by extension, e.g. TOML), if
+/// given, then lets `{PREFIX}_*` environment variables override it (see
+/// [`env_source`]). With no `path`, the environment is the only source.
+pub fn load<T: DeserializeOwned>(
+    env_prefix: &str,
+    path: Option<&Path>,
+) -> Result<T, ::config::ConfigError> {
+    let mut builder = ::config::Config::builder();
+    if let Some(path) = path {
+        builder = builder.add_source(::config::File::from(path));
+    }
+    builder
+        .add_source(env_source(env_prefix))
+        .build()?
+        .try_deserialize()
+}
+
+/// `{PREFIX}_*` environment variables, with `__` separating nested keys:
+/// with the prefix `OTUNNEL`, `OTUNNEL_SERVER__BIND_ADDR` is
+/// `server.bind_addr`, and `OTUNNEL_PROVIDERS__GOOGLE__CLIENT_ID` is
+/// `providers.google.client_id`.
+///
+/// Values stay strings (no type guessing), so numeric client ids aren't
+/// turned into integers. Keys are lowercased, which matches provider ids
+/// (always lowercase): `…__GOOGLE__…` configures `[providers.google]`.
+pub fn env_source(prefix: &str) -> ::config::Environment {
+    ::config::Environment::with_prefix(prefix)
+        .prefix_separator("_")
+        .separator("__")
+}
+
+/// Where the HTTP listener binds (`[server]`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    /// The address to bind the server to.
+    pub bind_addr: SocketAddr,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0),
+        }
+    }
+}
+
+impl ServerConfig {
+    /// Bind a TCP listener on [`bind_addr`](Self::bind_addr) and log where
+    /// it's listening.
+    pub async fn bind(&self) -> io::Result<tokio::net::TcpListener> {
+        let listener = tokio::net::TcpListener::bind(self.bind_addr)
+            .await
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("binding {}: {error}", self.bind_addr))
+            })?;
+        tracing::info!("listening on {}", listener.local_addr()?);
+        Ok(listener)
+    }
+}
 
 /// A base64-encoded key used for signing session cookies.
 #[derive(Clone)]
@@ -71,9 +139,6 @@ pub struct SessionsConfig {
     /// The secret key used for signing session cookies.
     pub key: B64Key,
 
-    /// Should the cookie be marked as secure
-    pub secure: bool,
-
     /// Where sessions and user profiles are stored (`[sessions.store]`).
     /// Defaults to memory.
     pub store: StoreConfig,
@@ -84,7 +149,6 @@ impl Default for SessionsConfig {
         Self {
             ttl: 48.hours(),
             key: B64Key(Key::generate().master().to_vec()),
-            secure: true,
             store: StoreConfig::default(),
         }
     }

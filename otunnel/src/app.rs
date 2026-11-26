@@ -24,11 +24,8 @@ use hyproxy::{
     upgrade::ProxyUpgradeLayer,
     uri::ProxyUriLayer,
 };
-use otool::{build_router, router_with_chooser};
-use tower_http::{
-    catch_panic::CatchPanicLayer, propagate_header::PropagateHeaderLayer,
-    request_id::SetRequestIdLayer, sensitive_headers::SetSensitiveHeadersLayer, trace::TraceLayer,
-};
+use otool::{build_router, middleware::standard_layers, router_with_chooser};
+use tower_http::request_id::SetRequestIdLayer;
 
 use crate::config::Config;
 use crate::proxy::{AuthenticateProxyLayer, ProxyRequestId};
@@ -40,25 +37,6 @@ pub async fn build(
     config: &Config,
     upstream: Uri,
 ) -> Result<Router, otool::BuildError> {
-    let middleware = tower::ServiceBuilder::new()
-        .layer(CatchPanicLayer::new())
-        .layer(SetSensitiveHeadersLayer::new(vec![
-            http::header::AUTHORIZATION,
-            http::header::COOKIE,
-            http::header::SET_COOKIE,
-            http::header::PROXY_AUTHORIZATION,
-            http::header::WWW_AUTHENTICATE,
-            http::header::PROXY_AUTHENTICATE,
-        ]))
-        .layer(PropagateHeaderLayer::new(HeaderName::from_static(
-            "x-request-id",
-        )))
-        .layer(SetRequestIdLayer::new(
-            HeaderName::from_static("x-proxy-request-id"),
-            ProxyRequestId,
-        ))
-        .layer(TraceLayer::new_for_http());
-
     let parts = upstream.into_parts();
 
     let service = tower::ServiceBuilder::new()
@@ -107,9 +85,11 @@ pub async fn build(
         .layer(Http1ChecksLayer::new())
         .service(ClientExecutorService::new());
 
-    Ok(
-        router_with_chooser(build_router::<http::Uri>(&state.inner).await?)
-            .fallback_service(service)
-            .layer(middleware),
-    )
+    let router = router_with_chooser(build_router::<http::Uri>(&state.inner).await?)
+        .fallback_service(service)
+        .layer(SetRequestIdLayer::new(
+            HeaderName::from_static("x-proxy-request-id"),
+            ProxyRequestId,
+        ));
+    Ok(standard_layers(router))
 }

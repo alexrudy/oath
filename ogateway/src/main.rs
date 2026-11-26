@@ -12,19 +12,18 @@ use std::{
 use axum::{response::IntoResponse, routing::get};
 use clap::Parser;
 use eyre::Context as _;
-use http::{HeaderName, StatusCode};
+use http::StatusCode;
 use hyperdriver::{
     Server,
     server::{ServerProtocolExt, conn::Acceptor},
 };
 
-use otool::{auth::OptionalCurrentUser, build_router, router_with_chooser, state::AppState};
+use otool::{
+    auth::OptionalCurrentUser, build_router, middleware::standard_layers, router_with_chooser,
+    state::AppState,
+};
 use systemd_connector::sockets;
 use tower::ServiceExt;
-use tower_http::{
-    catch_panic::CatchPanicLayer, propagate_header::PropagateHeaderLayer,
-    sensitive_headers::SetSensitiveHeadersLayer, trace::TraceLayer,
-};
 
 use self::config::Config;
 use self::origin::OriginExtractor;
@@ -45,15 +44,11 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    install_tracing();
+    otool::telemetry::init_tracing("info");
 
     let args = Cli::parse();
 
-    let config = if let Some(path) = args.config {
-        Config::from_file(path)?
-    } else {
-        Config::from_env()?
-    };
+    let config = Config::load(args.config.as_deref())?;
 
     for provider in config.check_origins()? {
         tracing::warn!(
@@ -64,21 +59,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = AppState::new(config.oath, config.providers, config.sessions).await?;
 
-    let middleware = tower::ServiceBuilder::new()
-        .layer(CatchPanicLayer::new())
-        .layer(SetSensitiveHeadersLayer::new(vec![
-            http::header::AUTHORIZATION,
-            http::header::COOKIE,
-            http::header::SET_COOKIE,
-            http::header::PROXY_AUTHORIZATION,
-            http::header::WWW_AUTHENTICATE,
-            http::header::PROXY_AUTHENTICATE,
-        ]))
-        .layer(PropagateHeaderLayer::new(HeaderName::from_static(
-            "x-request-id",
-        )))
-        .layer(TraceLayer::new_for_http());
-
     tracing::info!("Proxy verification at {}", config.server.verify_route);
     let mut oauth_router = build_router(&state).await?;
     if let Some(origin) = config.server.origin()? {
@@ -87,8 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let router = router_with_chooser(oauth_router)
         .route(&config.server.verify_route, get(handle_verify))
-        .layer(middleware)
         .with_state(state);
+    let router = standard_layers(router);
 
     #[allow(unsafe_code)]
     let acceptor: Acceptor = if args.systemd {
@@ -104,14 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("listening on systemd socket",);
         listener.into()
     } else {
-        let listener = tokio::net::TcpListener::bind(config.server.bind_addr)
-            .await
-            .with_context(|| format!("binding {bind_addr}", bind_addr = config.server.bind_addr))?;
-        tracing::info!(
-            "listening on {bind_addr}",
-            bind_addr = config.server.bind_addr
-        );
-        listener.into()
+        config.server.listen.bind().await?.into()
     };
 
     let server =
@@ -126,12 +99,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     server.await?;
 
     Ok(())
-}
-
-fn install_tracing() {
-    use tracing_subscriber::EnvFilter;
-    use tracing_subscriber::fmt;
-    fmt().with_env_filter(EnvFilter::from_default_env()).init();
 }
 
 async fn handle_verify(OptionalCurrentUser(user): OptionalCurrentUser) -> impl IntoResponse {

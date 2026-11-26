@@ -1,27 +1,20 @@
-//! Session cookie reader + `CurrentUser` axum extractor.
+//! `CurrentUser` extractors for ott's handlers.
 //!
-//! Mirrors the cookie-signing convention used internally by
-//! `oath::server::handlers` — kept inline here so consumers can copy
-//! the pattern verbatim. If/when more apps grow the same logic, this
-//! is the natural extraction candidate.
+//! These wrap [`otool::auth`]: they identify the user from the session
+//! cookie, then load ott's full [`AppUser`] record. ott is a browser app,
+//! so a missing session redirects to the sign-in page at `/` (with a
+//! `return_to` pointing back at the requested page) rather than
+//! returning a 401.
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::response::Redirect;
-use cookie::{Cookie, CookieJar, Key};
-use http::HeaderMap;
-use oath::server::{SessionData, SessionId, SessionStore as _, UserStore as _};
+use oath::server::UserStore as _;
 
 use crate::state::AppState;
 use crate::user::AppUser;
 
-/// Authenticated user, loaded from the session cookie.
-///
-/// `from_request_parts` redirects to the sign-in page at `/` on any miss
-/// (no cookie, invalid signature, expired session, missing user record)
-/// rather than returning a 401, with a `return_to` pointing back at the
-/// requested page. This is a browser-facing app, so a redirect is
-/// friendlier than a JSON error.
+/// Authenticated user, loaded from the session cookie and user store.
 #[derive(Debug, Clone)]
 pub struct CurrentUser(pub AppUser);
 
@@ -32,37 +25,22 @@ impl FromRequestParts<AppState> for CurrentUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let redirect_home = || {
+        let redirect_home = |parts: &Parts| {
             let return_to = parts.uri.path_and_query().map(|p| p.as_str());
             Redirect::to(&state.state.oauth_router.with_return_to("/", return_to))
         };
 
-        let raw = read_signed_cookie(
-            &parts.headers,
-            &state.state.cookie_key,
-            &state.state.oauth_router.cookies.session,
-        )
-        .ok_or_else(redirect_home)?;
-        let session_id = SessionId::from_string(raw);
-        let data = state
-            .state
-            .sessions_store
-            .get(&session_id)
+        let session = otool::auth::CurrentUser::from_request_parts(parts, &state.state)
             .await
-            .ok()
-            .flatten()
-            .ok_or_else(redirect_home)?;
-        let SessionData::Authenticated { provider, username } = data else {
-            return Err(redirect_home());
-        };
+            .map_err(|_| redirect_home(parts))?;
         let user = state
             .state
             .users_store
-            .get(&provider, &username)
+            .get(&session.0.provider, &session.0.username)
             .await
             .ok()
             .flatten()
-            .ok_or_else(redirect_home)?;
+            .ok_or_else(|| redirect_home(parts))?;
         Ok(CurrentUser(user))
     }
 }
@@ -86,25 +64,4 @@ impl FromRequestParts<AppState> for OptionalCurrentUser {
             .map(|CurrentUser(user)| user);
         Ok(OptionalCurrentUser(inner))
     }
-}
-
-/// Read a signed cookie value from request headers using `key`.
-///
-/// Returns `None` if the cookie is absent, malformed, or has an
-/// invalid signature. The HMAC verification happens inside
-/// `cookie::SignedJar::get`.
-pub fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<String> {
-    let mut jar = CookieJar::new();
-    for hv in headers.get_all(http::header::COOKIE) {
-        let Ok(s) = hv.to_str() else { continue };
-        for part in s.split(';').map(str::trim) {
-            if part.is_empty() {
-                continue;
-            }
-            if let Ok(cookie) = Cookie::parse(part.to_owned()) {
-                jar.add_original(cookie);
-            }
-        }
-    }
-    jar.signed(key).get(name).map(|c| c.value().to_owned())
 }

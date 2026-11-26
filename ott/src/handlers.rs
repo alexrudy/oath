@@ -40,24 +40,28 @@ pub async fn home(
         return Redirect::to(dest).into_response();
     }
 
-    let providers: Vec<ProviderLink> = state
-        .state
-        .providers
-        .providers
+    let router = &state.state.oauth_router;
+    let providers = &state.state.providers;
+    let root = providers
+        .provider
         .iter()
-        .map(|(id, provider)| ProviderLink {
-            login_path: state.state.oauth_router.with_return_to(
-                &state
-                    .config
-                    .public_uri(&state.state.oauth_router.provider_login_path(id))
-                    .to_string(),
-                return_to.as_deref(),
-            ),
-            callback_uri: state
-                .config
-                .public_uri(&state.state.oauth_router.provider_callback_path(id))
-                .to_string(),
-            name: provider.provider_name.clone(),
+        .map(|config| (router.login_path(), router.callback_path(), config));
+    let named = providers.providers.iter().map(|(id, config)| {
+        (
+            router.provider_login_path(id),
+            router.provider_callback_path(id),
+            config,
+        )
+    });
+    let providers: Vec<ProviderLink> = root
+        .chain(named)
+        .map(|(login_path, callback_path, config)| ProviderLink {
+            login_path: router.with_return_to(&login_path, return_to.as_deref()),
+            callback_uri: config
+                .redirect_uri(&callback_path)
+                .map(|uri| uri.to_string())
+                .unwrap_or(callback_path),
+            name: config.provider_name.clone(),
         })
         .collect();
 

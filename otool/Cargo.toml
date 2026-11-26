@@ -17,6 +17,7 @@ tls-aws-lc = ["oath/tls-aws-lc"]
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
+config.workspace = true
 cookie.workspace = true
 dashmap.workspace = true
 data-encoding.workspace = true
@@ -30,8 +31,10 @@ ovalkey = { workspace = true, optional = true }
 secret.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "net"] }
+tower-http = { workspace = true, features = ["trace", "catch-panic", "sensitive-headers", "propagate-header"] }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 form_urlencoded.workspace = true

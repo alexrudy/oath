@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use eyre::Context as _;
 use http::{Uri, uri::Authority};
 
 use self::{config::Config, state::AppState};
@@ -28,15 +27,11 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    install_tracing();
+    otool::telemetry::init_tracing("info");
 
     let args = Cli::parse();
 
-    let config = if let Some(path) = args.config {
-        Config::from_file(path)?
-    } else {
-        Config::from_env()?
-    };
+    let config = Config::load(args.config.as_deref())?;
 
     tracing::debug!(?config, "loaded configuration");
 
@@ -46,14 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::new(config.clone()).await?;
     let router = app::build(&state, &config, upstream).await?;
 
-    let listener = tokio::net::TcpListener::bind(config.server.bind_addr)
-        .await
-        .with_context(|| format!("binding {bind_addr}", bind_addr = config.server.bind_addr))?;
-
-    tracing::info!(
-        "listening on {bind_addr}",
-        bind_addr = config.server.bind_addr
-    );
+    let listener = config.server.bind().await?;
     axum::serve(listener, router.into_make_service()).await?;
 
     Ok(())
@@ -75,10 +63,4 @@ fn parse_authority_or_uri(s: &str) -> Result<Uri, Box<dyn std::error::Error>> {
             }
         }
     }
-}
-
-fn install_tracing() {
-    use tracing_subscriber::EnvFilter;
-    use tracing_subscriber::fmt;
-    fmt().with_env_filter(EnvFilter::from_default_env()).init();
 }

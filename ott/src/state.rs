@@ -7,7 +7,7 @@ use minijinja::Environment;
 
 use serde::Serialize;
 
-use crate::{config::Config, user::AppUser};
+use crate::user::AppUser;
 
 /// A provider as shown on the home page.
 #[derive(Debug, Clone, Serialize)]
@@ -27,7 +27,6 @@ pub struct ProviderLink {
 /// the whole thing in another `Arc`.
 #[derive(Debug, Clone, FromRef)]
 pub struct AppState {
-    pub config: Arc<Config>,
     pub templates: Arc<Environment<'static>>,
     pub state: otool::state::AppState<AppUser>,
 }

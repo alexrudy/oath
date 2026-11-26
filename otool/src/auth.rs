@@ -1,9 +1,5 @@
-//! Session cookie reader + `CurrentUser` axum extractor.
-//!
-//! Mirrors the cookie-signing convention used internally by
-//! `oath::server::handlers` — kept inline here so consumers can copy
-//! the pattern verbatim. If/when more apps grow the same logic, this
-//! is the natural extraction candidate.
+//! `CurrentUser` axum extractors that load the signed-in user from the
+//! session cookie.
 
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
@@ -12,7 +8,7 @@ use oath::server::{SessionData, SessionId, SessionStore as _, UserStore as _};
 
 use crate::cookies::CookieJar;
 use crate::state::AppState;
-use crate::user::AppUser;
+use crate::user::{AppUser, Profile};
 
 /// Authenticated user, loaded from the session cookie.
 ///
@@ -23,12 +19,15 @@ use crate::user::AppUser;
 #[derive(Debug, Clone)]
 pub struct CurrentUser(pub AppUser);
 
-impl FromRequestParts<AppState> for CurrentUser {
+impl<P> FromRequestParts<AppState<P>> for CurrentUser
+where
+    P: Profile + Clone + Send + Sync + serde::Serialize + serde::de::DeserializeOwned + 'static,
+{
     type Rejection = StatusCode;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &AppState<P>,
     ) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_request_parts(parts, state).await.unwrap();
         let cookie = jar
@@ -54,7 +53,7 @@ impl FromRequestParts<AppState> for CurrentUser {
         };
 
         let display_name = match state.users_store.get(&provider, &username).await {
-            Ok(Some(profile)) => profile.display_name,
+            Ok(Some(profile)) => profile.display_name().map(str::to_owned),
             Ok(None) | Err(_) => None,
         };
 
@@ -70,12 +69,15 @@ impl FromRequestParts<AppState> for CurrentUser {
 #[derive(Debug, Clone)]
 pub struct OptionalCurrentUser(pub Option<AppUser>);
 
-impl FromRequestParts<AppState> for OptionalCurrentUser {
+impl<P> FromRequestParts<AppState<P>> for OptionalCurrentUser
+where
+    P: Profile + Clone + Send + Sync + serde::Serialize + serde::de::DeserializeOwned + 'static,
+{
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &AppState<P>,
     ) -> Result<Self, Self::Rejection> {
         let inner = CurrentUser::from_request_parts(parts, state)
             .await

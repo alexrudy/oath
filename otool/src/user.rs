@@ -58,6 +58,20 @@ pub struct UserProfile {
     pub display_name: Option<String>,
 }
 
+/// What the user store keeps about a user. Apps with richer records than
+/// [`UserProfile`] implement this so [`crate::auth::CurrentUser`] can
+/// work with them.
+pub trait Profile {
+    /// The name to show for the user, if known.
+    fn display_name(&self) -> Option<&str>;
+}
+
+impl Profile for UserProfile {
+    fn display_name(&self) -> Option<&str> {
+        self.display_name.as_deref()
+    }
+}
+
 impl UserProfile {
     /// Pick a display name from ID token claims.
     pub fn from_claims(claims: &IdClaims) -> Self {
