@@ -36,6 +36,14 @@ pub struct ProviderMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub userinfo_endpoint: Option<String>,
 
+    /// `/introspect` URL. Useful for verifying the validity of an access token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introspection_endpoint: Option<String>,
+
+    /// `/register` URL. Useful for registering a new client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_endpoint: Option<String>,
+
     /// JWKS URL — required for id_token signature verification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jwks_uri: Option<String>,
@@ -60,6 +68,14 @@ pub struct ProviderMetadata {
     #[serde(default)]
     pub grant_types_supported: Vec<String>,
 
+    /// `subject_type` values the provider supports.
+    #[serde(default)]
+    pub subject_types_supported: Vec<String>,
+
+    /// JWS algorithms supported by the provider for ID Tokens.
+    #[serde(default)]
+    pub id_token_signing_alg_values_supported: Vec<String>,
+
     /// PKCE `code_challenge_method` values supported. `oath`'s
     /// authorization-code flow defaults to `S256`.
     #[serde(default)]
@@ -71,11 +87,27 @@ pub struct ProviderMetadata {
     #[serde(default)]
     pub token_endpoint_auth_methods_supported: Vec<String>,
 
+    /// Client authentication methods supported at the revocation endpoint.
+    /// Common values: `client_secret_basic`, `client_secret_post`,
+    /// `none`.
+    #[serde(default)]
+    pub revocation_endpoint_auth_methods_supported: Vec<String>,
+
+    /// Client authentication methods supported at the introspection endpoint.
+    /// Common values: `client_secret_basic`, `client_secret_post`,
+    /// `none`.
+    #[serde(default)]
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
+
     /// RFC 9207: whether the provider includes an `iss` parameter in
     /// authorization responses. When `true`, clients must reject
     /// responses without one.
     #[serde(default)]
     pub authorization_response_iss_parameter_supported: bool,
+
+    /// Claims supported by the provider.
+    #[serde(default)]
+    pub claims_supported: Vec<String>,
 
     /// Any additional fields the provider returned.
     #[serde(flatten)]
@@ -181,7 +213,8 @@ mod tests {
             "scopes_supported": ["openid", "email", "profile"],
             "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
             "code_challenge_methods_supported": ["plain", "S256"],
-            "claims_supported": ["sub", "email", "name"]
+            "claims_supported": ["sub", "email", "name"],
+            "google_specific_field": "some value"
         }"#;
         let metadata: ProviderMetadata = serde_json::from_str(body).unwrap();
         assert_eq!(metadata.issuer, "https://accounts.google.com");
@@ -208,7 +241,7 @@ mod tests {
                 .any(|m| m == "S256"),
         );
         // Unknown fields land in `extra`.
-        assert!(metadata.extra.contains_key("claims_supported"));
+        assert!(metadata.extra.contains_key("google_specific_field"));
     }
 
     #[test]
