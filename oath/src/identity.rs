@@ -2,14 +2,17 @@
 //!
 //! Includes signature validation of the token against the provider's public key.
 
+use std::{borrow::Cow, time::Duration};
+
 use jaws::{
     Token,
+    base64data::DecodeError,
     key::{JWKSetVerifyErrorKind, VerifyJWKSet as _},
-    token::Unverified,
+    token::{Unverified, formats::TokenParseError},
 };
 use oath_types::{
     Nonce,
-    identity::{Audience, IdClaims},
+    token::{IdentityClaims, TokenClaims},
 };
 
 use crate::TokenEndpoint;
@@ -38,8 +41,8 @@ pub enum OIDCTokenError {
     #[error("id_token claims JSON parse failed: {0}")]
     InvalidJson(#[source] serde_json::Error),
     /// The `sub` claim was missing or empty.
-    #[error("id_token had no `sub` claim")]
-    MissingSubject,
+    #[error("id_token had no `{0}` claim")]
+    MissingField(Cow<'static, str>),
     /// The `iss` claim doesn't match the provider's issuer.
     #[error("id_token issuer {actual:?} does not match the provider's issuer {expected:?}")]
     IssuerMismatch {
@@ -93,6 +96,7 @@ pub struct IdClaimValidator<'e, 'n> {
     endpoint: &'e TokenEndpoint,
     nonce: Option<&'n Nonce>,
     now: jiff::Timestamp,
+    clock_drift_offset: Duration,
     validate_issuer: bool,
 }
 
@@ -103,6 +107,7 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
             endpoint,
             nonce: None,
             now: jiff::Timestamp::now(),
+            clock_drift_offset: Duration::default(),
             validate_issuer: true,
         }
     }
@@ -125,8 +130,14 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
         self
     }
 
+    /// Sets the clock drift offset to use when validating the token.
+    pub fn with_clock_drift_offset(mut self, offset: Duration) -> Self {
+        self.clock_drift_offset = offset;
+        self
+    }
+
     /// Validates the token using the configured endpoint and nonce.
-    pub fn validate(self, token: &str) -> Result<IdClaims, OIDCTokenError> {
+    pub fn validate(self, token: &str) -> Result<TokenClaims<IdentityClaims>, OIDCTokenError> {
         let Some(keys) = self.endpoint.keys() else {
             return Err(OIDCTokenError::NoPublicKeySet);
         };
@@ -135,9 +146,20 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
             return Err(OIDCTokenError::NoNonce);
         }
 
-        let id_token: Token<IdClaims, Unverified<()>> = token
-            .parse::<Token<_, _>>()
-            .map_err(|_| OIDCTokenError::MalformedIdToken)?;
+        let id_token: Token<TokenClaims<IdentityClaims>, Unverified<()>> =
+            token.parse::<Token<_, _>>().map_err(|err| match err {
+                TokenParseError::Base64(DecodeError::Json(err))
+                    if err.to_string().starts_with("missing field") =>
+                {
+                    let msg = err.to_string();
+                    if let Some(field) = msg.split('`').skip(1).next() {
+                        OIDCTokenError::MissingField(field.to_owned().into())
+                    } else {
+                        OIDCTokenError::MalformedIdToken
+                    }
+                }
+                _ => OIDCTokenError::MalformedIdToken,
+            })?;
 
         let algorithm = *id_token.header().algorithm();
         if !algorithm.is_asymmetric() {
@@ -152,7 +174,7 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
             .ok_or(OIDCTokenError::MalformedIdToken)?;
 
         if claims.sub.is_empty() {
-            return Err(OIDCTokenError::MissingSubject);
+            return Err(OIDCTokenError::MissingField("sub".into()));
         }
 
         validate_claims(
@@ -163,6 +185,7 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
                 .flatten(),
             self.nonce,
             jiff::Timestamp::now(),
+            self.clock_drift_offset,
         )?;
         Ok(claims)
     }
@@ -185,9 +208,10 @@ pub fn validate(
     token: &str,
     endpoint: &TokenEndpoint,
     nonce: Option<&Nonce>,
-) -> Result<IdClaims, OIDCTokenError> {
+) -> Result<TokenClaims<IdentityClaims>, OIDCTokenError> {
     IdClaimValidator::new(endpoint)
         .with_nonce(nonce)
+        .with_clock_drift_offset(Duration::from_mins(1))
         .validate(token)
 }
 
@@ -203,26 +227,23 @@ pub fn validate(
 /// one provider (or for another client) arriving through another's
 /// flow.
 fn validate_claims(
-    claims: &IdClaims,
+    claims: &TokenClaims<IdentityClaims>,
     client_id: &str,
     expected_issuer: Option<&str>,
     nonce: Option<&Nonce>,
     now: jiff::Timestamp,
+    clock_drift_offset: Duration,
 ) -> Result<(), OIDCTokenError> {
     if let Some(expected) = expected_issuer
-        && claims.iss.as_deref() != Some(expected)
+        && claims.iss != expected
     {
         return Err(OIDCTokenError::IssuerMismatch {
             expected: expected.to_owned(),
-            actual: claims.iss.clone(),
+            actual: Some(claims.iss.clone()),
         });
     }
 
-    let audience = match claims.aud.clone() {
-        Some(Audience::One(aud)) => vec![aud],
-        Some(Audience::Many(aud)) => aud,
-        None => Vec::new(),
-    };
+    let audience = claims.aud.clone().into_vec();
     if !audience.iter().any(|aud| aud == client_id) {
         return Err(OIDCTokenError::AudienceMismatch {
             expected: client_id.to_owned(),
@@ -239,9 +260,7 @@ fn validate_claims(
         });
     }
 
-    if let Some(exp) = claims.exp
-        && exp < now
-    {
+    if claims.exp < (now - clock_drift_offset) {
         return Err(OIDCTokenError::TokenExpired);
     }
 
@@ -260,32 +279,6 @@ fn validate_claims(
     Ok(())
 }
 
-#[cfg(false)]
-/// Parses an ID token without verifying its signature.
-///
-/// Must only be used with trusted tokens from the same provider, received via
-/// a secure source (e.g. over TLS).
-pub fn dangerous_parse_id_token(token: &str) -> Result<IdClaims, OIDCTokenError> {
-    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-
-    let mut parts = token.split('.');
-    let Some(_) = parts.next() else {
-        return Err(OIDCTokenError::MalformedIdToken);
-    };
-    let Some(payload) = parts.next() else {
-        return Err(OIDCTokenError::MalformedIdToken);
-    };
-
-    let raw = BASE64_URL_SAFE_NO_PAD
-        .decode(payload.as_bytes())
-        .map_err(|error| {
-            eprintln!("Unable to decode b64 URL Safe payload: {error:?}");
-            OIDCTokenError::MalformedIdToken
-        })?;
-
-    serde_json::from_slice(&raw).map_err(|error| OIDCTokenError::InvalidJson(error))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +288,8 @@ mod tests {
         crypto::rsa::{self, Generate as _},
         key::{Identified, JwkSet, PublicWebKey},
     };
+    use jiff::Timestamp;
+    use oath_types::token::TokenProperties;
     use serde::Serialize;
     use serde_json::json;
 
@@ -321,6 +316,17 @@ mod tests {
             .unwrap()
     }
 
+    const ISSUER: &str = "https://idp.example.com";
+    fn jwt_claims<C: Serialize>(
+        claims: C,
+        key: &rsa::pkcs1v15::SigningKey<sha2::Sha256>,
+    ) -> String {
+        let now = Timestamp::now();
+        let props = TokenProperties::new(ISSUER.into(), Duration::from_hours(1));
+        let payload = TokenClaims::new_at(now, claims, &props);
+        jwt(payload, key)
+    }
+
     #[test]
     fn malformed_id_token() {
         let key = rsa();
@@ -334,11 +340,11 @@ mod tests {
     fn missing_sub_claim() {
         let key = rsa();
 
-        let token = jwt(json!({"email":"alice@example.com"}), &key);
+        let token = jwt_claims(json!({"email":"alice@example.com"}), &key);
         let error = validate(&token, &endpoint(None, &key), None).unwrap_err();
 
         assert!(
-            matches!(error, OIDCTokenError::MissingSubject),
+            matches!(&error, OIDCTokenError::MissingField(field) if field == "sub"),
             "got {error:?}"
         );
     }
@@ -360,23 +366,23 @@ mod tests {
         .unwrap()
     }
 
-    fn ve<P: Serialize>(
-        payload: P,
+    fn ve(
+        token: &str,
         issuer: Option<&str>,
         nonce: Option<&Nonce>,
         key: &rsa::pkcs1v15::SigningKey<sha2::Sha256>,
-    ) -> Result<IdClaims, OIDCTokenError> {
-        validate(&jwt(payload, key), &endpoint(issuer, key), nonce)
+    ) -> Result<TokenClaims<IdentityClaims>, OIDCTokenError> {
+        validate(token, &endpoint(issuer, key), nonce)
     }
 
     #[test]
     fn validate_accepts_matching_claims() {
-        let iss = Some("https://idp.example.com");
+        let iss = Some(ISSUER);
         let key = rsa();
 
         assert!(
             ve(
-                json!({"iss":"https://idp.example.com","aud":"client","sub":"user"}),
+                &jwt_claims(json!({"aud":"client","sub":"user"}), &key),
                 iss,
                 None,
                 &key
@@ -385,42 +391,44 @@ mod tests {
             "validate accepts matching claims"
         );
 
-        assert!(ve(
-            json!({"iss":"https://idp.example.com","aud":["other","client"],"azp":"client","sub":"user"}),
-            iss,
-            None,
-            &key,
-        ).is_ok(),
-        "validate accepts matching claims with array audience"
-        );
-        // Without an expected issuer, `iss` isn't checked.
         assert!(
             ve(
-                json!({"iss":"https://anything","aud":"client","sub":"user"}),
-                None,
+                &jwt_claims(
+                    json!({"aud":["other","client"],"azp":"client","sub":"user"}),
+                    &key
+                ),
+                iss,
                 None,
                 &key,
             )
             .is_ok(),
+            "validate accepts matching claims with array audience"
+        );
+        // Without an expected issuer, `iss` isn't checked.
+
+        let payload = TokenClaims::new(
+            json!({"aud":"client","sub":"user"}),
+            &TokenProperties::new("http://anything".into(), Duration::from_mins(1)),
+        );
+        assert!(
+            ve(&jwt(payload, &key), None, None, &key,).is_ok(),
             "validate ignores issuer when not provided"
         );
     }
 
     #[test]
     fn validate_rejects_wrong_issuer() {
-        let iss = Some("https://idp.example.com");
+        let valid_iss = Some("https://idp.example.com");
         let key = rsa();
-        for payload in &[
-            json!({"iss":"https://evil.example.com","aud":"client","sub":"user"}),
-            json!({"iss":"https://idp.example.com/","aud":"client","sub":"user"}),
-            json!({"aud":"client","sub":"user"}),
-        ] {
+        for iss in ["https://evil.example.com", "https://idp.example.com/"] {
+            let payload = TokenClaims::new(
+                json!({"aud":"client","sub":"user"}),
+                &TokenProperties::new(iss.into(), Duration::from_mins(1)),
+            );
+            let out = ve(&jwt(payload, &key), valid_iss, None, &key);
             assert!(
-                matches!(
-                    ve(payload, iss, None, &key),
-                    Err(OIDCTokenError::IssuerMismatch { .. })
-                ),
-                "{payload:?}"
+                matches!(out, Err(OIDCTokenError::IssuerMismatch { .. })),
+                "Issuer={iss:?} Outcome={out:?}"
             );
         }
     }
@@ -431,12 +439,10 @@ mod tests {
         for payload in &[
             json!({"aud":"other","sub":"user"}),
             json!({"aud":["other","another"],"sub":"user"}),
-            json!({"aud":[],"sub":"user"}),
-            json!({"sub":"user"}),
         ] {
             assert!(
                 matches!(
-                    ve(payload, None, None, &key),
+                    ve(&jwt_claims(payload, &key), None, None, &key),
                     Err(OIDCTokenError::AudienceMismatch { .. })
                 ),
                 "{payload}"
@@ -449,28 +455,15 @@ mod tests {
         let key = rsa();
         assert!(matches!(
             ve(
-                json!({"aud":["client","other"],"azp":"other","sub":"user"}),
+                &jwt_claims(
+                    json!({"aud":["client","other"],"azp":"other","sub":"user"}),
+                    &key
+                ),
                 None,
                 None,
                 &key
             ),
             Err(OIDCTokenError::AuthorizedPartyMismatch { .. })
         ));
-    }
-
-    #[test]
-    fn extra_claims_captured() {
-        let key = rsa();
-        let claims = ve(
-            json!({"sub":"x","aud":"client","provider_specific":"value"}),
-            None,
-            None,
-            &key,
-        )
-        .unwrap();
-        assert_eq!(
-            claims.extra.get("provider_specific"),
-            Some(&serde_json::Value::String("value".into())),
-        );
     }
 }

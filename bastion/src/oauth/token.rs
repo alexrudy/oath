@@ -128,7 +128,15 @@ impl TokenManager {
         email: Option<String>,
         email_verified: Option<bool>,
     ) -> Result<String> {
-        let claims = IdentityClaims::new(sub, client_id, nonce, auth_time, email, email_verified);
+        let claims = IdentityClaims {
+            sub,
+            aud: client_id.into(),
+            auth_time,
+            nonce,
+            email,
+            email_verified,
+            ..Default::default()
+        };
         self.sign_token(TokenKind::IdToken, claims)
     }
 

@@ -117,7 +117,7 @@ async fn setup_router(id_tok_sub: &str, id_tok_email: &str, key: &SigningWebKey)
             username: claims.sub.clone(),
             data: AppUser {
                 email: claims.email.clone().unwrap_or_default(),
-                sub: claims.sub,
+                sub: claims.sub.clone(),
             },
         })
     });

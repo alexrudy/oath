@@ -2,7 +2,6 @@
 
 pub mod discovery;
 pub mod grant;
-pub mod identity;
 pub mod nonce;
 pub mod scopes;
 pub mod token;
@@ -13,7 +12,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use self::discovery::ProviderMetadata;
-pub use self::identity::IdClaims;
 pub use self::nonce::Nonce;
 pub use self::scopes::{Scope, ScopeSet};
 

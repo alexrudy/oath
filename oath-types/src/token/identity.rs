@@ -1,13 +1,90 @@
 use serde::{Deserialize, Serialize};
 
-/// OpenID Connect ID token claims
+/// The audience of the token, either a single string or a list of strings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Audience {
+    /// A single audience string.
+    One(String),
+
+    /// A list of audience strings.
+    Many(Vec<String>),
+}
+
+impl Audience {
+    /// Converts the audience to a vector of strings.
+    pub fn into_vec(self) -> Vec<String> {
+        match self {
+            Audience::One(s) => vec![s],
+            Audience::Many(v) => v,
+        }
+    }
+}
+
+impl From<String> for Audience {
+    fn from(s: String) -> Self {
+        Audience::One(s)
+    }
+}
+
+impl From<&'static str> for Audience {
+    fn from(s: &str) -> Self {
+        Audience::One(s.to_string())
+    }
+}
+
+impl From<Vec<&'static str>> for Audience {
+    fn from(v: Vec<&'static str>) -> Self {
+        Audience::Many(v.into_iter().map(|s| s.to_string()).collect())
+    }
+}
+
+impl From<Vec<String>> for Audience {
+    fn from(v: Vec<String>) -> Self {
+        Audience::Many(v)
+    }
+}
+
+impl PartialEq for Audience {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Audience::One(s), Audience::One(o)) => s == o,
+            (Audience::Many(v), Audience::Many(o)) => v == o,
+            (Audience::One(s), Audience::Many(o)) if o.len() == 1 => o[0] == *s,
+            (Audience::Many(s), Audience::One(o)) if s.len() == 1 => s[0] == *o,
+            _ => false,
+        }
+    }
+}
+
+impl PartialEq<&str> for Audience {
+    fn eq(&self, other: &&str) -> bool {
+        match self {
+            Audience::One(s) => s == other,
+            Audience::Many(v) if v.len() == 1 => v[0] == *other,
+            Audience::Many(_) => false,
+        }
+    }
+}
+
+impl Default for Audience {
+    fn default() -> Self {
+        Audience::One(String::new())
+    }
+}
+
+/// OpenID Connect ID token claims
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct IdentityClaims {
     /// Subject (stable account identifier — the account UUID)
     pub sub: String,
 
     /// Audience (client_id)
-    pub aud: String,
+    pub aud: Audience,
+
+    /// Authorizing Party
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azp: Option<String>,
 
     /// Time of end-user authentication (Unix timestamp), when known
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,26 +101,16 @@ pub struct IdentityClaims {
     /// Whether the email address has been verified
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
-}
 
-impl IdentityClaims {
-    /// Create new ID token claims.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        sub: String,
-        client_id: String,
-        nonce: Option<String>,
-        auth_time: Option<i64>,
-        email: Option<String>,
-        email_verified: Option<bool>,
-    ) -> Self {
-        Self {
-            sub,
-            aud: client_id,
-            auth_time,
-            nonce,
-            email,
-            email_verified,
-        }
-    }
+    /// User's display name.
+    #[serde(default)]
+    pub name: Option<String>,
+
+    /// Provider's notion of a shorter username (e.g., GitHub login).
+    #[serde(default)]
+    pub preferred_username: Option<String>,
+
+    /// URL to a profile picture.
+    #[serde(default)]
+    pub picture: Option<String>,
 }

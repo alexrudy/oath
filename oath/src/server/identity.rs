@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use oath_types::token::{AccessToken, RefreshToken, TokenSet};
-use oath_types::{IdClaims, ScopeSet};
+use oath_types::token::{AccessToken, RefreshToken, TokenClaims, TokenSet};
+use oath_types::{ScopeSet, token::IdentityClaims};
 
 use super::registry::ProviderId;
 
@@ -23,7 +23,7 @@ pub struct IdTokenSet {
     /// The granted scopes, if the server returned them.
     pub scope: Option<ScopeSet>,
     /// The OIDC claims, if they were validated.
-    pub claims: Option<IdClaims>,
+    pub claims: Option<TokenClaims<IdentityClaims>>,
 }
 
 impl From<TokenSet> for IdTokenSet {

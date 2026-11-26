@@ -9,6 +9,7 @@ mod common;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -24,6 +25,7 @@ use oath::server::{
     Identity, IdentityResolver, InMemorySessionStore, IssParameter, OAuth2Router, Provider,
     ProviderId, SessionData, SessionId, SessionStore as _, TrustedHeader, UserStore,
 };
+use oath_types::token::{TokenClaims, TokenProperties};
 use secret::Secret;
 use tower::ServiceExt as _;
 
@@ -93,7 +95,7 @@ fn resolver() -> IdentityResolver<String> {
         let claims = tokens.claims.expect("ID Claims were validated");
         Ok(Identity {
             data: format!("{provider}:{}", claims.sub),
-            username: claims.sub,
+            username: claims.sub.clone(),
         })
     })
 }
@@ -110,7 +112,10 @@ fn token_response(name: &str, sub: &str, key: &SigningWebKey) -> Vec<u8> {
 }
 
 fn token(sub: &str, iss: &str, aud: &str, key: &SigningWebKey) -> String {
-    let payload = serde_json::json!({ "sub": sub, "iss": iss, "aud": aud });
+    let payload = TokenClaims::new(
+        serde_json::json!({ "sub": sub,  "aud": aud }),
+        &TokenProperties::new(iss.into(), Duration::from_hours(1)),
+    );
     let mut token = Token::compact((), payload);
     *token.header_mut().key_id() = Some("key-id".into());
 

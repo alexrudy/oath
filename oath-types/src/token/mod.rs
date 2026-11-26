@@ -22,7 +22,7 @@ mod access;
 mod identity;
 
 pub use self::access::OAuthClaims;
-pub use self::identity::IdentityClaims;
+pub use self::identity::{Audience, IdentityClaims};
 
 /// Token properties for JWT token generation
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -856,14 +856,14 @@ mod tests {
     #[test]
     fn test_id_token_claims_serialization() {
         let claims = TokenClaims::new(
-            IdentityClaims::new(
-                "user-uuid".to_string(),
-                "my-app".to_string(),
-                Some("nonce-1".to_string()),
-                None,
-                Some("test@example.com".to_string()),
-                Some(true),
-            ),
+            IdentityClaims {
+                sub: "user-uuid".to_string(),
+                aud: "my-app".into(),
+                nonce: Some("nonce-1".to_string()),
+                email: Some("test@example.com".to_string()),
+                email_verified: Some(true),
+                ..Default::default()
+            },
             &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
         );
 

@@ -3,10 +3,8 @@
 //! [`AppUser`] is the payload [`oath::server::JsonFileUserStore`]
 //! serializes to `users/<sub>.json` (the single `[oauth]` provider) or
 //! `users/<provider>/<sub>.json` (named providers). The identity resolver
-//! maps the OIDC `IdClaims` parsed out of the `id_token` into one of
+//! maps the OIDC `IdentityClaims` parsed out of the `id_token` into one of
 //! these.
-
-use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use oath::server::{Identity, IdentityError, IdentityResolver, ProviderId};
@@ -35,9 +33,6 @@ pub struct AppUser {
     pub created_at: Timestamp,
     /// Time of the most recent successful login.
     pub last_login_at: Timestamp,
-    /// Any extra claims the provider returned.
-    #[serde(default, flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl otool::user::Profile for AppUser {
@@ -65,13 +60,12 @@ pub fn identity_resolver() -> IdentityResolver<AppUser> {
             username: claims.sub.clone(),
             data: AppUser {
                 provider,
-                sub: claims.sub,
-                email: claims.email,
+                sub: claims.sub.clone(),
+                email: claims.email.clone(),
                 email_verified: claims.email_verified.unwrap_or(false),
                 display_name,
                 created_at: now,
                 last_login_at: now,
-                extra: claims.extra,
             },
         })
     })

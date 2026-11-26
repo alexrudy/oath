@@ -5,7 +5,7 @@
 use std::fmt;
 
 use oath::server::{Identity, IdentityError, IdentityResolver, ProviderId};
-use oath_types::IdClaims;
+use oath_types::token::IdentityClaims;
 use serde::{Deserialize, Serialize};
 
 /// An authenticated user.
@@ -74,7 +74,7 @@ impl Profile for UserProfile {
 
 impl UserProfile {
     /// Pick a display name from ID token claims.
-    pub fn from_claims(claims: &IdClaims) -> Self {
+    pub fn from_claims(claims: &IdentityClaims) -> Self {
         let display_name = [&claims.name, &claims.preferred_username, &claims.email]
             .into_iter()
             .flatten()
@@ -94,7 +94,7 @@ pub fn identity_resolver() -> IdentityResolver<UserProfile> {
         let claims = tokens.claims.ok_or(IdentityError::MissingIdToken)?;
         Ok(Identity {
             data: UserProfile::from_claims(&claims),
-            username: claims.sub,
+            username: claims.sub.clone(),
         })
     })
 }
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(user.to_string(), "Alice (google:abc)");
     }
 
-    fn claims(json: serde_json::Value) -> IdClaims {
+    fn claims(json: serde_json::Value) -> IdentityClaims {
         serde_json::from_value(json).unwrap()
     }
 
@@ -138,18 +138,18 @@ mod tests {
     fn display_name_falls_back_through_claims() {
         let cases = [
             (
-                serde_json::json!({"sub": "1", "name": "Alice", "preferred_username": "alice", "email": "a@x"}),
+                serde_json::json!({ "aud":"", "sub": "1", "name": "Alice", "preferred_username": "alice", "email": "a@x"}),
                 Some("Alice"),
             ),
             (
-                serde_json::json!({"sub": "1", "name": " ", "preferred_username": "alice"}),
+                serde_json::json!({"aud":"", "sub": "1", "name": " ", "preferred_username": "alice"}),
                 Some("alice"),
             ),
             (
-                serde_json::json!({"sub": "1", "email": "alice@example.com"}),
+                serde_json::json!({"aud":"", "sub": "1", "email": "alice@example.com"}),
                 Some("alice@example.com"),
             ),
-            (serde_json::json!({"sub": "1"}), None),
+            (serde_json::json!({ "aud":"", "sub": "1"}), None),
         ];
         for (json, expected) in cases {
             assert_eq!(
