@@ -1,8 +1,9 @@
 use crate::config::Config;
 use crate::db::Database;
-use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
+use crate::error::{Error, OAuthError, Result};
 use crate::oauth::OAuth2Manager;
 use clap::Subcommand;
+use oath_types::token::OAuthErrorCode;
 
 #[derive(Debug, Subcommand)]
 pub enum ClientsCommand {
@@ -61,7 +62,7 @@ async fn handle_revoke_client(config: &Config, db: &Database, client_id: &str) -
         .await?
     {
         return Err(Error::from(
-            OAuthError::builder(OAuthErrorKind::InvalidClient)
+            OAuthError::builder(OAuthErrorCode::InvalidClient)
                 .client_id(client_id)
                 .context("client not found for revocation")
                 .build(),

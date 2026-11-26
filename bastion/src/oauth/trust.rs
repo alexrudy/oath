@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
-use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
+use crate::error::{Error, OAuthError, Result};
 use crate::models::{
     OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet,
 };
 use crate::parameters::{Parameters, ScalarValue};
 
 use oath_types::ScopeSet;
-use oath_types::token::{OAuthClaims, TokenKind};
+use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
 
 use super::TokenManager;
 use super::jwks::JwksFetcher;
@@ -539,7 +539,7 @@ async fn record_use(
 /// The error for any refused exchange: a bare `invalid_grant`, with no context
 /// or source, so nothing about *why* reaches the caller.
 pub(crate) fn exchange_failed() -> Error {
-    Error::OAuth(OAuthError::new(OAuthErrorKind::InvalidGrant))
+    Error::OAuth(OAuthError::new(OAuthErrorCode::InvalidGrant))
 }
 
 /// Refuse a token exchange: log why, and return [`exchange_failed`].
@@ -562,7 +562,7 @@ pub(crate) fn reject_exchange(
 /// subject token has been fully validated.
 fn reject_scope(client_id: &str, publisher: &TrustedPublisher, detail: &dyn fmt::Display) -> Error {
     log_rejection(client_id, Some(publisher), "scope", detail);
-    Error::OAuth(OAuthError::new(OAuthErrorKind::InvalidScope))
+    Error::OAuth(OAuthError::new(OAuthErrorCode::InvalidScope))
 }
 
 fn log_rejection(
@@ -815,7 +815,7 @@ mod tests {
 
     /// What a caller sees for every refused exchange.
     fn assert_bare_invalid_grant(error: &Error) {
-        assert_eq!(error.oauth_error_code(), "invalid_grant");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidGrant);
         assert_eq!(error.status_code(), axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(error.public_description(), "invalid grant");
         assert_eq!(
@@ -1180,7 +1180,7 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(error.oauth_error_code(), "invalid_scope");
+            assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidScope);
             assert_eq!(error.status_code(), axum::http::StatusCode::BAD_REQUEST);
             assert_eq!(error.public_description(), "invalid scope");
             assert_eq!(error.to_string(), "OAuth error [invalid scope]");
@@ -1348,7 +1348,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.oauth_error_code(), "invalid_scope");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidScope);
     }
 
     /// Which scopes to grant would be a guess, so a token two publishers claim is

@@ -3,7 +3,7 @@
 use crate::auth::middleware::{
     ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser,
 };
-use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
+use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
 use crate::oauth::flows::GrantParameters;
 use crate::server::AppState;
@@ -23,7 +23,7 @@ use oath_types::grant::{
     AuthorizationCodeRequest, AuthorizationRequest, GrantRequest, RefreshRequest,
     TokenExchangeGrantRequest, TokenRequest,
 };
-use oath_types::token::{TokenKind, TokenResponse, TokenType};
+use oath_types::token::{OAuthErrorCode, TokenKind, TokenResponse, TokenType};
 use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,7 @@ pub async fn authorize(
         Ok(is_authorized) => is_authorized,
         Err(error) => {
             let error_url =
-                req.build_error_url(error.oauth_error_code(), Some(&error.user_description()));
+                req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
             return Ok(Redirect::to(&error_url).into_response());
         }
     };
@@ -88,7 +88,7 @@ pub async fn authorize(
             Ok(_) => {}
             Err(error) => {
                 let error_url =
-                    req.build_error_url(error.oauth_error_code(), Some(&error.user_description()));
+                    req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
                 return Ok(Redirect::to(&error_url).into_response());
             }
         }
@@ -116,7 +116,7 @@ pub async fn authorize(
         Ok(code) => code,
         Err(error) => {
             let error_url =
-                req.build_error_url(error.oauth_error_code(), Some(&error.user_description()));
+                req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
             return Ok(Redirect::to(&error_url).into_response());
         }
     };
@@ -181,7 +181,7 @@ fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> 
     if client.is_confidential() {
         match presented_secret {
             Some(secret) if client.verify_secret(secret) => Ok(()),
-            _ => Err(OAuthError::builder(OAuthErrorKind::InvalidClient)
+            _ => Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
                 .client_id(&client.client_id)
                 .context("invalid or missing client secret")
                 .build()
@@ -224,7 +224,7 @@ fn verify_pkce_for_grant(
             if verifier.verify(&challenge) {
                 Ok(())
             } else {
-                Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+                Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
                     .client_id(&client.client_id)
                     .context("PKCE verification failed")
                     .build()
@@ -232,7 +232,7 @@ fn verify_pkce_for_grant(
             }
         }
         None if client.is_confidential() => Ok(()),
-        None => Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+        None => Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&client.client_id)
             .context("PKCE is required for public clients")
             .build()
@@ -373,7 +373,7 @@ async fn handle_authorization_code_grant(
         .load_account(&state.db, grant.account_id)
         .await?;
     if !account.is_active() {
-        return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&client_creds.client_id)
             .context("account is not active")
             .build()
@@ -432,7 +432,7 @@ async fn handle_refresh_token_grant(
 
     // Verify it's a refresh token
     if !claims.is_refresh_token() {
-        return Err(OAuthError::builder(OAuthErrorKind::InvalidTokenType)
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidTokenType)
             .client_id(&claims.aud)
             .context("expected refresh token, got access token")
             .build()
@@ -447,7 +447,7 @@ async fn handle_refresh_token_grant(
     // The token names it by id, so a token issued to an account that was deleted
     // does not reach a new account that took over its email.
     let account_id = claims.account_id().ok_or_else(|| {
-        OAuthError::builder(OAuthErrorKind::InvalidGrant)
+        OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&claims.aud)
             .context("refresh token subject is not an account")
             .build()
@@ -457,7 +457,7 @@ async fn handle_refresh_token_grant(
         .load_account(&state.db, account_id)
         .await?;
     if !account.is_active() {
-        return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&claims.aud)
             .context("account is not active")
             .build()

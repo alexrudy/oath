@@ -4,7 +4,7 @@
 //! [`TokenErrorResponse`] models the structured error body defined by
 //! RFC 6749 §5.2.
 
-use oath_types::token::TokenErrorResponse;
+use oath_types::token::OAuthErrorResponse;
 
 pub use crate::identity::OIDCTokenError;
 
@@ -42,7 +42,7 @@ pub enum Error {
 
     /// The server returned an OAuth2 error response per RFC 6749 §5.2.
     #[error(transparent)]
-    TokenError(#[from] TokenErrorResponse),
+    TokenError(#[from] OAuthErrorResponse),
 
     /// The response body was present but could not be deserialized into
     /// the expected schema. The raw body is included for debugging.

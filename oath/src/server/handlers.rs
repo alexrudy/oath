@@ -8,7 +8,7 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect};
 use cookie::{Cookie, CookieJar, Key, SameSite};
-use oath_types::token::TokenErrorCode;
+use oath_types::token::OAuthErrorCode;
 use serde::Deserialize;
 
 use crate::AuthorizationUrl;
@@ -373,8 +373,8 @@ fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<Stri
 /// Useful when a handler wants to react to RFC 8628's
 /// `access_denied`/`expired_token` codes differently from generic
 /// RFC 6749 §5.2 errors.
-pub fn is_user_denied(code: &TokenErrorCode) -> bool {
-    matches!(code, TokenErrorCode::Other(s) if s == "access_denied")
+pub fn is_user_denied(code: &OAuthErrorCode) -> bool {
+    matches!(code, OAuthErrorCode::AccessDenied)
 }
 
 #[cfg(test)]

@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::db::Database;
-use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, OAuthErrorKind, Result};
+use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
 use crate::models::authorization::AuthorizationInfo;
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::passwords::Password;
 use http::Uri;
 use moka::future::Cache;
 use oath_types::ScopeSet;
+use oath_types::token::OAuthErrorCode;
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -49,7 +50,7 @@ impl OAuth2Manager {
         self.clients
             .try_get_with(client_id.to_string(), async {
                 db.clients().get(client_id).await?.ok_or_else(|| {
-                    OAuthError::builder(OAuthErrorKind::InvalidClient)
+                    OAuthError::builder(OAuthErrorCode::InvalidClient)
                         .client_id(client_id)
                         .context("client not found")
                         .build()
@@ -88,7 +89,7 @@ impl OAuth2Manager {
                 "Invalid client redirect host in request: {}",
                 redirect_uri.host().unwrap_or("-")
             );
-            return Err(OAuthError::builder(OAuthErrorKind::InvalidRedirect)
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
                 .client_id(&client_id)
                 .redirect_uri(redirect_uri.to_string())
                 .context(format!(
@@ -159,7 +160,7 @@ impl OAuth2Manager {
         tracing::info!(client_id = %client_id, "Exchanging authorization code");
 
         let grant = db.grants().take(code).await?.ok_or_else(|| {
-            OAuthError::builder(OAuthErrorKind::InvalidGrant)
+            OAuthError::builder(OAuthErrorCode::InvalidGrant)
                 .client_id(client_id)
                 .context("authorization code not found")
                 .build()
@@ -167,7 +168,7 @@ impl OAuth2Manager {
 
         // Validate the grant
         if !grant.is_valid() {
-            return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
                 .client_id(client_id)
                 .context("authorization code expired")
                 .build()
@@ -176,7 +177,7 @@ impl OAuth2Manager {
 
         // Verify client_id matches
         if grant.client_id != client_id {
-            return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
                 .client_id(client_id)
                 .context(format!(
                     "client_id mismatch: expected {}, got {}",
@@ -250,7 +251,7 @@ impl OAuth2Manager {
             .get(account_id, client_id)
             .await?
             .ok_or_else(|| {
-                OAuthError::builder(OAuthErrorKind::AuthorizationNotFound)
+                OAuthError::builder(OAuthErrorCode::AuthorizationNotFound)
                     .client_id(client_id)
                     .context("authorization not found for user")
                     .build()
@@ -323,7 +324,7 @@ impl OAuth2Manager {
         if db.authorizations().revoke(account_id, client_id).await? {
             Ok(())
         } else {
-            Err(OAuthError::builder(OAuthErrorKind::AuthorizationNotFound)
+            Err(OAuthError::builder(OAuthErrorCode::AuthorizationNotFound)
                 .client_id(client_id)
                 .context("authorization not found for deletion")
                 .build()
@@ -447,7 +448,7 @@ mod tests {
             .exchange_authorization_code(&db, "not-a-code", &client.client_id)
             .await
             .unwrap_err();
-        assert_eq!(error.oauth_error_code(), "invalid_grant");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidGrant);
     }
 
     #[tokio::test]
@@ -462,7 +463,7 @@ mod tests {
             .exchange_authorization_code(&db, &code, &other.client_id)
             .await
             .unwrap_err();
-        assert_eq!(error.oauth_error_code(), "invalid_grant");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidGrant);
 
         // The rightful client cannot use it afterwards either.
         assert!(
@@ -487,7 +488,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(error.oauth_error_code(), "invalid_client");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidClient);
     }
 
     #[tokio::test]
@@ -633,7 +634,7 @@ mod tests {
                 .register_client(&db, "app", "evil.example.com", "Evil", confidential)
                 .await
                 .unwrap_err();
-            assert_eq!(error.oauth_error_code(), "invalid_request");
+            assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidRequest);
             assert!(error.public_description().contains("already registered"));
         }
 
@@ -684,7 +685,7 @@ mod tests {
         assert!(!manager.delete_client(&db, &client.client_id).await.unwrap());
 
         let error = manager.client(&db, &client.client_id).await.unwrap_err();
-        assert_eq!(error.oauth_error_code(), "invalid_client");
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidClient);
         assert!(
             !db.authorizations()
                 .exists(ACCOUNT, &client.client_id)

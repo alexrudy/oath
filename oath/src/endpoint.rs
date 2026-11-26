@@ -34,7 +34,7 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
-use oath_types::token::{TokenErrorCode, TokenErrorResponse};
+use oath_types::token::{OAuthErrorCode, OAuthErrorResponse};
 use secret::Secret;
 use thiserror::Error;
 use tower::ServiceExt as _;
@@ -228,10 +228,10 @@ impl TokenEndpoint {
             match self.exchange(request).await {
                 Ok(response) => return Ok(response),
                 Err(Error::TokenError(err)) => match err.code {
-                    TokenErrorCode::Other(ref code) if code == "authorization_pending" => {
+                    OAuthErrorCode::AuthorizationPending => {
                         // Keep polling at the same cadence.
                     }
-                    TokenErrorCode::Other(ref code) if code == "slow_down" => {
+                    OAuthErrorCode::SlowDown => {
                         // RFC 8628 §3.5: increase the polling interval by 5 seconds.
                         interval += std::time::Duration::from_secs(5);
                     }
@@ -318,7 +318,7 @@ async fn parse_response<R: serde::de::DeserializeOwned>(
 
     // Non-2xx: try the OAuth2 §5.2 error envelope first; fall back to
     // a generic BadResponse if the body doesn't match.
-    if let Ok(err) = serde_json::from_slice::<TokenErrorResponse>(&bytes) {
+    if let Ok(err) = serde_json::from_slice::<OAuthErrorResponse>(&bytes) {
         return Err(Error::TokenError(err));
     }
     Err(Error::BadResponse {
@@ -649,7 +649,7 @@ mod tests {
 
         match err {
             Error::TokenError(resp) => {
-                assert_eq!(resp.code, TokenErrorCode::InvalidGrant);
+                assert_eq!(resp.code, OAuthErrorCode::InvalidGrant);
                 assert_eq!(resp.error_description.as_deref(), Some("bad code"));
             }
             other => panic!("expected TokenError, got {other:?}"),

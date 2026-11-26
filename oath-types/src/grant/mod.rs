@@ -8,6 +8,7 @@ use percent_encoding::NON_ALPHANUMERIC;
 use serde::{Deserialize, Serialize};
 
 use crate::ScopeSet;
+use crate::token::OAuthErrorCode;
 
 mod authorization_code;
 mod client_credentials;
@@ -311,8 +312,8 @@ impl AuthorizationRequest {
     }
 
     /// Build error response URL
-    pub fn build_error_url(&self, error: &str, description: Option<&str>) -> String {
-        let mut url = format!("{}?error={}", self.redirect_uri, error);
+    pub fn build_error_url(&self, error: &OAuthErrorCode, description: Option<&str>) -> String {
+        let mut url = format!("{}?error={}", self.redirect_uri, error.as_str());
 
         if let Some(desc) = description {
             url.push_str(&format!(
@@ -394,7 +395,7 @@ mod tests {
             code_challenge_method: None,
         };
 
-        let url = req.build_error_url("access_denied", Some("User denied access"));
+        let url = req.build_error_url(&OAuthErrorCode::AccessDenied, Some("User denied access"));
         assert!(url.contains("error=access_denied"));
         assert!(url.contains("error_description="));
         assert!(url.contains("state=xyz"));

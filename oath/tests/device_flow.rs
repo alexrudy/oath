@@ -6,7 +6,7 @@ use common::ScriptedMock;
 
 use http::StatusCode;
 use oath::{TokenEndpoint, error::MetadataError};
-use oath_types::token::TokenErrorCode;
+use oath_types::token::OAuthErrorCode;
 use secret::Secret;
 
 fn endpoint(mock: ScriptedMock) -> TokenEndpoint {
@@ -110,7 +110,7 @@ async fn polling_propagates_access_denied() {
 
     match err {
         oath::Error::TokenError(resp) => {
-            assert_eq!(resp.code, TokenErrorCode::Other("access_denied".into()),);
+            assert_eq!(resp.code, OAuthErrorCode::AccessDenied);
         }
         other => panic!("expected TokenError, got {other:?}"),
     }

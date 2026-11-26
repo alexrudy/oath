@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use oath_types::token::{OAuthErrorCode, OAuthErrorResponse};
 use thiserror::Error;
 
 mod auth;
@@ -16,7 +16,7 @@ mod oauth;
 
 pub use auth::{AuthError, AuthErrorKind, CeremonyType};
 pub use common::CommonError;
-pub use oauth::{OAuthError, OAuthErrorKind};
+pub use oauth::OAuthError;
 
 /// Main error type for Bastion
 #[derive(Debug, Error, Clone)]
@@ -49,15 +49,15 @@ impl Error {
     }
 
     /// Convert error to OAuth2 error code
-    pub fn oauth_error_code(&self) -> &'static str {
+    pub fn oauth_error_code(&self) -> OAuthErrorCode {
         match self {
-            Error::OAuth(e) => e.oauth_error_code(),
+            Error::OAuth(e) => e.kind().clone(),
             Error::Auth(e) => e.oauth_error_code(),
-            Error::Common(CommonError::InvalidRequest(_)) => "invalid_request",
-            Error::Common(CommonError::Csrf(_)) => "invalid_request",
-            Error::Common(CommonError::Unauthorized) => "access_denied",
-            Error::Common(CommonError::Forbidden) => "access_denied",
-            Error::Common(_) => "server_error",
+            Error::Common(CommonError::InvalidRequest(_)) => OAuthErrorCode::InvalidRequest,
+            Error::Common(CommonError::Csrf(_)) => OAuthErrorCode::InvalidRequest,
+            Error::Common(CommonError::Unauthorized) => OAuthErrorCode::AccessDenied,
+            Error::Common(CommonError::Forbidden) => OAuthErrorCode::AccessDenied,
+            Error::Common(_) => OAuthErrorCode::ServerError,
         }
     }
 
@@ -130,10 +130,11 @@ impl Error {
     /// can name expected values, claim contents, or which check failed). The
     /// full error is logged by the middleware instead.
     pub fn as_json_response(&self) -> Response {
-        let body = Json(json!({
-            "error": self.oauth_error_code(),
-            "error_description": self.public_description(),
-        }));
+        let body = Json(OAuthErrorResponse {
+            code: self.oauth_error_code().into(),
+            error_description: Some(self.public_description().into()),
+            error_uri: None,
+        });
 
         (self.status_code(), body).into_response()
     }
@@ -179,6 +180,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[cfg(test)]
 mod tests {
+    use oath_types::token::OAuthErrorCode;
+
     use super::*;
 
     #[test]
@@ -211,22 +214,25 @@ mod tests {
     fn test_oauth_error_codes() {
         assert_eq!(
             Error::invalid_request("test").oauth_error_code(),
-            "invalid_request"
+            OAuthErrorCode::InvalidRequest
         );
-        assert_eq!(Error::unauthorized().oauth_error_code(), "access_denied");
         assert_eq!(
-            Error::OAuth(OAuthError::new(OAuthErrorKind::InvalidGrant)).oauth_error_code(),
-            "invalid_grant"
+            Error::unauthorized().oauth_error_code(),
+            OAuthErrorCode::AccessDenied
+        );
+        assert_eq!(
+            Error::OAuth(OAuthError::new(OAuthErrorCode::InvalidGrant)).oauth_error_code(),
+            OAuthErrorCode::InvalidGrant
         );
     }
 
     #[test]
     fn test_error_conversion() {
-        let oauth_err = OAuthError::builder(OAuthErrorKind::InvalidClient)
+        let oauth_err = OAuthError::builder(OAuthErrorCode::InvalidClient)
             .client_id("test")
             .build();
         let err: Error = oauth_err.into();
-        assert_eq!(err.oauth_error_code(), "invalid_client");
+        assert_eq!(err.oauth_error_code(), OAuthErrorCode::InvalidClient);
     }
 
     #[test]

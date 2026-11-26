@@ -1,6 +1,7 @@
 //! Authentication and WebAuthn errors
 
 use axum::http::StatusCode;
+use oath_types::token::OAuthErrorCode;
 use std::backtrace::Backtrace;
 use std::error::Error as StdError;
 use std::fmt;
@@ -105,14 +106,14 @@ impl AuthErrorKind {
     }
 
     /// Convert to OAuth2 error code (for consistency with OAuth endpoints)
-    pub fn oauth_error_code(&self) -> &'static str {
+    pub fn oauth_error_code(&self) -> OAuthErrorCode {
         match self {
             AuthErrorKind::InvalidCredentials
             | AuthErrorKind::RegistrationLinkInvalid
             | AuthErrorKind::RegistrationLinkUsed
             | AuthErrorKind::PasswordsDisabled
-            | AuthErrorKind::AccountDisabled => "access_denied",
-            _ => "server_error",
+            | AuthErrorKind::AccountDisabled => OAuthErrorCode::AccessDenied,
+            _ => OAuthErrorCode::ServerError,
         }
     }
 }
@@ -269,7 +270,7 @@ impl AuthError {
     }
 
     /// Convert to OAuth2 error code (for consistency)
-    pub fn oauth_error_code(&self) -> &'static str {
+    pub fn oauth_error_code(&self) -> OAuthErrorCode {
         self.kind.oauth_error_code()
     }
 }
@@ -443,11 +444,11 @@ mod tests {
     fn test_auth_error_codes() {
         assert_eq!(
             AuthErrorKind::InvalidCredentials.oauth_error_code(),
-            "access_denied"
+            OAuthErrorCode::AccessDenied
         );
         assert_eq!(
             AuthErrorKind::WebAuthnCeremony.oauth_error_code(),
-            "server_error"
+            OAuthErrorCode::ServerError
         );
     }
 

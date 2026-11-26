@@ -21,12 +21,12 @@ use std::convert::Infallible;
 
 use crate::{
     db::{Database, entities::COOKIE_KEY},
-    error::{Error, OAuthErrorKind},
+    error::Error,
     models::TrustedPublisher,
     server::AppState,
 };
 
-use oath_types::{Scope, ScopeSet};
+use oath_types::{Scope, ScopeSet, token::OAuthErrorCode};
 
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
@@ -333,7 +333,7 @@ async fn bearer_actor(
         .map_err(|error| match error {
             // A token that is not good is the caller's problem; anything else
             // (the database, say) is ours, and must not look like a bad token.
-            Error::OAuth(ref oauth) if oauth.kind() == OAuthErrorKind::JwtError => {
+            Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::JwtError => {
                 tracing::debug!(%error, "Bearer token rejected");
                 Error::unauthorized()
             }
@@ -440,7 +440,7 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
             .client(&state.db, &client_id)
             .await
             .map_err(|error| match error {
-                Error::OAuth(ref oauth) if oauth.kind() == OAuthErrorKind::InvalidClient => {
+                Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
                     Error::unauthorized()
                 }
                 other => other,

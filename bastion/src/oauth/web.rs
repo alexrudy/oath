@@ -3,7 +3,7 @@
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
-use crate::error::{Error, OAuthErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::models::authorization::OAuthClient;
 use crate::models::{TrustedIssuer, TrustedPublisher};
 use crate::server::AppState;
@@ -24,6 +24,7 @@ use axum::{
 use jiff::Timestamp;
 use oath_types::ScopeSet;
 use oath_types::grant::AuthorizationRequest;
+use oath_types::token::OAuthErrorCode;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -406,7 +407,7 @@ async fn client_or_not_found(
 ) -> Result<std::result::Result<OAuthClient, Response>> {
     match state.oauth_manager.client(&state.db, client_id).await {
         Ok(client) => Ok(Ok(client)),
-        Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorKind::InvalidClient) => {
+        Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
             tracing::debug!("Invalid client: {:?}", error.kind());
             Ok(Err(client_not_found(state, user, error.to_string())?))
         }
@@ -781,7 +782,7 @@ pub async fn authorize_post(
             }
             Err(error) => {
                 let error_url = AuthorizationRequest::from(authorize)
-                    .build_error_url(error.oauth_error_code(), Some(&error.user_description()));
+                    .build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
                 Ok(Redirect::to(&error_url).into_response())
             }
         }

@@ -3,11 +3,12 @@
 use crate::auth::{AccountManager, RegistrationManager};
 use crate::config::Config;
 use crate::db::Database;
-use crate::error::{OAuthError, OAuthErrorKind, Result};
+use crate::error::{OAuthError, Result};
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::Passcode;
 
 use clap::{Args, Subcommand};
+use oath_types::token::OAuthErrorCode;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -147,7 +148,7 @@ impl RevokeAuthorizationCommand {
             .revoke(account.id, &self.client_id)
             .await?
         {
-            return Err(OAuthError::builder(OAuthErrorKind::AuthorizationNotFound)
+            return Err(OAuthError::builder(OAuthErrorCode::AuthorizationNotFound)
                 .client_id(&self.client_id)
                 .context("authorization not found for revocation")
                 .build()

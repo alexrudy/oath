@@ -14,11 +14,11 @@ use jiff::Timestamp;
 
 use crate::config::Config;
 use crate::db::Database;
-use crate::error::{OAuthError, OAuthErrorKind, Result};
+use crate::error::{OAuthError, Result};
 
 use oath_types::ScopeSet;
 use oath_types::token::{
-    AccessToken, IdentityClaims, OAuthClaims, RefreshToken, TokenClaims, TokenKind,
+    AccessToken, IdentityClaims, OAuthClaims, OAuthErrorCode, RefreshToken, TokenClaims, TokenKind,
     TokenProperties, TokenSet,
 };
 
@@ -153,14 +153,14 @@ impl TokenManager {
         let signed = token
             .sign::<_, rsa::pkcs1v15::Signature>(&*self.signing_key)
             .map_err(|e| {
-                OAuthError::builder(OAuthErrorKind::JwtError)
+                OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("signing token")
                     .source(e)
                     .build()
             })?;
 
         let rendered = signed.rendered().map_err(|e| {
-            OAuthError::builder(OAuthErrorKind::JwtError)
+            OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("rendering token")
                 .source(e)
                 .build()
@@ -199,7 +199,7 @@ impl TokenManager {
             jaws::token::Unverified<()>,
             jaws::token::Compact,
         > = token_str.parse().map_err(|e| {
-            OAuthError::builder(OAuthErrorKind::JwtError)
+            OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("parsing token")
                 .source(e)
                 .build()
@@ -209,7 +209,7 @@ impl TokenManager {
         let verified = token
             .verify::<_, jaws::algorithms::SignatureBytes>(&*self.verifying_key)
             .map_err(|e| {
-                OAuthError::builder(OAuthErrorKind::JwtError)
+                OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("verifying token signature")
                     .source(e)
                     .build()
@@ -219,7 +219,7 @@ impl TokenManager {
         let claims = verified
             .payload()
             .ok_or_else(|| {
-                OAuthError::builder(OAuthErrorKind::JwtError)
+                OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("extracting token payload")
                     .build()
             })?
@@ -227,7 +227,7 @@ impl TokenManager {
 
         // Check expiration
         if claims.is_expired() {
-            return Err(OAuthError::builder(OAuthErrorKind::JwtError)
+            return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("token expired")
                 .build()
                 .into());
@@ -235,7 +235,7 @@ impl TokenManager {
 
         // Check issuer
         if claims.iss != self.issuer() {
-            return Err(OAuthError::builder(OAuthErrorKind::JwtError)
+            return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context(format!(
                     "invalid issuer: expected {}, got {}",
                     self.issuer(),
@@ -247,7 +247,7 @@ impl TokenManager {
 
         // Check if token is revoked
         if self.is_token_revoked(db, &claims.jti).await? {
-            return Err(OAuthError::builder(OAuthErrorKind::JwtError)
+            return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("token has been revoked")
                 .build()
                 .into());
@@ -295,7 +295,7 @@ impl TokenManager {
 
         // Ensure it's a refresh token
         if !claims.is_refresh_token() {
-            return Err(OAuthError::builder(OAuthErrorKind::InvalidTokenType)
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidTokenType)
                 .context("expected refresh token, got access token")
                 .build()
                 .into());

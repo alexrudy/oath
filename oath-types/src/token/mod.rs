@@ -7,11 +7,12 @@
 //!   endpoint when an error occurs (RFC 6749 §5.2).
 //! - [`TokenErrorCode`] is the `error` field of a token error response.
 
+use std::convert::Infallible;
 use std::str::FromStr;
 use std::{fmt, ops::Deref, time::Duration};
 
-use http::HeaderValue;
 use http::header::InvalidHeaderValue;
+use http::{HeaderValue, StatusCode};
 use jiff::Timestamp;
 use secret::Secret;
 use serde::{Deserialize, Serialize};
@@ -288,22 +289,22 @@ pub struct TokenResponse {
 ///
 /// The `error` field carries one of the well-known codes, with a free-form
 /// `Other` variant for forward compatibility with provider-specific codes.
-#[derive(Debug, Clone, Deserialize, thiserror::Error)]
-pub struct TokenErrorResponse {
+#[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
+pub struct OAuthErrorResponse {
     /// The error code returned by the server.
     #[serde(rename = "error")]
-    pub code: TokenErrorCode,
+    pub code: OAuthErrorCode,
 
     /// Optional human-readable description.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_description: Option<String>,
 
     /// Optional URI pointing to a page with more information about the error.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_uri: Option<String>,
 }
 
-impl fmt::Display for TokenErrorResponse {
+impl fmt::Display for OAuthErrorResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.code)?;
         if let Some(desc) = &self.error_description {
@@ -313,53 +314,268 @@ impl fmt::Display for TokenErrorResponse {
     }
 }
 
-/// OAuth2 token error codes defined in RFC 6749 §5.2, plus an `Other`
-/// variant for codes not enumerated by the spec.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(from = "String")]
-pub enum TokenErrorCode {
-    /// `invalid_request`
-    InvalidRequest,
-    /// `invalid_client`
-    InvalidClient,
-    /// `invalid_grant`
-    InvalidGrant,
-    /// `unauthorized_client`
-    UnauthorizedClient,
-    /// `unsupported_grant_type`
-    UnsupportedGrantType,
-    /// `invalid_scope`
-    InvalidScope,
-    /// Any error code not recognized by this crate.
-    Other(String),
+/// Represents an unknown OAuth error code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownOAuthErrorCode(String);
+
+impl Deref for UnknownOAuthErrorCode {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-impl From<String> for TokenErrorCode {
-    fn from(value: String) -> Self {
-        match value.as_str() {
-            "invalid_request" => Self::InvalidRequest,
-            "invalid_client" => Self::InvalidClient,
-            "invalid_grant" => Self::InvalidGrant,
-            "unauthorized_client" => Self::UnauthorizedClient,
-            "unsupported_grant_type" => Self::UnsupportedGrantType,
-            "invalid_scope" => Self::InvalidScope,
-            _ => Self::Other(value),
+impl fmt::Display for UnknownOAuthErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnknownOAuthErrorCode {}
+
+/// OAuth2 token error codes defined in RFC 6749 §5.2
+/// among others.
+///
+/// An Other variant for codes not yet supported by this library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OAuthErrorCode {
+    /// The request is missing or invalid
+    ///
+    /// **Retryable**: No - indicates client error
+    /// **Action**: Fix request parameters and retry
+    InvalidRequest,
+
+    /// Client authentication failed or client not found
+    ///
+    /// **Retryable**: No - requires configuration fix
+    /// **Action**: Verify client registration and credentials
+    InvalidClient,
+
+    /// Authorization grant (code) is invalid, expired, or revoked
+    ///
+    /// **Retryable**: No - user must re-authorize
+    /// **Action**: Redirect user to authorization endpoint
+    InvalidGrant,
+
+    /// Redirect URI doesn't match registered client URIs
+    ///
+    /// **Retryable**: No - requires configuration fix
+    /// **Action**: Verify client redirect URI registration
+    InvalidRedirect,
+
+    /// Authorization not found or expired
+    ///
+    /// **Retryable**: No - user must re-authorize
+    /// **Action**: Redirect user to authorization endpoint
+    AuthorizationNotFound,
+
+    /// Client is not authorized to access the requested resource
+    ///
+    /// **Retryable**: No - indicates client error
+    /// **Action**: Verify client authorization and retry
+    UnauthorizedClient,
+
+    /// Access is not permitted
+    ///
+    /// **Retryable**: No - indicates client error
+    /// **Action**: Verify client authorization and retry
+    AccessDenied,
+
+    /// Server error
+    ///
+    /// **Retryable**: Yes - indicates server error
+    /// **Action**: Retry after server maintenance
+    ServerError,
+
+    /// Temporarily unavailable - server is overloaded or under maintenance
+    ///
+    /// **Retryable**: Yes - indicates server error
+    /// **Action**: Retry after server maintenance
+    TemporarilyUnavailable,
+
+    /// The requested grant type is not supported
+    ///
+    /// **Retryable**: No - indicates client error
+    /// **Action**: Use a supported grant type
+    UnsupportedGrantType,
+
+    /// JWT parsing, signing, or validation failed
+    ///
+    /// **Retryable**: No - indicates malformed token or key mismatch
+    /// **Action**: Verify JWT configuration and signing keys
+    JwtError,
+
+    /// Token type mismatch (e.g., access token used as refresh token)
+    ///
+    /// **Retryable**: No - client logic error
+    /// **Action**: Use correct token type for operation
+    InvalidTokenType,
+
+    /// The requested scope is not permitted, or is malformed
+    ///
+    /// **Retryable**: No - the request asks for more than is allowed
+    /// **Action**: Request a subset of the permitted scopes
+    InvalidScope,
+
+    /// Authorization pending - the user must complete an external authorization flow
+    ///
+    /// **Retryable**: Yes - indicates the server is temporarily unavailable
+    /// **Action**: Retry after a delay
+    AuthorizationPending,
+
+    /// Too many requests have been made in a short period
+    ///
+    /// **Retryable**: Yes - indicates the server is temporarily unavailable
+    /// **Action**: Retry after a delay
+    SlowDown,
+
+    /// Any error code not recognized by this crate.
+    Other(UnknownOAuthErrorCode),
+}
+
+impl OAuthErrorCode {
+    /// Returns true if this error might succeed if retried
+    pub fn is_retryable(&self) -> bool {
+        matches!(
+            self,
+            OAuthErrorCode::ServerError | OAuthErrorCode::TemporarilyUnavailable
+        )
+    }
+
+    /// Returns true if this is a client configuration or usage error
+    pub fn is_client_fault(&self) -> bool {
+        match self {
+            OAuthErrorCode::Other(_) => false,
+            _ => !self.is_server_fault(),
+        }
+    }
+
+    /// Returns true if this is a server-side error
+    pub fn is_server_fault(&self) -> bool {
+        matches!(
+            self,
+            OAuthErrorCode::TemporarilyUnavailable | OAuthErrorCode::ServerError
+        )
+    }
+
+    /// Convert to HTTP status code
+    pub fn status_code(&self) -> StatusCode {
+        match self {
+            OAuthErrorCode::InvalidClient => StatusCode::UNAUTHORIZED,
+            OAuthErrorCode::AuthorizationNotFound => StatusCode::NOT_FOUND,
+            OAuthErrorCode::TemporarilyUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            OAuthErrorCode::UnauthorizedClient
+            | OAuthErrorCode::InvalidGrant
+            | OAuthErrorCode::InvalidScope
+            | OAuthErrorCode::UnsupportedGrantType
+            | OAuthErrorCode::InvalidRequest
+            | OAuthErrorCode::InvalidRedirect
+            | OAuthErrorCode::AuthorizationPending => StatusCode::BAD_REQUEST,
+            OAuthErrorCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
+            OAuthErrorCode::AccessDenied => StatusCode::FORBIDDEN,
+
+            OAuthErrorCode::JwtError | OAuthErrorCode::ServerError => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            OAuthErrorCode::InvalidTokenType => StatusCode::BAD_REQUEST,
+            OAuthErrorCode::Other(_) => StatusCode::BAD_REQUEST,
         }
     }
 }
 
-impl fmt::Display for TokenErrorCode {
+macro_rules! oauth_error_codes {
+    ($($variant:ident => $s:literal | $d:literal),* $(,)?) => {
+        impl OAuthErrorCode {
+
+            /// The error code used in error responses.
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $s,)*
+                    Self::Other(s) => s,
+                }
+            }
+
+            /// Minimal text description of the error
+            pub fn description(&self) -> &str {
+                match self {
+                    $(Self::$variant => $d,)*
+                    Self::Other(s) => s,
+                }
+            }
+        }
+
+        impl From<&str> for OAuthErrorCode {
+            fn from(s: &str) -> Self {
+                match s {
+                    $($s => Self::$variant,)*
+                    _ => Self::Other(UnknownOAuthErrorCode(s.to_owned())),
+                }
+            }
+        }
+
+        impl From<String> for OAuthErrorCode {
+            fn from(s: String) -> Self {
+                match s.as_str() {
+                    $($s => Self::$variant,)*
+                    _ => Self::Other(UnknownOAuthErrorCode(s)),
+                }
+            }
+        }
+    };
+}
+
+oauth_error_codes! {
+    InvalidRequest => "invalid_request" | "invalid request",
+    InvalidClient => "invalid_client" | "invalid client",
+    InvalidGrant => "invalid_grant" | "invalid grant",
+    InvalidRedirect => "invalid_redirect" | "invalid redirect",
+    AuthorizationNotFound => "authorization_not_found" | "authorization not found",
+    UnauthorizedClient => "unauthorized_client" | "unauthorized client",
+    UnsupportedGrantType => "unsupported_grant_type" | "unsupported grant type",
+    JwtError => "jwt_error" | "jwt error",
+    InvalidTokenType => "invalid_token_type" | "invalid token type",
+    InvalidScope => "invalid_scope" | "invalid scope",
+    AccessDenied => "access_denied" | "access denied",
+    ServerError => "server_error" | "server error",
+    TemporarilyUnavailable => "temporarily_unavailable" | "temporarily unavailable",
+    AuthorizationPending => "authorization_pending" | "authorization pending",
+    SlowDown => "slow_down" | "slow down",
+}
+
+impl FromStr for OAuthErrorCode {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(s.into())
+    }
+}
+
+impl Serialize for OAuthErrorCode {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(&self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for OAuthErrorCode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        String::deserialize(deserializer).map(OAuthErrorCode::from)
+    }
+}
+
+impl fmt::Display for OAuthErrorCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            Self::InvalidRequest => "invalid_request",
-            Self::InvalidClient => "invalid_client",
-            Self::InvalidGrant => "invalid_grant",
-            Self::UnauthorizedClient => "unauthorized_client",
-            Self::UnsupportedGrantType => "unsupported_grant_type",
-            Self::InvalidScope => "invalid_scope",
-            Self::Other(s) => s,
-        };
-        f.write_str(s)
+        match self {
+            OAuthErrorCode::Other(s) => f.write_str(s),
+            _ => f.write_str(self.description()),
+        }
     }
 }
 
@@ -694,28 +910,32 @@ mod tests {
     #[test]
     fn deserialize_known_codes() {
         for (s, expected) in [
-            ("invalid_request", TokenErrorCode::InvalidRequest),
-            ("invalid_client", TokenErrorCode::InvalidClient),
-            ("invalid_grant", TokenErrorCode::InvalidGrant),
-            ("unauthorized_client", TokenErrorCode::UnauthorizedClient),
+            ("invalid_request", OAuthErrorCode::InvalidRequest),
+            ("invalid_client", OAuthErrorCode::InvalidClient),
+            ("invalid_grant", OAuthErrorCode::InvalidGrant),
+            ("unauthorized_client", OAuthErrorCode::UnauthorizedClient),
             (
                 "unsupported_grant_type",
-                TokenErrorCode::UnsupportedGrantType,
+                OAuthErrorCode::UnsupportedGrantType,
             ),
-            ("invalid_scope", TokenErrorCode::InvalidScope),
+            ("invalid_scope", OAuthErrorCode::InvalidScope),
         ] {
             let json = format!("\"{s}\"");
-            let parsed: TokenErrorCode = serde_json::from_str(&json).unwrap();
+            let parsed: OAuthErrorCode = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, expected);
+            assert_eq!(
+                expected.status_code().is_server_error(),
+                expected.is_server_fault()
+            )
         }
     }
 
     #[test]
     fn deserialize_unknown_code_falls_into_other() {
-        let parsed: TokenErrorCode = serde_json::from_str("\"vendor_specific_error\"").unwrap();
+        let parsed: OAuthErrorCode = serde_json::from_str("\"vendor_specific_error\"").unwrap();
         assert_eq!(
             parsed,
-            TokenErrorCode::Other("vendor_specific_error".into())
+            OAuthErrorCode::Other(UnknownOAuthErrorCode("vendor_specific_error".into()))
         );
     }
 
@@ -726,8 +946,8 @@ mod tests {
             "error_description": "refresh token expired",
             "error_uri": "https://example.com/docs/errors#invalid_grant"
         }"#;
-        let parsed: TokenErrorResponse = serde_json::from_str(body).unwrap();
-        assert_eq!(parsed.code, TokenErrorCode::InvalidGrant);
+        let parsed: OAuthErrorResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.code, OAuthErrorCode::InvalidGrant);
         assert_eq!(
             parsed.error_description.as_deref(),
             Some("refresh token expired")
@@ -740,31 +960,31 @@ mod tests {
 
     #[test]
     fn deserialize_minimal_response() {
-        let parsed: TokenErrorResponse =
+        let parsed: OAuthErrorResponse =
             serde_json::from_str(r#"{"error":"invalid_scope"}"#).unwrap();
-        assert_eq!(parsed.code, TokenErrorCode::InvalidScope);
+        assert_eq!(parsed.code, OAuthErrorCode::InvalidScope);
         assert!(parsed.error_description.is_none());
         assert!(parsed.error_uri.is_none());
     }
 
     #[test]
     fn display_includes_description_when_present() {
-        let resp = TokenErrorResponse {
-            code: TokenErrorCode::InvalidGrant,
+        let resp = OAuthErrorResponse {
+            code: OAuthErrorCode::InvalidGrant,
             error_description: Some("token expired".into()),
             error_uri: None,
         };
-        assert_eq!(resp.to_string(), "invalid_grant: token expired");
+        assert_eq!(resp.to_string(), "invalid grant: token expired");
     }
 
     #[test]
     fn display_without_description() {
-        let resp = TokenErrorResponse {
-            code: TokenErrorCode::InvalidGrant,
+        let resp = OAuthErrorResponse {
+            code: OAuthErrorCode::InvalidGrant,
             error_description: None,
             error_uri: None,
         };
-        assert_eq!(resp.to_string(), "invalid_grant");
+        assert_eq!(resp.to_string(), "invalid grant");
     }
 
     #[test]
