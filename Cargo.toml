@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "bastion",
     "oath",
+    "oath-redirect",
     "oath-types",
     "ogateway",
     "olite",
@@ -10,6 +11,7 @@ members = [
     "ott",
     "otunnel",
     "ovalkey",
+    "tower-embed",
 ]
 
 [workspace.package]
@@ -81,10 +83,12 @@ zeroize = "1"
 # Workspace crates
 oath = { path = "oath" }
 oath-pkce = { path = "oath-pkce" }
+oath-redirect = { path = "oath-redirect" }
 oath-types = { path = "oath-types" }
 olite = { path = "olite" }
 otool = { path = "otool" }
 ovalkey = { path = "ovalkey" }
+tower-embed = { path = "tower-embed" }
 
 # Emporium dependencies
 api-client = { git = "https://github.com/alexrudy/emporium.git" }

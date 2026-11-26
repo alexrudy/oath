@@ -6,6 +6,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum_extra::extract::cookie::Key;
+use oath_redirect::encode_return_to;
 use std::ops::Deref;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -13,7 +14,6 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
-use crate::redirect::encode_return_to;
 use crate::views::{ErrorView, NotFoundView};
 
 use crate::auth::middleware::read_cookie_key;

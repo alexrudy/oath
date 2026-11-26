@@ -31,9 +31,11 @@ pub async fn home(
     OptionalCurrentUser(user): OptionalCurrentUser,
     Query(params): Query<HomeParams>,
 ) -> axum::response::Response {
-    let return_to = params
-        .return_to
-        .and_then(|value| state.state.oauth_router.sanitize_return_to(&value));
+    let return_to =
+        oath_redirect::decode_redirect_uri(params.return_to.as_deref()).and_then(|proposed| {
+            oath_redirect::sanitize_loopback(&proposed, &state.state.oauth_router.route_prefix)
+                .map(|path| path.to_owned())
+        });
 
     if user.is_some() {
         let dest = return_to.as_deref().unwrap_or("/profile");

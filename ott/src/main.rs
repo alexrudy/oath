@@ -14,13 +14,12 @@ use eyre::Context as _;
 use otool::state::AppState as OtoolState;
 use otool::{build_router_with, middleware::standard_layers};
 use rust_embed::Embed;
+use tower_embed::EmbedServer;
 
-use crate::embed::EmbedServer;
 use crate::state::AppState;
 
 mod auth;
 mod config;
-mod embed;
 mod handlers;
 mod state;
 mod templates;

@@ -7,7 +7,6 @@ mod csrf;
 // Not consumed until the managers are ported to the database.
 #[allow(dead_code, unused_imports)]
 mod db;
-mod embed;
 mod error;
 mod handlers;
 mod mail;
@@ -15,7 +14,6 @@ mod models;
 mod oauth;
 mod parameters;
 mod passwords;
-mod redirect;
 mod server;
 mod r#static;
 mod templates;

@@ -280,7 +280,7 @@ where
     response_headers.append(SET_COOKIE, preauth_clear);
     response_headers.append(SET_COOKIE, session_cookie);
 
-    let dest = return_to.unwrap_or_else(|| state.config.login_landing.clone());
+    let dest = oath_redirect::relative_redirect(return_to.as_deref(), &state.config.login_landing);
     Ok((response_headers, Redirect::to(&dest)).into_response())
 }
 

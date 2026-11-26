@@ -81,14 +81,14 @@ fn multi() -> ProvidersConfig {
 async fn multiple_providers_without_default_get_a_chooser() {
     let router = app(multi()).await;
 
-    let (status, _, body) = get(&router, "/auth/login?return_to=/app").await;
+    let (status, _, body) = get(&router, "/auth/login?return_to=L2FwcA").await;
     assert_eq!(status, StatusCode::OK);
     assert!(
-        body.contains(r#"href="/auth/google/login?return_to=%2Fapp""#),
+        body.contains(r#"href="/auth/google/login?return_to=L2FwcA""#),
         "{body}"
     );
     assert!(
-        body.contains(r#"href="/auth/okta/login?return_to=%2Fapp""#),
+        body.contains(r#"href="/auth/okta/login?return_to=L2FwcA""#),
         "{body}"
     );
 

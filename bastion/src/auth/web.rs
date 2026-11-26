@@ -9,7 +9,6 @@ use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::{Passcode, Password, PasswordError};
-use crate::redirect::relative_redirect;
 use crate::server::AppState;
 use crate::views::{
     AccountView, AccountsView, ErrorView, ForgotView, LoginView, RegisterView, RegistrationLinkView,
@@ -24,6 +23,7 @@ use axum::{
 };
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
+use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

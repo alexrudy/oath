@@ -1,3 +1,6 @@
+//! Embed a static file server
+
+use std::future::{Ready, ready};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::{convert::Infallible, future::Future, marker::PhantomData};
@@ -8,6 +11,8 @@ use rust_embed::Embed;
 const HTTP_DATETIME_PRINTER: jiff::fmt::rfc2822::DateTimePrinter =
     jiff::fmt::rfc2822::DateTimePrinter::new();
 
+/// A server that serves embedded files from a [`rust_embed::Embed`] type.
+#[derive(Debug)]
 pub struct EmbedServer<E> {
     embed: PhantomData<E>,
     prefix: Option<Utf8PathBuf>,
@@ -35,6 +40,7 @@ impl<E> EmbedServer<E>
 where
     E: Embed,
 {
+    /// Creates a new [`EmbedServer`] with no prefix.
     pub fn new() -> Self {
         Self {
             embed: PhantomData,
@@ -42,6 +48,7 @@ where
         }
     }
 
+    /// Returns a new [`EmbedServer`] with the given prefix.
     pub fn with_prefix<P: Into<Utf8PathBuf>>(prefix: P) -> Self {
         Self {
             embed: PhantomData,
@@ -49,6 +56,7 @@ where
         }
     }
 
+    /// Serves an [`http::Request`] by looking up the corresponding file in the embed.
     pub fn serve<B>(&self, req: http::Request<B>) -> http::Response<axum::body::Body> {
         let mut response = http::Response::builder();
 
@@ -148,14 +156,15 @@ where
     }
 }
 
+/// A future that resolves to an [`http::Response`] when the embed is ready.
 #[derive(Debug)]
-pub struct EmbedFuture(Option<Result<http::Response<axum::body::Body>, Infallible>>);
+pub struct EmbedFuture(Ready<Result<http::Response<axum::body::Body>, Infallible>>);
 
 impl Future for EmbedFuture {
     type Output = Result<http::Response<axum::body::Body>, Infallible>;
 
-    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
-        Poll::Ready(self.0.take().expect("future polled after ready"))
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.0).poll(cx)
     }
 }
 
@@ -174,6 +183,6 @@ where
     }
 
     fn call(&mut self, req: http::Request<B>) -> Self::Future {
-        EmbedFuture(Some(Ok(self.serve(req))))
+        EmbedFuture(ready(Ok(self.serve(req))))
     }
 }

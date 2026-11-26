@@ -20,12 +20,14 @@ jiff = { workspace = true, features = ["serde"] }
 mime_guess.workspace = true
 minijinja.workspace = true
 oath = { workspace = true, features = ["tls-ring", "server"] }
+oath-redirect.workspace = true
 otool.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "fs", "time"] }
 tower.workspace = true
+tower-embed.workspace = true
 tracing.workspace = true
 
 [lints]

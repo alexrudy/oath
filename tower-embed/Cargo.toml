@@ -1,0 +1,21 @@
+[package]
+name = "tower-embed"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+camino.workspace = true
+data-encoding.workspace = true
+http.workspace = true
+jiff.workspace = true
+mime_guess.workspace = true
+rust-embed.workspace = true
+tower.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

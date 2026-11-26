@@ -1,10 +1,10 @@
 //! General application router
 
 use super::web::{health_check, index_page};
-use crate::embed::EmbedServer;
 use crate::server::AppState;
 use crate::r#static::Static;
 use axum::{Router, routing::get};
+use tower_embed::EmbedServer;
 
 /// Create general application routes
 pub fn create_general_router() -> Router<AppState> {

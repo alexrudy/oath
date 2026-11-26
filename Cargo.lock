@@ -521,6 +521,7 @@ dependencies = [
  "minijinja-autoreload",
  "moka",
  "oath-pkce",
+ "oath-redirect",
  "oath-types",
  "percent-encoding",
  "rand 0.10.4",
@@ -540,6 +541,7 @@ dependencies = [
  "tokio",
  "toml",
  "tower",
+ "tower-embed",
  "tower-http",
  "tracing",
  "tracing-error",
@@ -2568,6 +2570,7 @@ dependencies = [
  "jaws",
  "jiff 1.0.3",
  "oath-pkce",
+ "oath-redirect",
  "oath-types",
  "rand 0.10.4",
  "secret",
@@ -2595,6 +2598,15 @@ dependencies = [
  "serde",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "oath-redirect"
+version = "0.11.0"
+dependencies = [
+ "data-encoding",
+ "http",
+ "tracing",
 ]
 
 [[package]]
@@ -2766,6 +2778,7 @@ dependencies = [
  "http",
  "jiff 1.0.3",
  "oath",
+ "oath-redirect",
  "oath-types",
  "olite",
  "ovalkey",
@@ -2797,12 +2810,14 @@ dependencies = [
  "mime_guess",
  "minijinja",
  "oath",
+ "oath-redirect",
  "otool",
  "rust-embed",
  "serde",
  "serde_json",
  "tokio",
  "tower",
+ "tower-embed",
  "tracing",
 ]
 
@@ -4508,6 +4523,21 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
+]
+
+[[package]]
+name = "tower-embed"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "camino",
+ "data-encoding",
+ "http",
+ "jiff 1.0.3",
+ "mime_guess",
+ "rust-embed",
+ "tower",
  "tracing",
 ]
 

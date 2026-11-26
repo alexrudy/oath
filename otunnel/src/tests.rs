@@ -138,7 +138,7 @@ async fn unauthenticated_requests_redirect_to_login() {
     assert!(status.is_redirection(), "{status}");
     assert_eq!(
         headers[header::LOCATION],
-        "/auth/login?return_to=%2Fapp%2Fpage%3Fx%3D1%26y%3D2"
+        "/auth/login?return_to=L2FwcC9wYWdlP3g9MSZ5PTI"
     );
     assert!(upstream.requests().is_empty());
 }

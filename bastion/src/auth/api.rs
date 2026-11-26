@@ -3,11 +3,11 @@
 use crate::auth::middleware::{AuthenticatedUser, cookie};
 use crate::error::Result;
 use crate::passwords::Passcode;
-use crate::redirect;
 use crate::server::AppState;
 use axum::{Json, extract::State, response::IntoResponse};
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 
+use oath_redirect::{self, relative_redirect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
@@ -147,8 +147,7 @@ pub async fn finish_registration(
         success: true,
         account_id: account.id,
         email: account.email,
-        return_to: redirect::relative_redirect(session.return_to.as_deref(), "/account/@me")
-            .into_owned(),
+        return_to: relative_redirect(session.return_to.as_deref(), "/account/@me").into_owned(),
     }))
 }
 
@@ -280,8 +279,7 @@ pub async fn finish_authentication(
         success: true,
         account_id: account.id,
         email: account.email,
-        return_to: redirect::relative_redirect(session.return_to.as_deref(), "/account/@me")
-            .into_owned(),
+        return_to: relative_redirect(session.return_to.as_deref(), "/account/@me").into_owned(),
     };
 
     Ok((jar, Json(response_body)))

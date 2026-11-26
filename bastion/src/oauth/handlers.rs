@@ -6,7 +6,6 @@ use crate::auth::middleware::{
 use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
 use crate::oauth::flows::GrantParameters;
-use crate::redirect::encode_redirect;
 use crate::server::AppState;
 use axum::extract::OriginalUri;
 use axum::{
@@ -19,6 +18,7 @@ use base64::Engine;
 use http::Uri;
 use jaws::key::JsonWebKey;
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
+use oath_redirect::encode_redirect;
 use oath_types::grant::{
     AuthorizationCodeRequest, AuthorizationRequest, GrantRequest, RefreshRequest,
     TokenExchangeGrantRequest, TokenRequest,

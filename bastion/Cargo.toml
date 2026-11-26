@@ -36,6 +36,7 @@ minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
 oath-pkce.workspace = true
+oath-redirect.workspace = true
 oath-types.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
@@ -54,6 +55,7 @@ toasty-driver-sqlite.workspace = true
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 tower.workspace = true
+tower-embed.workspace = true
 tower-http = { workspace = true, features = ["cors", "trace"] }
 tracing.workspace = true
 tracing-error.workspace = true

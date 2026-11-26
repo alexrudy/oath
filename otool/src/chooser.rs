@@ -53,7 +53,13 @@ where
         get(move |Query(params): Query<ChooserParams>| {
             let choices = choices.clone();
             let config = config.clone();
-            async move { Html(render(&choices, &config, params.return_to.as_deref())) }
+            async move {
+                Html(render(
+                    &choices,
+                    &config,
+                    oath_redirect::decode_redirect_uri(params.return_to.as_deref()).as_deref(),
+                ))
+            }
         }),
     ))
 }
@@ -157,7 +163,10 @@ mod tests {
             &OAuth2RouterConfig::default(),
             Some("/a?b=1&c=2"),
         );
-        assert!(html.contains(r#"href="/auth/google/login?return_to=%2Fa%3Fb%3D1%26c%3D2""#));
+        assert!(
+            html.contains(r#"href="/auth/google/login?return_to=L2E_Yj0xJmM9Mg""#),
+            "{html}"
+        );
     }
 
     #[test]
