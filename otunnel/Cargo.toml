@@ -6,6 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 description = "A reverse proxy that requires an OAuth2 / OIDC sign-in before forwarding requests upstream"
 
+[features]
+sqlite = ["otool/sqlite"]
+valkey = ["otool/valkey"]
+tls-ring = ["hyperdriver/tls-ring"]
+tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+
 [dependencies]
 axum.workspace = true
 # chateau = { workspace = true }
@@ -15,23 +21,17 @@ cookie.workspace = true
 eyre.workspace = true
 http.workspace = true
 hyper.workspace = true
+hyperdriver = { workspace = true }
 hyproxy = { workspace = true, features = ["upgrade", "hyperdriver"] }
-hyperdriver = { workspace = true}
 oath = { workspace = true, features = ["server"] }
 otool.workspace = true
 serde.workspace = true
 tokio.workspace = true
-tower-http = { workspace = true, features = ["trace", "catch-panic", "sensitive-headers", "request-id", "propagate-header"] }
 tower.workspace = true
-tracing-subscriber.workspace = true
+tower-http = { workspace = true, features = ["trace", "catch-panic", "sensitive-headers", "request-id", "propagate-header"] }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 uuid.workspace = true
-
-[features]
-sqlite = ["otool/sqlite"]
-valkey = ["otool/valkey"]
-tls-ring = ["hyperdriver/tls-ring"]
-tls-aws-lc = ["hyperdriver/tls-aws-lc"]
 
 [dev-dependencies]
 hyperdriver = { workspace = true, features = ["tls-ring"] }

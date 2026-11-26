@@ -6,6 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 description = "SQLite-backed session and user stores for oath's server"
 
+[features]
+default = ["bundled"]
+# Compile SQLite from source rather than linking the system library.
+bundled = ["rusqlite/bundled"]
+tls-ring = ["oath/tls-ring"]
+tls-aws-lc = ["oath/tls-aws-lc"]
+
 [dependencies]
 async-trait.workspace = true
 jiff.workspace = true
@@ -21,13 +28,6 @@ tokio = { workspace = true, features = ["rt"] }
 oath = { workspace = true, features = ["server", "tls-ring"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
-
-[features]
-default = ["bundled"]
-# Compile SQLite from source rather than linking the system library.
-bundled = ["rusqlite/bundled"]
-tls-ring = ["oath/tls-ring"]
-tls-aws-lc = ["oath/tls-aws-lc"]
 
 [lints]
 workspace = true

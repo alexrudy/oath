@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "Valkey-backed session and user stores for oath's server"
 
+[features]
+tls-ring = ["oath/tls-ring"]
+tls-aws-lc = ["oath/tls-aws-lc"]
+
 [dependencies]
 async-trait.workspace = true
 oath = { workspace = true, features = ["server"] }
@@ -17,10 +21,6 @@ thiserror.workspace = true
 [dev-dependencies]
 oath = { workspace = true, features = ["server", "tls-ring"] }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
-
-[features]
-tls-ring = ["oath/tls-ring"]
-tls-aws-lc = ["oath/tls-aws-lc"]
 
 [lints]
 workspace = true

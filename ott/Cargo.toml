@@ -17,8 +17,8 @@ eyre.workspace = true
 futures.workspace = true
 http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
-minijinja.workspace = true
 mime_guess.workspace = true
+minijinja.workspace = true
 oath = { workspace = true, features = ["tls-ring", "server", "json-file-user-store"] }
 rust-embed.workspace = true
 secret.workspace = true

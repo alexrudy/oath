@@ -6,6 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 description = "An OAuth2 / OIDC authentication gateway for reverse proxies using auth sub-requests"
 
+[features]
+sqlite = ["otool/sqlite"]
+valkey = ["otool/valkey"]
+tls-ring = ["oath/tls-ring", "otool/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath/tls-aws-lc", "otool/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+
 [dependencies]
 axum.workspace = true
 clap.workspace = true
@@ -18,16 +24,10 @@ otool.workspace = true
 serde.workspace = true
 systemd-connector.workspace = true
 tokio.workspace = true
-tower-http = { workspace = true, features = ["catch-panic", "trace", "sensitive-headers", "propagate-header"] }
 tower.workspace = true
-tracing-subscriber.workspace = true
+tower-http = { workspace = true, features = ["catch-panic", "trace", "sensitive-headers", "propagate-header"] }
 tracing.workspace = true
-
-[features]
-sqlite = ["otool/sqlite"]
-valkey = ["otool/valkey"]
-tls-ring = ["oath/tls-ring", "otool/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["oath/tls-aws-lc", "otool/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

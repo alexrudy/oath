@@ -6,6 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 description = "Shared configuration, state, and session plumbing for axum apps that sign users in with oath"
 
+[features]
+# Allow `[sessions.store] backend = "sqlite"`.
+sqlite = ["dep:olite"]
+# Allow `[sessions.store] backend = "valkey"`.
+valkey = ["dep:ovalkey"]
+tls-ring = ["oath/tls-ring"]
+tls-aws-lc = ["oath/tls-aws-lc"]
+
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
@@ -26,21 +34,13 @@ tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 
 [dev-dependencies]
+form_urlencoded.workspace = true
 oath = { workspace = true, features = ["server", "tls-ring"] }
 serde_json.workspace = true
-form_urlencoded.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }
 
 toml.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }
 tower = { workspace = true, features = ["util"] }
-
-[features]
-# Allow `[sessions.store] backend = "sqlite"`.
-sqlite = ["dep:olite"]
-# Allow `[sessions.store] backend = "valkey"`.
-valkey = ["dep:ovalkey"]
-tls-ring = ["oath/tls-ring"]
-tls-aws-lc = ["oath/tls-aws-lc"]
 
 [lints]
 workspace = true

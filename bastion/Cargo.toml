@@ -5,6 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+autoreload = ["dep:minijinja-autoreload"]
+# Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
+migration-tools = ["dep:toasty-cli"]
+tls-ring = ["hyperdriver/tls-ring"]
+tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+
 [dependencies]
 argon2.workspace = true
 async-trait.workspace = true
@@ -18,11 +25,10 @@ data-encoding.workspace = true
 der = { workspace = true, features = ["derive", "pem"] }
 form_urlencoded.workspace = true
 http.workspace = true
+http-body-util.workspace = true
 humantime.workspace = true
 humantime-serde.workspace = true
 hyperdriver.workspace = true
-http-body-util.workspace = true
-rustls.workspace = true
 jaws.workspace = true
 jiff = { workspace = true, features = ["serde", "alloc"] }
 mime_guess.workspace = true
@@ -34,6 +40,7 @@ oath-types.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
 rust-embed.workspace = true
+rustls.workspace = true
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
@@ -57,16 +64,9 @@ webauthn-rs-proto.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-toml.workspace = true
 axum-test.workspace = true
 tempfile.workspace = true
-
-[features]
-autoreload = ["dep:minijinja-autoreload"]
-# Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
-migration-tools = ["dep:toasty-cli"]
-tls-ring = ["hyperdriver/tls-ring"]
-tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+toml.workspace = true
 
 [lints]
 workspace = true
