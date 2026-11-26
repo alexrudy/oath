@@ -19,7 +19,8 @@ repos:
     rev: v2.1.5
     hooks:
     - id: cargo-sort
-      entry: cargo sort --grouped
+      entry: cargo sort -gw
+      pass_filenames: false
   - repo: local
     hooks:
       - id: prevent-dbg
