@@ -257,7 +257,8 @@ fn extract_client_secret(headers: &HeaderMap, req: &TokenRequest) -> Result<Opti
                 .split_once(':')
                 .ok_or_else(|| Error::invalid_request("invalid Basic credentials"))?;
             // RFC 6749 §2.3.1: client_id and secret are form-url-encoded in Basic auth.
-            let id = urlencoding::decode(id)
+            let id = percent_encoding::percent_decode_str(id)
+                .decode_utf8()
                 .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
 
             if req
@@ -267,7 +268,8 @@ fn extract_client_secret(headers: &HeaderMap, req: &TokenRequest) -> Result<Opti
             {
                 return Err(Error::invalid_request("client_id mismatch in Basic auth"));
             }
-            let secret = urlencoding::decode(secret)
+            let secret = percent_encoding::percent_decode_str(secret)
+                .decode_utf8()
                 .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
             return Ok(Some(secret.into_owned()));
         }

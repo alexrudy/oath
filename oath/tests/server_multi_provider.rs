@@ -802,7 +802,7 @@ async fn exchange_repeats_the_redirect_uri_sent_to_the_provider() {
             .into_iter()
             .rfind(|r| r.path == "/google/token")
             .unwrap();
-        assert_eq!(exchange.form().get("redirect_uri"), Some(&sent));
+        assert_eq!(exchange.form().get("redirect_uri"), Some(&sent.into()));
     }
 }
 

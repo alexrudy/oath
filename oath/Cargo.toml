@@ -18,7 +18,7 @@ rand.workspace = true
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-serde_urlencoded.workspace = true
+form_urlencoded.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
@@ -26,8 +26,8 @@ tower = { workspace = true, features = ["util"] }
 tracing.workspace = true
 
 # Related crates
-oath-pkce.path = "../oath-pkce"
-oath-types.path = "../oath-types"
+oath-pkce.workspace = true
+oath-types.workspace = true
 
 # Optional deps for the `server` feature.
 async-trait = { workspace = true, optional = true }

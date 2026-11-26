@@ -8,7 +8,6 @@ use jaws::key::{JWKSetVerifyErrorKind, PublicWebKey, VerifyJWKSet};
 use jaws::key::{JwkSet, VerifyingWebKey};
 use jaws::token::{Signed, Unverified, formats::TokenParseError};
 use jiff::Timestamp;
-use oath_types::token::{OAuthClaims, TokenKind};
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +18,9 @@ use crate::models::{
     OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet,
 };
 use crate::parameters::{Parameters, ScalarValue};
+
 use oath_types::ScopeSet;
+use oath_types::token::{OAuthClaims, TokenKind};
 
 use super::TokenManager;
 use super::jwks::JwksFetcher;

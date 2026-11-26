@@ -479,7 +479,8 @@ fn basic_credentials(parts: &Parts) -> Result<Option<(String, String)>, Error> {
     // RFC 6749 §2.3.1: the id and secret are form-url-encoded before they are
     // joined.
     let decode = |part: &str| {
-        urlencoding::decode(part)
+        percent_encoding::percent_decode_str(part)
+            .decode_utf8()
             .map(|part| part.into_owned())
             .map_err(|_| Error::unauthorized())
     };

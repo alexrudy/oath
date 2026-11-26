@@ -29,8 +29,9 @@ mime_guess.workspace = true
 minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
-oath-pkce.path = "../oath-pkce"
-oath-types.path = "../oath-types"
+oath-pkce.workspace = true
+oath-types.workspace = true
+percent-encoding.workspace = true
 rand.workspace = true
 rust-embed.workspace = true
 secret.workspace = true
@@ -50,7 +51,6 @@ tower-http = { workspace = true, features = ["cors", "trace"] }
 tracing.workspace = true
 tracing-error.workspace = true
 tracing-subscriber.workspace = true
-urlencoding.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
 webauthn-rs-proto.workspace = true

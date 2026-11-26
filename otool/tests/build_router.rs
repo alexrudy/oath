@@ -56,7 +56,9 @@ async fn get(router: &Router, uri: &str) -> (StatusCode, Option<String>, String)
 
 fn redirect_uri(location: &str) -> String {
     let query = location.split_once('?').unwrap().1;
-    let params: Vec<(String, String)> = serde_urlencoded::from_str(query).unwrap();
+    let params: Vec<(String, String)> = form_urlencoded::parse(query.as_bytes())
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
     params
         .into_iter()
         .find(|(k, _)| k == "redirect_uri")

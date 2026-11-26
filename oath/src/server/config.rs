@@ -179,8 +179,7 @@ impl OAuth2RouterConfig {
         let Some(target) = return_to.and_then(|value| self.sanitize_return_to(value)) else {
             return path.to_owned();
         };
-        let query = serde_urlencoded::to_string([("return_to", target)])
-            .expect("a single string pair always URL-encodes");
+        let query = oath_types::uri::serialize_form([("return_to", target)].into_iter());
         let separator = if path.contains('?') { '&' } else { '?' };
         format!("{path}{separator}{query}")
     }

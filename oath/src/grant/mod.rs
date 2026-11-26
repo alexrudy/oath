@@ -34,7 +34,7 @@ mod tests {
 
     fn fields_for(request: impl Into<GrantRequest>, redirect: Option<&Uri>) -> String {
         let fields = request.into().build_fields(redirect);
-        serde_urlencoded::to_string(&fields).unwrap()
+        oath_types::uri::serialize_form(fields.into_iter())
     }
 
     #[test]

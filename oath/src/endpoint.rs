@@ -278,7 +278,7 @@ impl TokenEndpoint {
             }
         }
 
-        let body = serde_urlencoded::to_string(&fields).expect("OAuth2 form fields must serialize");
+        let body = oath_types::uri::serialize_form(fields.into_iter());
         let request = builder
             .body(Body::from(body))
             .expect("OAuth2 form request must build");

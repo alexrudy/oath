@@ -49,3 +49,14 @@ pub fn parse_uri(raw: &str, field: &'static str) -> Result<Uri, InvalidUri> {
 pub fn opt_uri(raw: &Option<String>, field: &'static str) -> Result<Option<Uri>, InvalidUri> {
     raw.as_deref().map(|s| parse_uri(s, field)).transpose()
 }
+
+/// Serializes a form URL-encoded string from an iterator of key-value pairs.
+pub fn serialize_form<I, K, V>(iter: I) -> String
+where
+    I: Iterator<Item = (K, V)>,
+    K: AsRef<str>,
+    V: AsRef<str>,
+{
+    let mut ser = form_urlencoded::Serializer::new(String::new());
+    ser.extend_pairs(iter).finish()
+}

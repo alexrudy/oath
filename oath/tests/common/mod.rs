@@ -7,6 +7,7 @@
 //! `Authorization` header it carried, and the request body, so tests can
 //! assert on call counts and what actually went out.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -24,8 +25,8 @@ pub struct RecordedRequest {
 
 impl RecordedRequest {
     /// Decode an `application/x-www-form-urlencoded` body.
-    pub fn form(&self) -> HashMap<String, String> {
-        serde_urlencoded::from_bytes(&self.body).unwrap_or_default()
+    pub fn form(&self) -> HashMap<Cow<'_, str>, Cow<'_, str>> {
+        form_urlencoded::parse(&self.body).collect()
     }
 }
 

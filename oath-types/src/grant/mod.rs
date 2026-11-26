@@ -4,6 +4,7 @@ use std::fmt;
 
 use http::Uri;
 use oath_pkce::PkceVerifier;
+use percent_encoding::NON_ALPHANUMERIC;
 use serde::{Deserialize, Serialize};
 
 use crate::ScopeSet;
@@ -314,7 +315,10 @@ impl AuthorizationRequest {
         let mut url = format!("{}?error={}", self.redirect_uri, error);
 
         if let Some(desc) = description {
-            url.push_str(&format!("&error_description={}", urlencoding::encode(desc)));
+            url.push_str(&format!(
+                "&error_description={}",
+                percent_encoding::percent_encode(desc.as_bytes(), NON_ALPHANUMERIC)
+            ));
         }
 
         if let Some(state) = &self.state {

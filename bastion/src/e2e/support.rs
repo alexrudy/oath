@@ -157,7 +157,8 @@ pub fn query_param(url: &str, key: &str) -> Option<String> {
             return None;
         }
         Some(
-            urlencoding::decode(v)
+            percent_encoding::percent_decode_str(v)
+                .decode_utf8()
                 .map(|s| s.into_owned())
                 .unwrap_or_else(|_| v.to_string()),
         )

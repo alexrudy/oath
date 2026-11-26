@@ -17,8 +17,9 @@ secret.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-uuid.workspace = true
-urlencoding.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+form_urlencoded.workspace = true
+percent-encoding.workspace = true
 
 oath-pkce.path = "../oath-pkce"
 
