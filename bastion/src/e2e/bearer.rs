@@ -7,6 +7,7 @@
 
 use axum::{Json, Router, http::StatusCode, routing::get};
 use axum_test::TestServer;
+use oath_types::token::{AccessToken, TokenSet};
 use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -91,11 +92,11 @@ impl Fixture {
     }
 
     /// An access token for `account`, as an OAuth client would hold.
-    fn access_token(&self, account: Uuid, scope: Option<&str>) -> String {
+    fn access_token(&self, account: Uuid, scope: Option<&str>) -> AccessToken {
         self.token_pair(account, scope).access_token
     }
 
-    fn token_pair(&self, account: Uuid, scope: Option<&str>) -> crate::models::TokenPair {
+    fn token_pair(&self, account: Uuid, scope: Option<&str>) -> TokenSet {
         self.app
             .state
             .token_manager
@@ -225,7 +226,7 @@ async fn a_user_token_makes_an_actor_for_that_user() {
     let response = fx
         .server
         .get("/api/probe/whoami")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
 
     assert_eq!(response.status_code(), StatusCode::OK);
@@ -253,7 +254,7 @@ async fn a_publisher_token_makes_an_actor_for_its_client_and_no_account() {
     let response = fx
         .server
         .get("/api/probe/whoami")
-        .authorization_bearer(&token)
+        .authorization_bearer(token)
         .await;
 
     assert_eq!(response.status_code(), StatusCode::OK);
@@ -296,14 +297,14 @@ async fn the_bearer_scheme_is_case_insensitive_and_other_schemes_are_not_bearer(
     let lowercase = fx
         .server
         .get("/api/probe/actor")
-        .add_header("authorization", format!("bearer {token}"))
+        .add_header("authorization", format!("bearer {}", token.revealed()))
         .await;
     assert_eq!(lowercase.status_code(), StatusCode::OK);
 
     let basic = fx
         .server
         .get("/api/probe/actor")
-        .add_header("authorization", format!("Basic {token}"))
+        .add_header("authorization", format!("Basic {}", token.revealed()))
         .await;
     assert_eq!(basic.status_code(), StatusCode::UNAUTHORIZED);
     assert_eq!(challenge(&basic), "Bearer", "no bearer token was presented");
@@ -331,7 +332,11 @@ async fn a_refresh_token_does_not_authenticate_requests() {
     let response = fx
         .server
         .get("/api/probe/actor")
-        .authorization_bearer(&pair.refresh_token)
+        .authorization_bearer(
+            pair.refresh_token
+                .map(|t| t.revealed().to_owned())
+                .unwrap_or_default(),
+        )
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -345,21 +350,21 @@ async fn a_revoked_token_is_refused() {
     let ok = fx
         .server
         .get("/api/probe/actor")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
     assert_eq!(ok.status_code(), StatusCode::OK);
 
     let revoked = fx
         .server
         .post("/api/oauth/revoke")
-        .form(&json!({ "token": token }))
+        .form(&json!({ "token": token.revealed() }))
         .await;
     assert_eq!(revoked.status_code(), StatusCode::OK);
 
     let refused = fx
         .server
         .get("/api/probe/actor")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
     assert_eq!(refused.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -381,7 +386,7 @@ async fn a_token_does_not_outlive_its_account() {
     let response = fx
         .server
         .get("/api/probe/actor")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
@@ -390,7 +395,7 @@ async fn a_token_does_not_outlive_its_account() {
     let response = fx
         .server
         .get("/api/probe/actor")
-        .authorization_bearer(&stranger)
+        .authorization_bearer(stranger.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -406,7 +411,7 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
         async move {
             fx.server
                 .get("/api/probe/actor")
-                .authorization_bearer(&token)
+                .authorization_bearer(token)
                 .await
                 .status_code()
         }
@@ -459,7 +464,7 @@ async fn a_token_must_be_good_for_what_it_asks() {
     let response = fx
         .server
         .get("/api/probe/email")
-        .authorization_bearer(&allowed)
+        .authorization_bearer(allowed.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
 
@@ -467,7 +472,7 @@ async fn a_token_must_be_good_for_what_it_asks() {
     let response = fx
         .server
         .get("/api/probe/email")
-        .authorization_bearer(&denied)
+        .authorization_bearer(denied.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
     assert_eq!(challenge(&response), r#"Bearer error="insufficient_scope""#);
@@ -486,7 +491,7 @@ async fn a_user_is_a_session_and_never_a_bearer_token() {
     let response = fx
         .server
         .get("/api/probe/user")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
@@ -520,7 +525,7 @@ async fn authenticated_is_a_session_or_a_bearer_token() {
     let by_token = fx
         .server
         .get("/api/probe/whoami")
-        .authorization_bearer(&token)
+        .authorization_bearer(token.revealed())
         .await;
     assert_eq!(by_token.json::<Value>()["kind"], "actor");
 
@@ -559,7 +564,8 @@ async fn optional_authentication_is_none_only_without_credentials() {
     );
 
     let token = fx.access_token(account.id, None);
-    let with_token = |path: &'static str| fx.server.get(path).authorization_bearer(&token);
+    let with_token =
+        |path: &'static str| fx.server.get(path).authorization_bearer(token.revealed());
     assert_eq!(known(with_token("/api/probe/maybe").await), json!(true));
     assert_eq!(
         known(with_token("/api/probe/maybe-actor").await),
@@ -593,7 +599,7 @@ async fn userinfo_describes_the_user_a_token_is_for() {
     let response = fx
         .server
         .get("/api/oauth/userinfo")
-        .authorization_bearer(&with_email)
+        .authorization_bearer(with_email.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
     assert_eq!(
@@ -605,7 +611,7 @@ async fn userinfo_describes_the_user_a_token_is_for() {
     let response = fx
         .server
         .get("/api/oauth/userinfo")
-        .authorization_bearer(&without_email)
+        .authorization_bearer(without_email.revealed())
         .await;
     assert_eq!(response.json::<Value>(), json!({ "sub": account.id }));
 }
@@ -620,7 +626,7 @@ async fn userinfo_refuses_what_it_cannot_describe() {
     let response = fx
         .server
         .get("/api/oauth/userinfo")
-        .authorization_bearer(&no_scope)
+        .authorization_bearer(no_scope.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
     assert_eq!(challenge(&response), r#"Bearer error="insufficient_scope""#);
@@ -632,7 +638,7 @@ async fn userinfo_refuses_what_it_cannot_describe() {
     let response = fx
         .server
         .get("/api/oauth/userinfo")
-        .authorization_bearer(&workload)
+        .authorization_bearer(workload)
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -659,12 +665,12 @@ async fn introspection_needs_a_client_that_proves_who_it_is() {
         .await;
     let token = fx.access_token(account.id, Some("openid"));
 
-    let anonymous = introspect(&fx, None, &token).await;
+    let anonymous = introspect(&fx, None, token.revealed()).await;
     assert_eq!(anonymous.status_code(), StatusCode::UNAUTHORIZED);
     assert!(challenge(&anonymous).starts_with("Basic"));
 
     // Whatever is wrong with the credentials, the answer is the same.
-    let bearer = format!("Bearer {}", fx.access_token(account.id, None));
+    let bearer = format!("Bearer {}", fx.access_token(account.id, None).revealed());
     let refusals = [
         ("wrong secret", basic("web-app", "wrong")),
         ("unknown client", basic("ghost", &secret)),
@@ -673,7 +679,7 @@ async fn introspection_needs_a_client_that_proves_who_it_is() {
         ("a bearer token is not a client", bearer),
     ];
     for (name, authorization) in refusals {
-        let response = introspect(&fx, Some(&authorization), &token).await;
+        let response = introspect(&fx, Some(&authorization), token.revealed()).await;
         assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED, "{name}");
         assert_eq!(
             response.json::<Value>(),
@@ -691,7 +697,7 @@ async fn a_client_learns_about_the_tokens_issued_to_it() {
     let secret = fx.client("web-app").await;
     let token = fx.access_token(account.id, Some("openid email"));
 
-    let response = introspect(&fx, Some(&basic("web-app", &secret)), &token).await;
+    let response = introspect(&fx, Some(&basic("web-app", &secret)), token.revealed()).await;
 
     assert_eq!(response.status_code(), StatusCode::OK);
     let body: Value = response.json();
@@ -712,7 +718,7 @@ async fn a_client_learns_nothing_about_tokens_issued_to_others() {
     let nosy = fx.client("nosy-app").await;
     let token = fx.access_token(account.id, Some("openid"));
 
-    let response = introspect(&fx, Some(&basic("nosy-app", &nosy)), &token).await;
+    let response = introspect(&fx, Some(&basic("nosy-app", &nosy)), token.revealed()).await;
 
     assert_eq!(response.status_code(), StatusCode::OK);
     assert_eq!(response.json::<Value>(), json!({ "active": false }));
@@ -757,10 +763,10 @@ async fn introspection_reports_bad_tokens_as_inactive() {
     let revoked = fx.access_token(account.id, None);
     fx.server
         .post("/api/oauth/revoke")
-        .form(&json!({ "token": revoked }))
+        .form(&json!({ "token": revoked.revealed() }))
         .await;
 
-    for token in ["garbage", revoked.as_str()] {
+    for token in ["garbage", revoked.revealed()] {
         let response = introspect(&fx, Some(&authorization), token).await;
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(

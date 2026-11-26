@@ -6,6 +6,16 @@ use oath_pkce::PkceVerifier;
 
 use super::IntoFields;
 
+/// Client credentials for the authorization code request.
+#[derive(Debug, Clone)]
+pub struct ClientCredentials {
+    /// The client ID used to identify the client.
+    pub client_id: String,
+
+    /// The client secret used to authenticate the client.
+    pub client_secret: Option<String>,
+}
+
 /// Request a token by exchanging an authorization code.
 ///
 /// `redirect_uri` is taken from the [`crate::endpoint::TokenEndpoint`]
@@ -17,10 +27,13 @@ pub struct AuthorizationCodeRequest {
     pub code: String,
 
     /// The PKCE verifier used to verify the code challenge.
-    pub pkce_verifier: Option<PkceVerifier>,
+    pub code_verifier: Option<PkceVerifier>,
 
     /// The redirect URI used to verify the code challenge.
     pub redirect_uri: Option<Uri>,
+
+    /// Client credentials for the authorization code request.
+    pub client_credentials: Option<ClientCredentials>,
 }
 
 impl AuthorizationCodeRequest {
@@ -28,8 +41,9 @@ impl AuthorizationCodeRequest {
     pub fn new(code: impl Into<String>) -> Self {
         Self {
             code: code.into(),
-            pkce_verifier: None,
+            code_verifier: None,
             redirect_uri: None,
+            client_credentials: None,
         }
     }
 
@@ -49,7 +63,7 @@ impl AuthorizationCodeRequest {
     /// `code_challenge`. The verifier and the original challenge must
     /// match per RFC 7636 §4.6.
     pub fn pkce(mut self, verifier: PkceVerifier) -> Self {
-        self.pkce_verifier = Some(verifier);
+        self.code_verifier = Some(verifier);
         self
     }
 }
@@ -59,9 +73,17 @@ impl IntoFields for AuthorizationCodeRequest {
         let mut fields = Vec::with_capacity(3);
         fields.push(("grant_type", "authorization_code".to_owned()));
         fields.push(("code", self.code));
-        if let Some(verifier) = self.pkce_verifier {
+        if let Some(verifier) = self.code_verifier {
             fields.push(("code_verifier", verifier.revealed().to_owned()));
         }
+
+        if let Some(credentials) = self.client_credentials {
+            fields.push(("client_id", credentials.client_id));
+            if let Some(secret) = credentials.client_secret {
+                fields.push(("client_secret", secret));
+            }
+        }
+
         fields
     }
 }

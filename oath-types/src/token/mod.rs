@@ -1,0 +1,881 @@
+//! OAuth2 token types.
+//!
+//! - [`TokenResponse`] models the wire shape returned by an OAuth2 token
+//!   endpoint (RFC 6749 §5.1).
+//! - [`TokenType`] is the `token_type` field of a token response.
+//! - [`TokenErrorResponse`] models the wire shape returned by an OAuth2 token
+//!   endpoint when an error occurs (RFC 6749 §5.2).
+//! - [`TokenErrorCode`] is the `error` field of a token error response.
+
+use std::str::FromStr;
+use std::{fmt, ops::Deref, time::Duration};
+
+use http::HeaderValue;
+use http::header::InvalidHeaderValue;
+use jiff::Timestamp;
+use secret::Secret;
+use serde::{Deserialize, Serialize};
+
+use crate::scopes::ScopeSet;
+
+mod access;
+mod identity;
+
+pub use self::access::OAuthClaims;
+pub use self::identity::IdentityClaims;
+
+/// Token properties for JWT token generation
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenProperties {
+    /// Token TTL
+    pub ttl: Duration,
+
+    /// Issuer
+    pub iss: String,
+
+    /// Not-before time (duration since token issuance)
+    pub nbf: Option<Duration>,
+}
+
+impl TokenProperties {
+    /// Creates a new `TokenProperties` with the given issuer.
+    pub fn new(iss: String, ttl: Duration) -> Self {
+        Self {
+            ttl,
+            iss,
+            nbf: None,
+        }
+    }
+
+    /// Add a "Not Before" time to the token properties.
+    pub fn with_nbf(&self, nbf: Option<Duration>) -> Self {
+        Self {
+            ttl: self.ttl,
+            iss: self.iss.clone(),
+            nbf,
+        }
+    }
+
+    /// Add a new TTL to the token properties.
+    ///
+    /// Properties will never lengthen the TTL.
+    pub fn with_ttl(&self, ttl: Duration) -> Self {
+        Self {
+            ttl: self.ttl.min(ttl),
+            iss: self.iss.clone(),
+            nbf: self.nbf.clone(),
+        }
+    }
+}
+
+/// JWT token parts in owned form.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Parts {
+    /// Issuer
+    pub iss: String,
+
+    /// Expiration time (Unix timestamp)
+    #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    pub exp: Timestamp,
+
+    /// Issued at (Unix timestamp)
+    #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    pub iat: Timestamp,
+
+    /// Not-before time (Unix timestamp)
+    #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
+    pub nbf: Option<Timestamp>,
+}
+
+/// JWT common claims
+///
+/// These claims are common to all JWTs supported
+/// by oath and bastion, and hence are separated
+/// into this wrapper type for consistency.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenClaims<C> {
+    /// Issuer
+    pub iss: String,
+
+    /// Expiration time (Unix timestamp)
+    #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    pub exp: Timestamp,
+
+    /// Issued at (Unix timestamp)
+    #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    pub iat: Timestamp,
+
+    /// Not-before time (Unix timestamp)
+    #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
+    pub nbf: Option<Timestamp>,
+
+    /// Custom claims
+    #[serde(flatten)]
+    pub custom: C,
+}
+
+impl<C> TokenClaims<C> {
+    /// Creates a new `TokenClaims`
+    pub fn new_at(now: Timestamp, custom: C, props: &TokenProperties) -> Self {
+        Self {
+            iss: props.iss.clone(),
+            exp: now + props.ttl,
+            iat: now,
+            nbf: props.nbf.map(|t| now + t),
+            custom,
+        }
+    }
+
+    /// Creates a new `TokenClaims` with the current timestamp
+    pub fn new(custom: C, props: &TokenProperties) -> Self {
+        Self::new_at(Timestamp::now(), custom, props)
+    }
+
+    /// Check if the token is not currently valid: either it has expired, or
+    /// its not-before time has not yet been reached.
+    pub fn is_expired(&self) -> bool {
+        let now = Timestamp::now();
+        now >= self.exp || self.nbf.is_some_and(|nbf| now < nbf)
+    }
+
+    /// Returns the custom claims of the token.
+    pub fn into_inner(self) -> C {
+        self.custom
+    }
+
+    /// Returns the parts of the token claims as a separate `Parts` struct.
+    pub fn into_parts(self) -> (Parts, C) {
+        (
+            Parts {
+                iss: self.iss,
+                exp: self.exp,
+                iat: self.iat,
+                nbf: self.nbf,
+            },
+            self.custom,
+        )
+    }
+}
+
+impl<C> Deref for TokenClaims<C> {
+    type Target = C;
+
+    fn deref(&self) -> &Self::Target {
+        &self.custom
+    }
+}
+
+/// The `token_type` field of an OAuth2 token response (RFC 6749 §7.1).
+///
+/// `oath` only supports `Bearer` semantics today; unknown types are
+/// recorded but treated like `Bearer` when used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenType {
+    /// `Bearer` per RFC 6750.
+    Bearer,
+    /// Any token type not recognized by this crate.
+    Other(String),
+}
+
+impl<'de> Deserialize<'de> for TokenType {
+    fn deserialize<D>(de: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(de)?;
+        Ok(if raw.eq_ignore_ascii_case("bearer") {
+            TokenType::Bearer
+        } else {
+            TokenType::Other(raw)
+        })
+    }
+}
+
+impl Serialize for TokenType {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TokenType::Bearer => ser.serialize_str("Bearer"),
+            TokenType::Other(s) => ser.serialize_str(s),
+        }
+    }
+}
+
+/// The kind of token returned by the token endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum TokenKind {
+    /// An access token used to make authenticated requests.
+    #[serde(rename = "urn:ietf:params:oauth:token-type:access_token")]
+    AccessToken,
+    /// A refresh token used to obtain new access tokens.
+    #[serde(rename = "urn:ietf:params:oauth:token-type:refresh_token")]
+    RefreshToken,
+    /// An ID token used to verify the user's identity.
+    #[serde(rename = "urn:ietf:params:oauth:token-type:id_token")]
+    IdToken,
+    /// A generic JWT token.
+    #[serde(rename = "urn:ietf:params:oauth:token-type:jwt")]
+    Generic,
+}
+
+impl fmt::Display for TokenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TokenKind::Generic => write!(f, "urn:ietf:params:oauth:token-type:jwt"),
+            TokenKind::AccessToken => write!(f, "urn:ietf:params:oauth:token-type:access_token"),
+            TokenKind::RefreshToken => write!(f, "urn:ietf:params:oauth:token-type:refresh_token"),
+            TokenKind::IdToken => write!(f, "urn:ietf:params:oauth:token-type:id_token"),
+        }
+    }
+}
+
+/// Error returned when an invalid token kind is encountered.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid token_type value")]
+pub struct InvalidTokenKind;
+
+impl FromStr for TokenKind {
+    type Err = InvalidTokenKind;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "urn:ietf:params:oauth:token-type:jwt" | "jwt" => Ok(TokenKind::Generic),
+            "urn:ietf:params:oauth:token-type:access_token" | "access_token" => {
+                Ok(TokenKind::AccessToken)
+            }
+            "urn:ietf:params:oauth:token-type:refresh_token" | "refresh_token" => {
+                Ok(TokenKind::RefreshToken)
+            }
+            "urn:ietf:params:oauth:token-type:id_token" | "id_token" => Ok(TokenKind::IdToken),
+            _ => Err(InvalidTokenKind),
+        }
+    }
+}
+
+/// A token endpoint response (RFC 6749 §5.1).
+///
+/// Unknown fields are captured in [`TokenResponse::extra`] so
+/// provider-specific extensions remain inspectable.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TokenResponse {
+    /// The access token issued by the server.
+    pub access_token: Secret,
+
+    /// The type of the token (`Bearer` by convention).
+    pub token_type: TokenType,
+
+    /// Lifetime of the access token in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+
+    /// A refresh token that can be used to obtain new access tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<Secret>,
+
+    /// The scopes actually granted, as a space-separated string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeSet>,
+
+    /// An OIDC ID token, if returned. Not validated by this crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+
+    /// The type of the issued token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued_token_type: Option<TokenKind>,
+}
+
+/// An OAuth2 error response body (RFC 6749 §5.2).
+///
+/// The `error` field carries one of the well-known codes, with a free-form
+/// `Other` variant for forward compatibility with provider-specific codes.
+#[derive(Debug, Clone, Deserialize, thiserror::Error)]
+pub struct TokenErrorResponse {
+    /// The error code returned by the server.
+    #[serde(rename = "error")]
+    pub code: TokenErrorCode,
+
+    /// Optional human-readable description.
+    #[serde(default)]
+    pub error_description: Option<String>,
+
+    /// Optional URI pointing to a page with more information about the error.
+    #[serde(default)]
+    pub error_uri: Option<String>,
+}
+
+impl fmt::Display for TokenErrorResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.code)?;
+        if let Some(desc) = &self.error_description {
+            write!(f, ": {desc}")?;
+        }
+        Ok(())
+    }
+}
+
+/// OAuth2 token error codes defined in RFC 6749 §5.2, plus an `Other`
+/// variant for codes not enumerated by the spec.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(from = "String")]
+pub enum TokenErrorCode {
+    /// `invalid_request`
+    InvalidRequest,
+    /// `invalid_client`
+    InvalidClient,
+    /// `invalid_grant`
+    InvalidGrant,
+    /// `unauthorized_client`
+    UnauthorizedClient,
+    /// `unsupported_grant_type`
+    UnsupportedGrantType,
+    /// `invalid_scope`
+    InvalidScope,
+    /// Any error code not recognized by this crate.
+    Other(String),
+}
+
+impl From<String> for TokenErrorCode {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "invalid_request" => Self::InvalidRequest,
+            "invalid_client" => Self::InvalidClient,
+            "invalid_grant" => Self::InvalidGrant,
+            "unauthorized_client" => Self::UnauthorizedClient,
+            "unsupported_grant_type" => Self::UnsupportedGrantType,
+            "invalid_scope" => Self::InvalidScope,
+            _ => Self::Other(value),
+        }
+    }
+}
+
+impl fmt::Display for TokenErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            Self::InvalidRequest => "invalid_request",
+            Self::InvalidClient => "invalid_client",
+            Self::InvalidGrant => "invalid_grant",
+            Self::UnauthorizedClient => "unauthorized_client",
+            Self::UnsupportedGrantType => "unsupported_grant_type",
+            Self::InvalidScope => "invalid_scope",
+            Self::Other(s) => s,
+        };
+        f.write_str(s)
+    }
+}
+
+/// An OAuth2 access token.
+///
+/// This is the credential that gets attached to outgoing requests as a
+/// `Bearer` header. It carries an optional `expires_at` so callers can
+/// decide whether to refresh before using it.
+#[derive(Debug, Clone)]
+pub struct AccessToken {
+    token: Secret,
+    expires_at: Option<Timestamp>,
+}
+
+impl AccessToken {
+    /// Construct a new access token with an optional absolute expiry.
+    ///
+    /// `expires_at` should already include any clock-drift offset the
+    /// caller wants applied. To build from a relative `expires_in` value
+    /// returned by an OAuth2 token endpoint, prefer
+    /// [`AccessToken::from_response_at`] or `TokenSet::from(response)`.
+    pub fn new(token: impl Into<Secret>, expires_at: Option<Timestamp>) -> Self {
+        Self {
+            token: token.into(),
+            expires_at,
+        }
+    }
+
+    /// Build an access token from the raw response fields, resolving
+    /// `expires_in` against `received_at` and applying the clock-drift
+    /// offset. Returns `expires_at = received_at + expires_in - offset`
+    /// when `expires_in` is provided, otherwise `None`.
+    pub fn from_response_at(
+        token: Secret,
+        expires_in: Option<Duration>,
+        received_at: Timestamp,
+        clock_drift_offset: Duration,
+    ) -> Self {
+        let expires_at = expires_in.map(|when| received_at + when - clock_drift_offset);
+        Self { token, expires_at }
+    }
+
+    /// Inspect the absolute expiry time, if known.
+    pub fn expires_at(&self) -> Option<Timestamp> {
+        self.expires_at
+    }
+
+    /// Inspect the relative expiry duration, if known.
+    pub fn expires_in(&self) -> Option<Duration> {
+        self.expires_from(Timestamp::now())
+    }
+
+    /// Inspect the relative expiry duration, if known, from a given timestamp.
+    pub fn expires_from(&self, now: Timestamp) -> Option<Duration> {
+        self.expires_at.and_then(|exp| (exp - now).try_into().ok())
+    }
+
+    /// Whether this token should be considered expired at `now`.
+    ///
+    /// Returns `false` if the token has no recorded expiry — by RFC 6749
+    /// §5.1 `expires_in` is RECOMMENDED but not REQUIRED, and a missing
+    /// value means the server did not provide a lifetime hint.
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        matches!(self.expires_at, Some(exp) if exp <= now)
+    }
+
+    /// Reveal the underlying token text. Use sparingly.
+    pub fn revealed(&self) -> &str {
+        self.token.revealed()
+    }
+
+    /// Return the token as a bearer [`HeaderValue`], if available.
+    pub fn bearer(&self) -> Result<HeaderValue, InvalidHeaderValue> {
+        self.token.bearer()
+    }
+
+    /// Convert this token into its underlying [`Secret`].
+    pub fn into_inner(self) -> Secret {
+        self.token
+    }
+}
+
+/// An OAuth2 refresh token.
+///
+/// Kept separate from [`AccessToken`] to prevent accidental swaps in
+/// function signatures.
+#[derive(Debug, Clone)]
+pub struct RefreshToken(Secret);
+
+impl RefreshToken {
+    /// Wrap a [`Secret`] as a refresh token.
+    pub fn new(secret: impl Into<Secret>) -> Self {
+        Self(secret.into())
+    }
+
+    /// Reveal the underlying token text. Use only when emitting the value
+    /// as part of an outbound request body.
+    pub fn revealed(&self) -> &str {
+        self.0.revealed()
+    }
+
+    /// Convert this refresh token into its underlying [`Secret`].
+    pub fn into_inner(self) -> Secret {
+        self.0
+    }
+}
+
+impl From<RefreshToken> for Secret {
+    fn from(token: RefreshToken) -> Self {
+        token.0
+    }
+}
+
+/// A processed view of a [`TokenResponse`] with an absolute expiry.
+#[derive(Debug, Clone)]
+pub struct TokenSet {
+    /// The access token to attach to outgoing requests.
+    pub access_token: AccessToken,
+    /// The refresh token, if the server returned one.
+    pub refresh_token: Option<RefreshToken>,
+    /// The granted scopes, if the server returned them.
+    pub scope: Option<ScopeSet>,
+    /// The OIDC ID token, if returned.
+    pub id_token: Option<String>,
+}
+
+impl TokenSet {
+    /// Create a new [`TokenSet`] with the given access token and optional refresh token, scope, and ID token.
+    pub fn new(
+        access_token: AccessToken,
+        refresh_token: Option<RefreshToken>,
+        scope: Option<ScopeSet>,
+        id_token: Option<String>,
+    ) -> Self {
+        Self {
+            access_token,
+            refresh_token,
+            scope,
+            id_token,
+        }
+    }
+
+    /// Convert a [`TokenResponse`] into a [`TokenSet`], resolving
+    /// `expires_in` against the supplied reception time.
+    pub fn from_response_at(
+        response: TokenResponse,
+        received_at: Timestamp,
+        clock_drift: Duration,
+    ) -> Self {
+        let TokenResponse {
+            access_token,
+            expires_in,
+            refresh_token,
+            scope,
+            id_token,
+            // `token_type` is dropped here — see TokenType docs.
+            token_type: _,
+            issued_token_type: _,
+        } = response;
+
+        Self {
+            access_token: AccessToken::from_response_at(
+                access_token,
+                expires_in.map(Duration::from_secs),
+                received_at,
+                clock_drift,
+            ),
+            refresh_token: refresh_token.map(RefreshToken::new),
+            scope,
+            id_token,
+        }
+    }
+
+    /// Convert a [`TokenResponse`] into a [`TokenSet`], resolving
+    /// `expires_in` against the current time.
+    pub fn from_response(response: TokenResponse, clock_drift: Duration) -> Self {
+        let now = Timestamp::now();
+        Self::from_response_at(response, now, clock_drift)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use crate::{PreserveFields, Scope};
+
+    use super::*;
+    use secret::Secret;
+    use uuid::Uuid;
+
+    const CLOCK_DRIFT_OFFSET: Duration = Duration::from_mins(1);
+    const MAX_TOKEN_TTL: Duration = Duration::from_hours(24 * 7);
+
+    #[test]
+    fn access_token_with_no_expiry_is_never_expired() {
+        let tok = AccessToken::new(Secret::from("abc"), None);
+        assert!(!tok.is_expired(Timestamp::now()));
+    }
+
+    #[test]
+    fn access_token_expires_at_offset_subtracts_drift() {
+        let received = Timestamp::UNIX_EPOCH;
+        let tok = AccessToken::from_response_at(
+            Secret::from("abc"),
+            Some(Duration::from_mins(10)),
+            received,
+            CLOCK_DRIFT_OFFSET,
+        );
+        let expected = received + Duration::from_mins(10) - CLOCK_DRIFT_OFFSET;
+        assert_eq!(tok.expires_at(), Some(expected));
+    }
+
+    #[test]
+    fn access_token_is_expired_after_expires_at() {
+        let received = Timestamp::UNIX_EPOCH;
+        let tok = AccessToken::from_response_at(
+            Secret::from("abc"),
+            Some(Duration::from_mins(1)),
+            received,
+            CLOCK_DRIFT_OFFSET,
+        );
+        // 60s lifetime minus 60s drift = 0s effective; receiver == expiry.
+        assert!(tok.is_expired(received));
+        // And of course any time later than that.
+        assert!(tok.is_expired(received + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn access_token_is_fresh_before_expires_at() {
+        let received = Timestamp::UNIX_EPOCH;
+        let tok = AccessToken::from_response_at(
+            Secret::from("abc"),
+            Some(Duration::from_mins(10)),
+            received,
+            CLOCK_DRIFT_OFFSET,
+        );
+        assert!(!tok.is_expired(received));
+        assert!(!tok.is_expired(received + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn access_token_missing_expires_in_yields_no_expiry() {
+        let tok = AccessToken::from_response_at(
+            Secret::from("abc"),
+            None,
+            Timestamp::UNIX_EPOCH,
+            CLOCK_DRIFT_OFFSET,
+        );
+        assert!(tok.expires_at().is_none());
+    }
+
+    #[test]
+    fn token_type_bearer_case_insensitive() {
+        let bearer: TokenType = serde_json::from_str("\"Bearer\"").unwrap();
+        assert_eq!(bearer, TokenType::Bearer);
+        let lowercase: TokenType = serde_json::from_str("\"bearer\"").unwrap();
+        assert_eq!(lowercase, TokenType::Bearer);
+    }
+
+    #[test]
+    fn token_type_unknown_falls_into_other() {
+        let other: TokenType = serde_json::from_str("\"MAC\"").unwrap();
+        assert_eq!(other, TokenType::Other("MAC".into()));
+    }
+
+    #[test]
+    fn token_response_minimal() {
+        let body = r#"{
+            "access_token": "abc",
+            "token_type": "Bearer"
+        }"#;
+        let resp: TokenResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(resp.access_token.revealed(), "abc");
+        assert_eq!(resp.token_type, TokenType::Bearer);
+        assert!(resp.expires_in.is_none());
+        assert!(resp.refresh_token.is_none());
+        assert!(resp.scope.is_none());
+        assert!(resp.id_token.is_none());
+    }
+
+    #[test]
+    fn token_response_full() {
+        let body = r#"{
+            "access_token": "atok",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "rtok",
+            "scope": "read write",
+            "id_token": "header.payload.sig",
+            "vendor_field": "vendor_value"
+        }"#;
+        let resp: PreserveFields<TokenResponse> = serde_json::from_str(body).unwrap();
+        assert_eq!(resp.as_ref().access_token.revealed(), "atok");
+        assert_eq!(resp.as_ref().expires_in, Some(3600));
+        assert_eq!(
+            resp.as_ref().refresh_token.as_ref().unwrap().revealed(),
+            "rtok"
+        );
+        assert_eq!(
+            resp.as_ref().scope.as_ref().unwrap().to_string(),
+            "read write"
+        );
+        assert_eq!(
+            resp.as_ref().id_token.as_deref(),
+            Some("header.payload.sig")
+        );
+        assert_eq!(
+            resp.extra.get("vendor_field"),
+            Some(&serde_json::Value::String("vendor_value".into())),
+        );
+    }
+
+    #[test]
+    fn tokenset_from_response_applies_offset() {
+        let resp = TokenResponse {
+            access_token: Secret::from("a"),
+            token_type: TokenType::Bearer,
+            expires_in: Some(120),
+            refresh_token: Some(Secret::from("r")),
+            scope: None,
+            id_token: None,
+            issued_token_type: None,
+        };
+        let received = Timestamp::UNIX_EPOCH;
+        let set = TokenSet::from_response_at(resp, received, CLOCK_DRIFT_OFFSET);
+
+        let expected = received + Duration::from_secs(120) - CLOCK_DRIFT_OFFSET;
+        assert_eq!(set.access_token.expires_at(), Some(expected));
+        assert!(set.refresh_token.is_some());
+    }
+
+    #[test]
+    fn deserialize_known_codes() {
+        for (s, expected) in [
+            ("invalid_request", TokenErrorCode::InvalidRequest),
+            ("invalid_client", TokenErrorCode::InvalidClient),
+            ("invalid_grant", TokenErrorCode::InvalidGrant),
+            ("unauthorized_client", TokenErrorCode::UnauthorizedClient),
+            (
+                "unsupported_grant_type",
+                TokenErrorCode::UnsupportedGrantType,
+            ),
+            ("invalid_scope", TokenErrorCode::InvalidScope),
+        ] {
+            let json = format!("\"{s}\"");
+            let parsed: TokenErrorCode = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed, expected);
+        }
+    }
+
+    #[test]
+    fn deserialize_unknown_code_falls_into_other() {
+        let parsed: TokenErrorCode = serde_json::from_str("\"vendor_specific_error\"").unwrap();
+        assert_eq!(
+            parsed,
+            TokenErrorCode::Other("vendor_specific_error".into())
+        );
+    }
+
+    #[test]
+    fn deserialize_full_response() {
+        let body = r#"{
+            "error": "invalid_grant",
+            "error_description": "refresh token expired",
+            "error_uri": "https://example.com/docs/errors#invalid_grant"
+        }"#;
+        let parsed: TokenErrorResponse = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.code, TokenErrorCode::InvalidGrant);
+        assert_eq!(
+            parsed.error_description.as_deref(),
+            Some("refresh token expired")
+        );
+        assert_eq!(
+            parsed.error_uri.as_deref(),
+            Some("https://example.com/docs/errors#invalid_grant"),
+        );
+    }
+
+    #[test]
+    fn deserialize_minimal_response() {
+        let parsed: TokenErrorResponse =
+            serde_json::from_str(r#"{"error":"invalid_scope"}"#).unwrap();
+        assert_eq!(parsed.code, TokenErrorCode::InvalidScope);
+        assert!(parsed.error_description.is_none());
+        assert!(parsed.error_uri.is_none());
+    }
+
+    #[test]
+    fn display_includes_description_when_present() {
+        let resp = TokenErrorResponse {
+            code: TokenErrorCode::InvalidGrant,
+            error_description: Some("token expired".into()),
+            error_uri: None,
+        };
+        assert_eq!(resp.to_string(), "invalid_grant: token expired");
+    }
+
+    #[test]
+    fn display_without_description() {
+        let resp = TokenErrorResponse {
+            code: TokenErrorCode::InvalidGrant,
+            error_description: None,
+            error_uri: None,
+        };
+        assert_eq!(resp.to_string(), "invalid_grant");
+    }
+
+    #[test]
+    fn test_token_expiry() {
+        let mut claims = TokenClaims::new(
+            OAuthClaims::access_token("user-123".to_string(), "my-app".to_string(), None),
+            &TokenProperties::new("https://auth.example.com".to_string(), MAX_TOKEN_TTL)
+                .with_ttl(Duration::ZERO),
+        );
+
+        // Expired 1 minute ago
+        claims.exp -= Duration::from_mins(1);
+
+        assert!(claims.is_expired());
+    }
+
+    #[test]
+    fn test_token_pair() {
+        let pair = TokenSet::new(
+            AccessToken::new("access_token_value", Some(Timestamp::UNIX_EPOCH)),
+            Some(RefreshToken::new("refresh_token_value")),
+            Some("openid".parse().unwrap()),
+            None,
+        );
+
+        assert_eq!(pair.access_token.revealed(), "access_token_value");
+        assert_eq!(
+            pair.refresh_token.unwrap().revealed(),
+            "refresh_token_value"
+        );
+    }
+
+    #[test]
+    fn test_token_serialization() {
+        let claims = TokenClaims::new(
+            OAuthClaims::access_token(
+                "user-123".to_string(),
+                "my-app".to_string(),
+                Some("openid".parse().unwrap()),
+            ),
+            &TokenProperties::new("https://auth.example.com".to_string(), MAX_TOKEN_TTL)
+                .with_ttl(Duration::from_hours(1)),
+        );
+
+        let json = serde_json::to_string(&claims).unwrap();
+        let deserialized: OAuthClaims = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(claims.sub, deserialized.sub);
+        assert_eq!(claims.jti, deserialized.jti);
+        assert_eq!(claims.token_type, deserialized.token_type);
+    }
+
+    #[test]
+    fn test_account_id_is_the_subject_when_it_is_an_account() {
+        let id = Uuid::now_v7();
+        let claims = TokenClaims::new(
+            OAuthClaims::access_token(id.to_string(), "aud".into(), None),
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
+        );
+        assert_eq!(claims.account_id(), Some(id));
+
+        let workload = TokenClaims::new(
+            OAuthClaims::access_token("workload:github:1".into(), "aud".into(), None),
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
+        );
+        assert_eq!(workload.account_id(), None);
+    }
+
+    #[test]
+    fn test_has_scope() {
+        let claims = TokenClaims::new(
+            OAuthClaims::access_token(
+                "sub".into(),
+                "aud".into(),
+                Some("openid publish".parse().unwrap()),
+            ),
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
+        );
+        assert!(claims.has_scope(&Scope::OPENID));
+        assert!(!claims.has_scope(&Scope::EMAIL));
+
+        let none = TokenClaims::new(
+            OAuthClaims::access_token("sub".into(), "aud".into(), None),
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
+        );
+        assert!(!none.has_scope(&Scope::OPENID));
+    }
+
+    #[test]
+    fn test_id_token_claims_serialization() {
+        let claims = TokenClaims::new(
+            IdentityClaims::new(
+                "user-uuid".to_string(),
+                "my-app".to_string(),
+                Some("nonce-1".to_string()),
+                None,
+                Some("test@example.com".to_string()),
+                Some(true),
+            ),
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL).with_ttl(Duration::from_hours(1)),
+        );
+
+        let json = serde_json::to_string(&claims).unwrap();
+        let back: IdentityClaims = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(back.sub, "user-uuid");
+        assert_eq!(back.aud, "my-app");
+        assert_eq!(back.nonce.as_deref(), Some("nonce-1"));
+        assert_eq!(back.email.as_deref(), Some("test@example.com"));
+        assert_eq!(back.email_verified, Some(true));
+        // Omitted optional claims must not be serialized
+        assert!(!json.contains("auth_time"));
+    }
+}

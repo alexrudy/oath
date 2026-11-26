@@ -7,7 +7,9 @@ use std::{sync::Arc, time::Duration};
 use api_client::ApiClient;
 use common::ScriptedMock;
 use http::StatusCode;
-use oath::{AccessToken, OAuth2Client, RefreshStrategy, RefreshToken, TokenEndpoint};
+use oath::{
+    AccessToken, AccessTokenAuth, OAuth2Client, RefreshStrategy, RefreshToken, TokenEndpoint,
+};
 use secret::Secret;
 
 fn token_response() -> Vec<u8> {
@@ -30,7 +32,7 @@ fn make_client(
 
     let api = ApiClient::new_with_inner_service(
         "https://example.com/api/".parse().unwrap(),
-        access_token,
+        AccessTokenAuth(access_token),
         mock,
     );
 
@@ -187,10 +189,12 @@ async fn refresh_rotates_stored_refresh_token() {
 
     client.get("widgets").send().await.unwrap();
     // Mark token as expired again to force a second refresh.
-    client.api_client().refresh_auth(AccessToken::new(
-        Secret::from("e2"),
-        Some(jiff::Timestamp::now() - Duration::from_secs(1)),
-    ));
+    client
+        .api_client()
+        .refresh_auth(AccessTokenAuth(AccessToken::new(
+            Secret::from("e2"),
+            Some(jiff::Timestamp::now() - Duration::from_secs(1)),
+        )));
     client.get("widgets").send().await.unwrap();
 
     let token_requests: Vec<_> = mock

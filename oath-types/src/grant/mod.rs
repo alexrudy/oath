@@ -1,15 +1,25 @@
 //! OAuth2 grant request/response types
 
+use std::fmt;
+
+use http::Uri;
+use oath_pkce::PkceVerifier;
+use serde::{Deserialize, Serialize};
+
+use crate::ScopeSet;
+
 mod authorization_code;
 mod client_credentials;
 mod device_code;
+mod exchange;
 mod refresh;
 
-pub use authorization_code::AuthorizationCodeRequest;
-pub use client_credentials::ClientCredentialsRequest;
-pub use device_code::{DeviceAuthorizationResponse, DeviceCodeRequest};
-use http::Uri;
-pub use refresh::RefreshRequest;
+pub use self::authorization_code::AuthorizationCodeRequest;
+pub use self::authorization_code::ClientCredentials;
+pub use self::client_credentials::ClientCredentialsRequest;
+pub use self::device_code::{DeviceAuthorizationResponse, DeviceCodeRequest};
+pub use self::exchange::TokenExchangeGrantRequest;
+pub use self::refresh::RefreshRequest;
 
 /// Trait for types that can be converted into a list of fields for use in an OAuth2 request.
 pub trait IntoFields {
@@ -17,11 +27,139 @@ pub trait IntoFields {
     fn into_fields(self) -> Vec<(&'static str, String)>;
 }
 
+/// A token request, before validating and turning into
+/// one of the supported grant types.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TokenRequest {
+    /// Authorization code for the authorization code grant type.
+    pub code: Option<String>,
+
+    /// Code verifier for the PKCE flow.
+    pub code_verifier: Option<PkceVerifier>,
+
+    /// Redirect URI for the authorization code grant type.
+    pub redirect_uri: Option<String>,
+
+    /// Refresh token for the refresh token grant type.
+    pub refresh_token: Option<String>,
+
+    /// Grant type for the token request.
+    pub grant_type: String,
+
+    /// Resource for the token request.
+    pub resource: Option<String>,
+
+    /// Audience for the token request.
+    pub audience: Option<String>,
+
+    /// Scope for the token request.
+    pub scope: Option<ScopeSet>,
+
+    /// Subject token for the token request.
+    pub subject_token: Option<String>,
+
+    /// Subject token type for the token request.
+    pub subject_token_type: Option<String>,
+
+    /// Actor token for the token request.
+    pub actor_token: Option<String>,
+
+    /// Actor token type for the token request.
+    pub actor_token_type: Option<String>,
+
+    /// Client ID for the token request.
+    pub client_id: Option<String>,
+
+    /// Client secret for the token request.
+    pub client_secret: Option<String>,
+}
+
+impl TokenRequest {
+    /// Validates the token request and returns a [`GrantRequest`] if valid.
+    pub fn validate(self) -> Result<GrantRequest, String> {
+        match self.grant_type.as_str() {
+            "authorization_code" => Ok(GrantRequest::AuthorizationCode(AuthorizationCodeRequest {
+                code: self.code.ok_or("authorization_code: code is required")?,
+                code_verifier: self.code_verifier,
+                redirect_uri: Some(
+                    self.redirect_uri
+                        .ok_or("authorization_code: redirect_uri is required")
+                        .and_then(|r| {
+                            r.parse()
+                                .map_err(|_| "authorization_code: redirect_uri is invalid")
+                        })?,
+                ),
+                client_credentials: Some(ClientCredentials {
+                    client_id: self
+                        .client_id
+                        .ok_or("authorization_code: client_id is required")?,
+                    client_secret: self.client_secret,
+                }),
+            })),
+            "refresh_token" => Ok(GrantRequest::Refresh(RefreshRequest {
+                refresh_token: self
+                    .refresh_token
+                    .ok_or("refresh_token: refresh_token is required")?
+                    .into(),
+                scope: self.scope,
+            })),
+            "urn:ietf:params:oauth:grant-type:token-exchange" | "token-exchange" => {
+                Ok(GrantRequest::TokenExchange(TokenExchangeGrantRequest {
+                    resource: self.resource,
+                    audience: self.audience,
+                    scope: self.scope,
+                    subject_token: self
+                        .subject_token
+                        .ok_or("token-exchange: subject_token is required")?,
+                    subject_token_type: self
+                        .subject_token_type
+                        .ok_or("token-exchange: subject_token_type is required")?
+                        .parse()
+                        .map_err(|_| "token-exchange: subject_token_type is invalid")?,
+                }))
+            }
+            _ => Err(format!("unsupported grant type: {}", self.grant_type)),
+        }
+    }
+}
+
+/// The grant type for a token request.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub enum GrantType {
+    /// Client Credentials grant (RFC 6749 §4.4).
+    ClientCredentials,
+
+    /// Authorization Code grant (RFC 6749 §4.1.3), optionally with PKCE.
+    AuthorizationCode,
+
+    /// Refresh Token grant (RFC 6749 §6).
+    Refresh,
+
+    /// Device Authorization grant (RFC 8628 §3.4).
+    DeviceCode,
+
+    /// Token Exchange grant (RFC 8693 §4).
+    TokenExchange,
+}
+
+impl fmt::Display for GrantType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GrantType::ClientCredentials => write!(f, "client_credentials"),
+            GrantType::AuthorizationCode => write!(f, "authorization_code"),
+            GrantType::Refresh => write!(f, "refresh_token"),
+            GrantType::DeviceCode => write!(f, "device_code"),
+            GrantType::TokenExchange => write!(f, "token_exchange"),
+        }
+    }
+}
+
 /// A token-endpoint request, dispatching to one of the supported grants.
 ///
 /// Use the [`From`] impls on the inner grant types to construct.
 #[derive(Debug, Clone)]
-pub enum TokenRequest {
+pub enum GrantRequest {
     /// Client Credentials grant (RFC 6749 §4.4).
     ClientCredentials(ClientCredentialsRequest),
     /// Authorization Code grant (RFC 6749 §4.1.3), optionally with PKCE.
@@ -30,9 +168,36 @@ pub enum TokenRequest {
     Refresh(RefreshRequest),
     /// Device Authorization grant (RFC 8628 §3.4).
     DeviceCode(DeviceCodeRequest),
+    /// Token Exchange grant (RFC 8693 §4).
+    TokenExchange(TokenExchangeGrantRequest),
 }
 
-impl TokenRequest {
+impl GrantRequest {
+    /// Returns the grant type of this request.
+    pub fn grant_type(&self) -> GrantType {
+        match self {
+            Self::ClientCredentials(_) => GrantType::ClientCredentials,
+            Self::AuthorizationCode(_) => GrantType::AuthorizationCode,
+            Self::Refresh(_) => GrantType::Refresh,
+            Self::DeviceCode(_) => GrantType::DeviceCode,
+            Self::TokenExchange(_) => GrantType::TokenExchange,
+        }
+    }
+
+    /// Returns the client ID of this request, if available.
+    pub fn client_id(&self) -> Option<&str> {
+        match self {
+            Self::ClientCredentials(_) => None,
+            Self::AuthorizationCode(r) => r
+                .client_credentials
+                .as_ref()
+                .map(|cc| cc.client_id.as_str()),
+            Self::Refresh(_) => None,
+            Self::DeviceCode(_) => None,
+            Self::TokenExchange(_) => None,
+        }
+    }
+
     /// Build the grant-specific form fields. `endpoint_redirect` is the
     /// `redirect_uri` configured on the token endpoint; the
     /// `authorization_code` grant uses it when present, unless the
@@ -50,30 +215,227 @@ impl TokenRequest {
             }
             Self::Refresh(r) => r.into_fields(),
             Self::DeviceCode(r) => r.into_fields(),
+            Self::TokenExchange(r) => r.into_fields(),
         }
     }
 }
 
-impl From<ClientCredentialsRequest> for TokenRequest {
+impl From<ClientCredentialsRequest> for GrantRequest {
     fn from(r: ClientCredentialsRequest) -> Self {
         Self::ClientCredentials(r)
     }
 }
 
-impl From<AuthorizationCodeRequest> for TokenRequest {
+impl From<AuthorizationCodeRequest> for GrantRequest {
     fn from(r: AuthorizationCodeRequest) -> Self {
         Self::AuthorizationCode(r)
     }
 }
 
-impl From<RefreshRequest> for TokenRequest {
+impl From<RefreshRequest> for GrantRequest {
     fn from(r: RefreshRequest) -> Self {
         Self::Refresh(r)
     }
 }
 
-impl From<DeviceCodeRequest> for TokenRequest {
+impl From<DeviceCodeRequest> for GrantRequest {
     fn from(r: DeviceCodeRequest) -> Self {
         Self::DeviceCode(r)
+    }
+}
+
+/// OAuth2 authorization request parameters
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthorizationRequest {
+    /// Client identifier
+    pub client_id: String,
+
+    /// Redirect URI
+    pub redirect_uri: String,
+
+    /// Response type (must be "code")
+    pub response_type: String,
+
+    /// State for CSRF protection
+    pub state: Option<String>,
+
+    /// Requested scopes (space-delimited)
+    pub scope: Option<ScopeSet>,
+
+    /// OIDC nonce, echoed into the issued ID token
+    pub nonce: Option<String>,
+
+    /// PKCE code challenge
+    pub code_challenge: Option<String>,
+
+    /// PKCE code challenge method ("S256" or "plain")
+    pub code_challenge_method: Option<String>,
+}
+
+impl AuthorizationRequest {
+    /// Validate the authorization request
+    pub fn validate(&self) -> Result<(), String> {
+        // Ensure response_type is "code"
+        if self.response_type != "code" {
+            return Err("Invalid response_type. Only 'code' is supported.".to_string());
+        }
+
+        // Validate client_id is not empty
+        if self.client_id.is_empty() {
+            return Err("client_id is required".to_string());
+        }
+
+        // Validate redirect_uri is not empty
+        if self.redirect_uri.is_empty() {
+            return Err("redirect_uri is required".to_string());
+        }
+
+        // Basic URL validation for redirect_uri
+        if !self.redirect_uri.starts_with("http://") && !self.redirect_uri.starts_with("https://") {
+            return Err("redirect_uri must be a valid HTTP(S) URL".to_string());
+        }
+
+        Ok(())
+    }
+
+    /// Build authorization response URL
+    pub fn build_response_url(&self, code: &str) -> String {
+        let mut url = format!("{}?code={}", self.redirect_uri, code);
+
+        if let Some(state) = &self.state {
+            url.push_str(&format!("&state={}", state));
+        }
+
+        url
+    }
+
+    /// Build error response URL
+    pub fn build_error_url(&self, error: &str, description: Option<&str>) -> String {
+        let mut url = format!("{}?error={}", self.redirect_uri, error);
+
+        if let Some(desc) = description {
+            url.push_str(&format!("&error_description={}", urlencoding::encode(desc)));
+        }
+
+        if let Some(state) = &self.state {
+            url.push_str(&format!("&state={}", state));
+        }
+
+        url
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_authorization_request_validation() {
+        let valid_req = AuthorizationRequest {
+            client_id: "my-app".to_string(),
+            redirect_uri: "https://app.example.com/callback".to_string(),
+            response_type: "code".to_string(),
+            state: Some("xyz".to_string()),
+            scope: None,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+        };
+
+        assert!(valid_req.validate().is_ok());
+
+        // Invalid response_type
+        let invalid_req = AuthorizationRequest {
+            response_type: "token".to_string(),
+            ..valid_req.clone()
+        };
+        assert!(invalid_req.validate().is_err());
+
+        // Empty client_id
+        let invalid_req = AuthorizationRequest {
+            client_id: "".to_string(),
+            ..valid_req.clone()
+        };
+        assert!(invalid_req.validate().is_err());
+    }
+
+    #[test]
+    fn test_build_response_url() {
+        let req = AuthorizationRequest {
+            client_id: "my-app".to_string(),
+            redirect_uri: "https://app.example.com/callback".to_string(),
+            response_type: "code".to_string(),
+            state: Some("xyz".to_string()),
+            scope: None,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+        };
+
+        let url = req.build_response_url("auth_code_123");
+        assert!(url.contains("code=auth_code_123"));
+        assert!(url.contains("state=xyz"));
+    }
+
+    #[test]
+    fn test_build_error_url() {
+        let req = AuthorizationRequest {
+            client_id: "my-app".to_string(),
+            redirect_uri: "https://app.example.com/callback".to_string(),
+            response_type: "code".to_string(),
+            state: Some("xyz".to_string()),
+            scope: None,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+        };
+
+        let url = req.build_error_url("access_denied", Some("User denied access"));
+        assert!(url.contains("error=access_denied"));
+        assert!(url.contains("error_description="));
+        assert!(url.contains("state=xyz"));
+    }
+
+    #[test]
+    fn test_token_request_validation() {
+        // Valid authorization_code request
+        let valid_req = TokenRequest {
+            grant_type: "authorization_code".to_string(),
+            code: Some("code123".to_string()),
+            redirect_uri: Some("https://app.example.com/callback".to_string()),
+            refresh_token: None,
+            code_verifier: None,
+
+            client_id: Some("my-app".to_string()),
+            client_secret: None,
+            ..Default::default()
+        };
+        assert!(valid_req.validate().is_ok());
+
+        // Valid refresh_token request
+        let valid_req = TokenRequest {
+            grant_type: "refresh_token".to_string(),
+            code: None,
+            redirect_uri: None,
+            refresh_token: Some("refresh123".to_string()),
+            code_verifier: None,
+            client_id: Some("my-app".to_string()),
+            client_secret: None,
+            ..Default::default()
+        };
+        assert!(valid_req.validate().is_ok());
+
+        // Invalid grant_type
+        let invalid_req = TokenRequest {
+            grant_type: "refresh_token".to_string(),
+            code: None,
+            redirect_uri: None,
+            refresh_token: None,
+            code_verifier: None,
+            client_id: Some("my-app".to_string()),
+            client_secret: None,
+            ..Default::default()
+        };
+        assert!(invalid_req.validate().is_err());
     }
 }

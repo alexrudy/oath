@@ -10,20 +10,20 @@ use jaws::crypto::rsa::pkcs1v15::{SigningKey, VerifyingKey};
 use jaws::crypto::rsa::signature::Keypair;
 use jaws::crypto::sha2::Sha256;
 use jaws::key::JsonWebKey;
+use jiff::Timestamp;
 
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{OAuthError, OAuthErrorKind, Result};
-use crate::models::{IdTokenClaims, OauthClaims, TokenClaims, TokenPair, TokenProperties};
-use oath_types::ScopeSet;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TokenKind {
-    Access,
-    Refresh,
-    Id,
-    Grant,
-}
+use oath_types::ScopeSet;
+use oath_types::token::{
+    AccessToken, IdentityClaims, OAuthClaims, RefreshToken, TokenClaims, TokenKind,
+    TokenProperties, TokenSet,
+};
+
+/// Longest allowed token lifetime (7 days)
+pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_hours(24 * 7);
 
 #[derive(Debug, Clone)]
 struct TokenPropertySet {
@@ -45,9 +45,9 @@ impl TokenPropertySet {
 
     fn get(&self, kind: TokenKind) -> TokenProperties {
         if let Some(ttl) = self.properties.get(&kind) {
-            TokenProperties::new(self.issuer.clone()).with_ttl(*ttl)
+            TokenProperties::new(self.issuer.clone(), MAX_TOKEN_LIFETIME).with_ttl(*ttl)
         } else {
-            TokenProperties::new(self.issuer.clone())
+            TokenProperties::new(self.issuer.clone(), MAX_TOKEN_LIFETIME)
         }
     }
 }
@@ -67,10 +67,10 @@ impl TokenManager {
         let verifying_key = Arc::new(signing_key.verifying_key());
 
         let mut properties = TokenPropertySet::new(config.oauth.issuer.clone());
-        properties.set(TokenKind::Access, config.oauth.access_token_ttl);
-        properties.set(TokenKind::Refresh, config.oauth.refresh_token_ttl);
-        properties.set(TokenKind::Id, config.oauth.id_token_ttl);
-        properties.set(TokenKind::Grant, config.oauth.grant_token_ttl);
+        properties.set(TokenKind::AccessToken, config.oauth.access_token_ttl);
+        properties.set(TokenKind::RefreshToken, config.oauth.refresh_token_ttl);
+        properties.set(TokenKind::IdToken, config.oauth.id_token_ttl);
+        properties.set(TokenKind::Generic, config.oauth.grant_token_ttl);
 
         Ok(Self {
             properties,
@@ -90,24 +90,30 @@ impl TokenManager {
         sub: String,
         client_id: String,
         scope: Option<ScopeSet>,
-    ) -> Result<TokenPair> {
+    ) -> Result<TokenSet> {
         tracing::info!(sub = %sub, client_id = %client_id, "Generating token pair");
 
         // Create access token claims
         let access_claims =
-            OauthClaims::access_token(sub.clone(), client_id.clone(), scope.clone());
+            OAuthClaims::access_token(sub.clone(), client_id.clone(), scope.clone());
 
         // Create refresh token claims
-        let refresh_claims = OauthClaims::refresh_token(sub, client_id, scope);
+        let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope);
 
         // Sign tokens
-        let access_token = self.sign_token(TokenKind::Access, access_claims)?;
-        let refresh_token = self.sign_token(TokenKind::Refresh, refresh_claims)?;
+        let now = Timestamp::now();
+        let access_claims = self.prepare_claims_at(TokenKind::AccessToken, access_claims, now);
+        let refresh_claims = self.prepare_claims_at(TokenKind::RefreshToken, refresh_claims, now);
 
-        Ok(TokenPair::new(
-            access_token,
-            refresh_token,
-            self.properties.get(TokenKind::Access).ttl,
+        let expires_at = access_claims.exp;
+        let access_token = self.sign_claims(access_claims)?;
+        let refresh_token = self.sign_claims(refresh_claims)?;
+
+        Ok(TokenSet::new(
+            AccessToken::new(access_token, Some(expires_at)),
+            Some(RefreshToken::new(refresh_token)),
+            None,
+            None,
         ))
     }
 
@@ -122,8 +128,8 @@ impl TokenManager {
         email: Option<String>,
         email_verified: Option<bool>,
     ) -> Result<String> {
-        let claims = IdTokenClaims::new(sub, client_id, nonce, auth_time, email, email_verified);
-        self.sign_token(TokenKind::Id, claims)
+        let claims = IdentityClaims::new(sub, client_id, nonce, auth_time, email, email_verified);
+        self.sign_token(TokenKind::IdToken, claims)
     }
 
     /// Sign a set of claims as a compact JWT using RS256.
@@ -155,6 +161,16 @@ impl TokenManager {
         Ok(rendered)
     }
 
+    pub fn prepare_claims_at<C>(
+        &self,
+        kind: TokenKind,
+        claims: C,
+        at: Timestamp,
+    ) -> TokenClaims<C> {
+        let properties = self.properties.get(kind);
+        TokenClaims::new_at(at, claims, &properties)
+    }
+
     pub fn prepare_claims<C>(&self, kind: TokenKind, claims: C) -> TokenClaims<C> {
         let properties = self.properties.get(kind);
         TokenClaims::new(claims, &properties)
@@ -166,12 +182,12 @@ impl TokenManager {
         &self,
         token_str: &str,
         db: &Database,
-    ) -> Result<TokenClaims<OauthClaims>> {
+    ) -> Result<TokenClaims<OAuthClaims>> {
         tracing::debug!("Verifying token");
 
         // Parse token
         let token: Token<
-            TokenClaims<OauthClaims>,
+            TokenClaims<OAuthClaims>,
             jaws::token::Unverified<()>,
             jaws::token::Compact,
         > = token_str.parse().map_err(|e| {
@@ -263,7 +279,7 @@ impl TokenManager {
         &self,
         refresh_token: &str,
         db: &Database,
-    ) -> Result<TokenPair> {
+    ) -> Result<TokenSet> {
         tracing::info!("Refreshing access token");
 
         // Verify refresh token
@@ -341,9 +357,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(!pair.access_token.is_empty());
-        assert!(!pair.refresh_token.is_empty());
-        assert_eq!(pair.token_type, "Bearer");
+        assert!(!pair.access_token.revealed().is_empty());
+        assert!(!pair.refresh_token.clone().unwrap().revealed().is_empty());
     }
 
     #[tokio::test]
@@ -394,7 +409,7 @@ mod tests {
 
         // Verify access token
         let claims = manager
-            .verify_token(&pair.access_token, &database)
+            .verify_token(pair.access_token.revealed(), &database)
             .await
             .unwrap();
         assert_eq!(claims.sub, "user-123");
@@ -416,17 +431,22 @@ mod tests {
             .unwrap();
 
         // Refresh using refresh token
+        //
+        let refresh_token = pair.refresh_token.clone().unwrap();
         let new_pair = manager
-            .refresh_access_token(&pair.refresh_token, &database)
+            .refresh_access_token(refresh_token.revealed(), &database)
             .await
             .unwrap();
 
-        assert!(!new_pair.access_token.is_empty());
-        assert_ne!(new_pair.access_token, pair.access_token);
+        assert!(!new_pair.access_token.revealed().is_empty());
+        assert_ne!(
+            new_pair.access_token.revealed(),
+            pair.access_token.revealed()
+        );
 
         // Verify new access token
         let claims = manager
-            .verify_token(&new_pair.access_token, &database)
+            .verify_token(new_pair.access_token.revealed(), &database)
             .await
             .unwrap();
         assert_eq!(claims.sub, "user-123");
@@ -456,7 +476,7 @@ mod tests {
 
         // Token should be valid initially
         let claims = manager
-            .verify_token(&pair.access_token, &database)
+            .verify_token(pair.access_token.revealed(), &database)
             .await
             .unwrap();
         assert_eq!(claims.sub, "user-123");
@@ -465,7 +485,9 @@ mod tests {
         manager.revoke_token(&database, claims.jti).await.unwrap();
 
         // Token should now be invalid
-        let result = manager.verify_token(&pair.access_token, &database).await;
+        let result = manager
+            .verify_token(pair.access_token.revealed(), &database)
+            .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("revoked"));
 

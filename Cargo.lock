@@ -513,6 +513,7 @@ dependencies = [
  "rand 0.10.4",
  "rust-embed",
  "rustls",
+ "secret",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2599,6 +2600,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "urlencoding",
+ "uuid",
 ]
 
 [[package]]

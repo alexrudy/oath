@@ -23,12 +23,12 @@ use axum::{
 };
 use jiff::Timestamp;
 use oath_types::ScopeSet;
+use oath_types::grant::AuthorizationRequest;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use uuid::Uuid;
 
-use super::AuthorizationRequest;
 use crate::oauth::flows::GrantParameters;
 
 /// Page for registering a new OAuth Client

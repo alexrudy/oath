@@ -8,16 +8,16 @@ use jaws::key::{JWKSetVerifyErrorKind, PublicWebKey, VerifyJWKSet};
 use jaws::key::{JwkSet, VerifyingWebKey};
 use jaws::token::{Signed, Unverified, formats::TokenParseError};
 use jiff::Timestamp;
+use oath_types::token::{OAuthClaims, TokenKind};
+use secret::Secret;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
 use crate::models::{
-    OauthClaims, OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken,
-    WebKeySet,
+    OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet,
 };
-use crate::oauth::token::TokenKind;
 use crate::parameters::{Parameters, ScalarValue};
 use oath_types::ScopeSet;
 
@@ -38,7 +38,7 @@ impl Drop for RefreshTask {
 #[derive(Debug, Clone)]
 pub struct MintedToken {
     /// The token
-    pub token: String,
+    pub token: Secret,
 
     /// How long the token lives.
     pub lifetime: std::time::Duration,
@@ -477,13 +477,13 @@ impl TrustedPublisherManager {
             None => publisher.scopes.clone(),
         };
 
-        let claims = OauthClaims::access_token(
+        let claims = OAuthClaims::access_token(
             publisher.subject(),
             publisher.client_id.clone(),
             Some(scope.clone()),
         );
 
-        let claims = tokens.prepare_claims(TokenKind::Grant, claims);
+        let claims = tokens.prepare_claims(TokenKind::Generic, claims);
         let token = tokens.sign_claims(claims.clone())?;
 
         db.trusted_tokens()
@@ -497,7 +497,7 @@ impl TrustedPublisherManager {
             "Trusted publisher token issued"
         );
         Ok(MintedToken {
-            token,
+            token: token.into(),
             lifetime: publisher.lifetime,
             scope,
         })
@@ -868,7 +868,7 @@ mod tests {
             }
         }
 
-        async fn mint(&self, token: &str, scope: Option<&ScopeSet>) -> Result<String> {
+        async fn mint(&self, token: &str, scope: Option<&ScopeSet>) -> Result<Secret> {
             self.mint_for("pkg", token, scope).await
         }
 
@@ -877,7 +877,7 @@ mod tests {
             client_id: &str,
             token: &str,
             scope: Option<&ScopeSet>,
-        ) -> Result<String> {
+        ) -> Result<Secret> {
             self.manager
                 .mint_publisher_token(
                     &self.db,
@@ -916,7 +916,7 @@ mod tests {
         let fx = Fixture::new().await;
 
         let token = fx.mint(&fx.token("one"), None).await.unwrap();
-        assert_eq!(token.split('.').count(), 3);
+        assert_eq!(token.revealed().split('.').count(), 3);
 
         let records = fx.db.trusted_tokens().list(fx.publisher.id).await.unwrap();
         assert_eq!(records.len(), 1);
@@ -978,7 +978,7 @@ mod tests {
         fx.manager = manager;
 
         let token = fx.mint(&fx.token("rotated"), None).await.unwrap();
-        assert_eq!(token.split('.').count(), 3);
+        assert_eq!(token.revealed().split('.').count(), 3);
         assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // The new keys were kept, so the next token needs no fetch.
@@ -1241,7 +1241,7 @@ mod tests {
         let fx = Fixture::new().await;
         let token = fx.mint(&fx.token("minted"), None).await.unwrap();
 
-        let payload = token.split('.').nth(1).unwrap();
+        let payload = token.revealed().split('.').nth(1).unwrap();
         let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(payload)
             .unwrap();
@@ -1249,7 +1249,10 @@ mod tests {
 
         assert_eq!(claims["aud"], "pkg");
         assert_eq!(claims["iss"], fx.audience);
-        assert_eq!(claims["token_type"], "access");
+        assert_eq!(
+            claims["token_type"],
+            "urn:ietf:params:oauth:token-type:access_token"
+        );
         assert_eq!(claims["scope"], "publish read");
         assert!(claims.get("email").is_none(), "a workload has no email");
         for claim in ["exp", "iat", "nbf", "jti"] {
@@ -1312,12 +1315,12 @@ mod tests {
         fx.db.trusted_publishers().store(&library).await.unwrap();
 
         let from_repo = fx.mint(&fx.token("repo"), None).await.unwrap();
-        assert_eq!(scope_of(&from_repo), "publish read");
+        assert_eq!(scope_of(from_repo.revealed()), "publish read");
 
         let mut claims = fx.issuer.claims(&fx.audience, "library");
         claims["repository"] = "me/library".into();
         let from_library = fx.mint(&fx.issuer.sign(claims), None).await.unwrap();
-        assert_eq!(scope_of(&from_library), "publish:library");
+        assert_eq!(scope_of(from_library.revealed()), "publish:library");
         assert_eq!(
             fx.db.trusted_tokens().list(library.id).await.unwrap().len(),
             1,

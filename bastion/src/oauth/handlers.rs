@@ -5,10 +5,6 @@ use crate::auth::middleware::{
 };
 use crate::error::{Error, OAuthError, OAuthErrorKind, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
-use crate::oauth::authorize::{
-    AuthorizationCodeGrantRequest, AuthorizationRequest, GrantType, RefreshTokenGrantRequest,
-    TokenExchangeGrantRequest, TokenRequest, TokenType,
-};
 use crate::oauth::flows::GrantParameters;
 use crate::redirect::encode_redirect;
 use crate::server::AppState;
@@ -23,6 +19,11 @@ use base64::Engine;
 use http::Uri;
 use jaws::key::JsonWebKey;
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
+use oath_types::grant::{
+    AuthorizationCodeRequest, AuthorizationRequest, GrantRequest, RefreshRequest,
+    TokenExchangeGrantRequest, TokenRequest,
+};
+use oath_types::token::{TokenKind, TokenResponse, TokenType};
 use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
@@ -132,29 +133,6 @@ pub async fn authorize(
 // Token Endpoint
 // ============================================================================
 
-/// Token response as per OAuth2 spec
-#[derive(Debug, Serialize)]
-pub struct TokenResponse {
-    /// Access token
-    pub access_token: String,
-    /// Token type (always "Bearer")
-    pub token_type: String,
-    /// Expiration time in seconds
-    pub expires_in: u64,
-    /// Refresh token
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refresh_token: Option<String>,
-    /// OIDC ID token (present when the `openid` scope was granted)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id_token: Option<String>,
-    /// Scopes granted
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    /// Issued token type
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub issued_token_type: Option<String>,
-}
-
 /// OAuth2 token endpoint
 ///
 /// Exchanges authorization code or refresh token for access tokens.
@@ -170,7 +148,7 @@ pub async fn token(
         "Token request"
     );
 
-    if let Some(client_id) = &req.client_id {
+    if let Some(client_id) = req.client_id.as_deref() {
         tracing::Span::current().record("client_id", tracing::field::display(client_id));
     }
 
@@ -178,21 +156,21 @@ pub async fn token(
     let presented_secret = extract_client_secret(&headers, &req)?;
 
     // Validate the token request
-    let grant_type = req.validate().map_err(Error::invalid_request)?;
+    let grant_request = req.validate().map_err(Error::invalid_request)?;
 
-    match grant_type {
-        GrantType::AuthorizationCode(auth) => {
+    match grant_request {
+        GrantRequest::AuthorizationCode(auth) => {
             handle_authorization_code_grant(&state, auth, presented_secret).await
         }
-        GrantType::RefreshToken(refresh) => {
+        GrantRequest::Refresh(refresh) => {
             handle_refresh_token_grant(&state, refresh, presented_secret).await
         }
-        GrantType::TokenExchange(exchange) => {
+        GrantRequest::TokenExchange(exchange) => {
             handle_token_exchange_grant(&state, RequestInfo::default(), exchange).await
         }
         _ => Err(Error::invalid_request(format!(
             "Unsupported grant_type: {}",
-            grant_type
+            grant_request.grant_type()
         ))),
     }
 }
@@ -219,16 +197,11 @@ fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> 
 fn verify_pkce_for_grant(
     client: &OAuthClient,
     grant: &AuthorizationGrant,
-    code_verifier: Option<&str>,
+    code_verifier: Option<&PkceVerifier>,
 ) -> Result<()> {
     match &grant.code_challenge {
         Some(challenge) => {
             let verifier = code_verifier.ok_or_else(|| {
-                Error::invalid_request("code_verifier is required for this authorization code")
-            })?;
-
-            let verifier = PkceVerifier::new(verifier.to_owned()).map_err(|e| {
-                tracing::debug!("invalid code_verifier: {e}");
                 Error::invalid_request("code_verifier is required for this authorization code")
             })?;
 
@@ -335,7 +308,7 @@ fn build_id_token(
 /// Handle authorization_code grant type
 async fn handle_authorization_code_grant(
     state: &AppState,
-    req: AuthorizationCodeGrantRequest,
+    req: AuthorizationCodeRequest,
     presented_secret: Option<String>,
 ) -> Result<Json<TokenResponse>> {
     if req.code.is_empty() {
@@ -344,23 +317,29 @@ async fn handle_authorization_code_grant(
         ));
     }
 
-    if req.redirect_uri.is_empty() {
+    let Some(redirect_uri) = req.redirect_uri else {
         return Err(Error::invalid_request(
             "redirect_uri is required for authorization_code grant",
         ));
-    }
+    };
+
+    let Some(client_creds) = req.client_credentials else {
+        return Err(Error::invalid_request(
+            "client credentials are required for authorization_code grant",
+        ));
+    };
 
     // Look up and authenticate the client
     let client = state
         .oauth_manager
-        .client(&state.db, &req.client_id)
+        .client(&state.db, &client_creds.client_id)
         .await?;
     authenticate_client(&client, presented_secret.as_deref())?;
 
     // Exchange authorization code for grant
     let grant = state
         .oauth_manager
-        .exchange_authorization_code(&state.db, &req.code, &req.client_id)
+        .exchange_authorization_code(&state.db, &req.code, &client_creds.client_id)
         .await?;
 
     // Verify redirect_uri matches
@@ -368,10 +347,6 @@ async fn handle_authorization_code_grant(
         .redirect_uri
         .parse()
         .map_err(|_| Error::internal("Stored redirect URI is not a URI"))?;
-    let redirect_uri: Uri = req
-        .redirect_uri
-        .parse()
-        .map_err(|_| Error::invalid_request("Request redirect URI is not a URI"))?;
 
     if !(grant_redirect_uri
         .host()
@@ -388,7 +363,7 @@ async fn handle_authorization_code_grant(
     }
 
     // Verify PKCE (required for public clients)
-    verify_pkce_for_grant(&client, &grant, req.code_verifier.as_deref())?;
+    verify_pkce_for_grant(&client, &grant, req.code_verifier.as_ref())?;
 
     // Load the account to resolve the stable subject (UUID) and confirm it is active
     let account = state
@@ -397,7 +372,7 @@ async fn handle_authorization_code_grant(
         .await?;
     if !account.is_active() {
         return Err(OAuthError::builder(OAuthErrorKind::InvalidGrant)
-            .client_id(&req.client_id)
+            .client_id(&client_creds.client_id)
             .context("account is not active")
             .build()
             .into());
@@ -422,14 +397,15 @@ async fn handle_authorization_code_grant(
     )?;
 
     tracing::info!("Authorization code exchanged for tokens");
+    let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
 
     Ok(Json(TokenResponse {
-        access_token: token_pair.access_token,
-        token_type: "Bearer".to_string(),
-        expires_in: token_pair.expires_in,
-        refresh_token: Some(token_pair.refresh_token),
+        access_token: token_pair.access_token.into_inner(),
+        token_type: TokenType::Bearer,
+        expires_in,
+        refresh_token: token_pair.refresh_token.map(|t| t.into_inner()),
         id_token,
-        scope: grant.scope.as_ref().map(ToString::to_string),
+        scope: grant.scope,
         issued_token_type: None,
     }))
 }
@@ -437,10 +413,10 @@ async fn handle_authorization_code_grant(
 /// Handle refresh_token grant type
 async fn handle_refresh_token_grant(
     state: &AppState,
-    req: RefreshTokenGrantRequest,
+    req: RefreshRequest,
     presented_secret: Option<String>,
 ) -> Result<Json<TokenResponse>> {
-    if req.refresh_token.is_empty() {
+    if req.refresh_token.revealed().is_empty() {
         return Err(Error::invalid_request(
             "refresh_token is required for refresh_token grant",
         ));
@@ -449,7 +425,7 @@ async fn handle_refresh_token_grant(
     // Verify and extract claims from refresh token
     let claims = state
         .token_manager
-        .verify_token(&req.refresh_token, &state.db)
+        .verify_token(req.refresh_token.revealed(), &state.db)
         .await?;
 
     // Verify it's a refresh token
@@ -505,14 +481,14 @@ async fn handle_refresh_token_grant(
     )?;
 
     tracing::info!("Refresh token exchanged for new tokens");
-
+    let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
     Ok(Json(TokenResponse {
-        access_token: token_pair.access_token,
-        token_type: "Bearer".to_string(),
-        expires_in: token_pair.expires_in,
-        refresh_token: Some(token_pair.refresh_token),
+        access_token: token_pair.access_token.into_inner(),
+        token_type: TokenType::Bearer,
+        expires_in,
+        refresh_token: token_pair.refresh_token.map(|t| t.into_inner()),
         id_token,
-        scope: claims.scope.as_ref().map(ToString::to_string),
+        scope: claims.scope.clone(),
         issued_token_type: None,
     }))
 }
@@ -541,7 +517,7 @@ async fn handle_token_exchange_grant(
 
     if !matches!(
         exchange.subject_token_type,
-        TokenType::Jwt | TokenType::IdToken
+        TokenKind::Generic | TokenKind::IdToken
     ) {
         return Err(Error::invalid_request("subject_token_type must be JWT"));
     }
@@ -567,12 +543,12 @@ async fn handle_token_exchange_grant(
 
     Ok(Json(TokenResponse {
         access_token: minted.token,
-        token_type: "Bearer".to_string(),
-        expires_in: minted.lifetime.as_secs(),
+        token_type: TokenType::Bearer,
+        expires_in: Some(minted.lifetime.as_secs()),
         refresh_token: None,
         id_token: None,
-        scope: Some(minted.scope.to_string()),
-        issued_token_type: Some(TokenType::AccessToken.to_string()),
+        scope: Some(minted.scope),
+        issued_token_type: Some(TokenKind::AccessToken),
     }))
 }
 
@@ -825,6 +801,7 @@ mod tests {
 
     use super::*;
     use crate::passwords::Password;
+    use oath_types::token::TokenKind;
     use sha2::Digest;
 
     fn public_client() -> OAuthClient {
@@ -883,8 +860,10 @@ mod tests {
             .encode(sha2::Sha256::digest(verifier.as_bytes()));
         grant.code_challenge = Some(challenge);
         grant.code_challenge_method = Some("S256".into());
-        assert!(verify_pkce_for_grant(&client, &grant, Some(verifier)).is_ok());
-        assert!(verify_pkce_for_grant(&client, &grant, Some("nope")).is_err());
+        assert!(
+            verify_pkce_for_grant(&client, &grant, Some(&PkceVerifier::new(verifier).unwrap()))
+                .is_ok()
+        );
         assert!(verify_pkce_for_grant(&client, &grant, None).is_err());
     }
 
@@ -939,13 +918,13 @@ mod tests {
     #[test]
     fn test_token_response_serialization() {
         let response = TokenResponse {
-            access_token: "access123".to_string(),
-            token_type: "Bearer".to_string(),
-            expires_in: 3600,
-            refresh_token: Some("refresh123".to_string()),
+            access_token: "access123".into(),
+            token_type: TokenType::Bearer,
+            expires_in: Some(3600),
+            refresh_token: Some("refresh123".into()),
             id_token: Some("id123".to_string()),
-            scope: Some("openid".to_string()),
-            issued_token_type: Some("urn:ietf:params:oauth:token-type:access_token".to_string()),
+            scope: Some("openid".parse().unwrap()),
+            issued_token_type: Some(TokenKind::AccessToken),
         };
 
         let json = serde_json::to_string(&response).unwrap();

@@ -145,11 +145,12 @@ pub use crate::endpoint::{ClientAuthStyle, TokenEndpoint};
 pub use crate::error::Error;
 pub use crate::grant::{
     AuthorizationCodeRequest, AuthorizationUrl, CallbackError, ClientCredentialsRequest,
-    DeviceAuthorizationResponse, DeviceCodeRequest, PendingAuthorization, RefreshRequest,
-    TokenRequest,
+    DeviceAuthorizationResponse, DeviceCodeRequest, GrantRequest, PendingAuthorization,
+    RefreshRequest,
 };
 pub use crate::state::StateToken;
-pub use crate::token::{AccessToken, RefreshToken, TokenSet};
+pub use crate::token::AccessTokenAuth;
+pub use oath_types::token::{AccessToken, RefreshToken};
 
 pub use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 pub use oath_types::discovery::ProviderMetadata;

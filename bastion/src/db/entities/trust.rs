@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
+use oath_types::token::{OAuthClaims, TokenClaims};
 use toasty::{Deferred, Json};
 use uuid::Uuid;
 
-use crate::models::{OauthClaims, OidcTokenInfo, RequestInfo, TokenClaims};
+use crate::models::{OidcTokenInfo, RequestInfo};
 
 /// A trusted publisher configuration, for an OAuth client.
 #[derive(Debug, toasty::Model)]
@@ -61,7 +62,7 @@ pub struct TrustedTokenRow {
     pub expires_at: i64,
 
     #[column(type = text)]
-    pub minted: Option<Json<TokenClaims<OauthClaims>>>,
+    pub minted: Option<Json<TokenClaims<OAuthClaims>>>,
 
     #[column(type = text)]
     pub presented: Json<OidcTokenInfo>,

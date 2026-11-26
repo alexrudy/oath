@@ -1,6 +1,6 @@
 //! OAuth2-aware HTTP client with proactive refresh.
 //!
-//! [`OAuth2Client`] wraps an [`api_client::ApiClient<AccessToken>`] plus
+//! [`OAuth2Client`] wraps an [`api_client::ApiClient<AccessTokenAuth>`] plus
 //! the [`crate::endpoint::TokenEndpoint`] it should refresh against. It
 //! mirrors `ApiClient`'s HTTP method surface (`get`, `post`, ...) but
 //! returns an [`OAuth2RequestBuilder`] whose `send()` calls
@@ -44,15 +44,17 @@ use api_client::response::Response;
 use http::header::{HeaderName, HeaderValue};
 use http::{Method, Uri};
 use hyperdriver::Body;
+use oath_types::token::{RefreshToken, TokenResponse, TokenSet};
 use serde::Serialize;
 use tokio::sync::Mutex;
 
+use crate::AccessTokenAuth;
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
-use crate::{AccessToken, RefreshToken, TokenResponse, TokenSet};
+use crate::token::CLOCK_DRIFT_OFFSET;
 
 use oath_types::ScopeSet;
-use oath_types::grant::{ClientCredentialsRequest, RefreshRequest, TokenRequest};
+use oath_types::grant::{ClientCredentialsRequest, GrantRequest, RefreshRequest};
 
 /// How an [`OAuth2Client`] obtains a fresh access token.
 #[derive(Debug, Clone)]
@@ -76,14 +78,14 @@ pub enum RefreshStrategy {
 }
 
 impl RefreshStrategy {
-    fn to_request(&self) -> TokenRequest {
+    fn to_request(&self) -> GrantRequest {
         match self {
             Self::ClientCredentials { scope } => {
                 let mut r = ClientCredentialsRequest::new();
                 if let Some(s) = scope {
                     r = r.scope(s.clone());
                 }
-                TokenRequest::from(r)
+                GrantRequest::from(r)
             }
             Self::RefreshToken {
                 refresh_token,
@@ -93,7 +95,7 @@ impl RefreshStrategy {
                 if let Some(s) = scope {
                     r = r.scope(s.clone());
                 }
-                TokenRequest::from(r)
+                GrantRequest::from(r)
             }
         }
     }
@@ -111,7 +113,7 @@ impl RefreshStrategy {
 /// proactively before every request.
 #[derive(Debug, Clone)]
 pub struct OAuth2Client {
-    api: ApiClient<AccessToken>,
+    api: ApiClient<AccessTokenAuth>,
     endpoint: TokenEndpoint,
     strategy: Arc<Mutex<RefreshStrategy>>,
 }
@@ -126,7 +128,7 @@ impl OAuth2Client {
     /// `ArcSwap` slot.
     pub fn new(
         endpoint: TokenEndpoint,
-        api: ApiClient<AccessToken>,
+        api: ApiClient<AccessTokenAuth>,
         strategy: RefreshStrategy,
     ) -> Self {
         Self {
@@ -145,7 +147,7 @@ impl OAuth2Client {
     ) -> Result<Self, Error> {
         let refresh_token = tokens.refresh_token.ok_or(Error::NoRefreshToken)?;
         let scope = tokens.scope;
-        let api = ApiClient::new(api_base, tokens.access_token);
+        let api = ApiClient::new(api_base, AccessTokenAuth(tokens.access_token));
         Ok(Self::new(
             endpoint,
             api,
@@ -170,8 +172,8 @@ impl OAuth2Client {
             request = request.scope(s.clone());
         }
         let response = endpoint.exchange(request).await?;
-        let tokens = TokenSet::from(response);
-        let api = ApiClient::new(api_base, tokens.access_token);
+        let tokens = TokenSet::from_response(response, CLOCK_DRIFT_OFFSET);
+        let api = ApiClient::new(api_base, AccessTokenAuth(tokens.access_token));
         Ok(Self::new(
             endpoint,
             api,
@@ -216,20 +218,20 @@ impl OAuth2Client {
         let request = strategy.to_request();
         let response = self.endpoint.exchange(request).await?;
         strategy.absorb(&response);
-        let set = TokenSet::from(response);
-        self.api.refresh_auth(set.access_token);
+        let set = TokenSet::from_response(response, CLOCK_DRIFT_OFFSET);
+        self.api.refresh_auth(AccessTokenAuth(set.access_token));
         Ok(())
     }
 
     fn access_token_expired(&self) -> bool {
-        self.api.auth().is_expired(jiff::Timestamp::now())
+        self.api.auth().is_expired()
     }
 
     /// Escape hatch: borrow the inner `ApiClient`. Requests sent via the
     /// returned client **skip** the auto-refresh check — call
     /// [`OAuth2Client::ensure_fresh`] yourself first if you need a
     /// guaranteed-fresh token.
-    pub fn api_client(&self) -> &ApiClient<AccessToken> {
+    pub fn api_client(&self) -> &ApiClient<AccessTokenAuth> {
         &self.api
     }
 

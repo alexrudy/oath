@@ -1,12 +1,13 @@
 //! The pre-auth bundle carried across the authorization redirect.
 
 use http::Uri;
+use oath_types::token::TokenSet;
 use serde::{Deserialize, Serialize};
 
 use crate::endpoint::TokenEndpoint;
 use crate::error::Error;
 use crate::state::StateToken;
-use crate::token::TokenSet;
+use crate::token::CLOCK_DRIFT_OFFSET;
 use oath_pkce::PkceVerifier;
 use oath_types::Nonce;
 use oath_types::grant::AuthorizationCodeRequest;
@@ -63,7 +64,7 @@ impl PendingAuthorization {
             request = request.redirect_uri(redirect_uri);
         }
         let response = endpoint.exchange(request).await?;
-        Ok(TokenSet::from(response))
+        Ok(TokenSet::from_response(response, CLOCK_DRIFT_OFFSET))
     }
 }
 

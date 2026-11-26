@@ -43,7 +43,7 @@ use crate::TokenResponse;
 use crate::error::{Error, MetadataError};
 
 use oath_types::ScopeSet;
-use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, TokenRequest};
+use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest, GrantRequest};
 
 /// How the client credentials are presented to the token endpoint.
 ///
@@ -174,7 +174,7 @@ impl TokenEndpoint {
     }
 
     /// Exchange a grant for a token response.
-    pub async fn exchange(&self, grant: impl Into<TokenRequest>) -> Result<TokenResponse, Error> {
+    pub async fn exchange(&self, grant: impl Into<GrantRequest>) -> Result<TokenResponse, Error> {
         let fields = grant.into().build_fields(self.inner.redirect_uri.as_ref());
         self.post_form_for(&self.inner.token_uri, fields).await
     }

@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 use uuid::Uuid;
 
-use crate::{models::OauthClaims, parameters::Parameters};
+use crate::parameters::Parameters;
 
-use super::TokenClaims;
+use oath_types::token::{OAuthClaims, TokenClaims};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TrustedIssuer {
@@ -125,7 +125,7 @@ pub struct TrustedToken {
     pub expires_at: Timestamp,
 
     /// Info about the contents of the token minted.
-    pub minted: Option<TokenClaims<OauthClaims>>,
+    pub minted: Option<TokenClaims<OAuthClaims>>,
 
     /// Info about the OIDC claims presented.
     pub presented: OidcTokenInfo,
@@ -153,7 +153,7 @@ impl TrustedToken {
         }
     }
 
-    pub fn with_mint(self, minted: TokenClaims<OauthClaims>) -> Self {
+    pub fn with_mint(self, minted: TokenClaims<OAuthClaims>) -> Self {
         Self {
             minted: Some(minted),
             ..self
@@ -207,7 +207,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::{models::TokenProperties, oauth::testing::publisher};
+    use crate::oauth::{testing::publisher, token::MAX_TOKEN_LIFETIME};
+
+    use oath_types::token::TokenProperties;
 
     fn oidc(jti: &str, expires_at: Timestamp) -> OidcTokenInfo {
         OidcTokenInfo {
@@ -257,12 +259,12 @@ mod tests {
         let now = Timestamp::now();
         let claims = TokenClaims::new_at(
             now,
-            OauthClaims::access_token(
+            OAuthClaims::access_token(
                 "workload:github:1".into(),
                 "pkg".into(),
                 Some("publish".parse().unwrap()),
             ),
-            &TokenProperties::new("https://bastion.example".into())
+            &TokenProperties::new("https://bastion.example".into(), MAX_TOKEN_LIFETIME)
                 .with_ttl(Duration::from_secs(600))
                 .with_nbf(Some(Duration::ZERO)),
         );
@@ -280,7 +282,7 @@ mod tests {
 
     #[test]
     fn every_minted_token_gets_its_own_id() {
-        let new = || OauthClaims::access_token("s".into(), "i".into(), None);
+        let new = || OAuthClaims::access_token("s".into(), "i".into(), None);
         assert_ne!(new().jti, new().jti);
     }
 
@@ -288,8 +290,8 @@ mod tests {
     fn minted_claims_serialize_with_numeric_dates() {
         let claims = TokenClaims::new_at(
             Timestamp::from_second(1_700_000_000).unwrap(),
-            OauthClaims::access_token("s".into(), "a".into(), Some("x".parse().unwrap())),
-            &TokenProperties::new("i".into())
+            OAuthClaims::access_token("s".into(), "a".into(), Some("x".parse().unwrap())),
+            &TokenProperties::new("i".into(), MAX_TOKEN_LIFETIME)
                 .with_ttl(Duration::from_secs(60))
                 .with_nbf(Some(Duration::from_secs(30))),
         );
@@ -300,7 +302,7 @@ mod tests {
         assert_eq!(json["exp"], 1_700_000_060);
         assert_eq!(json["scope"], "x");
         assert!(json.get("email").is_none(), "no subject email to carry");
-        let back: TokenClaims<OauthClaims> = serde_json::from_value(json).unwrap();
+        let back: TokenClaims<OAuthClaims> = serde_json::from_value(json).unwrap();
         assert_eq!(back.exp, claims.exp);
         assert_eq!(back.jti, claims.jti);
     }
@@ -388,8 +390,8 @@ mod tests {
         let now = Timestamp::now();
         let record = TrustedToken::new(&publisher, oidc("j", now), RequestInfo::default(), now);
         let claims = TokenClaims::new(
-            OauthClaims::access_token("s".into(), "a".into(), None),
-            &TokenProperties::new("i".into()).with_ttl(Duration::from_secs(60)),
+            OAuthClaims::access_token("s".into(), "a".into(), None),
+            &TokenProperties::new("i".into(), MAX_TOKEN_LIFETIME).with_ttl(Duration::from_secs(60)),
         );
         let jti = claims.jti;
 

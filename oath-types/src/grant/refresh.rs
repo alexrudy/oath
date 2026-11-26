@@ -9,8 +9,11 @@ use super::IntoFields;
 /// Request a new access token using a refresh token.
 #[derive(Debug, Clone)]
 pub struct RefreshRequest {
-    refresh_token: Secret,
-    scope: Option<ScopeSet>,
+    /// The refresh token used to obtain a new access token.
+    pub refresh_token: Secret,
+
+    /// Optionally narrow the requested scopes.
+    pub scope: Option<ScopeSet>,
 }
 
 impl RefreshRequest {

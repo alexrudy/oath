@@ -20,8 +20,8 @@ pub use self::authorization_url::AuthorizationUrl;
 pub use self::pending::{CallbackError, PendingAuthorization};
 pub use oath_types::grant::AuthorizationCodeRequest;
 pub use oath_types::grant::ClientCredentialsRequest;
+pub use oath_types::grant::GrantRequest;
 pub use oath_types::grant::RefreshRequest;
-pub use oath_types::grant::TokenRequest;
 pub use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest};
 
 #[cfg(test)]
@@ -32,7 +32,7 @@ mod tests {
     use oath_types::ScopeSet;
     use secret::Secret;
 
-    fn fields_for(request: impl Into<TokenRequest>, redirect: Option<&Uri>) -> String {
+    fn fields_for(request: impl Into<GrantRequest>, redirect: Option<&Uri>) -> String {
         let fields = request.into().build_fields(redirect);
         serde_urlencoded::to_string(&fields).unwrap()
     }

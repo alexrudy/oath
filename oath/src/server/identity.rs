@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::{AccessToken, RefreshToken, TokenSet};
+use oath_types::token::{AccessToken, RefreshToken, TokenSet};
 use oath_types::{IdClaims, ScopeSet};
 
 use super::registry::ProviderId;
