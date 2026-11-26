@@ -24,7 +24,6 @@
 
 use std::time::Duration;
 
-use cookie::Key;
 use oath::server::{OAuth2Router, Provider, ProviderId};
 use thiserror::Error;
 
@@ -146,7 +145,7 @@ async fn build_router_with_timeout<C>(
         state.sessions_store.clone(),
         state.users_store.clone(),
         user::identity_resolver(),
-        Key::from(state.sessions.key.revealed().as_bytes()),
+        state.cookie_key.clone(),
     )
     .config(router_config.clone());
 

@@ -34,18 +34,19 @@ impl FromRequestParts<AppState> for CurrentUser {
     ) -> Result<Self, Self::Rejection> {
         let redirect_home = || {
             let return_to = parts.uri.path_and_query().map(|p| p.as_str());
-            Redirect::to(&state.router_config.with_return_to("/", return_to))
+            Redirect::to(&state.state.oauth_router.with_return_to("/", return_to))
         };
 
         let raw = read_signed_cookie(
             &parts.headers,
-            &state.config.cookie_key,
-            &state.router_config.cookies.session,
+            &state.state.cookie_key,
+            &state.state.oauth_router.cookies.session,
         )
         .ok_or_else(redirect_home)?;
         let session_id = SessionId::from_string(raw);
         let data = state
-            .sessions
+            .state
+            .sessions_store
             .get(&session_id)
             .await
             .ok()
@@ -55,7 +56,8 @@ impl FromRequestParts<AppState> for CurrentUser {
             return Err(redirect_home());
         };
         let user = state
-            .users
+            .state
+            .users_store
             .get(&provider, &username)
             .await
             .ok()

@@ -105,12 +105,16 @@ pub struct ProxyConfig {
 mod tests {
     use super::*;
 
+    const SESSION_KEY: &str =
+        "TEhlfrAGb3U1RoQ2zL8xaFOnHJ/Eg4Uf8ASXCUNi50tYW2nXG2Ud3cR+L7XQSwPkgn4Or1nYtwccNSYFwZubfQ";
+
     /// The config is logged at startup with `{:?}`; secrets must not appear.
     #[test]
     fn debug_output_redacts_secrets() {
         let config: Config = config::Config::builder()
             .add_source(config::File::from_str(
-                r#"
+                &format!(
+                    r#"
                 [provider]
                 client_id = "otunnel"
                 client_secret = "root-client-secret"
@@ -126,8 +130,9 @@ mod tests {
                 issuer = "https://accounts.google.com"
 
                 [sessions]
-                key = "session-signing-key"
-                "#,
+                key = "{SESSION_KEY}"
+                "#
+                ),
                 config::FileFormat::Toml,
             ))
             .build()
@@ -136,11 +141,7 @@ mod tests {
             .unwrap();
 
         let debug = format!("{config:?}");
-        for secret in [
-            "root-client-secret",
-            "google-client-secret",
-            "session-signing-key",
-        ] {
+        for secret in ["root-client-secret", "google-client-secret", SESSION_KEY] {
             assert!(!debug.contains(secret), "{secret} leaked: {debug}");
         }
         assert!(debug.contains("otunnel"), "non-secret fields still shown");
@@ -171,7 +172,7 @@ mod tests {
                 "https://accounts.google.com",
             ),
             ("OTUNNEL_SERVER__BIND_ADDR", "127.0.0.1:3030"),
-            ("OTUNNEL_SESSIONS__KEY", "session-key"),
+            ("OTUNNEL_SESSIONS__KEY", SESSION_KEY),
         ];
         let config: Config = config::Config::builder()
             .add_source(

@@ -254,6 +254,8 @@ mod tests {
             .unwrap()
     }
 
+    const SESSION_KEY: &str =
+        "EqHBed8AW5sgbghSsnkPbnZM6JlHdnRYcQ4KQcZ1oNQDvj8oK025ejzBtotIZgZ0Z9LyVA9Goqht3XJW3H5LNA";
     #[test]
     fn multi_provider_config_from_env_only() {
         let cfg = from_env_vars(&[
@@ -284,7 +286,7 @@ mod tests {
             ),
             ("OGATEWAY_OATH__SECURE_COOKIES", "false"),
             ("OGATEWAY_OATH__SCOPES", "openid"),
-            ("OGATEWAY_SESSIONS__KEY", "session-key"),
+            ("OGATEWAY_SESSIONS__KEY", SESSION_KEY),
             ("OGATEWAY_SERVER__BIND_ADDR", "127.0.0.1:3030"),
             ("OGATEWAY_SERVER__VERIFY_ROUTE", "/proxy/verify"),
             ("OGATEWAY_SERVER__ORIGIN__KIND", "x-forwarded"),
@@ -319,7 +321,7 @@ mod tests {
 
         assert!(!cfg.oath.secure_cookies);
         assert_eq!(cfg.oath.scopes.to_string(), "openid");
-        assert_eq!(cfg.sessions.key.revealed(), "session-key");
+        assert_eq!(cfg.sessions.key.encode(), SESSION_KEY);
         assert_eq!(cfg.server.bind_addr.to_string(), "127.0.0.1:3030");
         assert_eq!(cfg.server.verify_route, "/proxy/verify");
         assert_eq!(

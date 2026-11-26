@@ -6,24 +6,25 @@ use oath::server::OAuth2RouterConfig;
 
 use crate::config::{ProvidersConfig, SessionsConfig};
 use crate::store::{Sessions, StoreError, Stores, Users};
+use crate::user::UserProfile;
 
 /// The application state, holding configuration and session state.
 #[derive(Debug, Clone)]
-pub struct AppState {
+pub struct AppState<P = UserProfile> {
     /// The OAuth2 router configuration.
     pub oauth_router: OAuth2RouterConfig,
 
     /// The OAuth providers to sign in with.
     pub providers: ProvidersConfig,
 
-    /// The application configuration.
-    pub sessions: SessionsConfig,
+    /// The cookie key used for session cookies.
+    pub cookie_key: Key,
 
     /// The session store for managing user sessions.
     pub sessions_store: Sessions,
 
     /// Profiles (display names) of users who have signed in.
-    pub users_store: Users,
+    pub users_store: Users<P>,
 }
 
 impl AppState {
@@ -45,15 +46,15 @@ impl AppState {
         Ok(Self {
             oauth_router: router,
             providers,
-            sessions,
+            cookie_key: sessions.key.into(),
             sessions_store,
             users_store,
         })
     }
 }
 
-impl FromRef<AppState> for Key {
-    fn from_ref(input: &AppState) -> Self {
-        Key::from(input.sessions.key.revealed().as_bytes())
+impl<P> FromRef<AppState<P>> for Key {
+    fn from_ref(input: &AppState<P>) -> Self {
+        input.cookie_key.clone()
     }
 }

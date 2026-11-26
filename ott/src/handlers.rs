@@ -33,7 +33,7 @@ pub async fn home(
 ) -> axum::response::Response {
     let return_to = params
         .return_to
-        .and_then(|value| state.router_config.sanitize_return_to(&value));
+        .and_then(|value| state.state.oauth_router.sanitize_return_to(&value));
 
     if user.is_some() {
         let dest = return_to.as_deref().unwrap_or("/profile");
@@ -41,13 +41,23 @@ pub async fn home(
     }
 
     let providers: Vec<ProviderLink> = state
+        .state
+        .providers
         .providers
         .iter()
-        .map(|link| ProviderLink {
-            login_path: state
-                .router_config
-                .with_return_to(&link.login_path, return_to.as_deref()),
-            ..link.clone()
+        .map(|(id, provider)| ProviderLink {
+            login_path: state.state.oauth_router.with_return_to(
+                &state
+                    .config
+                    .public_uri(&state.state.oauth_router.provider_login_path(id))
+                    .to_string(),
+                return_to.as_deref(),
+            ),
+            callback_uri: state
+                .config
+                .public_uri(&state.state.oauth_router.provider_callback_path(id))
+                .to_string(),
+            name: provider.provider_name.clone(),
         })
         .collect();
 
@@ -143,7 +153,8 @@ pub async fn render_errors(
     // a default provider is configured.
     if status == StatusCode::UNAUTHORIZED {
         let location = state
-            .router_config
+            .state
+            .oauth_router
             .with_return_to("/", return_to.as_deref());
         let location = location.as_str();
         if is_htmx {

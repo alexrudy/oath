@@ -19,6 +19,6 @@ impl AppState {
 
 impl FromRef<AppState> for Key {
     fn from_ref(input: &AppState) -> Self {
-        Key::from(input.inner.sessions.key.revealed().as_bytes())
+        input.inner.cookie_key.clone()
     }
 }

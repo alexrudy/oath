@@ -1,16 +1,65 @@
 //! Configuration for otool-based applications.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use cookie::Key;
 use jiff::{Span, ToSpan};
 use oath::server::ProviderId;
 pub use oath::{provider::OAuthProviderConfig, server::OAuth2RouterConfig};
-use secret::Secret;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::store::StoreConfig;
+
+/// A base64-encoded key used for signing session cookies.
+#[derive(Clone)]
+pub struct B64Key(Vec<u8>);
+
+impl B64Key {
+    /// Creates a new `B64Key` from the given data.
+    pub fn new(data: Vec<u8>) -> Self {
+        Self(data)
+    }
+
+    /// Encodes the key as a base64 string.
+    pub fn encode(&self) -> String {
+        data_encoding::BASE64_NOPAD.encode(&self.0)
+    }
+}
+
+impl fmt::Debug for B64Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "B64Key(...)")
+    }
+}
+
+impl Serialize for B64Key {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(&self.encode())
+    }
+}
+
+impl<'de> Deserialize<'de> for B64Key {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s: String = serde::Deserialize::deserialize(deserializer)?;
+        let bytes = data_encoding::BASE64_NOPAD
+            .decode(s.as_bytes())
+            .map_err(|e| serde::de::Error::custom(e))?;
+        Ok(Self(bytes))
+    }
+}
+
+impl From<B64Key> for Key {
+    fn from(b64: B64Key) -> Self {
+        Key::from(&b64.0)
+    }
+}
 
 /// Configuration for the session management system.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,7 +69,10 @@ pub struct SessionsConfig {
     pub ttl: Span,
 
     /// The secret key used for signing session cookies.
-    pub key: Secret,
+    pub key: B64Key,
+
+    /// Should the cookie be marked as secure
+    pub secure: bool,
 
     /// Where sessions and user profiles are stored (`[sessions.store]`).
     /// Defaults to memory.
@@ -31,9 +83,8 @@ impl Default for SessionsConfig {
     fn default() -> Self {
         Self {
             ttl: 48.hours(),
-            key: data_encoding::BASE64
-                .encode(Key::generate().master())
-                .into(),
+            key: B64Key(Key::generate().master().to_vec()),
+            secure: true,
             store: StoreConfig::default(),
         }
     }

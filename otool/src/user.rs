@@ -2,12 +2,9 @@
 //! [`InMemoryUserStore`] of profiles, and the identity resolver that
 //! fills it from ID tokens.
 
-use std::convert::Infallible;
 use std::fmt;
-use std::sync::Arc;
 
-use dashmap::DashMap;
-use oath::server::{Identity, IdentityError, IdentityResolver, ProviderId, UserStore};
+use oath::server::{Identity, IdentityError, IdentityResolver, ProviderId};
 use oath_types::IdClaims;
 use serde::{Deserialize, Serialize};
 
@@ -74,51 +71,6 @@ impl UserProfile {
     }
 }
 
-/// An in-memory [`UserStore`] of [`UserProfile`]s, keyed by
-/// `(provider, username)`.
-///
-/// Like the session store, it's lost on restart; the two are in step, so
-/// every live session has a profile. Cloning shares the same store.
-#[derive(Default, Debug, Clone)]
-pub struct InMemoryUserStore {
-    users: Arc<DashMap<(ProviderId, String), UserProfile>>,
-}
-
-impl InMemoryUserStore {
-    /// Creates an empty store.
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-#[async_trait::async_trait]
-impl UserStore for InMemoryUserStore {
-    type Data = UserProfile;
-    type Error = Infallible;
-
-    async fn get(
-        &self,
-        provider: &ProviderId,
-        username: &str,
-    ) -> Result<Option<UserProfile>, Infallible> {
-        Ok(self
-            .users
-            .get(&(provider.clone(), username.to_owned()))
-            .map(|entry| entry.clone()))
-    }
-
-    async fn put(
-        &self,
-        provider: &ProviderId,
-        username: &str,
-        data: &UserProfile,
-    ) -> Result<(), Infallible> {
-        self.users
-            .insert((provider.clone(), username.to_owned()), data.clone());
-        Ok(())
-    }
-}
-
 /// Default identity resolver: the username is the `sub` from the
 /// `id_token`, and the profile records a display name from its claims.
 /// The provider is tracked alongside the username by the session and the
@@ -135,6 +87,8 @@ pub fn identity_resolver() -> IdentityResolver<UserProfile> {
 
 #[cfg(test)]
 mod tests {
+    use oath::server::{InMemoryUserStore, UserStore as _};
+
     use super::*;
 
     fn google() -> ProviderId {

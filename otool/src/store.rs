@@ -19,13 +19,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use oath::server::{
-    InMemorySessionStore, ProviderId, SessionData, SessionId, SessionStore, UserStore,
+    InMemorySessionStore, InMemoryUserStore, ProviderId, SessionData, SessionId, SessionStore,
+    UserStore,
 };
 use secret::Secret;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::user::{InMemoryUserStore, UserProfile};
+use crate::user::UserProfile;
 
 /// How often expired sessions are swept from backends that don't expire
 /// them on their own.
@@ -69,6 +70,17 @@ pub enum StoreConfig {
     },
 }
 
+impl StoreConfig {
+    /// Returns the name of the store backend.
+    pub fn name(&self) -> &str {
+        match self {
+            StoreConfig::Memory => "memory",
+            StoreConfig::Sqlite { .. } => "sqlite",
+            StoreConfig::Valkey { .. } => "valkey",
+        }
+    }
+}
+
 /// A storage backend failed.
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -99,11 +111,11 @@ impl From<Infallible> for StoreError {
 
 /// The session and user stores opened from a [`StoreConfig`].
 #[derive(Debug, Clone)]
-pub struct Stores {
+pub struct Stores<P = UserProfile> {
     /// Session storage.
     pub sessions: Sessions,
     /// User profile storage.
-    pub users: Users,
+    pub users: Users<P>,
 }
 
 impl StoreConfig {
@@ -113,7 +125,7 @@ impl StoreConfig {
     /// task pruning them every hour, so this must be called within a
     /// tokio runtime. Valkey must be reachable now; it reconnects on its
     /// own afterwards.
-    pub async fn open(&self, ttl: Duration) -> Result<Stores, StoreError> {
+    pub async fn open<P>(&self, ttl: Duration) -> Result<Stores<P>, StoreError> {
         match self {
             Self::Memory => Ok(Stores {
                 sessions: Sessions::Memory(InMemorySessionStore::new(ttl)),
@@ -216,27 +228,26 @@ impl SessionStore for Sessions {
 
 /// The configured [`UserStore`] of [`UserProfile`]s.
 #[derive(Debug, Clone)]
-pub enum Users {
+pub enum Users<P = UserProfile> {
     /// See [`StoreConfig::Memory`].
-    Memory(InMemoryUserStore),
+    Memory(InMemoryUserStore<P>),
     /// See [`StoreConfig::Sqlite`].
     #[cfg(feature = "sqlite")]
-    Sqlite(olite::SqliteUserStore<UserProfile>),
+    Sqlite(olite::SqliteUserStore<P>),
     /// See [`StoreConfig::Valkey`].
     #[cfg(feature = "valkey")]
-    Valkey(ovalkey::ValkeyUserStore<UserProfile>),
+    Valkey(ovalkey::ValkeyUserStore<P>),
 }
 
 #[async_trait::async_trait]
-impl UserStore for Users {
-    type Data = UserProfile;
+impl<P> UserStore for Users<P>
+where
+    P: Clone + Sync + Send + Serialize + DeserializeOwned + 'static,
+{
+    type Data = P;
     type Error = StoreError;
 
-    async fn get(
-        &self,
-        provider: &ProviderId,
-        username: &str,
-    ) -> Result<Option<UserProfile>, StoreError> {
+    async fn get(&self, provider: &ProviderId, username: &str) -> Result<Option<P>, StoreError> {
         match self {
             Self::Memory(store) => Ok(store.get(provider, username).await?),
             #[cfg(feature = "sqlite")]
@@ -246,12 +257,7 @@ impl UserStore for Users {
         }
     }
 
-    async fn put(
-        &self,
-        provider: &ProviderId,
-        username: &str,
-        data: &UserProfile,
-    ) -> Result<(), StoreError> {
+    async fn put(&self, provider: &ProviderId, username: &str, data: &P) -> Result<(), StoreError> {
         match self {
             Self::Memory(store) => Ok(store.put(provider, username, data).await?),
             #[cfg(feature = "sqlite")]
@@ -345,7 +351,7 @@ mod tests {
             path: "auth.sqlite3".into(),
         };
         assert!(matches!(
-            config.open(TTL).await,
+            config.open::<UserProfile>(TTL).await,
             Err(StoreError::Disabled("sqlite"))
         ));
     }
@@ -374,7 +380,7 @@ mod tests {
             prefix: None,
         };
         assert!(matches!(
-            config.open(TTL).await,
+            config.open::<UserProfile>(TTL).await,
             Err(StoreError::Disabled("valkey"))
         ));
     }

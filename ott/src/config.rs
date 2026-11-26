@@ -19,49 +19,43 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::str::FromStr;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use camino::Utf8PathBuf;
-use cookie::Key;
+use data_encoding::BASE64_NOPAD;
 use eyre::{Context as _, eyre};
 use http::Uri;
+use jiff::ToSpan;
 use oath::server::ProviderId;
 use oath::{
     ScopeSet,
     provider::{IssParameter, OAuthProviderConfig, ProviderEndpoints, parse_configured_uri},
 };
+use otool::config::{B64Key, ProvidersConfig, SessionsConfig};
+use otool::store::StoreConfig;
 use secret::Secret;
 use serde::Deserialize;
 
 const DEFAULT_BIND_ADDR: &str = "127.0.0.1:3000";
-const DEFAULT_DATA_DIR: &str = "./data";
 const DEFAULT_SCOPES: &str = "openid email profile";
 const DEFAULT_PROVIDER_NAME: &str = "OAuth";
 const DEFAULT_EXTERNAL_ORIGIN: &str = "http://127.0.0.1:3000";
+const DEFAULT_SESSION_TTL: &str = "30d";
 
 /// Resolved runtime configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Address the HTTP listener binds to.
     pub bind_addr: SocketAddr,
-    /// Directory the [`storage::LocalDriver`] backing the
-    /// `JsonFileUserStore` writes into.
-    pub data_dir: Utf8PathBuf,
+
     /// Public origin the providers' redirect URIs live under.
     pub external_origin: Uri,
     /// Scopes requested from every provider that doesn't override them.
     pub scopes: ScopeSet,
-    /// The original single provider, mounted at `/auth/login` and
-    /// `/auth/callback`.
-    pub root_provider: Option<OAuthProviderConfig>,
-    /// Named providers, mounted at `/auth/<id>/login` and
-    /// `/auth/<id>/callback`.
-    pub providers: BTreeMap<ProviderId, OAuthProviderConfig>,
-    /// Which named provider serves `/auth/login` when there's no root
-    /// provider.
-    pub default_provider: Option<ProviderId>,
-    /// Key used to sign the pre-auth and session cookies.
-    pub cookie_key: Key,
+
+    /// Configuration for the session store.
+    pub sessions: SessionsConfig,
+
+    /// OAuth providers configured for this instance.
+    pub providers: ProvidersConfig,
+
     /// Whether to set `Secure` on outgoing cookies. Turn `false` only
     /// for `http://localhost` development.
     pub secure_cookies: bool,
@@ -83,9 +77,13 @@ impl Config {
         F: Fn(&str) -> Option<String>,
     {
         let bind_addr = parse_env(&get, "BIND_ADDR", Some(DEFAULT_BIND_ADDR))?;
-        let data_dir = get("DATA_DIR")
-            .map(Utf8PathBuf::from)
-            .unwrap_or_else(|| Utf8PathBuf::from(DEFAULT_DATA_DIR));
+
+        let sessions = SessionsConfig {
+            ttl: 30.days(),
+            key: load_cookie_key(&get)?,
+            store: StoreConfig::Memory,
+            secure: true,
+        };
 
         let external_origin: Uri =
             parse_env(&get, "EXTERNAL_ORIGIN", Some(DEFAULT_EXTERNAL_ORIGIN))?;
@@ -119,18 +117,20 @@ impl Config {
             })
             .transpose()?;
 
-        let cookie_key = load_cookie_key(&get)?;
+        let providers = ProvidersConfig {
+            provider: root_provider,
+            providers,
+            default_provider,
+        };
+
         let secure_cookies = parse_env(&get, "SECURE_COOKIES", Some("true"))?;
 
         let config = Self {
             bind_addr,
-            data_dir,
             external_origin,
             scopes,
-            root_provider,
+            sessions,
             providers,
-            default_provider,
-            cookie_key,
             secure_cookies,
         };
         config.validate()?;
@@ -149,28 +149,7 @@ impl Config {
     }
 
     fn validate(&self) -> eyre::Result<()> {
-        if self.root_provider.is_none() && self.providers.is_empty() {
-            return Err(eyre!("no OAuth providers configured"));
-        }
-        let root = ProviderId::default();
-        if self.root_provider.is_some() && self.providers.contains_key(&root) {
-            return Err(eyre!(
-                "provider id {root:?} is reserved for the single [oauth] / OAUTH_* provider"
-            ));
-        }
-        if let Some(default) = &self.default_provider {
-            if self.root_provider.is_some() {
-                return Err(eyre!(
-                    "default provider {default:?} conflicts with the single [oauth] / OAUTH_* \
-                     provider, which always serves /auth/login"
-                ));
-            }
-            if !self.providers.contains_key(default) {
-                return Err(eyre!(
-                    "default provider {default:?} is not a configured provider"
-                ));
-            }
-        }
+        self.providers.validate()?;
         Ok(())
     }
 }
@@ -296,7 +275,7 @@ where
         .with_context(|| format!("parsing env var {key}={raw:?}"))
 }
 
-fn load_cookie_key<F>(get: &F) -> eyre::Result<Key>
+fn load_cookie_key<F>(get: &F) -> eyre::Result<B64Key>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -304,17 +283,17 @@ where
     cookie_key_from_base64(&raw, "COOKIE_KEY")
 }
 
-fn cookie_key_from_base64(raw: &str, name: &str) -> eyre::Result<Key> {
-    let bytes = BASE64_STANDARD
-        .decode(raw.trim())
-        .with_context(|| format!("{name} is not valid base64"))?;
+fn cookie_key_from_base64(raw: &str, name: &str) -> eyre::Result<B64Key> {
+    let bytes = BASE64_NOPAD
+        .decode(raw.as_bytes())
+        .wrap_err(format!("{name} does not decode in base64"))?;
     if bytes.len() < 64 {
         return Err(eyre!(
             "{name} decodes to {} bytes; need at least 64 (try `openssl rand -base64 64`)",
             bytes.len()
         ));
     }
-    Ok(Key::from(&bytes))
+    Ok(B64Key::new(bytes))
 }
 
 // ─── TOML configuration ────────────────────────────────────────────────
@@ -327,9 +306,11 @@ struct RawConfig {
     #[serde(default)]
     oauth: RawOauth,
     #[serde(default)]
+    provider: RawProvider,
+    #[serde(default)]
     providers: BTreeMap<String, RawProvider>,
     #[serde(default)]
-    cookies: RawCookies,
+    sessions: RawSessions,
     #[serde(default)]
     server: RawServer,
 }
@@ -341,15 +322,6 @@ struct RawConfig {
 struct RawOauth {
     scopes: Option<String>,
     default_provider: Option<String>,
-    client_id: Option<String>,
-    client_secret: Option<String>,
-    provider_name: Option<String>,
-    issuer: Option<String>,
-    auth_uri: Option<String>,
-    token_uri: Option<String>,
-    jwks_uri: Option<String>,
-    skip_issuer_validation: Option<bool>,
-    iss_parameter: Option<IssParameter>,
 }
 
 /// `[providers.<id>]`.
@@ -439,8 +411,10 @@ impl RawProvider {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawCookies {
+struct RawSessions {
     key: Option<String>,
+    ttl: Option<String>,
+    store: Option<BTreeMap<String, String>>,
     secure: Option<bool>,
 }
 
@@ -449,7 +423,6 @@ struct RawCookies {
 struct RawServer {
     bind_addr: Option<String>,
     external_origin: Option<String>,
-    data_dir: Option<String>,
 }
 
 impl Config {
@@ -473,8 +446,9 @@ impl RawConfig {
     fn into_config(self) -> eyre::Result<Config> {
         let RawConfig {
             oauth,
+            provider: raw_provider,
             providers: raw_providers,
-            cookies,
+            sessions: raw_sessions,
             server,
         } = self;
 
@@ -488,39 +462,37 @@ impl RawConfig {
             DEFAULT_EXTERNAL_ORIGIN,
             "server.external_origin",
         )?;
-        let data_dir = server
-            .data_dir
-            .map(Utf8PathBuf::from)
-            .unwrap_or_else(|| Utf8PathBuf::from(DEFAULT_DATA_DIR));
 
         let scopes_raw = oauth.scopes.unwrap_or_else(|| DEFAULT_SCOPES.into());
-        let scopes = parse_scopes(&scopes_raw, "field `oauth.scopes`")?;
+        let scopes = parse_scopes(&scopes_raw, "field `provider.scopes`")?;
+
+        let sessions = SessionsConfig {
+            ttl: parse_or_default(
+                raw_sessions.ttl.as_deref(),
+                DEFAULT_SESSION_TTL,
+                "sessions.ttl",
+            )?,
+            key: cookie_key_from_base64(
+                &raw_sessions
+                    .key
+                    .ok_or_else(|| eyre::eyre!("missing required field `sessions.key`"))?,
+                "sessions.key",
+            )?,
+            store: serde_json::from_value(
+                serde_json::to_value(&raw_sessions.store.unwrap_or_else(|| default_store_config()))
+                    .map_err(|error| eyre!("sessions.store is not valid JSON: {error}"))?,
+            )
+            .map_err(|error| eyre!("sessions.store is not valid: {error}"))?,
+            secure: raw_sessions.secure.unwrap_or(true),
+        };
 
         let default_provider = oauth
             .default_provider
             .map(|raw| ProviderId::new(raw).wrap_err("parsing field `oauth.default_provider`"))
             .transpose()?;
 
-        let validate_id_tokens = oauth.jwks_uri.is_some();
-
-        // `[oauth]`'s provider fields define the root provider. It's
-        // required when there are no `[providers.*]`, so an empty config
-        // still reports the missing `oauth.client_id`.
-        let root = RawProvider {
-            client_id: oauth.client_id,
-            client_secret: oauth.client_secret,
-            provider_name: oauth.provider_name,
-            scopes: None,
-            issuer: oauth.issuer,
-            auth_uri: oauth.auth_uri,
-            token_uri: oauth.token_uri,
-            jwks_uri: oauth.jwks_uri,
-            validate_id_tokens: Some(validate_id_tokens),
-            skip_issuer_validation: oauth.skip_issuer_validation,
-            iss_parameter: oauth.iss_parameter,
-        };
-        let root_provider = if !root.is_empty() || raw_providers.is_empty() {
-            Some(root.into_provider("oauth", DEFAULT_PROVIDER_NAME, &external_origin)?)
+        let root_provider = if !raw_provider.is_empty() || raw_providers.is_empty() {
+            Some(raw_provider.into_provider("provider", DEFAULT_PROVIDER_NAME, &external_origin)?)
         } else {
             None
         };
@@ -533,21 +505,20 @@ impl RawConfig {
             providers.insert(id, provider);
         }
 
-        let cookie_key_raw = cookies
-            .key
-            .ok_or_else(|| eyre!("missing required field `cookies.key`"))?;
-        let cookie_key = cookie_key_from_base64(&cookie_key_raw, "cookies.key")?;
-        let secure_cookies = cookies.secure.unwrap_or(true);
+        let providers = ProvidersConfig {
+            provider: root_provider,
+            providers,
+            default_provider,
+        };
+
+        let secure_cookies = sessions.secure;
 
         let config = Config {
             bind_addr,
-            data_dir,
             external_origin,
             scopes,
-            root_provider,
+            sessions,
             providers,
-            default_provider,
-            cookie_key,
             secure_cookies,
         };
         config.validate()?;
@@ -566,6 +537,10 @@ where
         .with_context(|| format!("parsing field `{name}`={raw:?}"))
 }
 
+fn default_store_config() -> BTreeMap<String, String> {
+    BTreeMap::from([("backend".to_owned(), "memory".to_owned())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,7 +557,7 @@ mod tests {
     /// 64 random-ish bytes, base64-encoded — enough to satisfy
     /// `cookie::Key::from`. Don't reuse outside tests.
     fn test_cookie_key() -> String {
-        BASE64_STANDARD.encode([0x42u8; 64])
+        BASE64_NOPAD.encode(&[0x42u8; 64])
     }
 
     fn minimal_env() -> Vec<(&'static str, String)> {
@@ -620,7 +595,7 @@ mod tests {
     }
 
     fn root(cfg: &Config) -> &OAuthProviderConfig {
-        cfg.root_provider.as_ref().expect("root provider")
+        cfg.providers.provider.as_ref().expect("root provider")
     }
 
     fn id(s: &str) -> ProviderId {
@@ -649,9 +624,8 @@ mod tests {
         }
         assert_eq!(root.provider_name, "OAuth");
         assert!(root.scopes.is_none());
-        assert!(cfg.providers.is_empty());
+        assert!(cfg.providers.providers.is_empty());
         assert_eq!(cfg.bind_addr.to_string(), "127.0.0.1:3000");
-        assert_eq!(cfg.data_dir, Utf8PathBuf::from("./data"));
         assert_eq!(cfg.scopes.to_string(), "openid email profile");
         assert!(cfg.secure_cookies);
     }
@@ -761,7 +735,7 @@ mod tests {
 
     #[test]
     fn cookie_key_too_short_errors() {
-        let short = BASE64_STANDARD.encode([0u8; 32]);
+        let short = BASE64_NOPAD.encode(&[0u8; 32]);
         let env = with_env(&[("COOKIE_KEY", &short)]);
         let err = build(env).unwrap_err();
         let msg = format!("{err:#}");
@@ -842,9 +816,9 @@ mod tests {
     #[test]
     fn named_providers_from_env() {
         let cfg = build(named_env()).unwrap();
-        assert!(cfg.root_provider.is_none());
+        assert!(cfg.providers.provider.is_none());
 
-        let google = &cfg.providers[&id("google")];
+        let google = &cfg.providers.providers[&id("google")];
         assert_eq!(google.client_id, "g");
         assert_eq!(google.provider_name, "Google");
         assert!(matches!(
@@ -852,7 +826,7 @@ mod tests {
             ProviderEndpoints::Discover { .. }
         ));
 
-        let idp = &cfg.providers[&id("my-idp")];
+        let idp = &cfg.providers.providers[&id("my-idp")];
         assert_eq!(idp.client_id, "m");
         assert_eq!(idp.provider_name, "my-idp");
         assert_eq!(idp.scopes.as_ref().unwrap().to_string(), "openid groups");
@@ -869,7 +843,7 @@ mod tests {
         );
         let cfg = build(env).unwrap();
         assert_eq!(root(&cfg).client_id, "client");
-        assert_eq!(cfg.providers.len(), 2);
+        assert_eq!(cfg.providers.providers.len(), 2);
     }
 
     #[test]
@@ -895,7 +869,10 @@ mod tests {
     fn default_provider_from_env() {
         let mut env = named_env();
         env.push(("OAUTH_DEFAULT_PROVIDER", "google".to_owned()));
-        assert_eq!(build(env).unwrap().default_provider, Some(id("google")));
+        assert_eq!(
+            build(env).unwrap().providers.default_provider,
+            Some(id("google"))
+        );
 
         let mut env = named_env();
         env.push(("OAUTH_DEFAULT_PROVIDER", "okta".to_owned()));
@@ -913,8 +890,8 @@ mod tests {
         let mut env = named_env();
         env.push(("OAUTH_MY_IDP_SKIP_ISSUER_VALIDATION", "true".to_owned()));
         let cfg = build(env).unwrap();
-        assert!(cfg.providers[&id("my-idp")].skip_issuer_validation);
-        assert!(!cfg.providers[&id("google")].skip_issuer_validation);
+        assert!(cfg.providers.providers[&id("my-idp")].skip_issuer_validation);
+        assert!(!cfg.providers.providers[&id("google")].skip_issuer_validation);
 
         let err = build(with_env(&[("OAUTH_SKIP_ISSUER_VALIDATION", "maybe")])).unwrap_err();
         assert!(format!("{err:#}").contains("OAUTH_SKIP_ISSUER_VALIDATION"));
@@ -932,11 +909,11 @@ mod tests {
         env.push(("OAUTH_GOOGLE_ISS_PARAMETER", "Required".to_owned()));
         let cfg = build(env).unwrap();
         assert_eq!(
-            cfg.providers[&id("google")].iss_parameter,
+            cfg.providers.providers[&id("google")].iss_parameter,
             IssParameter::Required
         );
         assert_eq!(
-            cfg.providers[&id("my-idp")].iss_parameter,
+            cfg.providers.providers[&id("my-idp")].iss_parameter,
             IssParameter::Auto
         );
 
@@ -966,7 +943,7 @@ mod tests {
                 client_secret = "os"
                 issuer = "https://okta.example.com"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
@@ -983,12 +960,12 @@ mod tests {
         let key = test_cookie_key();
         format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "client"
                 client_secret = "secret"
                 issuer = "https://accounts.example.com"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         )
@@ -1003,7 +980,6 @@ mod tests {
         assert!(matches!(root.endpoints, ProviderEndpoints::Discover { .. }));
         assert_eq!(root.provider_name, "OAuth");
         assert_eq!(cfg.bind_addr.to_string(), "127.0.0.1:3000");
-        assert_eq!(cfg.data_dir, Utf8PathBuf::from("./data"));
         assert_eq!(cfg.scopes.to_string(), "openid email profile");
         assert!(cfg.secure_cookies);
     }
@@ -1013,13 +989,13 @@ mod tests {
         let key = test_cookie_key();
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "client"
                 client_secret = "secret"
                 auth_uri = "https://accounts.example.com/authorize"
                 token_uri = "https://accounts.example.com/token"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
@@ -1045,17 +1021,17 @@ mod tests {
         let key = test_cookie_key();
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_secret = "secret"
                 issuer = "https://accounts.example.com"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
         let err = Config::from_toml_str(&body).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("oauth.client_id"), "msg: {msg}");
+        assert!(msg.contains("provider.client_id"), "msg: {msg}");
     }
 
     #[test]
@@ -1063,50 +1039,50 @@ mod tests {
         let key = test_cookie_key();
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "client"
                 client_secret = "secret"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
         let err = Config::from_toml_str(&body).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("oauth.issuer"), "msg: {msg}");
-        assert!(msg.contains("oauth.auth_uri"), "msg: {msg}");
+        assert!(msg.contains("provider.issuer"), "msg: {msg}");
+        assert!(msg.contains("provider.auth_uri"), "msg: {msg}");
     }
 
     #[test]
     fn toml_cookie_key_too_short_errors() {
-        let short = BASE64_STANDARD.encode([0u8; 32]);
+        let short = BASE64_NOPAD.encode(&[0u8; 32]);
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "client"
                 client_secret = "secret"
                 issuer = "https://accounts.example.com"
 
-                [cookies]
+                [sessions]
                 key = "{short}"
             "#,
         );
         let err = Config::from_toml_str(&body).unwrap_err();
         let msg = format!("{err:#}");
-        assert!(msg.contains("cookies.key"), "msg: {msg}");
+        assert!(msg.contains("sessions.key"), "msg: {msg}");
         assert!(msg.contains("64"), "msg: {msg}");
     }
 
     #[test]
     fn toml_rejects_unknown_field() {
         let body = r#"
-            [oauth]
+            [provider]
             client_id = "c"
             client_secret = "s"
             issuer = "https://x"
             nonsense = "stranger"
 
-            [cookies]
+            [sessions]
             key = "irrelevant"
         "#;
         let err = Config::from_toml_str(body).unwrap_err();
@@ -1127,20 +1103,21 @@ mod tests {
         let body = format!(
             r#"
                 [oauth]
+                scopes = "openid"
+
+                [provider]
                 client_id = "c"
                 client_secret = "s"
                 provider_name = "Acme"
-                scopes = "openid"
                 issuer = "https://x"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
                 secure = false
 
                 [server]
                 bind_addr = "0.0.0.0:9000"
                 external_origin = "https://app.example.com"
-                data_dir = "/var/lib/ott"
             "#,
         );
         let cfg = Config::from_toml_str(&body).unwrap();
@@ -1148,17 +1125,19 @@ mod tests {
         assert_eq!(cfg.scopes.to_string(), "openid");
         assert_eq!(cfg.bind_addr.to_string(), "0.0.0.0:9000");
         assert_eq!(cfg.external_origin.to_string(), "https://app.example.com/",);
-        assert_eq!(cfg.data_dir, Utf8PathBuf::from("/var/lib/ott"));
         assert!(!cfg.secure_cookies);
     }
 
-    fn named_toml(extra_oauth: &str) -> String {
+    fn template_toml(extra_oauth: &str, provider: &str) -> String {
         let key = test_cookie_key();
         format!(
             r#"
                 [oauth]
                 scopes = "openid email"
                 {extra_oauth}
+
+                [provider]
+                {provider}
 
                 [providers.google]
                 client_id = "g"
@@ -1173,19 +1152,30 @@ mod tests {
                 auth_uri = "https://okta.example.com/authorize"
                 token_uri = "https://okta.example.com/token"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         )
     }
 
+    fn named_toml(extra_oauth: &str) -> String {
+        template_toml(extra_oauth, "")
+    }
+
+    fn provider_toml(provider: &str) -> String {
+        template_toml("", provider)
+    }
+
     #[test]
     fn toml_named_providers() {
         let cfg = Config::from_toml_str(&named_toml("")).unwrap();
-        assert!(cfg.root_provider.is_none());
+        assert!(cfg.providers.provider.is_none());
         assert_eq!(cfg.scopes.to_string(), "openid email");
-        assert_eq!(cfg.providers[&id("google")].provider_name, "Google");
-        let okta = &cfg.providers[&id("okta")];
+        assert_eq!(
+            cfg.providers.providers[&id("google")].provider_name,
+            "Google"
+        );
+        let okta = &cfg.providers.providers[&id("okta")];
         assert_eq!(okta.provider_name, "okta");
         assert_eq!(okta.scopes.as_ref().unwrap().to_string(), "openid groups");
         assert_eq!(
@@ -1199,12 +1189,12 @@ mod tests {
     #[test]
     fn toml_skip_issuer_validation() {
         let cfg = Config::from_toml_str(&named_toml("")).unwrap();
-        assert!(!cfg.providers[&id("okta")].skip_issuer_validation);
+        assert!(!cfg.providers.providers[&id("okta")].skip_issuer_validation);
 
         let key = test_cookie_key();
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "c"
                 client_secret = "s"
                 issuer = "https://login.microsoftonline.com/common/v2.0"
@@ -1216,13 +1206,13 @@ mod tests {
                 issuer = "https://login.microsoftonline.com/common/v2.0"
                 skip_issuer_validation = true
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
         let cfg = Config::from_toml_str(&body).unwrap();
         assert!(root(&cfg).skip_issuer_validation);
-        assert!(cfg.providers[&id("entra")].skip_issuer_validation);
+        assert!(cfg.providers.providers[&id("entra")].skip_issuer_validation);
     }
 
     #[test]
@@ -1230,7 +1220,7 @@ mod tests {
         let key = test_cookie_key();
         let body = format!(
             r#"
-                [oauth]
+                [provider]
                 client_id = "c"
                 client_secret = "s"
                 issuer = "https://x"
@@ -1247,18 +1237,18 @@ mod tests {
                 client_secret = "gs"
                 issuer = "https://accounts.google.com"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
         let cfg = Config::from_toml_str(&body).unwrap();
         assert_eq!(root(&cfg).iss_parameter, IssParameter::Ignored);
         assert_eq!(
-            cfg.providers[&id("okta")].iss_parameter,
+            cfg.providers.providers[&id("okta")].iss_parameter,
             IssParameter::Required
         );
         assert_eq!(
-            cfg.providers[&id("google")].iss_parameter,
+            cfg.providers.providers[&id("google")].iss_parameter,
             IssParameter::Auto
         );
 
@@ -1269,7 +1259,7 @@ mod tests {
     #[test]
     fn toml_default_provider() {
         let cfg = Config::from_toml_str(&named_toml(r#"default_provider = "okta""#)).unwrap();
-        assert_eq!(cfg.default_provider, Some(id("okta")));
+        assert_eq!(cfg.providers.default_provider, Some(id("okta")));
 
         let err = Config::from_toml_str(&named_toml(r#"default_provider = "github""#)).unwrap_err();
         assert!(format!("{err:#}").contains("github"));
@@ -1277,27 +1267,27 @@ mod tests {
 
     #[test]
     fn toml_root_and_named_providers() {
-        let cfg = Config::from_toml_str(&named_toml(
+        let cfg = Config::from_toml_str(&provider_toml(
             r#"
-            client_id = "c"
-            client_secret = "s"
-            issuer = "https://x"
-            "#,
+        client_id = "c"
+        client_secret = "s"
+        issuer = "https://x"
+        "#,
         ))
         .unwrap();
         assert_eq!(root(&cfg).client_id, "c");
-        assert_eq!(cfg.providers.len(), 2);
+        assert_eq!(cfg.providers.providers.len(), 2);
 
-        let err = Config::from_toml_str(&named_toml(
+        let err = Config::from_toml_str(&template_toml(
+            r#"default_provider = "google""#,
             r#"
             client_id = "c"
             client_secret = "s"
             issuer = "https://x"
-            default_provider = "google"
             "#,
         ))
         .unwrap_err();
-        assert!(format!("{err:#}").contains("conflicts"));
+        assert!(format!("{err:#}").contains("conflicts"), "{err:#}");
     }
 
     #[test]
@@ -1309,7 +1299,7 @@ mod tests {
                 client_secret = "gs"
                 issuer = "https://accounts.google.com"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );
@@ -1321,7 +1311,7 @@ mod tests {
                 [providers."bad id"]
                 client_id = "x"
 
-                [cookies]
+                [sessions]
                 key = "{key}"
             "#,
         );

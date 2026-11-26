@@ -126,6 +126,7 @@ pub use crate::provider::IssParameter;
 #[cfg(feature = "json-file-user-store")]
 pub use self::storage::JsonFileUserStore;
 
+pub use self::users::InMemoryUserStore;
 pub use self::users::UserStore;
 
 use self::handlers::RouterState;

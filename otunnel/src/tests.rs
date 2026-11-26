@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use cookie::{Cookie, Key};
+use cookie::Cookie;
 use http::{HeaderMap, Request, StatusCode, Uri, header};
 use oath::server::{ProviderId, SessionData, SessionStore as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -54,10 +54,14 @@ async fn upstream() -> (Uri, Recorder) {
     (authority, recorder)
 }
 
+const SESSION_KEY: &str =
+    "TEhlfrAGb3U1RoQ2zL8xaFOnHJ/Eg4Uf8ASXCUNi50tYW2nXG2Ud3cR+L7XQSwPkgn4Or1nYtwccNSYFwZubfQ";
+
 fn config() -> Config {
     config::Config::builder()
         .add_source(config::File::from_str(
-            r#"
+            &format!(
+                r#"
             [oath]
             secure_cookies = false
 
@@ -70,8 +74,9 @@ fn config() -> Config {
             token_uri = "https://idp.example.com/token"
 
             [sessions]
-            key = "a-test-session-signing-key-that-is-long-enough-to-satisfy-cookie-0123456789"
-            "#,
+            key = "{SESSION_KEY}"
+            "#
+            ),
             config::FileFormat::Toml,
         ))
         .build()
@@ -98,7 +103,7 @@ async fn session_cookie(state: &AppState) -> String {
         })
         .await
         .unwrap();
-    let key = Key::from(state.inner.sessions.key.revealed().as_bytes());
+    let key = state.inner.cookie_key.clone();
     let name = state.inner.oauth_router.cookies.session.clone();
     let mut jar = cookie::CookieJar::new();
     jar.signed_mut(&key)

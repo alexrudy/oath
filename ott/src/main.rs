@@ -8,15 +8,18 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::routing::get;
+use cookie::Key;
 use eyre::Context as _;
 use oath::provider::OAuthProviderConfig;
-use oath::server::{InMemorySessionStore, JsonFileUserStore, OAuth2Router, Provider, ProviderId};
+use oath::server::{OAuth2Router, Provider, ProviderId};
 use oath::{Scope, ScopeSet};
+use otool::state::AppState as OtoolState;
+use otool::store::Stores;
 use rust_embed::Embed;
-use storage::LocalDriver;
 use tower_http::trace::TraceLayer;
 
 use crate::embed::EmbedServer;
+use crate::state::AppState;
 
 mod auth;
 mod config;
@@ -25,9 +28,6 @@ mod handlers;
 mod state;
 mod templates;
 mod user;
-
-use crate::state::{AppState, ProviderLink};
-use crate::user::AppUser;
 
 use self::handlers::render_errors;
 
@@ -44,20 +44,23 @@ async fn main() -> eyre::Result<()> {
     let config = load_config().wrap_err("loading configuration")?;
     tracing::info!(
         bind_addr = %config.bind_addr,
-        data_dir = %config.data_dir,
+        store = %config.sessions.store.name(),
         "ott starting",
     );
 
-    // Ensure the data dir exists so the `LocalDriver`-backed user
-    // store has somewhere to write.
-    tokio::fs::create_dir_all(config.data_dir.as_std_path())
-        .await
-        .wrap_err_with(|| format!("creating data_dir {}", config.data_dir))?;
+    let Stores { sessions, users } = config
+        .sessions
+        .store
+        .open(
+            config
+                .sessions
+                .ttl
+                .try_into()
+                .wrap_err("negative sessions.ttl")?,
+        )
+        .await?;
 
-    let driver = LocalDriver::new(config.data_dir.clone());
-    let users: JsonFileUserStore<LocalDriver, AppUser> = JsonFileUserStore::new(driver, "users");
-
-    let sessions = InMemorySessionStore::default();
+    let cookie_key: Key = config.sessions.key.clone().into();
 
     // Build the OAuth2 sub-router from oath. It owns clones of the
     // session and user stores; the AppState below holds the same
@@ -66,7 +69,7 @@ async fn main() -> eyre::Result<()> {
         sessions.clone(),
         users.clone(),
         user::identity_resolver(),
-        config.cookie_key.clone(),
+        cookie_key.clone(),
     )
     .scopes(ensure_openid(config.scopes.clone()))
     .secure_cookies(config.secure_cookies);
@@ -77,10 +80,11 @@ async fn main() -> eyre::Result<()> {
     // startup; only if all of them fail do we give up.
     let planned: Vec<(Option<&ProviderId>, &OAuthProviderConfig, String)> =
         config
-            .root_provider
+            .providers
+            .provider
             .iter()
             .map(|provider| (None, provider, router_config.callback_path()))
-            .chain(config.providers.iter().map(|(id, provider)| {
+            .chain(config.providers.providers.iter().map(|(id, provider)| {
                 (Some(id), provider, router_config.provider_callback_path(id))
             }))
             .collect();
@@ -114,7 +118,7 @@ async fn main() -> eyre::Result<()> {
             failed.join(", ")
         ));
     }
-    if let Some(default) = &config.default_provider {
+    if let Some(default) = &config.providers.default_provider {
         if failed.iter().any(|name| name == default.as_str()) {
             tracing::warn!(provider = %default, "default provider is unavailable");
         } else {
@@ -122,34 +126,29 @@ async fn main() -> eyre::Result<()> {
         }
     }
 
-    let providers: Arc<[ProviderLink]> = oauth
-        .providers()
-        .map(|provider| ProviderLink {
-            name: provider.display_name().to_owned(),
-            login_path: provider.login_path(&router_config),
-            callback_uri: config
+    for provider in oauth.providers() {
+        tracing::info!(
+            provider = %provider.display_name(),
+            login = %provider.login_path(&router_config),
+            redirect_uri = %config
                 .public_uri(&provider.callback_path(&router_config))
                 .to_string(),
-        })
-        .collect();
-    for link in providers.iter() {
-        tracing::info!(
-            provider = %link.name,
-            login = %link.login_path,
-            redirect_uri = %link.callback_uri,
             "provider registered",
         );
     }
 
     let oauth_router = oauth.into_router();
-
+    let providers = config.providers.clone();
     let state = AppState {
         config: Arc::new(config),
         templates: Arc::new(templates::environment()),
-        sessions,
-        users,
-        providers,
-        router_config: Arc::new(router_config),
+        state: OtoolState {
+            oauth_router: router_config.clone(),
+            providers,
+            cookie_key,
+            sessions_store: sessions,
+            users_store: users,
+        },
     };
     let bind_addr = state.config.bind_addr;
 
