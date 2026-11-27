@@ -99,47 +99,58 @@ impl OAuthError {
     }
 
     // Accessor methods
+    /// Get the OAuth Error Code
     pub fn kind(&self) -> &OAuthErrorCode {
         &self.kind
     }
 
+    /// Get the client ID for request that caused the OAuth error
     pub fn client_id(&self) -> Option<&str> {
         self.info.client_id.as_deref()
     }
 
+    /// Get the redirect URI for request that caused the OAuth error
     pub fn redirect_uri(&self) -> Option<&str> {
         self.info.redirect_uri.as_deref()
     }
 
+    /// Get the scope for request that caused the OAuth error
     pub fn scope(&self) -> Option<&str> {
         self.info.scope.as_deref()
     }
 
+    /// Get the state for request that caused the OAuth error
     pub fn state(&self) -> Option<&str> {
         self.info.state.as_deref()
     }
 
+    /// Get the error context message
     pub fn context(&self) -> Option<&str> {
         self.info.context.as_deref()
     }
 
+    /// Get the error backtrace
     pub fn backtrace(&self) -> &Backtrace {
         &self.info.traces.backtrace
     }
 
+    /// Get the error span trace
     pub fn span_trace(&self) -> &SpanTrace {
         &self.info.traces.span_trace
     }
 
     // Actionability methods
+    /// Should clients retry the request?
     pub fn is_retryable(&self) -> bool {
         self.kind.is_retryable()
     }
 
+    /// Was the request caused by the client? Can it be fixed by the client?
     pub fn is_client_fault(&self) -> bool {
         self.kind.is_client_fault()
     }
 
+    /// Was the request caused by the server?
     pub fn is_server_fault(&self) -> bool {
         self.kind.is_server_fault()
     }

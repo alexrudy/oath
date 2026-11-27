@@ -61,6 +61,7 @@ impl Error {
         }
     }
 
+    /// Get a short, user-friendly description of the error
     pub fn user_description(&self) -> Cow<'static, str> {
         match self {
             Error::OAuth(e) => e.kind().description().to_owned().into(),
@@ -88,31 +89,32 @@ impl Error {
     }
 
     // Helper constructors for common error patterns
-    pub fn invalid_request(msg: impl Into<String>) -> Self {
+
+    pub(crate) fn invalid_request(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::InvalidRequest(msg.into()))
     }
 
-    pub fn unauthorized() -> Self {
+    pub(crate) fn unauthorized() -> Self {
         Error::Common(CommonError::Unauthorized)
     }
 
-    pub fn forbidden() -> Self {
+    pub(crate) fn forbidden() -> Self {
         Error::Common(CommonError::Forbidden)
     }
 
-    pub fn internal(msg: impl Into<String>) -> Self {
+    pub(crate) fn internal(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Internal(msg.into()))
     }
 
-    pub fn config(msg: impl Into<String>) -> Self {
+    pub(crate) fn config(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Config(msg.into()))
     }
 
-    pub fn csrf(msg: impl Into<String>) -> Self {
+    pub(crate) fn csrf(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Csrf(msg.into()))
     }
 
-    pub fn mail(msg: impl Into<String>) -> Self {
+    pub(crate) fn mail(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Mail(msg.into()))
     }
 }

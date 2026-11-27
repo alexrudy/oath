@@ -20,6 +20,7 @@ pub struct Cli {
     #[arg(short, long, value_name = "FILE")]
     pub config: Option<String>,
 
+    /// Subcommand to execute
     #[command(subcommand)]
     pub command: Commands,
 }

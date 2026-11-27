@@ -1,34 +1,12 @@
 //! Bastion is a simple OAuth2 Identity provider with Webauthn support
 
-mod auth;
-mod cli;
-mod config;
-mod csrf;
-// Not consumed until the managers are ported to the database.
-#[allow(dead_code, unused_imports)]
-mod db;
-mod error;
-mod handlers;
-mod mail;
-mod models;
-mod oauth;
-mod parameters;
-mod passwords;
-mod server;
-mod r#static;
-mod templates;
-mod views;
-
-#[cfg(test)]
-mod e2e;
-
+use bastion::Config;
+use bastion::Database;
+use bastion::{Cli, Commands};
 use clap::Parser;
-use cli::{Cli, Commands};
-use config::Config;
-use db::Database;
 
 #[tokio::main]
-async fn main() -> error::Result<()> {
+async fn main() -> bastion::error::Result<()> {
     // Initialize tracing
     tracing_subscriber::fmt::init();
 

@@ -166,7 +166,10 @@ pub struct AuthError {
 /// Type of WebAuthn ceremony
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CeremonyType {
+    /// Register a new credential
     Registration,
+
+    /// Authenticate an existing credential
     Authentication,
 }
 
@@ -218,48 +221,57 @@ impl AuthError {
         AuthErrorBuilder::new(kind)
     }
 
-    // Accessor methods
+    /// Get the error kind
     pub fn kind(&self) -> AuthErrorKind {
         self.kind
     }
 
+    /// Get the associated account email
     pub fn email(&self) -> Option<&str> {
         self.email.as_deref()
     }
 
+    /// Get the associated account ID
     pub fn account_id(&self) -> Option<Uuid> {
         self.account_id
     }
 
+    /// Get the associated credential ID
     pub fn credential_id(&self) -> Option<&str> {
         self.credential_id.as_deref()
     }
 
+    /// Get the associated ceremony type
     pub fn ceremony_type(&self) -> Option<CeremonyType> {
         self.ceremony_type
     }
 
+    /// Get the error context
     pub fn context(&self) -> Option<&str> {
         self.context.as_deref()
     }
 
+    /// Get the error backtrace
     pub fn backtrace(&self) -> &Backtrace {
         &self.traces.backtrace
     }
 
+    /// Get the error span trace
     pub fn span_trace(&self) -> &SpanTrace {
         &self.traces.span_trace
     }
 
-    // Actionability methods
+    /// Check if the error is retryable
     pub fn is_retryable(&self) -> bool {
         self.kind.is_retryable()
     }
 
+    /// Check if the error is a client fault
     pub fn is_client_fault(&self) -> bool {
         self.kind.is_client_fault()
     }
 
+    /// Check if the error is a server fault
     pub fn is_server_fault(&self) -> bool {
         self.kind.is_server_fault()
     }
