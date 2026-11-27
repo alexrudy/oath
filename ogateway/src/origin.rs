@@ -11,9 +11,7 @@ use eyre::Context as _;
 use http::Uri;
 use http::request::Parts;
 use http::uri::Scheme;
-use oath::server::{
-    ExtractRedirect, ForwardedHeader, ServerError, TrustedHeader, XForwardedHeaders,
-};
+use oath::server::{BoxError, ExtractRedirect, ForwardedHeader, TrustedHeader, XForwardedHeaders};
 use serde::{Deserialize, Serialize};
 
 /// Where to read the request's public origin from.
@@ -130,7 +128,7 @@ impl TryFrom<&OriginConfig> for OriginExtractor {
 }
 
 impl ExtractRedirect for OriginExtractor {
-    async fn from_request_parts(&self, request: &mut Parts) -> Result<Uri, ServerError> {
+    async fn from_request_parts(&self, request: &mut Parts) -> Result<Uri, BoxError> {
         match self {
             Self::Fixed(origin) => origin.from_request_parts(request).await,
             Self::TrustedHeader(extractor) => extractor.from_request_parts(request).await,

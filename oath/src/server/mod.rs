@@ -92,7 +92,6 @@ mod config;
 mod error;
 mod handlers;
 mod identity;
-mod redirect;
 mod registry;
 mod session;
 
@@ -116,12 +115,13 @@ pub use self::config::{CookieNames, OAuth2RouterConfig};
 pub use self::error::{BoxError, ServerError};
 pub use self::handlers::is_user_denied;
 pub use self::identity::{IdTokenSet, Identity, IdentityError, IdentityResolver};
-pub use self::redirect::{
-    ExtractRedirect, ForwardedError, ForwardedHeader, TrustedHeader, XForwardedHeaders,
-};
 pub use self::registry::{InvalidProviderId, IssParameterError, Provider, ProviderId};
 pub use self::session::{InMemorySessionStore, SessionData, SessionId, SessionStore};
 pub use crate::provider::IssParameter;
+
+pub use oath_redirect::extract::{
+    ExtractRedirect, ForwardedError, ForwardedHeader, TrustedHeader, XForwardedHeaders,
+};
 
 #[cfg(feature = "json-file-user-store")]
 pub use self::storage::JsonFileUserStore;

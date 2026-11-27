@@ -4,6 +4,8 @@ use std::borrow::Cow;
 
 use http::Uri;
 
+pub mod extract;
+
 /// Decode a proposed redirect URI as a `Cow<str>`, returning `None` if decoding fails.
 pub fn decode_redirect_uri(proposed: Option<&'_ str>) -> Option<Cow<'_, str>> {
     if let Some(proposed) = proposed {

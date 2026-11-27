@@ -2627,6 +2627,8 @@ version = "0.11.0"
 dependencies = [
  "data-encoding",
  "http",
+ "hyproxy",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

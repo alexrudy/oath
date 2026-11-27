@@ -8,6 +8,7 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect};
 use cookie::{Cookie, CookieJar, Key, SameSite};
+use oath_redirect::extract::ExtractRedirect;
 use oath_types::token::OAuthErrorCode;
 use serde::Deserialize;
 
@@ -19,7 +20,6 @@ use crate::token::CLOCK_DRIFT_OFFSET;
 use super::config::OAuth2RouterConfig;
 use super::error::ServerError;
 use super::identity::{Identity, IdentityResolver};
-use super::redirect::ExtractRedirect;
 use super::registry::Provider;
 use super::session::{SessionData, SessionId, SessionStore};
 use super::users::UserStore;
@@ -100,9 +100,13 @@ where
     // `PendingAuthorization` records the value sent so the token
     // exchange can repeat it.
     if let Some(extract) = &redirect {
-        let origin = extract.from_request_parts(&mut parts).await?;
+        let origin = extract
+            .from_request_parts(&mut parts)
+            .await
+            .map_err(ServerError::ProxyCallback)?;
         let callback =
-            super::redirect::callback_uri(&origin, &provider.callback_path(&state.config))?;
+            oath_redirect::extract::callback_uri(&origin, &provider.callback_path(&state.config))
+                .map_err(ServerError::ProxyCallback)?;
         auth_uri = auth_uri.with_redirect(callback);
     }
 

@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 data-encoding.workspace = true
 http.workspace = true
+hyproxy.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [lints]
