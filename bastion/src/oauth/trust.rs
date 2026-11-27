@@ -303,6 +303,7 @@ impl TrustedPublisherManager {
     /// whose token already passed every other check, so it reveals nothing to a
     /// stranger. Only genuine server faults (the database, signing) return anything
     /// else.
+    #[allow(clippy::too_many_arguments)]
     pub async fn mint_publisher_token(
         &self,
         db: &Database,

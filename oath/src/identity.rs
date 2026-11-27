@@ -152,7 +152,7 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
                     if err.to_string().starts_with("missing field") =>
                 {
                     let msg = err.to_string();
-                    if let Some(field) = msg.split('`').skip(1).next() {
+                    if let Some(field) = msg.split('`').nth(1) {
                         OIDCTokenError::MissingField(field.to_owned().into())
                     } else {
                         OIDCTokenError::MalformedIdToken

@@ -131,7 +131,7 @@ impl Error {
     /// full error is logged by the middleware instead.
     pub fn as_json_response(&self) -> Response {
         let body = Json(OAuthErrorResponse {
-            code: self.oauth_error_code().into(),
+            code: self.oauth_error_code(),
             error_description: Some(self.public_description().into()),
             error_uri: None,
         });

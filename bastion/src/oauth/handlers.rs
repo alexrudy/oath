@@ -306,7 +306,7 @@ async fn handle_authorization_code_grant(
         .oauth_manager
         .client(&state.db, &client_creds.client_id)
         .await?;
-    authenticate_client(&client, presented_secret.as_deref())?;
+    authenticate_client(&client, presented_secret)?;
 
     // Exchange authorization code for grant
     let grant = state
@@ -411,7 +411,7 @@ async fn handle_refresh_token_grant(
 
     // Look up and authenticate the client
     let client = state.oauth_manager.client(&state.db, &claims.aud).await?;
-    authenticate_client(&client, presented_secret.as_deref())?;
+    authenticate_client(&client, presented_secret)?;
 
     // Reload the account the token was issued to, to confirm it is still active.
     // The token names it by id, so a token issued to an account that was deleted

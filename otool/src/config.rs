@@ -118,7 +118,7 @@ impl<'de> Deserialize<'de> for B64Key {
         let s: String = serde::Deserialize::deserialize(deserializer)?;
         let bytes = data_encoding::BASE64_NOPAD
             .decode(s.as_bytes())
-            .map_err(|e| serde::de::Error::custom(e))?;
+            .map_err(serde::de::Error::custom)?;
         Ok(Self(bytes))
     }
 }

@@ -151,7 +151,7 @@ impl OAuth2RouterConfig {
         // version of the path.
         let Some(target) = return_to
             .and_then(|value| oath_redirect::sanitize_return_to(value))
-            .and_then(|value| self.sanitize_return_to(&value))
+            .and_then(|value| self.sanitize_return_to(value))
             .and_then(|value| oath_redirect::encode_return_to_str(&value))
         else {
             return path.to_owned();
