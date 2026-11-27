@@ -32,7 +32,7 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        if let Some(handle) = self.handle.take().and_then(|h| Arc::into_inner(h)) {
+        if let Some(handle) = self.handle.take().and_then(Arc::into_inner) {
             handle.abort();
         }
     }

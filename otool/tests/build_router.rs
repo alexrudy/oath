@@ -72,7 +72,7 @@ async fn multiple_providers_without_default_get_a_chooser() {
     let location = resp.location().unwrap();
     assert!(location.starts_with("https://okta.example.com/authorize?"));
     assert_eq!(
-        redirect_uri(&location),
+        redirect_uri(location),
         "https://gw.example.com/auth/okta/callback"
     );
 }
@@ -103,13 +103,13 @@ async fn legacy_provider_keeps_root_callback() {
     let location = resp.location().unwrap();
     assert!(location.starts_with("https://bastion.example.com/authorize?"));
     assert_eq!(
-        redirect_uri(&location),
+        redirect_uri(location),
         "https://gw.example.com/auth/callback"
     );
 
     let resp = router.get("/auth/google/login").await.unwrap();
     assert_eq!(
-        redirect_uri(&resp.location().unwrap()),
+        redirect_uri(resp.location().unwrap()),
         "https://gw.example.com/auth/google/callback"
     );
 }
