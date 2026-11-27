@@ -56,7 +56,7 @@ impl TokenClaims {
     }
 }
 
-/// Type of token
+/// Type of csrf token
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TokenType {

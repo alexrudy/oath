@@ -17,7 +17,7 @@ use hyperdriver::{
     Server,
     server::{ServerProtocolExt, conn::Acceptor},
 };
-
+use oath_redirect::config::OriginExtractor;
 use otool::{
     auth::OptionalCurrentUser, build_router, middleware::standard_layers, router_with_chooser,
     state::AppState,
@@ -26,10 +26,8 @@ use systemd_connector::sockets;
 use tower::ServiceExt;
 
 use self::config::Config;
-use self::origin::OriginExtractor;
 
 mod config;
-mod origin;
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -43,7 +41,7 @@ struct Cli {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     otool::telemetry::init_tracing("info");
 
     let args = Cli::parse();

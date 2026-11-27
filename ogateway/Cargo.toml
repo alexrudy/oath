@@ -20,6 +20,7 @@ eyre.workspace = true
 http.workspace = true
 hyperdriver.workspace = true
 oath = { workspace = true, features = ["server"] }
+oath-redirect.workspace = true
 otool.workspace = true
 serde.workspace = true
 systemd-connector.workspace = true

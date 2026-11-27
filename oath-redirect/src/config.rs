@@ -7,12 +7,14 @@
 
 use std::str::FromStr as _;
 
-use eyre::Context as _;
 use http::Uri;
 use http::request::Parts;
 use http::uri::Scheme;
-use oath::server::{BoxError, ExtractRedirect, ForwardedHeader, TrustedHeader, XForwardedHeaders};
 use serde::{Deserialize, Serialize};
+
+use crate::extract::{
+    BoxError, ExtractRedirect, ForwardedHeader, TrustedHeader, XForwardedHeaders,
+};
 
 /// Where to read the request's public origin from.
 ///
@@ -89,25 +91,26 @@ pub enum OriginExtractor {
 }
 
 impl TryFrom<&OriginConfig> for OriginExtractor {
-    type Error = eyre::Report;
+    type Error = BoxError;
 
     fn try_from(config: &OriginConfig) -> Result<Self, Self::Error> {
         Ok(match config {
             OriginConfig::Fixed { origin } => {
                 let uri: Uri = origin
                     .parse()
-                    .with_context(|| format!("invalid server.origin.origin {origin:?}"))?;
+                    .map_err(|_| format!("invalid server.origin.origin {origin:?}"))?;
                 if uri.scheme().is_none() || uri.authority().is_none() {
-                    eyre::bail!(
+                    return Err(format!(
                         "server.origin.origin {origin:?} must include a scheme and host, \
                          e.g. https://gw.example.com"
-                    );
+                    )
+                    .into());
                 }
                 Self::Fixed(uri)
             }
             OriginConfig::TrustedHeader { header } => Self::TrustedHeader(TrustedHeader::from(
                 http::HeaderName::from_str(header)
-                    .with_context(|| format!("invalid trusted header name {header:?}"))?,
+                    .map_err(|_| format!("invalid trusted header name {header:?}"))?,
             )),
             OriginConfig::Forwarded { default_scheme } => {
                 let mut extractor = ForwardedHeader::new();

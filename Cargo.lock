@@ -2628,7 +2628,9 @@ dependencies = [
  "data-encoding",
  "http",
  "hyproxy",
+ "serde",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -2682,6 +2684,7 @@ dependencies = [
  "http",
  "hyperdriver",
  "oath",
+ "oath-redirect",
  "otool",
  "serde",
  "systemd-connector",

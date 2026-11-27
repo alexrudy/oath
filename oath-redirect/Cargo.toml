@@ -10,8 +10,12 @@ publish.workspace = true
 data-encoding.workspace = true
 http.workspace = true
 hyproxy.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

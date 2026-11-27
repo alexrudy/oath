@@ -2,10 +2,9 @@ use std::path::Path;
 
 use config::ConfigError;
 use oath::server::OAuth2RouterConfig;
+use oath_redirect::config::OriginConfig;
 use otool::config::{ProvidersConfig, SessionsConfig};
 use serde::{Deserialize, Serialize};
-
-use crate::origin::OriginConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -129,8 +128,8 @@ impl ServerConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::origin::DefaultScheme;
     use oath::provider::IssParameter;
+    use oath_redirect::config::DefaultScheme;
 
     fn server(toml: &str) -> ServerConfig {
         config::Config::builder()

@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use http::Uri;
 
+pub mod config;
 pub mod extract;
 
 /// Decode a proposed redirect URI as a `Cow<str>`, returning `None` if decoding fails.
