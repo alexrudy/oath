@@ -1,10 +1,26 @@
 //! RFC 6749 §4.1.3 — Authorization Code grant (with optional PKCE).
 
-use http::Uri;
+use base64::Engine as _;
+use http::{HeaderMap, Uri};
 
 use oath_pkce::PkceVerifier;
 
 use super::IntoFields;
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum InvalidClientCredentials {
+    #[error("invalid Authorization header")]
+    InvalidAuthorizationHeader,
+
+    #[error("invalid Basic credentials")]
+    InvalidBasicCredentials,
+
+    #[error("client_id mismatch in Basic auth")]
+    ClientIdMismatch,
+
+    #[error("client_id not provided")]
+    MissingClientId,
+}
 
 /// Client credentials for the authorization code request.
 #[derive(Debug, Clone)]
@@ -14,6 +30,66 @@ pub struct ClientCredentials {
 
     /// The client secret used to authenticate the client.
     pub client_secret: Option<String>,
+}
+
+impl ClientCredentials {
+    /// Extracts the client credentials from the request.
+    pub fn extract(&self, headers: &HeaderMap) -> Result<Self, InvalidClientCredentials> {
+        if let Some(value) = headers.get(http::header::AUTHORIZATION) {
+            let value = value
+                .to_str()
+                .map_err(|_| InvalidClientCredentials::InvalidAuthorizationHeader)?;
+            if let Some(b64) = value.strip_prefix("Basic ") {
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
+                let decoded = String::from_utf8(decoded)
+                    .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
+                let (id, secret) = decoded
+                    .split_once(':')
+                    .ok_or_else(|| InvalidClientCredentials::InvalidBasicCredentials)?;
+                // RFC 6749 §2.3.1: client_id and secret are form-url-encoded in Basic auth.
+                let id = percent_encoding::percent_decode_str(id)
+                    .decode_utf8()
+                    .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
+
+                if id != self.client_id {
+                    return Err(InvalidClientCredentials::ClientIdMismatch);
+                }
+                let secret = percent_encoding::percent_decode_str(secret)
+                    .decode_utf8()
+                    .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
+                return Ok(ClientCredentials {
+                    client_id: id.into_owned(),
+                    client_secret: Some(secret.into_owned()),
+                });
+            }
+        }
+        Ok(ClientCredentials {
+            client_id: self.client_id.clone(),
+            client_secret: self.client_secret.clone(),
+        })
+    }
+
+    /// Encodes the client credentials as a `Basic` authorization header value.
+    pub fn encode(&self) -> http::HeaderValue {
+        use base64::prelude::BASE64_STANDARD;
+        use base64::write::EncoderWriter;
+        use std::io::Write;
+
+        let mut buf = b"Basic ".to_vec();
+        {
+            let mut encoder = EncoderWriter::new(&mut buf, &BASE64_STANDARD);
+            let _ = write!(encoder, "{}:", self.client_id);
+            if let Some(password) = self.client_secret.as_deref() {
+                let _ = write!(encoder, "{password}");
+            }
+        }
+        let mut header =
+            http::HeaderValue::from_bytes(&buf).expect("base64 is always valid HeaderValue");
+        header.set_sensitive(true);
+        header
+    }
 }
 
 /// Request a token by exchanging an authorization code.
@@ -85,5 +161,75 @@ impl IntoFields for AuthorizationCodeRequest {
         }
 
         fields
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grant::TokenRequest;
+
+    fn extract_secret(
+        creds: Option<&ClientCredentials>,
+        headers: &HeaderMap,
+    ) -> Result<Option<String>, InvalidClientCredentials> {
+        creds
+            .and_then(|c| c.extract(headers).map(|r| r.client_secret).transpose())
+            .transpose()
+    }
+
+    #[test]
+    fn test_extract_client_secret_post_and_basic() {
+        let base = TokenRequest {
+            client_id: Some("conf".into()),
+            client_secret: Some("formsecret".into()),
+            grant_type: "authorization_code".into(),
+            code: Some("code".into()),
+            code_verifier: Some(PkceVerifier::generate()),
+            redirect_uri: Some("redirect_uri".into()),
+            ..Default::default()
+        };
+
+        let grant = base.clone().validate().unwrap();
+
+        // client_secret_post (form body)
+        let headers = HeaderMap::new();
+        assert_eq!(
+            extract_secret(grant.client_credentials(), &headers)
+                .unwrap()
+                .as_deref(),
+            Some("formsecret")
+        );
+
+        // client_secret_basic (Authorization header)
+        let mut headers = HeaderMap::new();
+        let creds = base64::engine::general_purpose::STANDARD.encode("conf:basicsecret");
+        headers.insert(
+            http::header::AUTHORIZATION,
+            http::HeaderValue::from_str(&format!("Basic {creds}")).unwrap(),
+        );
+        let req = TokenRequest {
+            client_secret: None,
+            ..base.clone()
+        };
+
+        let grant = req.clone().validate().unwrap();
+
+        assert_eq!(
+            extract_secret(grant.client_credentials(), &headers)
+                .unwrap()
+                .as_deref(),
+            Some("basicsecret")
+        );
+
+        // Basic client_id mismatch is rejected
+        let req = TokenRequest {
+            client_id: Some("other".into()),
+            client_secret: None,
+            ..base
+        };
+        let grant = req.clone().validate().unwrap();
+
+        assert!(extract_secret(grant.client_credentials(), &headers).is_err());
     }
 }

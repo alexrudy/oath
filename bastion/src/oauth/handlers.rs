@@ -14,7 +14,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
-use base64::Engine;
 use http::Uri;
 use jaws::key::JsonWebKey;
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
@@ -152,11 +151,19 @@ pub async fn token(
         tracing::Span::current().record("client_id", tracing::field::display(client_id));
     }
 
-    // Extract any presented client secret (Basic header or form body)
-    let presented_secret = extract_client_secret(&headers, &req)?;
-
     // Validate the token request
     let grant_request = req.validate().map_err(Error::invalid_request)?;
+
+    // Extract any presented client secret (Basic header or form body)
+    let credentials = grant_request
+        .client_credentials()
+        .map(|c| c.extract(&headers))
+        .transpose()
+        .map_err(|error| Error::invalid_request(error.to_string()))?;
+
+    let presented_secret = credentials
+        .as_ref()
+        .and_then(|c| c.client_secret.as_deref());
 
     match grant_request {
         GrantRequest::AuthorizationCode(auth) => {
@@ -240,43 +247,6 @@ fn verify_pkce_for_grant(
     }
 }
 
-/// Extract a presented client secret from the `Authorization: Basic` header
-/// (client_secret_basic) or the request body (client_secret_post).
-fn extract_client_secret(headers: &HeaderMap, req: &TokenRequest) -> Result<Option<String>> {
-    if let Some(value) = headers.get(axum::http::header::AUTHORIZATION) {
-        let value = value
-            .to_str()
-            .map_err(|_| Error::invalid_request("invalid Authorization header"))?;
-        if let Some(b64) = value.strip_prefix("Basic ") {
-            let decoded = base64::engine::general_purpose::STANDARD
-                .decode(b64.trim())
-                .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
-            let decoded = String::from_utf8(decoded)
-                .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
-            let (id, secret) = decoded
-                .split_once(':')
-                .ok_or_else(|| Error::invalid_request("invalid Basic credentials"))?;
-            // RFC 6749 §2.3.1: client_id and secret are form-url-encoded in Basic auth.
-            let id = percent_encoding::percent_decode_str(id)
-                .decode_utf8()
-                .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
-
-            if req
-                .client_id
-                .as_deref()
-                .is_none_or(|client_id| id != client_id)
-            {
-                return Err(Error::invalid_request("client_id mismatch in Basic auth"));
-            }
-            let secret = percent_encoding::percent_decode_str(secret)
-                .decode_utf8()
-                .map_err(|_| Error::invalid_request("invalid Basic credentials"))?;
-            return Ok(Some(secret.into_owned()));
-        }
-    }
-    Ok(req.client_secret.clone())
-}
-
 /// Build an ID token when the granted scope contains `openid`; otherwise `None`.
 fn build_id_token(
     state: &AppState,
@@ -311,7 +281,7 @@ fn build_id_token(
 async fn handle_authorization_code_grant(
     state: &AppState,
     req: AuthorizationCodeRequest,
-    presented_secret: Option<String>,
+    presented_secret: Option<&str>,
 ) -> Result<Json<TokenResponse>> {
     if req.code.is_empty() {
         return Err(Error::invalid_request(
@@ -416,7 +386,7 @@ async fn handle_authorization_code_grant(
 async fn handle_refresh_token_grant(
     state: &AppState,
     req: RefreshRequest,
-    presented_secret: Option<String>,
+    presented_secret: Option<&str>,
 ) -> Result<Json<TokenResponse>> {
     if req.refresh_token.revealed().is_empty() {
         return Err(Error::invalid_request(
@@ -803,6 +773,7 @@ mod tests {
 
     use super::*;
     use crate::passwords::Password;
+    use base64::Engine as _;
     use oath_types::token::TokenKind;
     use sha2::Digest;
 
@@ -875,46 +846,6 @@ mod tests {
         let client = confidential_client(&secret);
         let grant = grant_for("conf");
         assert!(verify_pkce_for_grant(&client, &grant, None).is_ok());
-    }
-
-    #[test]
-    fn test_extract_client_secret_post_and_basic() {
-        let base = TokenRequest {
-            client_id: Some("conf".into()),
-            client_secret: Some("formsecret".into()),
-            ..Default::default()
-        };
-
-        // client_secret_post (form body)
-        let headers = HeaderMap::new();
-        assert_eq!(
-            extract_client_secret(&headers, &base).unwrap().as_deref(),
-            Some("formsecret")
-        );
-
-        // client_secret_basic (Authorization header)
-        let mut headers = HeaderMap::new();
-        let creds = base64::engine::general_purpose::STANDARD.encode("conf:basicsecret");
-        headers.insert(
-            axum::http::header::AUTHORIZATION,
-            axum::http::HeaderValue::from_str(&format!("Basic {creds}")).unwrap(),
-        );
-        let req = TokenRequest {
-            client_secret: None,
-            ..base.clone()
-        };
-        assert_eq!(
-            extract_client_secret(&headers, &req).unwrap().as_deref(),
-            Some("basicsecret")
-        );
-
-        // Basic client_id mismatch is rejected
-        let req = TokenRequest {
-            client_id: Some("other".into()),
-            client_secret: None,
-            ..base
-        };
-        assert!(extract_client_secret(&headers, &req).is_err());
     }
 
     #[test]

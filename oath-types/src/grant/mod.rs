@@ -186,17 +186,11 @@ impl GrantRequest {
         }
     }
 
-    /// Returns the client ID of this request, if available.
-    pub fn client_id(&self) -> Option<&str> {
+    /// Returns the client credentials of this request, if available.
+    pub fn client_credentials(&self) -> Option<&ClientCredentials> {
         match self {
-            Self::ClientCredentials(_) => None,
-            Self::AuthorizationCode(r) => r
-                .client_credentials
-                .as_ref()
-                .map(|cc| cc.client_id.as_str()),
-            Self::Refresh(_) => None,
-            Self::DeviceCode(_) => None,
-            Self::TokenExchange(_) => None,
+            Self::AuthorizationCode(r) => r.client_credentials.as_ref(),
+            _ => None,
         }
     }
 
