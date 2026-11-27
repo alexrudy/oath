@@ -6,11 +6,11 @@
 //! endpoint, matching the flow described in the worked example in
 //! `oath/PLAN.md`.
 
-use api_client::mock::MockService;
 use http::{HeaderMap, HeaderValue, StatusCode};
 use oath::{
     AuthorizationUrl, CallbackError, PendingAuthorization, ScopeSet, StateToken, TokenEndpoint,
 };
+use oath_testing::mock::ScriptedMock;
 use oath_types::token::OAuthErrorCode;
 use secret::Secret;
 
@@ -28,7 +28,7 @@ fn json_body() -> (StatusCode, HeaderMap, Vec<u8>) {
     )
 }
 
-fn endpoint(mock: MockService) -> TokenEndpoint {
+fn endpoint(mock: ScriptedMock) -> TokenEndpoint {
     TokenEndpoint::builder()
         .client_id("the-client")
         .client_secret(Secret::from("the-secret"))
@@ -46,9 +46,9 @@ fn endpoint(mock: MockService) -> TokenEndpoint {
 
 #[tokio::test]
 async fn end_to_end_login_round_trip() {
-    let mut mock = MockService::new();
+    let mock = ScriptedMock::new();
     let (status, headers, body) = json_body();
-    mock.add("/oauth/token", status, headers, body);
+    mock.enqueue("/oauth/token", status, headers, body);
     let endpoint = endpoint(mock);
 
     // /auth/login: pin the state so we can simulate the provider echoing it.
@@ -99,7 +99,7 @@ async fn callback_with_wrong_state_short_circuits_before_exchange() {
     // No `mock.add` for "/oauth/token" — if `complete` tries to exchange,
     // the mock will panic, proving the state check happens *before* any
     // network call.
-    let endpoint = endpoint(MockService::new());
+    let endpoint = endpoint(ScriptedMock::new());
 
     let (_url, pending) = AuthorizationUrl::new(&endpoint)
         .begin()
@@ -115,13 +115,13 @@ async fn callback_with_wrong_state_short_circuits_before_exchange() {
 
 #[tokio::test]
 async fn callback_propagates_token_endpoint_errors() {
-    let mut mock = MockService::new();
+    let mock = ScriptedMock::new();
     let mut headers = HeaderMap::new();
     headers.insert(
         http::header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
     );
-    mock.add(
+    mock.enqueue(
         "/oauth/token",
         StatusCode::BAD_REQUEST,
         headers,

@@ -469,7 +469,7 @@ impl TokenEndpointBuilder {
     }
 
     /// Inject a transport service. Intended primarily for tests using
-    /// `api_client::mock::MockService`; production callers should
+    /// `oath_testing::mock::ScriptedMock`; production callers should
     /// usually rely on the default TLS-enabled transport.
     pub fn transport<S>(mut self, service: S) -> Self
     where
@@ -522,10 +522,10 @@ fn default_transport() -> SharedClientService<Body, Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api_client::mock::MockService;
     use http::StatusCode;
 
     use oath_pkce::PkceVerifier;
+    use oath_testing::mock::ScriptedMock;
     use oath_types::ScopeSet;
     use oath_types::grant::{AuthorizationCodeRequest, ClientCredentialsRequest, RefreshRequest};
     use oath_types::token::TokenType;
@@ -534,16 +534,7 @@ mod tests {
         "https://example.com/oauth/token".parse().unwrap()
     }
 
-    fn json_response(status: StatusCode, body: &[u8]) -> (StatusCode, http::HeaderMap, Vec<u8>) {
-        let mut headers = http::HeaderMap::new();
-        headers.insert(
-            http::header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
-        );
-        (status, headers, body.to_vec())
-    }
-
-    fn endpoint_with(mock: MockService) -> TokenEndpoint {
+    fn endpoint_with(mock: ScriptedMock) -> TokenEndpoint {
         TokenEndpoint::builder()
             .client_id("the-client")
             .client_secret(Secret::from("the-secret"))
@@ -567,12 +558,13 @@ mod tests {
 
     #[tokio::test]
     async fn client_credentials_happy_path() {
-        let mut mock = MockService::new();
-        let (status, headers, body) = json_response(
+        let mock = ScriptedMock::new();
+
+        mock.enqueue_json(
+            "/oauth/token",
             StatusCode::OK,
             br#"{"access_token":"atok","token_type":"Bearer","expires_in":3600}"#,
         );
-        mock.add("/oauth/token", status, headers, body);
         let endpoint = endpoint_with(mock);
 
         let scope: ScopeSet = "read write".parse().unwrap();
@@ -589,12 +581,13 @@ mod tests {
 
     #[tokio::test]
     async fn authorization_code_with_pkce_happy_path() {
-        let mut mock = MockService::new();
-        let (status, headers, body) = json_response(
+        let mock = ScriptedMock::new();
+
+        mock.enqueue_json(
+            "/oauth/token",
             StatusCode::OK,
             br#"{"access_token":"a","token_type":"Bearer","refresh_token":"r","expires_in":600}"#,
         );
-        mock.add("/oauth/token", status, headers, body);
 
         let endpoint = TokenEndpoint::builder()
             .client_id("c")
@@ -616,12 +609,13 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_grant_happy_path() {
-        let mut mock = MockService::new();
-        let (status, headers, body) = json_response(
+        let mock = ScriptedMock::new();
+
+        mock.enqueue_json(
+            "/oauth/token",
             StatusCode::OK,
             br#"{"access_token":"new","token_type":"Bearer"}"#,
         );
-        mock.add("/oauth/token", status, headers, body);
         let endpoint = endpoint_with(mock);
 
         let refresh = Secret::from("old-refresh");
@@ -634,12 +628,12 @@ mod tests {
 
     #[tokio::test]
     async fn oauth2_error_body_maps_to_token_error() {
-        let mut mock = MockService::new();
-        let (status, headers, body) = json_response(
+        let mock = ScriptedMock::new();
+        mock.enqueue_json(
+            "/oauth/token",
             StatusCode::BAD_REQUEST,
             br#"{"error":"invalid_grant","error_description":"bad code"}"#,
         );
-        mock.add("/oauth/token", status, headers, body);
         let endpoint = endpoint_with(mock);
 
         let err = endpoint
@@ -658,10 +652,12 @@ mod tests {
 
     #[tokio::test]
     async fn non_oauth2_error_falls_back_to_bad_response() {
-        let mut mock = MockService::new();
-        let (status, headers, body) =
-            json_response(StatusCode::INTERNAL_SERVER_ERROR, b"upstream is on fire");
-        mock.add("/oauth/token", status, headers, body);
+        let mock = ScriptedMock::new();
+        mock.enqueue_json(
+            "/oauth/token",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            b"upstream is on fire",
+        );
         let endpoint = endpoint_with(mock);
 
         let err = endpoint

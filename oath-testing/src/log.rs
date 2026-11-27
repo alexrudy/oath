@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex, Once},
 };
 
+use tokio::runtime::RuntimeFlavor;
 use tracing_subscriber::fmt::MakeWriter;
 
 /// What was logged on this thread while the guard from [`capture_logs`] is alive.
@@ -71,6 +72,11 @@ impl Drop for CaptureGuard {
 /// here: `tracing` caches whether each log call site is enabled, and tests
 /// running in parallel race over that cache, so some capture nothing.
 pub fn capture_logs() -> (Logs, CaptureGuard) {
+    debug_assert_eq!(
+        tokio::runtime::Handle::current().runtime_flavor(),
+        RuntimeFlavor::CurrentThread,
+        "capture_logs requires a current-thread runtime"
+    );
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         let subscriber = tracing_subscriber::fmt()

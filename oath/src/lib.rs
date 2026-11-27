@@ -59,7 +59,7 @@
 //!     .auth_uri("https://provider.example.com/oauth/authorize".parse()?)
 //!     .token_uri("https://provider.example.com/oauth/token".parse()?)
 //!     .redirect_uri("https://app.example.com/auth/callback".parse()?)
-//! #   .transport(api_client::mock::MockService::new())
+//! #   .transport(oath_testing::mock::ScriptedMock::new())
 //!     .build()?;
 //!
 //! // /auth/login: build the redirect URL plus the bundle to persist.

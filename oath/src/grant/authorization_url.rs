@@ -169,9 +169,10 @@ mod tests {
     use crate::error::MetadataError;
 
     use super::*;
-    use api_client::mock::MockService;
     use secret::Secret;
     use std::collections::HashMap;
+
+    use oath_testing::mock::ScriptedMock;
 
     fn endpoint() -> TokenEndpoint {
         // Inject a no-op transport so we don't pay the cost of building a
@@ -188,7 +189,7 @@ mod tests {
             )
             .token_uri("https://accounts.example.com/oauth/token".parse().unwrap())
             .redirect_uri("https://app.example.com/cb".parse().unwrap())
-            .transport(MockService::new())
+            .transport(ScriptedMock::new())
             .build()
             .unwrap()
     }
@@ -230,7 +231,7 @@ mod tests {
         let endpoint = TokenEndpoint::builder()
             .client_id("x")
             .token_uri("https://example.com/token".parse().unwrap())
-            .transport(MockService::new())
+            .transport(ScriptedMock::new())
             .build()
             .unwrap();
         let err = AuthorizationUrl::new(&endpoint).begin().unwrap_err();

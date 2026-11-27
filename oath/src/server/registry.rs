@@ -345,6 +345,8 @@ impl Provider {
 
 #[cfg(test)]
 mod tests {
+    use oath_testing::mock::ScriptedMock;
+
     use super::*;
 
     #[test]
@@ -388,7 +390,7 @@ mod tests {
             .client_id("c")
             .token_uri("https://idp.example.com/token".parse().unwrap())
             .authorization_response_iss_parameter_supported(supported)
-            .transport(api_client::mock::MockService::new());
+            .transport(ScriptedMock::new());
         if let Some(issuer) = issuer {
             builder = builder.issuer(issuer);
         }
