@@ -1,17 +1,16 @@
 //! Test fixtures for trusted publishing: a stand-in for the external OIDC
 //! issuer (GitHub), and a way to read what the server logs.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use jaws::key::{JwkSet, PublicWebKey};
 use jiff::Timestamp;
 use oath_testing::jwt::KeySet;
 use uuid::Uuid;
 
-use crate::config::{Config, TrustedIssuerConfig};
-use crate::db::Database;
-use crate::models::{TrustedIssuer, TrustedPublisher, WebKeySet};
+use crate::models::{TrustedIssuer, TrustedPublisher};
+
+pub(crate) use crate::testing::trust_keys;
 
 /// Key generation is slow, so the two keys are made once for the whole test run.
 static TRUSTED: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
@@ -54,28 +53,6 @@ impl TrustedKeySet for KeySet {
     fn token(&self, audience: &str, jti: &str) -> String {
         self.sign(self.claims(audience, jti))
     }
-}
-
-/// Trust this issuer: add it to the configuration, and store its keys.
-pub async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<PublicWebKey>) {
-    let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
-    config.trusted.issuers.insert(
-        TrustedIssuer::GitHub,
-        TrustedIssuerConfig {
-            claims,
-            jwks_uri: Some("https://issuer.example/jwks".into()),
-            ..Default::default()
-        },
-    );
-    db.web_keys()
-        .insert(WebKeySet {
-            issuer: TrustedIssuer::GitHub.to_string(),
-            uri: "https://issuer.example/jwks".parse().unwrap(),
-            keys: Arc::new(keys),
-            fetched_at: Timestamp::now(),
-        })
-        .await
-        .expect("store issuer keys");
 }
 
 /// A publisher for `client_id` that requires repository `me/repo`.

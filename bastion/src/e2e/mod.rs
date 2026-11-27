@@ -13,4 +13,5 @@ mod auth;
 mod bearer;
 mod clients;
 mod oidc;
+mod serve;
 mod trust;

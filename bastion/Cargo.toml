@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+default = ["tls-ring"]
+testing = ["dep:oath-testing"]
+
 autoreload = ["dep:minijinja-autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["dep:toasty-cli"]
@@ -39,7 +42,7 @@ moka = { workspace = true, features = ["future"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
-oath-testing.workspace = true
+oath-testing = { workspace = true, optional = true }
 oath-types.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
@@ -48,6 +51,7 @@ rustls.workspace = true
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+serde_urlencoded.workspace = true
 sha2 = { workspace = true, features = ["oid"] }
 storage.workspace = true
 storage-driver.workspace = true
@@ -72,6 +76,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 axum-test.workspace = true
+oath-testing.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 

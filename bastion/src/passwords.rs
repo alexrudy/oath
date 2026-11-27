@@ -198,7 +198,7 @@ impl From<Passcode> for Password {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 impl From<String> for Password {
     fn from(value: String) -> Self {
         Password(value)

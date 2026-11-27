@@ -1,0 +1,383 @@
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, LazyLock};
+
+use axum::Router;
+use axum_extra::extract::cookie::{Cookie, Key};
+use jaws::key::{JwkSet, PublicWebKey};
+use jiff::Timestamp;
+use oath_testing::jwt::KeySet;
+use serde::Serialize;
+use tokio::task::JoinHandle;
+use tower::ServiceExt;
+
+use crate::auth::middleware::cookie_key_to_pem;
+use crate::config::{Config, TrustedIssuerConfig};
+use crate::db::Database;
+use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+use crate::models::{Account, TrustedIssuer, WebKeySet};
+use crate::passwords::Password;
+use crate::server::{AppState, create_router};
+
+/// Cookie key generated once, since it is cheap to share and never inspected.
+static TEST_COOKIE_KEY: LazyLock<Key> = LazyLock::new(Key::generate);
+
+/// A test application instance, for making requests and seeding data.
+///
+/// Build one with [`TestApp::builder`], or use [`TestApp::spawn`] for the defaults.
+#[derive(Debug, Clone)]
+pub struct TestApp {
+    /// The application router, for making requests.
+    pub router: Router,
+
+    /// The application state, for seeding data directly through the managers.
+    pub state: AppState,
+
+    secrets: HashMap<String, String>,
+}
+
+impl TestApp {
+    /// Start configuring a test application.
+    pub fn builder() -> TestAppBuilder {
+        TestAppBuilder::default()
+    }
+
+    /// A test application with the default configuration.
+    pub async fn spawn() -> Self {
+        Self::builder().build().await
+    }
+
+    /// The secret generated for a confidential client registered through the builder.
+    pub fn client_secret(&self, client_id: &str) -> Option<&str> {
+        self.secrets.get(client_id).map(String::as_str)
+    }
+
+    /// Mint a valid CSRF token, exactly as the server's own forms do.
+    pub fn csrf(&self) -> String {
+        self.state.csrf_manager.generate_token()
+    }
+
+    /// Create an active account with a password set, bypassing the HTTP registration flow.
+    pub async fn seed_account(&self, email: &str, password: &str, admin: bool) -> Account {
+        let mut account = Account::new(email.to_string());
+        account
+            .set_password(&Password::from(password.to_string()))
+            .expect("hash password");
+        account.admin = admin;
+        self.state
+            .account_manager
+            .save_account(&self.state.db, &account)
+            .await
+            .expect("save account");
+        account
+    }
+
+    /// Register an OAuth client. Returns the generated secret for confidential clients.
+    pub async fn register_client(
+        &self,
+        client_id: &str,
+        domain: &str,
+        name: &str,
+        confidential: bool,
+    ) -> Option<String> {
+        self.state
+            .oauth_manager
+            .register_client(&self.state.db, client_id, domain, name, confidential)
+            .await
+            .expect("register client")
+            .map(|secret| secret.as_ref().to_string())
+    }
+
+    /// Perform a password login and return the session cookie.
+    ///
+    /// Panics if the login is not accepted.
+    pub async fn login(&self, email: &str, password: &str) -> Cookie<'static> {
+        #[derive(Serialize)]
+        struct LoginBody<'a> {
+            email: &'a str,
+            password: &'a str,
+            via: &'a str,
+            csrf: &'a str,
+        }
+        let csrf = self.csrf();
+
+        let body = serde_urlencoded::to_string(LoginBody {
+            email,
+            password,
+            via: "password",
+            csrf: &csrf,
+        })
+        .expect("valid login body");
+
+        let request = http::Request::post("/login")
+            .header(
+                http::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(body)
+            .expect("valid /login request");
+
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("request error");
+
+        assert!(
+            response.status().is_redirection(),
+            "login for {email} was not accepted: {}",
+            response.status()
+        );
+
+        let cookie = response
+            .headers()
+            .get(http::header::SET_COOKIE)
+            .expect("set-cookie header")
+            .to_str()
+            .expect("valid utf-8 cookie");
+        Cookie::parse(cookie.to_owned()).expect("valid cookie")
+    }
+
+    /// Converts the application into a service, for use with `axum::serve`.
+    pub fn into_service(self) -> Router {
+        self.router
+    }
+}
+
+/// A test server instance, for serving the application.
+#[derive(Debug)]
+pub struct Server {
+    guard: JoinHandle<()>,
+
+    /// The address the server is listening on.
+    pub addr: SocketAddr,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.guard.abort();
+    }
+}
+
+#[derive(Debug, Clone)]
+struct AccountSpec {
+    email: String,
+    password: String,
+    admin: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ClientSpec {
+    client_id: String,
+    domain: String,
+    name: String,
+    confidential: bool,
+}
+
+/// Configures and builds a [`TestApp`].
+///
+/// The defaults are an in-memory database, shared signing and cookie keys, the
+/// issuer `http://localhost`, and password logins enabled with insecure
+/// registration (so links don't require an emailed code).
+///
+/// ```ignore
+/// let app = TestApp::builder()
+///     .issuer("https://idp.test")
+///     .account("alice@example.com", "correct-horse", false)
+///     .client("web-app", "app.example.com", "Web App", true)
+///     .build()
+///     .await;
+/// let secret = app.client_secret("web-app");
+/// ```
+#[derive(Debug, Clone)]
+pub struct TestAppBuilder {
+    config: Config,
+    signing_key: Option<KeySet>,
+    trusted: Option<JwkSet<PublicWebKey>>,
+    accounts: Vec<AccountSpec>,
+    clients: Vec<ClientSpec>,
+}
+
+impl Default for TestAppBuilder {
+    fn default() -> Self {
+        let mut config = Config::default();
+        config.registration.allow_password_accounts = true;
+        config.registration.allow_insecure = true;
+        config.oauth.issuer = "http://localhost".to_string();
+
+        Self {
+            config,
+            signing_key: None,
+            trusted: None,
+            accounts: Vec::new(),
+            clients: Vec::new(),
+        }
+    }
+}
+
+impl TestAppBuilder {
+    /// Set the OAuth issuer URL, which appears in discovery and in token `iss` claims.
+    pub fn issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.config.oauth.issuer = issuer.into();
+        self
+    }
+
+    /// Set the server's public origin, used in emailed and CLI links.
+    pub fn origin(mut self, origin: impl Into<String>) -> Self {
+        self.config.server.origin = origin.into();
+        self
+    }
+
+    /// Adjust any other configuration.
+    pub fn configure(mut self, f: impl FnOnce(&mut Config)) -> Self {
+        f(&mut self.config);
+        self
+    }
+
+    /// Sign Bastion's own tokens with `key` instead of the shared default.
+    pub fn signing_key(mut self, key: KeySet) -> Self {
+        self.signing_key = Some(key);
+        self
+    }
+
+    /// Trust an external issuer (GitHub) whose signing keys are `keys`, for trusted publishing.
+    pub fn trust(mut self, keys: JwkSet<PublicWebKey>) -> Self {
+        self.trusted = Some(keys);
+        self
+    }
+
+    /// Seed an active account with a password.
+    pub fn account(mut self, email: &str, password: &str, admin: bool) -> Self {
+        self.accounts.push(AccountSpec {
+            email: email.into(),
+            password: password.into(),
+            admin,
+        });
+        self
+    }
+
+    /// Seed an OAuth client. A confidential client's secret is available from
+    /// [`TestApp::client_secret`].
+    pub fn client(mut self, client_id: &str, domain: &str, name: &str, confidential: bool) -> Self {
+        self.clients.push(ClientSpec {
+            client_id: client_id.into(),
+            domain: domain.into(),
+            name: name.into(),
+            confidential,
+        });
+        self
+    }
+
+    /// Build the application: migrate a fresh database, store keys, then seed accounts and clients.
+    pub async fn build(self) -> TestApp {
+        let Self {
+            mut config,
+            signing_key,
+            trusted,
+            accounts,
+            clients,
+        } = self;
+
+        let database = Database::in_memory().await.expect("open database");
+        database.migrate().await.expect("migrate database");
+
+        let signing_key = signing_key.as_ref().unwrap_or_else(|| KeySet::keys());
+        seed_keys(&database, signing_key).await;
+        if let Some(keys) = trusted {
+            trust_keys(&mut config, &database, keys).await;
+        }
+
+        let state = AppState::new(config, database)
+            .await
+            .expect("failed to build AppState");
+        let router = create_router(state.clone());
+
+        let mut app = TestApp {
+            router,
+            state,
+            secrets: HashMap::new(),
+        };
+
+        for account in accounts {
+            app.seed_account(&account.email, &account.password, account.admin)
+                .await;
+        }
+        for client in clients {
+            let secret = app
+                .register_client(
+                    &client.client_id,
+                    &client.domain,
+                    &client.name,
+                    client.confidential,
+                )
+                .await;
+            if let Some(secret) = secret {
+                app.secrets.insert(client.client_id, secret);
+            }
+        }
+
+        app
+    }
+
+    /// Serves the application on a random port, returning the address and server handle.
+    ///
+    /// The application's issuer is whatever it was built with: build with
+    /// [`TestAppBuilder::issuer`] if it needs to match a mounted hostname.
+    pub async fn serve(self) -> (TestApp, Server) {
+        let bind = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = bind.local_addr().unwrap();
+
+        let app = self.issuer(format!("http://{addr}")).build().await;
+        let router = app.router.clone();
+        let handle = tokio::task::spawn(async move {
+            if let Err(error) = axum::serve(bind, router).await {
+                eprintln!("server error: {}", error);
+            }
+        });
+        (
+            app,
+            Server {
+                guard: handle,
+                addr,
+            },
+        )
+    }
+}
+
+/// Seed the signing keys (RSA + cookie key) that [`AppState`] expects to find in the database.
+async fn seed_keys(database: &Database, signing_key: &KeySet) {
+    let cookie_pem = cookie_key_to_pem(&TEST_COOKIE_KEY).expect("encode cookie key");
+    let signing_pem = signing_key.to_pem();
+
+    database
+        .keys()
+        .put_all(&[
+            (JWT_PRIVATE_KEY, signing_pem.as_str()),
+            (COOKIE_KEY, cookie_pem.as_str()),
+        ])
+        .await
+        .expect("store keys");
+}
+
+/// Trust the GitHub issuer: add it to the configuration, and store its keys.
+pub(crate) async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<PublicWebKey>) {
+    let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
+    config.trusted.issuers.insert(
+        TrustedIssuer::GitHub,
+        TrustedIssuerConfig {
+            claims,
+            jwks_uri: Some("https://issuer.example/jwks".into()),
+            ..Default::default()
+        },
+    );
+    db.web_keys()
+        .insert(WebKeySet {
+            issuer: TrustedIssuer::GitHub.to_string(),
+            uri: "https://issuer.example/jwks".parse().unwrap(),
+            keys: Arc::new(keys),
+            fetched_at: Timestamp::now(),
+        })
+        .await
+        .expect("store issuer keys");
+}

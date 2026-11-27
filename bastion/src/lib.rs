@@ -23,6 +23,9 @@ mod views;
 #[cfg(test)]
 mod e2e;
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
 pub use self::cli::{Cli, Commands};
 pub use self::config::Config;
 pub use self::db::Database;

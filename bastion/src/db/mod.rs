@@ -73,7 +73,7 @@ impl Database {
     /// driver makes blocking calls on the async task, so a connection waiting
     /// on a lock stalls a single-threaded runtime and the lock holder never
     /// finishes.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn in_memory() -> Result<Self> {
         Self::build(toasty_driver_sqlite::Sqlite::in_memory()).await
     }
