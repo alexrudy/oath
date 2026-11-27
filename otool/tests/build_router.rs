@@ -2,12 +2,11 @@
 //! provider endpoints.
 
 use axum::Router;
-use axum::body::Body;
-use http::{Request, StatusCode, header};
+use http::StatusCode;
+use oath_testing::http::Fixture;
 use otool::config::{OAuth2RouterConfig, OAuthProviderConfig, ProvidersConfig, SessionsConfig};
 use otool::state::AppState;
 use otool::{build_router, router_with_chooser};
-use tower::ServiceExt as _;
 
 fn provider(name: &str) -> OAuthProviderConfig {
     serde_json::from_value(serde_json::json!({
@@ -22,6 +21,11 @@ fn provider(name: &str) -> OAuthProviderConfig {
     .unwrap()
 }
 
+fn redirect_uri(location: &str) -> String {
+    let form = oath_testing::http::Form::parse_uri(location);
+    form.get("redirect_uri").unwrap_or_default().to_string()
+}
+
 async fn app(providers: ProvidersConfig) -> Router {
     let state = AppState::new(
         OAuth2RouterConfig::default(),
@@ -31,39 +35,6 @@ async fn app(providers: ProvidersConfig) -> Router {
     .await
     .unwrap();
     router_with_chooser(build_router::<http::Uri>(&state).await.unwrap())
-}
-
-async fn get(router: &Router, uri: &str) -> (StatusCode, Option<String>, String) {
-    let resp = router
-        .clone()
-        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    let status = resp.status();
-    let location = resp
-        .headers()
-        .get(header::LOCATION)
-        .map(|v| v.to_str().unwrap().to_owned());
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    (
-        status,
-        location,
-        String::from_utf8_lossy(&body).into_owned(),
-    )
-}
-
-fn redirect_uri(location: &str) -> String {
-    let query = location.split_once('?').unwrap().1;
-    let params: Vec<(String, String)> = form_urlencoded::parse(query.as_bytes())
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect();
-    params
-        .into_iter()
-        .find(|(k, _)| k == "redirect_uri")
-        .unwrap()
-        .1
 }
 
 fn multi() -> ProvidersConfig {
@@ -79,22 +50,26 @@ fn multi() -> ProvidersConfig {
 
 #[tokio::test]
 async fn multiple_providers_without_default_get_a_chooser() {
-    let router = app(multi()).await;
+    let router = Fixture(app(multi()).await);
 
-    let (status, _, body) = get(&router, "/auth/login?return_to=L2FwcA").await;
-    assert_eq!(status, StatusCode::OK);
+    let resp = router.get("/auth/login?return_to=L2FwcA").await.unwrap();
+    assert_eq!(resp.status, StatusCode::OK);
     assert!(
-        body.contains(r#"href="/auth/google/login?return_to=L2FwcA""#),
-        "{body}"
+        resp.body_as_str()
+            .contains(r#"href="/auth/google/login?return_to=L2FwcA""#),
+        "{}",
+        resp.body_as_str()
     );
     assert!(
-        body.contains(r#"href="/auth/okta/login?return_to=L2FwcA""#),
-        "{body}"
+        resp.body_as_str()
+            .contains(r#"href="/auth/okta/login?return_to=L2FwcA""#),
+        "{}",
+        resp.body_as_str()
     );
 
-    let (status, location, _) = get(&router, "/auth/okta/login").await;
-    assert!(status.is_redirection());
-    let location = location.unwrap();
+    let resp = router.get("/auth/okta/login").await.unwrap();
+    assert!(resp.status.is_redirection());
+    let location = resp.location().unwrap();
     assert!(location.starts_with("https://okta.example.com/authorize?"));
     assert_eq!(
         redirect_uri(&location),
@@ -106,12 +81,12 @@ async fn multiple_providers_without_default_get_a_chooser() {
 async fn default_provider_serves_login() {
     let mut providers = multi();
     providers.default_provider = Some("google".parse().unwrap());
-    let router = app(providers).await;
+    let router = Fixture(app(providers).await);
 
-    let (status, location, _) = get(&router, "/auth/login").await;
-    assert!(status.is_redirection());
+    let resp = router.get("/auth/login").await.unwrap();
+    assert!(resp.status.is_redirection());
     assert!(
-        location
+        resp.location()
             .unwrap()
             .starts_with("https://google.example.com/authorize?")
     );
@@ -121,20 +96,20 @@ async fn default_provider_serves_login() {
 async fn legacy_provider_keeps_root_callback() {
     let mut providers = multi();
     providers.provider = Some(provider("bastion"));
-    let router = app(providers).await;
+    let router = Fixture(app(providers).await);
 
-    let (status, location, _) = get(&router, "/auth/login").await;
-    assert!(status.is_redirection());
-    let location = location.unwrap();
+    let resp = router.get("/auth/login").await.unwrap();
+    assert!(resp.status.is_redirection());
+    let location = resp.location().unwrap();
     assert!(location.starts_with("https://bastion.example.com/authorize?"));
     assert_eq!(
         redirect_uri(&location),
         "https://gw.example.com/auth/callback"
     );
 
-    let (_, location, _) = get(&router, "/auth/google/login").await;
+    let resp = router.get("/auth/google/login").await.unwrap();
     assert_eq!(
-        redirect_uri(&location.unwrap()),
+        redirect_uri(&resp.location().unwrap()),
         "https://gw.example.com/auth/google/callback"
     );
 }
@@ -160,31 +135,43 @@ async fn unavailable_default_provider_falls_back() {
         .providers
         .insert("okta".parse().unwrap(), provider("okta"));
     providers.default_provider = Some("down".parse().unwrap());
-    let router = app(providers).await;
+    let router = Fixture(app(providers).await);
 
     // `okta` is the only provider left, so it serves /auth/login.
-    let (status, location, _) = get(&router, "/auth/login").await;
-    assert!(status.is_redirection(), "{status}");
+    let resp = router.get("/auth/login").await.unwrap();
     assert!(
-        location
+        resp.status.is_redirection(),
+        "{status}",
+        status = resp.status
+    );
+    assert!(
+        resp.location()
             .unwrap()
             .starts_with("https://okta.example.com/authorize?")
     );
-    let (status, _, _) = get(&router, "/auth/down/login").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let resp = router.get("/auth/down/login").await.unwrap();
+    assert_eq!(resp.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn unavailable_root_provider_leaves_the_others() {
     let mut providers = multi();
     providers.provider = Some(unreachable("bastion"));
-    let router = app(providers).await;
+    let router = Fixture(app(providers).await);
 
     // Two providers left and no default: the chooser.
-    let (status, _, body) = get(&router, "/auth/login").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("/auth/google/login"), "{body}");
-    assert!(!body.contains("bastion"), "{body}");
+    let resp = router.get("/auth/login").await.unwrap();
+    assert_eq!(resp.status, StatusCode::OK);
+    assert!(
+        resp.body_as_str().contains("/auth/google/login"),
+        "{body}",
+        body = resp.body_as_str()
+    );
+    assert!(
+        !resp.body_as_str().contains("bastion"),
+        "{body}",
+        body = resp.body_as_str()
+    );
 }
 
 #[tokio::test]

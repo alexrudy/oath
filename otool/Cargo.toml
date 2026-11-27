@@ -40,6 +40,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 form_urlencoded.workspace = true
 oath = { workspace = true, features = ["server", "tls-ring"] }
+oath-testing.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }
 

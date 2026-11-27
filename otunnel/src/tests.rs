@@ -1,58 +1,20 @@
 //! End-to-end tests of the proxy: authentication, redirects, forwarding,
 //! header handling, upstream failures, and connection upgrades.
 
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use cookie::Cookie;
-use http::{HeaderMap, Request, StatusCode, Uri, header};
+use http::{Request, StatusCode, Uri, header};
 use oath::server::{ProviderId, SessionData, SessionStore as _};
+use oath_testing::http::Fixture;
+use oath_testing::upstream::upstream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tower::ServiceExt as _;
 
 use crate::config::Config;
 use crate::state::AppState;
-
-/// What the fake upstream received.
-#[derive(Debug, Clone)]
-struct Seen {
-    uri: String,
-    headers: HeaderMap,
-}
-
-#[derive(Debug, Clone, Default)]
-struct Recorder(Arc<Mutex<Vec<Seen>>>);
-
-impl Recorder {
-    fn requests(&self) -> Vec<Seen> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-/// An HTTP upstream that records each request and answers `upstream ok`.
-async fn upstream() -> (Uri, Recorder) {
-    let recorder = Recorder::default();
-    let seen = recorder.clone();
-    let app = Router::new().fallback(move |request: Request<Body>| {
-        let seen = seen.clone();
-        async move {
-            seen.0.lock().unwrap().push(Seen {
-                uri: request.uri().to_string(),
-                headers: request.headers().clone(),
-            });
-            "upstream ok"
-        }
-    });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let authority = format!("http://{}", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    (authority, recorder)
-}
 
 const SESSION_KEY: &str =
     "TEhlfrAGb3U1RoQ2zL8xaFOnHJ/Eg4Uf8ASXCUNi50tYW2nXG2Ud3cR+L7XQSwPkgn4Or1nYtwccNSYFwZubfQ";
@@ -85,11 +47,11 @@ fn config() -> Config {
         .unwrap()
 }
 
-async fn otunnel(upstream: Uri) -> (Router, AppState) {
+async fn otunnel(upstream: Uri) -> (Fixture<Router>, AppState) {
     let config = config();
     let state = AppState::new(config.clone()).await.unwrap();
     let router = crate::app::build(&state, &config, upstream).await.unwrap();
-    (router, state)
+    (Fixture(router), state)
 }
 
 /// A `Cookie` header value for a fresh signed-in session.
@@ -112,32 +74,16 @@ async fn session_cookie(state: &AppState) -> String {
     format!("{}={}", cookie.name(), cookie.value())
 }
 
-async fn send(router: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, String) {
-    let response = router.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let headers = response.headers().clone();
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    (status, headers, String::from_utf8_lossy(&body).into_owned())
-}
-
 #[tokio::test]
 async fn unauthenticated_requests_redirect_to_login() {
     let (authority, upstream) = upstream().await;
     let (router, _) = otunnel(authority).await;
 
-    let (status, headers, _) = send(
-        &router,
-        Request::get("/app/page?x=1&y=2")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+    let resp = router.get("/app/page?x=1&y=2").await.unwrap();
 
-    assert!(status.is_redirection(), "{status}");
+    assert!(resp.status.is_redirection(), "{}", resp.status);
     assert_eq!(
-        headers[header::LOCATION],
+        resp.location().unwrap(),
         "/auth/login?return_to=L2FwcC9wYWdlP3g9MSZ5PTI"
     );
     assert!(upstream.requests().is_empty());
@@ -147,18 +93,20 @@ async fn unauthenticated_requests_redirect_to_login() {
 async fn forged_session_cookie_is_not_trusted() {
     let (authority, upstream) = upstream().await;
     let (router, state) = otunnel(authority).await;
+
     let name = &state.inner.oauth_router.cookies.session;
 
-    let (status, _, _) = send(
-        &router,
-        Request::get("/app")
-            .header(header::COOKIE, format!("{name}=not-a-signed-session"))
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+    let resp = router
+        .send(
+            Request::get("/app")
+                .header(header::COOKIE, format!("{name}=not-a-signed-session"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 
-    assert!(status.is_redirection(), "{status}");
+    assert!(resp.status.is_redirection(), "{}", resp.status);
     assert!(upstream.requests().is_empty());
 }
 
@@ -168,23 +116,24 @@ async fn signed_in_requests_are_forwarded() {
     let (router, state) = otunnel(authority).await;
     let cookie = session_cookie(&state).await;
 
-    let (status, _, body) = send(
-        &router,
-        Request::get("/app/page?x=1&y=2")
-            .header(header::COOKIE, cookie)
-            .header("x-app-header", "kept")
-            .header(header::TE, "trailers")
-            .header(header::PROXY_AUTHORIZATION, "Basic c2VjcmV0")
-            .header(header::CONNECTION, "x-hop")
-            .header("x-hop", "this hop only")
-            .header("keep-alive", "timeout=5")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+    let resp = router
+        .send(
+            Request::get("/app/page?x=1&y=2")
+                .header(header::COOKIE, cookie)
+                .header("x-app-header", "kept")
+                .header(header::TE, "trailers")
+                .header(header::PROXY_AUTHORIZATION, "Basic c2VjcmV0")
+                .header(header::CONNECTION, "x-hop")
+                .header("x-hop", "this hop only")
+                .header("keep-alive", "timeout=5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, "upstream ok");
+    assert_eq!(resp.status, StatusCode::OK);
+    assert_eq!(resp.body_as_str(), "upstream ok");
 
     let seen = upstream.requests();
     assert_eq!(seen.len(), 1);
@@ -221,14 +170,13 @@ async fn auth_routes_are_served_locally() {
     let (authority, upstream) = upstream().await;
     let (router, _) = otunnel(authority).await;
 
-    let (status, headers, _) = send(
-        &router,
-        Request::get("/auth/login").body(Body::empty()).unwrap(),
-    )
-    .await;
+    let resp = router
+        .send(Request::get("/auth/login").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
 
-    assert!(status.is_redirection(), "{status}");
-    let location = headers[header::LOCATION].to_str().unwrap();
+    assert!(resp.status.is_redirection(), "{}", resp.status);
+    let location = resp.location().unwrap();
     assert!(
         location.starts_with("https://idp.example.com/authorize?"),
         "{location}"
@@ -248,17 +196,22 @@ async fn upstream_failure_is_a_500() {
     let (router, state) = otunnel(closed).await;
     let cookie = session_cookie(&state).await;
 
-    let (status, _, body) = send(
-        &router,
-        Request::get("/app")
-            .header(header::COOKIE, cookie)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
+    let resp = router
+        .send(
+            Request::get("/app")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(!body.contains("127.0.0.1"), "error details leaked: {body}");
+    assert_eq!(resp.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        !resp.body_as_str().contains("127.0.0.1"),
+        "error details leaked: {}",
+        resp.body_as_str(),
+    );
 }
 
 /// A raw TCP upstream that answers one upgrade request with `101` and
@@ -312,7 +265,7 @@ async fn upgrade_round_trip(connection: &str) {
     // Upgrades need a real connection, so serve otunnel over TCP.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    tokio::spawn(async move { axum::serve(listener, router.0).await.unwrap() });
 
     tokio::time::timeout(Duration::from_secs(5), async move {
         let mut client = TcpStream::connect(addr).await.unwrap();

@@ -2652,6 +2652,7 @@ dependencies = [
  "pin-project",
  "serde",
  "serde_json",
+ "tokio",
  "tower",
  "uuid",
 ]
@@ -2827,6 +2828,7 @@ dependencies = [
  "jiff 1.0.3",
  "oath",
  "oath-redirect",
+ "oath-testing",
  "oath-types",
  "olite",
  "ovalkey",
@@ -2882,6 +2884,7 @@ dependencies = [
  "hyperdriver",
  "hyproxy",
  "oath",
+ "oath-testing",
  "otool",
  "serde",
  "tokio",

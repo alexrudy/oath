@@ -33,6 +33,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 hyperdriver = { workspace = true, features = ["tls-ring"] }
+oath-testing.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util"] }
 
 [lints]
