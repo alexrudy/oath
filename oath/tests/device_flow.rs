@@ -1,8 +1,6 @@
 //! Device-authorization grant integration tests (RFC 8628).
 
-mod common;
-
-use common::ScriptedMock;
+use oath_testing::mock::ScriptedMock;
 
 use http::StatusCode;
 use oath::{TokenEndpoint, error::MetadataError};

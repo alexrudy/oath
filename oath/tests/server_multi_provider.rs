@@ -4,8 +4,6 @@
 
 #![cfg(feature = "server")]
 
-mod common;
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -13,7 +11,6 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use common::ScriptedMock;
 use cookie::Key;
 use http::{HeaderName, Request, StatusCode, Uri, header};
 use jaws::Token;
@@ -25,6 +22,7 @@ use oath::server::{
     Identity, IdentityResolver, InMemorySessionStore, IssParameter, OAuth2Router, Provider,
     ProviderId, SessionData, SessionId, SessionStore as _, TrustedHeader, UserStore,
 };
+use oath_testing::mock::ScriptedMock;
 use oath_types::token::{TokenClaims, TokenProperties};
 use secret::Secret;
 use tower::ServiceExt as _;

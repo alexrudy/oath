@@ -1,9 +1,8 @@
 //! End-to-end test: fetch a `.well-known` metadata document and use
 //! it to populate a `TokenEndpoint`.
 
-mod common;
+use oath_testing::mock::ScriptedMock;
 
-use common::ScriptedMock;
 use http::{HeaderMap, HeaderValue, StatusCode};
 use oath::{ClientCredentialsRequest, TokenEndpoint};
 use secret::Secret;

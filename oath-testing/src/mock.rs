@@ -1,7 +1,3 @@
-//! Shared test helpers for the Phase 3 integration tests.
-#![allow(dead_code)]
-
-//!
 //! [`ScriptedMock`] is a `tower::Service` whose responses come from a
 //! per-path queue. Each call records the requested path, the
 //! `Authorization` header it carried, and the request body, so tests can
@@ -16,10 +12,16 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt as _;
 use hyperdriver::Body;
 
+/// A recorded request, including the path, `Authorization` header, and body.
 #[derive(Debug, Clone)]
 pub struct RecordedRequest {
+    /// The requested path.
     pub path: String,
+
+    /// The `Authorization` header, if present.
     pub authorization: Option<String>,
+
+    /// The request body.
     pub body: Vec<u8>,
 }
 
@@ -30,6 +32,7 @@ impl RecordedRequest {
     }
 }
 
+/// A scripted mock that records requests and responds with pre-defined status codes and bodies.
 #[derive(Debug, Default, Clone)]
 pub struct ScriptedMock {
     #[allow(clippy::type_complexity)]
@@ -38,10 +41,12 @@ pub struct ScriptedMock {
 }
 
 impl ScriptedMock {
+    /// Create a new, empty `ScriptedMock`.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Enqueue a response for a given path, status code, headers, and body.
     pub fn enqueue(&self, path: &str, status: StatusCode, headers: HeaderMap, body: Vec<u8>) {
         self.queues
             .lock()
@@ -51,6 +56,7 @@ impl ScriptedMock {
             .push_back((status, headers, body));
     }
 
+    /// Enqueue a JSON response for a given path and status code.
     pub fn enqueue_json(&self, path: &str, status: StatusCode, body: &[u8]) {
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -60,10 +66,12 @@ impl ScriptedMock {
         self.enqueue(path, status, headers, body.to_vec());
     }
 
+    /// Get the list of recorded requests.
     pub fn requests(&self) -> Vec<RecordedRequest> {
         self.requests.lock().unwrap().clone()
     }
 
+    /// Get the number of requests for a given path.
     pub fn count_for(&self, path: &str) -> usize {
         self.requests
             .lock()

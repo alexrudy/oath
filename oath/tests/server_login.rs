@@ -7,11 +7,8 @@
 
 #![cfg(feature = "server")]
 
-mod common;
-
 use axum::Router;
 use axum::body::Body;
-use common::ScriptedMock;
 use cookie::Key;
 use http::{Request, StatusCode, Uri, header};
 use jaws::Token;
@@ -22,6 +19,7 @@ use oath::server::{
     Identity, IdentityResolver, InMemorySessionStore, JsonFileUserStore, OAuth2Router,
 };
 use oath::{ScopeSet, TokenEndpoint};
+use oath_testing::mock::ScriptedMock;
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 use storage::MemoryStorage;

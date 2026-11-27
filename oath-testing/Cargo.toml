@@ -1,0 +1,18 @@
+[package]
+name = "oath-testing"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bytes.workspace = true
+form_urlencoded.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyperdriver.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

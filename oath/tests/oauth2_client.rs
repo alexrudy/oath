@@ -1,15 +1,13 @@
 //! Proactive-refresh integration tests for [`oath::OAuth2Client`].
 
-mod common;
-
 use std::{sync::Arc, time::Duration};
 
 use api_client::ApiClient;
-use common::ScriptedMock;
 use http::StatusCode;
 use oath::{
     AccessToken, AccessTokenAuth, OAuth2Client, RefreshStrategy, RefreshToken, TokenEndpoint,
 };
+use oath_testing::mock::ScriptedMock;
 use secret::Secret;
 
 fn token_response() -> Vec<u8> {

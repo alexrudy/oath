@@ -57,6 +57,7 @@ storage-driver = { workspace = true, optional = true }
 [dev-dependencies]
 bytes.workspace = true
 hyperdriver = { workspace = true, features = ["tls-ring"] }
+oath-testing.workspace = true
 storage.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
