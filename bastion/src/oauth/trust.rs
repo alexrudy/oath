@@ -810,10 +810,10 @@ mod tests {
 
     use crate::oauth::{
         TokenManager,
-        testing::{capture_logs, publisher, trust_keys},
+        testing::{publisher, trust_keys},
     };
     use jaws::crypto::rsa;
-    use oath_testing::jwt::KeySet;
+    use oath_testing::{jwt::KeySet, log::capture_logs};
 
     /// What a caller sees for every refused exchange.
     fn assert_bare_invalid_grant(error: &Error) {

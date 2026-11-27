@@ -3,10 +3,11 @@
 
 use axum::http::StatusCode;
 use oath_testing::jwt::KeySet;
+use oath_testing::log::capture_logs;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::oauth::testing::{capture_logs, publisher};
+use crate::oauth::testing::publisher;
 
 use super::support::TestApp;
 
