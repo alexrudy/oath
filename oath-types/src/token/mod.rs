@@ -64,7 +64,7 @@ impl TokenProperties {
         Self {
             ttl: self.ttl.min(ttl),
             iss: self.iss.clone(),
-            nbf: self.nbf.clone(),
+            nbf: self.nbf,
         }
     }
 }
@@ -557,7 +557,7 @@ impl Serialize for OAuthErrorCode {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_str(&self.as_str())
+        serializer.serialize_str(self.as_str())
     }
 }
 

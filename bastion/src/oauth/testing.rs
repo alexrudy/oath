@@ -101,7 +101,7 @@ impl ExternalIssuer {
         );
         db.web_keys()
             .insert(WebKeySet {
-                issuer: TrustedIssuer::GitHub,
+                issuer: TrustedIssuer::GitHub.to_string(),
                 uri: "https://issuer.example/jwks".parse().unwrap(),
                 keys: Arc::new(self.jwks.clone()),
                 fetched_at: Timestamp::now(),

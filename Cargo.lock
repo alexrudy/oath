@@ -520,6 +520,7 @@ dependencies = [
  "minijinja",
  "minijinja-autoreload",
  "moka",
+ "oath-jwks",
  "oath-pkce",
  "oath-redirect",
  "oath-types",
@@ -2569,6 +2570,7 @@ dependencies = [
  "hyproxy",
  "jaws",
  "jiff 1.0.3",
+ "oath-jwks",
  "oath-pkce",
  "oath-redirect",
  "oath-types",
@@ -2585,6 +2587,25 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "oath-jwks"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyperdriver",
+ "jaws",
+ "jiff 1.0.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

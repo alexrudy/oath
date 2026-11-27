@@ -33,10 +33,9 @@ use http_body_util::BodyExt as _;
 use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use jaws::key::{JwkSet, PublicWebKey};
-use oath_types::uri::parse_uri;
 use tower::ServiceExt as _;
 
-use crate::error::{Error, MetadataError};
+use crate::error::Error;
 
 pub use oath_types::discovery::ProviderMetadata;
 
@@ -77,31 +76,6 @@ where
     parse_metadata(response, url).await
 }
 
-/// Fetch the public JWK keys used to verify tokens.
-pub async fn fetch_keys(uri: &str) -> Result<JwkSet<PublicWebKey>, Error> {
-    fetch_keys_with_transport(uri, DEFAULT_TRANSPORT.clone()).await
-}
-
-/// Fetch the public JWK keys used to verify tokens.
-pub async fn fetch_keys_with_transport<S>(
-    uri: &str,
-    transport: S,
-) -> Result<JwkSet<PublicWebKey>, Error>
-where
-    S: tower::Service<
-            http::Request<Body>,
-            Response = http::Response<Body>,
-            Error = hyperdriver::client::Error,
-        > + Clone
-        + Send
-        + Sync
-        + 'static,
-    S::Future: Send + 'static,
-{
-    let url = parse_uri(uri, "jwks_uri").map_err(MetadataError::from)?;
-    fetch_jwks_with_transport(url, transport).await
-}
-
 async fn parse_metadata(response: Response<Body>, url: Uri) -> Result<ProviderMetadata, Error> {
     let (parts, body) = response.into_parts();
     let status = parts.status;
@@ -128,65 +102,8 @@ async fn parse_metadata(response: Response<Body>, url: Uri) -> Result<ProviderMe
 
 /// Fetch the JWK Set from the given URL using the default transport.
 pub async fn fetch_jwks(url: Uri) -> Result<JwkSet<PublicWebKey>, Error> {
-    fetch_jwks_with_transport(url, DEFAULT_TRANSPORT.clone()).await
-}
-
-/// Fetch the JWK Set from the given URL using the provided transport.
-pub async fn fetch_jwks_with_transport<S>(
-    url: Uri,
-    transport: S,
-) -> Result<JwkSet<PublicWebKey>, Error>
-where
-    S: tower::Service<
-            http::Request<Body>,
-            Response = http::Response<Body>,
-            Error = hyperdriver::client::Error,
-        > + Clone
-        + Send
-        + Sync
-        + 'static,
-    S::Future: Send + 'static,
-{
-    let request = http::Request::builder()
-        .method(Method::GET)
-        .uri(url.clone())
-        .header(ACCEPT, HeaderValue::from_static("application/json"))
-        .body(Body::empty())
-        .expect("Public JWK Set request builds");
-
-    let response = transport
-        .oneshot(request)
-        .await
-        .map_err(|e| Error::Transport(api_client::Error::Request(e)))?;
-
-    parse_keys(response, url).await
-}
-
-async fn parse_keys(
-    response: http::Response<Body>,
-    url: Uri,
-) -> Result<JwkSet<PublicWebKey>, Error> {
-    let (parts, body) = response.into_parts();
-    let status = parts.status;
-    let collected = body
-        .collect()
-        .await
-        .map_err(|e| Error::Transport(api_client::Error::ResponseBody(e)))?;
-    let bytes = collected.to_bytes();
-
-    if !status.is_success() {
-        return Err(Error::BadResponse {
-            status,
-            body: String::from_utf8_lossy(&bytes).into_owned(),
-            url: url.to_string(),
-        });
-    }
-
-    serde_json::from_slice::<JwkSet<PublicWebKey>>(&bytes).map_err(|source| Error::Deserialize {
-        source,
-        body: String::from_utf8_lossy(&bytes).into_owned(),
-        url: url.to_string(),
-    })
+    let mut transport = DEFAULT_TRANSPORT.clone();
+    Ok(oath_jwks::fetch_keys(&mut transport, &url).await?)
 }
 
 static DEFAULT_TRANSPORT: LazyLock<SharedClientService<Body, Body>> =

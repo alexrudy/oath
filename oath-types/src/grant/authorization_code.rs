@@ -47,7 +47,7 @@ impl ClientCredentials {
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
                 let (id, secret) = decoded
                     .split_once(':')
-                    .ok_or_else(|| InvalidClientCredentials::InvalidBasicCredentials)?;
+                    .ok_or(InvalidClientCredentials::InvalidBasicCredentials)?;
                 // RFC 6749 §2.3.1: client_id and secret are form-url-encoded in Basic auth.
                 let id = percent_encoding::percent_decode_str(id)
                     .decode_utf8()

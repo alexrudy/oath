@@ -96,4 +96,8 @@ pub enum Error {
     /// An error occurred while validating the ID token.
     #[error("ID token error: {0}")]
     IDToken(#[from] OIDCTokenError),
+
+    /// An error occurred while fetching the JWKS from the provider.
+    #[error("Fetching JWKS: {0}")]
+    FetchJwks(#[from] oath_jwks::Error),
 }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [features]
 autoreload = ["dep:minijinja-autoreload"]
@@ -35,6 +36,7 @@ mime_guess.workspace = true
 minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
+oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
 oath-types.workspace = true

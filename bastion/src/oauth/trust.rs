@@ -959,7 +959,7 @@ mod tests {
         fx.db
             .web_keys()
             .insert(WebKeySet {
-                issuer: TrustedIssuer::GitHub,
+                issuer: TrustedIssuer::GitHub.to_string(),
                 uri: format!("http://{addr}/jwks").parse().unwrap(),
                 keys: Arc::new(stored.key_set()),
                 fetched_at,

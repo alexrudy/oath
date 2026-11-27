@@ -151,11 +151,7 @@ mod tests {
             "/a%2Fb",
             "/x.y/z",
         ] {
-            assert_eq!(
-                sanitize_return_to(value).as_deref(),
-                Some(value),
-                "{value:?}"
-            );
+            assert_eq!(sanitize_return_to(value), Some(value), "{value:?}");
         }
     }
 

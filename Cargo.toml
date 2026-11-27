@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "bastion",
     "oath",
+    "oath-jwks",
     "oath-redirect",
     "oath-types",
     "ogateway",
@@ -41,6 +42,7 @@ eyre = "0.6"
 form_urlencoded = "1.2.3"
 futures = "0.3"
 http = "1"
+http-body = "*"
 http-body-util = "*"
 humantime = "2.4.0"
 humantime-serde = "1.1.1"
@@ -82,6 +84,7 @@ zeroize = "1"
 
 # Workspace crates
 oath = { path = "oath" }
+oath-jwks = { path = "oath-jwks" }
 oath-pkce = { path = "oath-pkce" }
 oath-redirect = { path = "oath-redirect" }
 oath-types = { path = "oath-types" }
