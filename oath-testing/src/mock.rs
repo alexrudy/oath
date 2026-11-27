@@ -3,7 +3,6 @@
 //! `Authorization` header it carried, and the request body, so tests can
 //! assert on call counts and what actually went out.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -12,25 +11,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::BodyExt as _;
 use hyperdriver::Body;
 
-/// A recorded request, including the path, `Authorization` header, and body.
-#[derive(Debug, Clone)]
-pub struct RecordedRequest {
-    /// The requested path.
-    pub path: String,
-
-    /// The `Authorization` header, if present.
-    pub authorization: Option<String>,
-
-    /// The request body.
-    pub body: Vec<u8>,
-}
-
-impl RecordedRequest {
-    /// Decode an `application/x-www-form-urlencoded` body.
-    pub fn form(&self) -> HashMap<Cow<'_, str>, Cow<'_, str>> {
-        form_urlencoded::parse(&self.body).collect()
-    }
-}
+use crate::http::RecordedRequest;
 
 /// A scripted mock that records requests and responds with pre-defined status codes and bodies.
 #[derive(Debug, Default, Clone)]
@@ -108,7 +89,7 @@ impl tower::Service<http::Request<Body>> for ScriptedMock {
                 .into_body()
                 .collect()
                 .await
-                .map(|collected| collected.to_bytes().to_vec())
+                .map(|collected| collected.to_bytes())
                 .unwrap_or_default();
 
             requests.lock().unwrap().push(RecordedRequest {

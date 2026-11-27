@@ -29,7 +29,7 @@ impl RecordedRequest {
         let authorization = req
             .headers()
             .get(header::AUTHORIZATION)
-            .map(|v| v.to_str().unwrap().to_owned());
+            .and_then(|v| v.to_str().ok().map(|s| s.to_owned()));
         let body = axum::body::to_bytes(req.into_body(), usize::MAX)
             .await
             .unwrap();
@@ -38,6 +38,11 @@ impl RecordedRequest {
             authorization,
             body,
         }
+    }
+
+    /// Parses the request body as a URL-encoded form.
+    pub fn form(&self) -> Form {
+        Form::from_body_bytes(&self.body)
     }
 }
 
@@ -118,6 +123,11 @@ impl Form {
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect(),
         )
+    }
+
+    /// Parses a URL-encoded form from a `Body` into a `Form`.
+    pub fn from_body_bytes(body: &[u8]) -> Form {
+        Form::parse(std::str::from_utf8(body).expect("invalid utf-8"))
     }
 
     /// Parses a URL-encoded form from a URI's query string into a `Form`.
