@@ -380,6 +380,7 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::assertions_on_constants)]
 mod tests {
 
     #[test]

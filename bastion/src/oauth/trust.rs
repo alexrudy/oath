@@ -903,7 +903,7 @@ mod tests {
         ) -> TrustedPublisher {
             let mut other = publisher(client_id);
             other.claims.insert("repository".into(), repository.into());
-            other.scopes = scopes.into();
+            other.scopes = scopes;
             self.db.trusted_publishers().store(&other).await.unwrap();
             other
         }

@@ -174,11 +174,10 @@ async fn password_forgot_reset_via_link() {
     let link = message
         .text
         .split_whitespace()
-        .filter(|word| word.starts_with("http://"))
-        .next()
+        .find(|word| word.starts_with("http://"))
         .unwrap();
     let endpoint = link.parse::<Uri>().unwrap().path().to_owned();
-    let token = endpoint.split('/').last().unwrap();
+    let token = endpoint.split('/').next_back().unwrap();
 
     let code = message
         .text

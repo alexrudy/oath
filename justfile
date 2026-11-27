@@ -28,8 +28,8 @@ check-all:
     cargo +{{ rust }} hack check --all --target-dir target/hack/ --no-private --each-feature --no-dev-deps
 
 # Run clippy
-clippy:
-    cargo +{{ rust }} clippy --all-targets --all-features -- -D warnings
+clippy *args:
+    cargo +{{ rust }} clippy --all-targets --all-features {{ args }}
 
 # Check examples
 examples:

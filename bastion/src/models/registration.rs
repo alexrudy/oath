@@ -182,7 +182,7 @@ mod tests {
             Duration::ZERO,
         );
 
-        link.expires_at = link.expires_at - Duration::from_hours(24); // Expired 1 day ago
+        link.expires_at -= Duration::from_hours(24); // Expired 1 day ago
 
         assert!(link.is_expired());
         assert!(!link.is_valid());
