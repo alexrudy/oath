@@ -810,7 +810,7 @@ mod tests {
 
     use crate::oauth::{
         TokenManager,
-        testing::{publisher, trust_keys},
+        testing::{TrustedKeySet as _, publisher, trust_keys},
     };
     use jaws::crypto::rsa;
     use oath_testing::{jwt::KeySet, log::capture_logs};

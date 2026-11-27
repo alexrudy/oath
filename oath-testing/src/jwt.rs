@@ -11,13 +11,8 @@ use jaws::{
     },
     key::{Identified, JwkSet, PublicWebKey, SigningWebKey},
 };
-use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
-
-/// Key generation is slow, so the two keys are made once for the whole test run.
-static TRUSTED: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
-static OTHER: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
 
 /// Represents a set of RSA keys for JWT testing.
 #[derive(Debug, Clone)]
@@ -37,6 +32,12 @@ impl KeySet {
         }
     }
 
+    /// Returns the shared `KeySet` instance.
+    pub fn keys() -> &'static KeySet {
+        static KEYS: LazyLock<KeySet> = LazyLock::new(|| KeySet::generate());
+        &KEYS
+    }
+
     /// Returns the JWKS for this key set.
     pub fn jwks(&self) -> JwkSet<PublicWebKey> {
         let key: PublicWebKey = self
@@ -50,16 +51,6 @@ impl KeySet {
         ])
     }
 
-    /// Returns the trusted key set for testing purposes.
-    pub fn trusted() -> &'static KeySet {
-        &TRUSTED
-    }
-
-    /// Returns the other key set for testing purposes.
-    pub fn untrusted() -> &'static KeySet {
-        &OTHER
-    }
-
     /// Signs the given claims using the key and returns the compact JWT string.
     pub fn sign<P: Serialize>(&self, claims: P) -> String {
         let mut token = Token::compact((), claims);
@@ -70,26 +61,6 @@ impl KeySet {
             .expect("sign")
             .rendered()
             .expect("render")
-    }
-
-    /// The claims of a well-formed GitHub Actions token, valid now.
-    pub fn claims(&self, audience: &str, jti: &str) -> serde_json::Value {
-        let now = Timestamp::now().as_second();
-        serde_json::json!({
-            "iss": "https://token.actions.githubusercontent.com",
-            "aud": audience,
-            "jti": jti,
-            "sub": "repo:me/repo:ref:refs/heads/main",
-            "repository": "me/repo",
-            "iat": now,
-            "nbf": now,
-            "exp": now + 300,
-        })
-    }
-
-    /// A well-formed token for `audience`, from repository `me/repo`.
-    pub fn token(&self, audience: &str, jti: &str) -> String {
-        self.sign(self.claims(audience, jti))
     }
 
     /// The private key of this JWT's signing key, encoded as a PEM string.

@@ -39,7 +39,7 @@ fn id_token(sub: &str, email: &str) -> String {
         "aud": "the-client",
     });
 
-    KeySet::trusted().sign(payload)
+    KeySet::keys().sign(payload)
 }
 
 fn token_response_bytes(id_tok: &str) -> Vec<u8> {
@@ -79,7 +79,7 @@ async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
         )
         .token_uri("https://provider.example.com/oauth/token".parse().unwrap())
         .redirect_uri("https://app.example.com/auth/callback".parse().unwrap())
-        .keys(KeySet::trusted().jwks())
+        .keys(KeySet::keys().jwks())
         .transport(mock.clone())
         .build()
         .unwrap();

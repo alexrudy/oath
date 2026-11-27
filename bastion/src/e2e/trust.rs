@@ -7,7 +7,7 @@ use oath_testing::log::capture_logs;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::oauth::testing::publisher;
+use crate::oauth::testing::{TrustedKeySet as _, publisher};
 
 use super::support::TestApp;
 

@@ -97,7 +97,7 @@ fn token(sub: &str, iss: &str, aud: &str) -> String {
         &TokenProperties::new(iss.into(), Duration::from_hours(1)),
     );
 
-    KeySet::trusted().sign(payload)
+    KeySet::keys().sign(payload)
 }
 
 fn token_response_with(sub: &str, iss: &str, aud: &str) -> Vec<u8> {
@@ -131,7 +131,7 @@ fn endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
                 .unwrap(),
         )
         .issuer(format!("https://{name}.example.com"))
-        .keys(KeySet::trusted().jwks())
+        .keys(KeySet::keys().jwks())
         .transport(mock.clone())
         .build()
         .unwrap()
@@ -443,7 +443,7 @@ fn iss_endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
         )
         .issuer(format!("https://{name}.example.com"))
         .authorization_response_iss_parameter_supported(true)
-        .keys(KeySet::trusted().jwks())
+        .keys(KeySet::keys().jwks())
         .transport(mock.clone())
         .build()
         .unwrap()

@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::models::Account;
-use crate::oauth::testing::trust_keys;
+use crate::oauth::testing::{TrustedKeySet as _, trust_keys};
 use crate::passwords::Password;
 use crate::server::{AppState, create_router};
 

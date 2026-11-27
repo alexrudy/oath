@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser};
 use crate::models::AccountStatus;
-use crate::oauth::testing::publisher;
+use crate::oauth::testing::{TrustedKeySet as _, publisher};
 use crate::server::{AppState, create_router, render_errors};
 
 use super::support::TestApp;
