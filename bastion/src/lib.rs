@@ -9,6 +9,7 @@ mod csrf;
 mod db;
 pub mod error;
 mod handlers;
+mod keystore;
 mod mail;
 mod models;
 mod oauth;

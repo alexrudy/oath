@@ -7,6 +7,19 @@ csrf_ttl = "14days"
 [database]
 path = "bastion.db"
 
+# Signing and cookie keys. Keys already in the database are always used. Missing
+# keys are generated in process by default; uncomment to download them from a
+# storage backend first (anything absent there is still generated). Either way
+# the keys are saved in the database.
+[keys]
+bits = 2048
+# [keys.storage]
+# bucket = "secrets"
+# signing_key = "signing-key.pem"
+# cookie_key = "cookie-key.pem"
+# [keys.storage.backend.local]
+# path = "/etc/bastion"
+
 [webauthn]
 rp_name = "Bastion OAuth"
 rp_id = "localhost"

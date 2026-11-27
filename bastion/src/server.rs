@@ -73,6 +73,8 @@ impl Deref for AppState {
 impl AppState {
     /// Create new application state
     pub async fn new(config: Config, db: Database) -> Result<Self> {
+        crate::keystore::ensure_keys(&config.keys, &db).await?;
+
         let account_manager = AccountManager::new();
         let passkey_manager = PasskeyManager::new(&config)?;
         let session_manager = SessionManager::new(&config);

@@ -20,6 +20,9 @@ pub struct Config {
     /// Database configuration
     pub database: DatabaseConfig,
 
+    /// Where signing and cookie keys come from when the database has none
+    pub keys: KeysConfig,
+
     /// WebAuthn configuration
     pub webauthn: WebAuthnConfig,
 
@@ -108,6 +111,71 @@ impl Default for DatabaseConfig {
             path: PathBuf::from("bastion.db"),
         }
     }
+}
+
+/// Where Bastion finds its signing and cookie keys on startup.
+///
+/// Keys already in the database are always used as-is. For any key that is
+/// missing, Bastion downloads it from `storage` when configured, and otherwise
+/// (or when the storage backend has no such file) generates a new one. Keys
+/// obtained either way are saved in the database.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeysConfig {
+    /// Storage backend to download missing keys from. Unset by default, so
+    /// keys are generated in process.
+    pub storage: Option<KeyStorageConfig>,
+
+    /// RSA key size in bits for generated signing keys.
+    pub bits: usize,
+}
+
+impl Default for KeysConfig {
+    fn default() -> Self {
+        Self {
+            storage: None,
+            bits: 2048,
+        }
+    }
+}
+
+/// A storage backend holding key files (PEM), and where to find them.
+///
+/// ```toml
+/// [keys.storage]
+/// bucket = "secrets"
+/// signing_key = "bastion/signing.pem"
+/// cookie_key = "bastion/cookie.pem"
+///
+/// [keys.storage.backend.local]
+/// path = "/etc/bastion"
+/// ```
+///
+/// (The local backend keeps a bucket's files under `{path}/{bucket}/b/`.)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyStorageConfig {
+    /// The storage backend.
+    pub backend: storage::StorageConfig,
+
+    /// Bucket holding the key files.
+    pub bucket: String,
+
+    /// Path of the PKCS#8 PEM RSA signing key within the bucket.
+    #[serde(default = "default_signing_key_path")]
+    pub signing_key: camino::Utf8PathBuf,
+
+    /// Path of the cookie key PEM (as written by `bastion keys generate`)
+    /// within the bucket.
+    #[serde(default = "default_cookie_key_path")]
+    pub cookie_key: camino::Utf8PathBuf,
+}
+
+fn default_signing_key_path() -> camino::Utf8PathBuf {
+    camino::Utf8PathBuf::from("signing-key.pem")
+}
+
+fn default_cookie_key_path() -> camino::Utf8PathBuf {
+    camino::Utf8PathBuf::from("cookie-key.pem")
 }
 
 /// Registration link configuration
