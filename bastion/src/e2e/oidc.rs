@@ -5,9 +5,11 @@ use axum::http::{StatusCode, header};
 use serde::Serialize;
 use serde_json::Value;
 
+use oath_testing::http::query_param;
+use oath_testing::jwt::decode_jwt_payload;
 use oath_types::ScopeSet;
 
-use super::support::{TestApp, decode_jwt_payload, query_param};
+use super::support::TestApp;
 
 #[derive(Serialize)]
 struct TokenBody<'a> {

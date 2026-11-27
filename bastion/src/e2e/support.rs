@@ -4,11 +4,7 @@ use std::sync::LazyLock;
 
 use axum_extra::extract::cookie::Key;
 use axum_test::{TestResponse, TestServer};
-use jaws::crypto::rsa::PrivateKey;
-use jaws::crypto::rsa::pkcs8::{EncodePrivateKey, LineEnding};
 use oath_testing::jwt::KeySet;
-use rand::rand_core::UnwrapErr;
-use rand::rngs::SysRng;
 use serde::Serialize;
 
 use crate::auth::middleware::cookie_key_to_pem;
@@ -22,14 +18,7 @@ use crate::server::{AppState, create_router};
 
 /// RSA private key (PEM) generated once and shared across tests — RSA key generation is slow,
 /// so paying for it per-test would dominate the suite runtime.
-static RSA_PRIVATE_KEY: LazyLock<String> = LazyLock::new(|| {
-    let mut rng = UnwrapErr(SysRng);
-    let private = PrivateKey::new(&mut rng, 2048).expect("generate RSA private key");
-    private
-        .to_pkcs8_pem(LineEnding::LF)
-        .expect("encode private key")
-        .to_string()
-});
+static RSA_PRIVATE_KEY: LazyLock<String> = LazyLock::new(|| KeySet::trusted().to_pem());
 
 /// Cookie key generated once
 static TEST_COOKIE_KEY: LazyLock<Key> = LazyLock::new(Key::generate);
@@ -147,32 +136,4 @@ async fn seed_keys(database: &Database) {
         ])
         .await
         .expect("store keys");
-}
-
-/// Extract a single query parameter value from a URL or bare query string.
-pub fn query_param(url: &str, key: &str) -> Option<String> {
-    let query = url.split_once('?').map(|(_, q)| q).unwrap_or(url);
-    query.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=')?;
-        if k != key {
-            return None;
-        }
-        Some(
-            percent_encoding::percent_decode_str(v)
-                .decode_utf8()
-                .map(|s| s.into_owned())
-                .unwrap_or_else(|_| v.to_string()),
-        )
-    })
-}
-
-/// Decode a JWT's payload segment (the middle part) into JSON, without verifying the
-/// signature — sufficient for asserting on claims in tests.
-pub fn decode_jwt_payload(jwt: &str) -> serde_json::Value {
-    use base64::Engine;
-    let payload = jwt.split('.').nth(1).expect("jwt payload segment");
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(payload)
-        .expect("base64url-decode jwt payload");
-    serde_json::from_slice(&bytes).expect("parse jwt payload as json")
 }

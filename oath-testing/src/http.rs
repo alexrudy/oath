@@ -151,3 +151,9 @@ impl IntoIterator for Form {
         self.0.into_iter()
     }
 }
+
+/// Returns the value of the given query parameter from a URL.
+pub fn query_param(url: &str, key: &str) -> Option<String> {
+    let form = Form::parse_uri(url);
+    form.get(key).map(|v| v.to_string())
+}

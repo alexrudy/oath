@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 use jaws::{
     SignatureBytes, Token,
     crypto::{
+        pkcs8::{EncodePrivateKey, LineEnding},
         rsa::{self, Generate, PrivateKey},
         signature::Keypair,
     },
@@ -90,4 +91,26 @@ impl KeySet {
     pub fn token(&self, audience: &str, jti: &str) -> String {
         self.sign(self.claims(audience, jti))
     }
+
+    /// The private key of this JWT's signing key, encoded as a PEM string.
+    pub fn to_pem(&self) -> String {
+        match (*self.key).clone() {
+            SigningWebKey::RS256(key) => key
+                .to_pkcs8_pem(LineEnding::LF)
+                .expect("encode private key")
+                .to_string(),
+            _ => panic!("unsupported signing key type"),
+        }
+    }
+}
+
+/// Decode a JWT's payload segment (the middle part) into JSON, without verifying the
+/// signature — sufficient for asserting on claims in tests.
+pub fn decode_jwt_payload(jwt: &str) -> serde_json::Value {
+    use base64::Engine;
+    let payload = jwt.split('.').nth(1).expect("jwt payload segment");
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .expect("base64url-decode jwt payload");
+    serde_json::from_slice(&bytes).expect("parse jwt payload as json")
 }
