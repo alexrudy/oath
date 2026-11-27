@@ -84,7 +84,7 @@ impl RecordedResponse {
             .map(|v| v.to_str().unwrap())
     }
 
-    /// Returns the body as a UTF-8 string.s
+    /// Returns the body as a UTF-8 string.
     pub fn body_as_str(&self) -> &str {
         std::str::from_utf8(&self.body).unwrap()
     }

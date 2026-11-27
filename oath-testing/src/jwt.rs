@@ -34,7 +34,7 @@ impl KeySet {
 
     /// Returns the shared `KeySet` instance.
     pub fn keys() -> &'static KeySet {
-        static KEYS: LazyLock<KeySet> = LazyLock::new(|| KeySet::generate());
+        static KEYS: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
         &KEYS
     }
 
