@@ -39,6 +39,7 @@ moka = { workspace = true, features = ["future"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
+oath-testing.workspace = true
 oath-types.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true

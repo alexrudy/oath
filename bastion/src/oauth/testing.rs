@@ -3,18 +3,11 @@
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::{Arc, LazyLock, Mutex, Once};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
-use jaws::Token;
-use jaws::crypto::rsa;
-use jaws::crypto::rsa::PrivateKey;
-use jaws::crypto::rsa::pkcs1v15::SigningKey;
-use jaws::crypto::sha2::Sha256;
-use jaws::key::{JsonWebKey, JwkSet, PublicWebKey};
+use jaws::key::{JwkSet, PublicWebKey};
 use jiff::Timestamp;
-use rand::rand_core::UnwrapErr;
-use rand::rngs::SysRng;
 use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 
@@ -22,93 +15,26 @@ use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::models::{TrustedIssuer, TrustedPublisher, WebKeySet};
 
-/// Key generation is slow, so the two keys are made once for the whole test run.
-static TRUSTED: LazyLock<ExternalIssuer> = LazyLock::new(ExternalIssuer::generate);
-static OTHER: LazyLock<ExternalIssuer> = LazyLock::new(ExternalIssuer::generate);
-
-/// An external OIDC issuer: signs tokens, and publishes the keys to verify them.
-#[derive(Clone)]
-pub struct ExternalIssuer {
-    key: SigningKey<Sha256>,
-    jwks: JwkSet<PublicWebKey>,
-}
-
-impl ExternalIssuer {
-    fn generate() -> Self {
-        let private = PrivateKey::new(&mut UnwrapErr(SysRng), 2048).expect("generate RSA key");
-        let jwk = JsonWebKey::build(&private.to_public_key());
-        let jwks = serde_json::from_value(serde_json::json!({ "keys": [jwk] })).expect("JWKS");
-        Self {
-            key: SigningKey::new(private),
-            jwks,
-        }
-    }
-
-    /// The keys that verify this issuer's tokens, as the issuer publishes them.
-    pub fn key_set(&self) -> JwkSet<PublicWebKey> {
-        self.jwks.clone()
-    }
-
-    /// The issuer Bastion is configured to trust.
-    pub fn trusted() -> Self {
-        TRUSTED.clone()
-    }
-
-    /// A different issuer, whose keys Bastion does not have. Its tokens are forgeries.
-    pub fn untrusted() -> Self {
-        OTHER.clone()
-    }
-
-    /// Sign arbitrary claims.
-    pub fn sign(&self, claims: serde_json::Value) -> String {
-        Token::compact((), claims)
-            .sign::<_, rsa::pkcs1v15::Signature>(&self.key)
-            .expect("sign")
-            .rendered()
-            .expect("render")
-    }
-
-    /// The claims of a well-formed GitHub Actions token, valid now.
-    pub fn claims(&self, audience: &str, jti: &str) -> serde_json::Value {
-        let now = Timestamp::now().as_second();
-        serde_json::json!({
-            "iss": TrustedIssuer::GitHub.iss(),
-            "aud": audience,
-            "jti": jti,
-            "sub": "repo:me/repo:ref:refs/heads/main",
-            "repository": "me/repo",
-            "iat": now,
-            "nbf": now,
-            "exp": now + 300,
+/// Trust this issuer: add it to the configuration, and store its keys.
+pub async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<PublicWebKey>) {
+    let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
+    config.trusted.issuers.insert(
+        TrustedIssuer::GitHub,
+        TrustedIssuerConfig {
+            claims,
+            jwks_uri: Some("https://issuer.example/jwks".into()),
+            ..Default::default()
+        },
+    );
+    db.web_keys()
+        .insert(WebKeySet {
+            issuer: TrustedIssuer::GitHub.to_string(),
+            uri: "https://issuer.example/jwks".parse().unwrap(),
+            keys: Arc::new(keys),
+            fetched_at: Timestamp::now(),
         })
-    }
-
-    /// A well-formed token for `audience`, from repository `me/repo`.
-    pub fn token(&self, audience: &str, jti: &str) -> String {
-        self.sign(self.claims(audience, jti))
-    }
-
-    /// Trust this issuer: add it to the configuration, and store its keys.
-    pub async fn trust(&self, config: &mut Config, db: &Database) {
-        let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
-        config.trusted.issuers.insert(
-            TrustedIssuer::GitHub,
-            TrustedIssuerConfig {
-                claims,
-                jwks_uri: Some("https://issuer.example/jwks".into()),
-                ..Default::default()
-            },
-        );
-        db.web_keys()
-            .insert(WebKeySet {
-                issuer: TrustedIssuer::GitHub.to_string(),
-                uri: "https://issuer.example/jwks".parse().unwrap(),
-                keys: Arc::new(self.jwks.clone()),
-                fetched_at: Timestamp::now(),
-            })
-            .await
-            .expect("store issuer keys");
-    }
+        .await
+        .expect("store issuer keys");
 }
 
 /// A publisher for `client_id` that requires repository `me/repo`.

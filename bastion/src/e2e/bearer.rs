@@ -7,6 +7,7 @@
 
 use axum::{Json, Router, http::StatusCode, routing::get};
 use axum_test::TestServer;
+use oath_testing::jwt::KeySet;
 use oath_types::token::{AccessToken, TokenSet};
 use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser};
 use crate::models::AccountStatus;
-use crate::oauth::testing::{ExternalIssuer, publisher};
+use crate::oauth::testing::publisher;
 use crate::server::{AppState, create_router, render_errors};
 
 use super::support::TestApp;
@@ -83,7 +84,7 @@ impl Fixture {
         Self::trusting(None).await
     }
 
-    async fn trusting(issuer: Option<&ExternalIssuer>) -> Self {
+    async fn trusting(issuer: Option<&KeySet>) -> Self {
         let app = TestApp::spawn_trusting(issuer).await;
         let router = create_router(app.state.clone()).merge(probes(app.state.clone()));
         let mut server = TestServer::new(router).expect("build test server");
@@ -128,12 +129,7 @@ impl Fixture {
 
     /// A token minted for a trusted publisher of `client_id`, which is
     /// registered if it is not already.
-    async fn publisher_token(
-        &self,
-        issuer: &ExternalIssuer,
-        client_id: &str,
-        scope: ScopeSet,
-    ) -> String {
+    async fn publisher_token(&self, issuer: &KeySet, client_id: &str, scope: ScopeSet) -> String {
         if self
             .app
             .state
@@ -245,10 +241,10 @@ async fn a_user_token_makes_an_actor_for_that_user() {
 
 #[tokio::test]
 async fn a_publisher_token_makes_an_actor_for_its_client_and_no_account() {
-    let issuer = ExternalIssuer::trusted();
-    let fx = Fixture::trusting(Some(&issuer)).await;
+    let issuer = KeySet::trusted();
+    let fx = Fixture::trusting(Some(issuer)).await;
     let token = fx
-        .publisher_token(&issuer, "pkg", "publish read".parse().unwrap())
+        .publisher_token(issuer, "pkg", "publish read".parse().unwrap())
         .await;
 
     let response = fx
@@ -402,8 +398,8 @@ async fn a_token_does_not_outlive_its_account() {
 
 #[tokio::test]
 async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
-    let issuer = ExternalIssuer::trusted();
-    let fx = Fixture::trusting(Some(&issuer)).await;
+    let issuer = KeySet::trusted();
+    let fx = Fixture::trusting(Some(issuer)).await;
     let state = &fx.app.state;
 
     let probe = |token: String| {
@@ -418,7 +414,7 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
     };
 
     let token = fx
-        .publisher_token(&issuer, "pkg", "publish".parse().unwrap())
+        .publisher_token(issuer, "pkg", "publish".parse().unwrap())
         .await;
     assert_eq!(probe(token.clone()).await, StatusCode::OK);
     let publisher = state
@@ -440,7 +436,7 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
     );
 
     let token = fx
-        .publisher_token(&issuer, "pkg", "publish".parse().unwrap())
+        .publisher_token(issuer, "pkg", "publish".parse().unwrap())
         .await;
     assert_eq!(probe(token.clone()).await, StatusCode::OK);
     state
@@ -618,8 +614,8 @@ async fn userinfo_describes_the_user_a_token_is_for() {
 
 #[tokio::test]
 async fn userinfo_refuses_what_it_cannot_describe() {
-    let issuer = ExternalIssuer::trusted();
-    let fx = Fixture::trusting(Some(&issuer)).await;
+    let issuer = KeySet::trusted();
+    let fx = Fixture::trusting(Some(issuer)).await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
 
     let no_scope = fx.access_token(account.id, Some("email"));
@@ -633,7 +629,7 @@ async fn userinfo_refuses_what_it_cannot_describe() {
 
     // A workload has no user to describe, even with the scope.
     let workload = fx
-        .publisher_token(&issuer, "pkg", "openid".parse().unwrap())
+        .publisher_token(issuer, "pkg", "openid".parse().unwrap())
         .await;
     let response = fx
         .server
@@ -728,12 +724,12 @@ async fn a_client_learns_nothing_about_tokens_issued_to_others() {
 /// minted for, so it is the one that may ask about them.
 #[tokio::test]
 async fn a_resource_server_introspects_the_tokens_minted_for_its_publishers() {
-    let issuer = ExternalIssuer::trusted();
-    let fx = Fixture::trusting(Some(&issuer)).await;
+    let issuer = KeySet::trusted();
+    let fx = Fixture::trusting(Some(issuer)).await;
     let registry = fx.client("pkg").await;
     let other = fx.client("other-registry").await;
     let token = fx
-        .publisher_token(&issuer, "pkg", "publish:lib read".parse().unwrap())
+        .publisher_token(issuer, "pkg", "publish:lib read".parse().unwrap())
         .await;
 
     let response = introspect(&fx, Some(&basic("pkg", &registry)), &token).await;

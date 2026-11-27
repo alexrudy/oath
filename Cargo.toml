@@ -57,6 +57,7 @@ minijinja-autoreload = { version = "2.24.0" }
 moka = { version = "0.12.16", features = ["future"] }
 parking_lot = "0.12"
 percent-encoding = { version = "2" }
+pin-project = "1"
 rand = "0.10"
 redis = { version = "1.7", default-features = false, features = ["tokio-comp", "connection-manager"] }
 rusqlite = "0.40"

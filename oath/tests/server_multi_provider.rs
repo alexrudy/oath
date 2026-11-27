@@ -13,15 +13,12 @@ use axum::Router;
 use axum::body::Body;
 use cookie::Key;
 use http::{HeaderName, Request, StatusCode, Uri, header};
-use jaws::Token;
-use jaws::crypto::rsa::Generate as _;
-use jaws::crypto::signature::Keypair;
-use jaws::key::{Identified, JwkSet, PublicWebKey, SigningWebKey};
 use oath::TokenEndpoint;
 use oath::server::{
     Identity, IdentityResolver, InMemorySessionStore, IssParameter, OAuth2Router, Provider,
     ProviderId, SessionData, SessionId, SessionStore as _, TrustedHeader, UserStore,
 };
+use oath_testing::jwt::KeySet;
 use oath_testing::mock::ScriptedMock;
 use oath_types::token::{TokenClaims, TokenProperties};
 use secret::Secret;
@@ -72,20 +69,6 @@ impl UserStore for MemoryUsers {
     }
 }
 
-fn signing_key() -> SigningWebKey {
-    jaws::crypto::rsa::pkcs1v15::SigningKey::<jaws::crypto::sha2::Sha256>::from(
-        jaws::crypto::rsa::PrivateKey::generate(),
-    )
-    .into()
-}
-
-fn keyset(key: &SigningWebKey) -> JwkSet<PublicWebKey> {
-    let public_key = PublicWebKey::try_from(key.verifying_key()).unwrap();
-    JwkSet::from(vec![
-        Identified::unidentified(public_key).with_id("key-id".into()),
-    ])
-}
-
 /// Username is the bare `sub`; the record notes which provider the
 /// resolver was told about.
 fn resolver() -> IdentityResolver<String> {
@@ -100,28 +83,25 @@ fn resolver() -> IdentityResolver<String> {
 
 /// A token response for provider `name`, whose id_token carries that
 /// provider's issuer and client id.
-fn token_response(name: &str, sub: &str, key: &SigningWebKey) -> Vec<u8> {
+fn token_response(name: &str, sub: &str) -> Vec<u8> {
     token_response_with(
         sub,
         &format!("https://{name}.example.com"),
         &format!("{name}-client"),
-        key,
     )
 }
 
-fn token(sub: &str, iss: &str, aud: &str, key: &SigningWebKey) -> String {
+fn token(sub: &str, iss: &str, aud: &str) -> String {
     let payload = TokenClaims::new(
         serde_json::json!({ "sub": sub,  "aud": aud }),
         &TokenProperties::new(iss.into(), Duration::from_hours(1)),
     );
-    let mut token = Token::compact((), payload);
-    *token.header_mut().key_id() = Some("key-id".into());
 
-    token.sign(key).unwrap().rendered().unwrap()
+    KeySet::trusted().sign(payload)
 }
 
-fn token_response_with(sub: &str, iss: &str, aud: &str, key: &SigningWebKey) -> Vec<u8> {
-    let token = token(sub, iss, aud, key);
+fn token_response_with(sub: &str, iss: &str, aud: &str) -> Vec<u8> {
+    let token = token(sub, iss, aud);
     serde_json::to_vec(&serde_json::json!({
         "access_token": "atok",
         "token_type": "Bearer",
@@ -131,7 +111,7 @@ fn token_response_with(sub: &str, iss: &str, aud: &str, key: &SigningWebKey) -> 
     .unwrap()
 }
 
-fn endpoint(name: &str, mock: &ScriptedMock, key: &SigningWebKey) -> TokenEndpoint {
+fn endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
     TokenEndpoint::builder()
         .client_id(format!("{name}-client"))
         .client_secret(Secret::from("secret"))
@@ -151,7 +131,7 @@ fn endpoint(name: &str, mock: &ScriptedMock, key: &SigningWebKey) -> TokenEndpoi
                 .unwrap(),
         )
         .issuer(format!("https://{name}.example.com"))
-        .keys(keyset(key))
+        .keys(KeySet::trusted().jwks())
         .transport(mock.clone())
         .build()
         .unwrap()
@@ -172,18 +152,17 @@ fn setup(
     configure: impl FnOnce(
         OAuth2Router<InMemorySessionStore, MemoryUsers>,
     ) -> OAuth2Router<InMemorySessionStore, MemoryUsers>,
-    key: &SigningWebKey,
 ) -> Setup {
     let mock = ScriptedMock::new();
     mock.enqueue_json(
         "/google/token",
         StatusCode::OK,
-        &token_response("google", "g-123", key),
+        &token_response("google", "g-123"),
     );
     mock.enqueue_json(
         "/okta/token",
         StatusCode::OK,
-        &token_response("okta", "o-456", key),
+        &token_response("okta", "o-456"),
     );
 
     let users = MemoryUsers::default();
@@ -196,9 +175,9 @@ fn setup(
         identity,
         Key::generate(),
     )
-    .provider(Provider::new(id("google"), endpoint("google", &mock, key)))
+    .provider(Provider::new(id("google"), endpoint("google", &mock)))
     .provider(
-        Provider::new(id("okta"), endpoint("okta", &mock, key))
+        Provider::new(id("okta"), endpoint("okta", &mock))
             .with_scopes("openid groups".parse().unwrap()),
     )
     .secure_cookies(false);
@@ -277,8 +256,7 @@ fn query(url: &url::Url, key: &str) -> Option<String> {
 
 #[tokio::test]
 async fn each_provider_has_its_own_login_and_callback() {
-    let key = signing_key();
-    let setup = setup(|b| b, &key);
+    let setup = setup(|b| b);
 
     let (google_url, _) = begin_login(&setup.router, "/auth/google/login").await;
     assert_eq!(google_url.host_str(), Some("google.example.com"));
@@ -328,18 +306,17 @@ async fn each_provider_has_its_own_login_and_callback() {
 
 #[tokio::test]
 async fn same_sub_at_two_providers_is_two_users() {
-    let key = signing_key();
-    let setup = setup(|b| b, &key);
+    let setup = setup(|b| b);
     // Both providers issue the same `sub`.
     setup.mock.enqueue_json(
         "/google/token",
         StatusCode::OK,
-        &token_response("google", "same", &key),
+        &token_response("google", "same"),
     );
     setup.mock.enqueue_json(
         "/okta/token",
         StatusCode::OK,
-        &token_response("okta", "same", &key),
+        &token_response("okta", "same"),
     );
 
     // `setup` queued one response per provider (g-123 / o-456) ahead of
@@ -367,14 +344,13 @@ async fn callback_status_for_token(
     iss: &str,
     aud: &str,
 ) -> (StatusCode, MemoryUsers) {
-    let key = signing_key();
-    let setup = setup(configure, &key);
+    let setup = setup(configure);
     // Use up okta's default response so ours is next.
     complete_login(&setup.router, "okta").await;
     setup.mock.enqueue_json(
         "/okta/token",
         StatusCode::OK,
-        &token_response_with("intruder", iss, aud, &key),
+        &token_response_with("intruder", iss, aud),
     );
 
     let (url, preauth) = begin_login(&setup.router, "/auth/okta/login").await;
@@ -406,15 +382,12 @@ async fn id_token_for_another_client_is_rejected() {
 
 #[tokio::test]
 async fn issuer_check_can_be_skipped_but_audience_still_applies() {
-    let key = signing_key();
     let mock = ScriptedMock::new();
     let skip = |b: OAuth2Router<InMemorySessionStore, MemoryUsers>| {
-        b.provider(
-            Provider::new(id("entra"), endpoint("entra", &mock, &key)).skip_issuer_validation(),
-        )
+        b.provider(Provider::new(id("entra"), endpoint("entra", &mock)).skip_issuer_validation())
     };
 
-    let setup = setup(skip, &key);
+    let setup = setup(skip);
     mock.enqueue_json(
         "/entra/token",
         StatusCode::OK,
@@ -422,7 +395,6 @@ async fn issuer_check_can_be_skipped_but_audience_still_applies() {
             "u1",
             "https://login.example.com/tenant-a/v2.0",
             "entra-client",
-            &key,
         ),
     );
     complete_login(&setup.router, "entra").await;
@@ -435,7 +407,6 @@ async fn issuer_check_can_be_skipped_but_audience_still_applies() {
             "u2",
             "https://login.example.com/tenant-a/v2.0",
             "other-client",
-            &key,
         ),
     );
     let (url, preauth) = begin_login(&setup.router, "/auth/entra/login").await;
@@ -451,7 +422,7 @@ async fn issuer_check_can_be_skipped_but_audience_still_applies() {
 }
 
 /// An endpoint for `name` that advertises RFC 9207 support.
-fn iss_endpoint(name: &str, mock: &ScriptedMock, key: &SigningWebKey) -> TokenEndpoint {
+fn iss_endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
     TokenEndpoint::builder()
         .client_id(format!("{name}-client"))
         .client_secret(Secret::from("secret"))
@@ -472,7 +443,7 @@ fn iss_endpoint(name: &str, mock: &ScriptedMock, key: &SigningWebKey) -> TokenEn
         )
         .issuer(format!("https://{name}.example.com"))
         .authorization_response_iss_parameter_supported(true)
-        .keys(keyset(key))
+        .keys(KeySet::trusted().jwks())
         .transport(mock.clone())
         .build()
         .unwrap()
@@ -494,17 +465,9 @@ async fn callback_status_with_query(router: &Router, provider: &str, extra: &str
 
 #[tokio::test]
 async fn iss_parameter_is_enforced_when_advertised() {
-    let key = signing_key();
     let mock = ScriptedMock::new();
-    let setup = setup(
-        |b| b.provider(Provider::new(id("idp"), iss_endpoint("idp", &mock, &key))),
-        &key,
-    );
-    mock.enqueue_json(
-        "/idp/token",
-        StatusCode::OK,
-        &token_response("idp", "u1", &key),
-    );
+    let setup = setup(|b| b.provider(Provider::new(id("idp"), iss_endpoint("idp", &mock))));
+    mock.enqueue_json("/idp/token", StatusCode::OK, &token_response("idp", "u1"));
 
     // Missing, or from another issuer: rejected before the code exchange.
     for extra in ["", "&iss=https%3A%2F%2Fokta.example.com"] {
@@ -531,8 +494,7 @@ async fn iss_parameter_is_enforced_when_advertised() {
 
 #[tokio::test]
 async fn iss_parameter_checked_when_present_even_if_not_advertised() {
-    let key = signing_key();
-    let setup = setup(|b| b, &key);
+    let setup = setup(|b| b);
     let status = callback_status_with_query(
         &setup.router,
         "okta",
@@ -549,27 +511,15 @@ async fn iss_parameter_checked_when_present_even_if_not_advertised() {
 
 #[tokio::test]
 async fn iss_parameter_can_be_ignored() {
-    let key = signing_key();
     let mock = ScriptedMock::new();
-    let setup = setup(
-        |b| {
-            b.provider(
-                Provider::new(id("idp"), iss_endpoint("idp", &mock, &key))
-                    .with_iss_parameter(IssParameter::Ignored),
-            )
-        },
-        &key,
-    );
-    mock.enqueue_json(
-        "/idp/token",
-        StatusCode::OK,
-        &token_response("idp", "u1", &key),
-    );
-    mock.enqueue_json(
-        "/idp/token",
-        StatusCode::OK,
-        &token_response("idp", "u2", &key),
-    );
+    let setup = setup(|b| {
+        b.provider(
+            Provider::new(id("idp"), iss_endpoint("idp", &mock))
+                .with_iss_parameter(IssParameter::Ignored),
+        )
+    });
+    mock.enqueue_json("/idp/token", StatusCode::OK, &token_response("idp", "u1"));
+    mock.enqueue_json("/idp/token", StatusCode::OK, &token_response("idp", "u2"));
 
     // Advertised but absent, and present but wrong: both accepted.
     for extra in ["", "&iss=https%3A%2F%2Fsomewhere-else.example.com"] {
@@ -581,8 +531,7 @@ async fn iss_parameter_can_be_ignored() {
 
 #[tokio::test]
 async fn callback_on_wrong_provider_route_is_rejected() {
-    let key = signing_key();
-    let setup = setup(|b| b, &key);
+    let setup = setup(|b| b);
 
     let (google_url, preauth) = begin_login(&setup.router, "/auth/google/login").await;
     let state = query(&google_url, "state").unwrap();
@@ -611,16 +560,14 @@ async fn callback_on_wrong_provider_route_is_rejected() {
 
 #[tokio::test]
 async fn default_login_is_unrouted_without_a_default() {
-    let key = signing_key();
-    let setup = setup(|b| b, &key);
+    let setup = setup(|b| b);
     let resp = get(&setup.router, "/auth/login", None).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn default_login_uses_explicit_default_provider() {
-    let key = signing_key();
-    let setup = setup(|b| b.default_provider(id("okta")), &key);
+    let setup = setup(|b| b.default_provider(id("okta")));
     let (url, preauth) = begin_login(&setup.router, "/auth/login").await;
     assert_eq!(url.host_str(), Some("okta.example.com"));
 
@@ -637,24 +584,23 @@ async fn default_login_uses_explicit_default_provider() {
 
 #[tokio::test]
 async fn new_keeps_root_paths_alongside_added_providers() {
-    let key = signing_key();
     let mock = ScriptedMock::new();
     mock.enqueue_json(
         "/legacy/token",
         StatusCode::OK,
-        &token_response("legacy", "l-1", &key),
+        &token_response("legacy", "l-1"),
     );
 
     let users = MemoryUsers::default();
     let identity = resolver();
     let router: Router = OAuth2Router::<_, _, Uri>::new(
-        endpoint("legacy", &mock, &key),
+        endpoint("legacy", &mock),
         InMemorySessionStore::default(),
         users.clone(),
         identity,
         Key::generate(),
     )
-    .provider(Provider::new(id("google"), endpoint("google", &mock, &key)))
+    .provider(Provider::new(id("google"), endpoint("google", &mock)))
     .secure_cookies(false)
     .into_router();
 
@@ -678,17 +624,17 @@ async fn new_keeps_root_paths_alongside_added_providers() {
     assert_eq!(url.host_str(), Some("google.example.com"));
 }
 
-fn trusted_header_router(mock: &ScriptedMock, users: MemoryUsers, key: &SigningWebKey) -> Router {
+fn trusted_header_router(mock: &ScriptedMock, users: MemoryUsers) -> Router {
     let identity = resolver();
     OAuth2Router::<_, _, TrustedHeader>::new(
-        endpoint("legacy", mock, key),
+        endpoint("legacy", mock),
         InMemorySessionStore::default(),
         users,
         identity,
         Key::generate(),
     )
-    .provider(Provider::new(id("google"), endpoint("google", mock, key)))
-    .provider(Provider::new(id("okta"), endpoint("okta", mock, key)))
+    .provider(Provider::new(id("google"), endpoint("google", mock)))
+    .provider(Provider::new(id("okta"), endpoint("okta", mock)))
     .redirect(Arc::new(TrustedHeader::from(HeaderName::from_static(
         "x-gateway-origin",
     ))))
@@ -728,8 +674,7 @@ async fn login_via_header(router: &Router, path: &str, origin: &str) -> (url::Ur
 #[tokio::test]
 async fn trusted_header_gives_each_provider_and_host_its_own_callback() {
     let mock = ScriptedMock::new();
-    let key = signing_key();
-    let router = trusted_header_router(&mock, MemoryUsers::default(), &key);
+    let router = trusted_header_router(&mock, MemoryUsers::default());
 
     let cases = [
         // Bare origin, as recommended.
@@ -763,20 +708,19 @@ async fn trusted_header_gives_each_provider_and_host_its_own_callback() {
 
 #[tokio::test]
 async fn exchange_repeats_the_redirect_uri_sent_to_the_provider() {
-    let key = signing_key();
     let mock = ScriptedMock::new();
     mock.enqueue_json(
         "/google/token",
         StatusCode::OK,
-        &token_response("google", "g-1", &key),
+        &token_response("google", "g-1"),
     );
     mock.enqueue_json(
         "/google/token",
         StatusCode::OK,
-        &token_response("google", "g-2", &key),
+        &token_response("google", "g-2"),
     );
     let users = MemoryUsers::default();
-    let router = trusted_header_router(&mock, users.clone(), &key);
+    let router = trusted_header_router(&mock, users.clone());
 
     for (origin, sub) in [
         ("https://app1.example.com", "g-1"),
@@ -812,8 +756,7 @@ async fn exchange_repeats_the_redirect_uri_sent_to_the_provider() {
 #[tokio::test]
 async fn trusted_header_missing_is_400() {
     let mock = ScriptedMock::new();
-    let key = signing_key();
-    let router = trusted_header_router(&mock, MemoryUsers::default(), &key);
+    let router = trusted_header_router(&mock, MemoryUsers::default());
     let resp = get(&router, "/auth/google/login", None).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
@@ -821,19 +764,14 @@ async fn trusted_header_missing_is_400() {
 #[test]
 #[should_panic(expected = "registered twice")]
 fn duplicate_provider_panics() {
-    let key = signing_key();
-    setup(
-        |b| {
-            let mock = ScriptedMock::new();
-            b.provider(Provider::new(id("google"), endpoint("google", &mock, &key)))
-        },
-        &key,
-    );
+    setup(|b| {
+        let mock = ScriptedMock::new();
+        b.provider(Provider::new(id("google"), endpoint("google", &mock)))
+    });
 }
 
 #[test]
 #[should_panic(expected = "not a registered provider")]
 fn unknown_default_provider_panics() {
-    let key = signing_key();
-    setup(|b| b.default_provider(id("github")), &key);
+    setup(|b| b.default_provider(id("github")));
 }

@@ -810,9 +810,10 @@ mod tests {
 
     use crate::oauth::{
         TokenManager,
-        testing::{ExternalIssuer, capture_logs, publisher},
+        testing::{capture_logs, publisher, trust_keys},
     };
     use jaws::crypto::rsa;
+    use oath_testing::jwt::KeySet;
 
     /// What a caller sees for every refused exchange.
     fn assert_bare_invalid_grant(error: &Error) {
@@ -830,7 +831,7 @@ mod tests {
         db: Database,
         manager: TrustedPublisherManager,
         tokens: TokenManager,
-        issuer: ExternalIssuer,
+        issuer: KeySet,
         publisher: TrustedPublisher,
         audience: String,
     }
@@ -852,9 +853,9 @@ mod tests {
                 .await
                 .unwrap();
 
-            let issuer = ExternalIssuer::trusted();
+            let issuer = KeySet::trusted();
             let mut config = Config::default();
-            issuer.trust(&mut config, &db).await;
+            trust_keys(&mut config, &db, issuer.jwks()).await;
             let manager = TrustedPublisherManager::new(&config, &db).await.unwrap();
             let tokens = TokenManager::new(&config, &db).await.unwrap();
             let publisher = publisher("pkg");
@@ -864,7 +865,7 @@ mod tests {
                 db,
                 manager,
                 tokens,
-                issuer,
+                issuer: issuer.clone(),
                 publisher,
                 audience: config.oauth.issuer,
             }
@@ -930,13 +931,13 @@ mod tests {
     /// fetches that server has seen.
     async fn manager_with_stored_keys(
         fx: &Fixture,
-        stored: &ExternalIssuer,
+        stored: &KeySet,
         fetched_at: Timestamp,
     ) -> (TrustedPublisherManager, Arc<std::sync::atomic::AtomicUsize>) {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let fetches = Arc::new(AtomicUsize::new(0));
-        let published = serde_json::to_value(fx.issuer.key_set()).unwrap();
+        let published = serde_json::to_value(fx.issuer.jwks()).unwrap();
         let counter = fetches.clone();
         let router = axum::Router::new().route(
             "/jwks",
@@ -962,7 +963,7 @@ mod tests {
             .insert(WebKeySet {
                 issuer: TrustedIssuer::GitHub.to_string(),
                 uri: format!("http://{addr}/jwks").parse().unwrap(),
-                keys: Arc::new(stored.key_set()),
+                keys: Arc::new(stored.jwks()),
                 fetched_at,
             })
             .await
@@ -975,8 +976,7 @@ mod tests {
     async fn a_rotated_key_is_fetched_when_a_token_needs_it() {
         let mut fx = Fixture::new().await;
         let stale = Timestamp::now() - std::time::Duration::from_secs(3600);
-        let (manager, fetches) =
-            manager_with_stored_keys(&fx, &ExternalIssuer::untrusted(), stale).await;
+        let (manager, fetches) = manager_with_stored_keys(&fx, KeySet::untrusted(), stale).await;
         fx.manager = manager;
 
         let token = fx.mint(&fx.token("rotated"), None).await.unwrap();
@@ -995,10 +995,10 @@ mod tests {
         let mut fx = Fixture::new().await;
         // Keys fetched just now: a token that does not verify is a forgery, not a rotation.
         let (manager, fetches) =
-            manager_with_stored_keys(&fx, &ExternalIssuer::trusted(), Timestamp::now()).await;
+            manager_with_stored_keys(&fx, KeySet::trusted(), Timestamp::now()).await;
         fx.manager = manager;
 
-        let forged = ExternalIssuer::untrusted().token(&fx.audience, "forged");
+        let forged = KeySet::untrusted().token(&fx.audience, "forged");
         for _ in 0..3 {
             assert!(fx.mint(&forged, None).await.is_err());
         }
@@ -1008,14 +1008,13 @@ mod tests {
     #[tokio::test]
     async fn an_issuer_with_no_keys_fetches_them_at_startup() {
         let fx = Fixture::new().await;
-        let (_, fetches) =
-            manager_with_stored_keys(&fx, &ExternalIssuer::trusted(), Timestamp::now()).await;
+        let (_, fetches) = manager_with_stored_keys(&fx, KeySet::trusted(), Timestamp::now()).await;
         // Stored keys are used as they are.
         assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         let db = Database::in_memory().await.unwrap();
         db.migrate().await.unwrap();
-        let published = serde_json::to_value(fx.issuer.key_set()).unwrap();
+        let published = serde_json::to_value(fx.issuer.jwks()).unwrap();
         let router = axum::Router::new().route(
             "/jwks",
             axum::routing::get(move || async move { axum::Json(published) }),
@@ -1072,7 +1071,7 @@ mod tests {
             ("garbage", "not-a-jwt".into()),
             (
                 "forged signature",
-                ExternalIssuer::untrusted().token(&fx.audience, "forged"),
+                KeySet::untrusted().token(&fx.audience, "forged"),
             ),
             ("expired", with(&|c| c["exp"] = (now - 3600).into())),
             ("not yet valid", with(&|c| c["nbf"] = (now + 3600).into())),
@@ -1193,7 +1192,7 @@ mod tests {
     #[tokio::test]
     async fn an_invalid_token_is_invalid_grant_even_when_the_scope_is_excessive() {
         let fx = Fixture::new().await;
-        let forged = ExternalIssuer::untrusted().token(&fx.audience, "forged-scope");
+        let forged = KeySet::untrusted().token(&fx.audience, "forged-scope");
 
         let error = fx
             .mint(&forged, Some("admin everything".parse().unwrap()).as_ref())

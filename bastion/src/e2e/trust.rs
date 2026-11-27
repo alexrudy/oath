@@ -2,10 +2,11 @@
 //! for a Bastion token at the token endpoint.
 
 use axum::http::StatusCode;
+use oath_testing::jwt::KeySet;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::oauth::testing::{ExternalIssuer, capture_logs, publisher};
+use crate::oauth::testing::{capture_logs, publisher};
 
 use super::support::TestApp;
 
@@ -39,8 +40,8 @@ impl<'a> Exchange<'a> {
 
 /// An app that trusts the test issuer, with a client `pkg` and a publisher for it
 /// that requires repository `me/repo`.
-async fn app() -> (TestApp, ExternalIssuer) {
-    let issuer = ExternalIssuer::trusted();
+async fn app() -> (TestApp, KeySet) {
+    let issuer = KeySet::trusted().clone();
     let app = TestApp::spawn_trusting(Some(&issuer)).await;
     app.register_client("pkg", "pkg.example.com", "Package registry", true)
         .await;
@@ -155,7 +156,7 @@ async fn excessive_scope_is_invalid_scope() {
     );
 
     // The same excessive request without a valid token learns nothing about scope.
-    let forged = ExternalIssuer::untrusted().token(AUDIENCE, "forged-scope");
+    let forged = KeySet::untrusted().token(AUDIENCE, "forged-scope");
     let mut request = Exchange::new(&forged);
     request.scope = Some("publish admin");
     let (status, body) = exchange(&app, &request).await;
@@ -174,7 +175,7 @@ async fn every_refusal_looks_the_same_to_the_caller() {
         issuer.sign(claims)
     };
 
-    let forged = ExternalIssuer::untrusted().token(AUDIENCE, "forged");
+    let forged = KeySet::untrusted().token(AUDIENCE, "forged");
     let expired = signed(&|c| c["exp"] = (now - 3600).into());
     let wrong_audience = signed(&|c| c["aud"] = "https://someone-else".into());
     let wrong_repository = signed(&|c| c["repository"] = "other/repo".into());
@@ -383,8 +384,8 @@ async fn refusals_are_logged_with_their_reasons() {
 /// client's publishers; everyone else is refused; and bad input is shown back.
 #[tokio::test]
 async fn publishers_are_administered_through_the_client_pages() {
-    let issuer = ExternalIssuer::trusted();
-    let mut app = TestApp::spawn_trusting(Some(&issuer)).await;
+    let issuer = KeySet::trusted();
+    let mut app = TestApp::spawn_trusting(Some(issuer)).await;
     app.register_client("pkg", "pkg.example.com", "Package registry", true)
         .await;
     app.seed_account("admin@example.com", "pw-12345678", true)

@@ -6,6 +6,7 @@ use axum_extra::extract::cookie::Key;
 use axum_test::{TestResponse, TestServer};
 use jaws::crypto::rsa::PrivateKey;
 use jaws::crypto::rsa::pkcs8::{EncodePrivateKey, LineEnding};
+use oath_testing::jwt::KeySet;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use serde::Serialize;
@@ -15,7 +16,7 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::models::Account;
-use crate::oauth::testing::ExternalIssuer;
+use crate::oauth::testing::trust_keys;
 use crate::passwords::Password;
 use crate::server::{AppState, create_router};
 
@@ -49,7 +50,7 @@ impl TestApp {
     }
 
     /// As [`TestApp::spawn`], also trusting `issuer` for trusted publishing.
-    pub async fn spawn_trusting(issuer: Option<&ExternalIssuer>) -> Self {
+    pub async fn spawn_trusting(issuer: Option<&KeySet>) -> Self {
         let mut config = Config::default();
         config.registration.allow_password_accounts = true;
         config.registration.allow_insecure = true;
@@ -59,7 +60,7 @@ impl TestApp {
         database.migrate().await.expect("migrate database");
         seed_keys(&database).await;
         if let Some(issuer) = issuer {
-            issuer.trust(&mut config, &database).await;
+            trust_keys(&mut config, &database, issuer.jwks()).await;
         }
 
         let state = AppState::new(config, database)

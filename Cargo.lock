@@ -523,6 +523,7 @@ dependencies = [
  "oath-jwks",
  "oath-pkce",
  "oath-redirect",
+ "oath-testing",
  "oath-types",
  "percent-encoding",
  "rand 0.10.4",
@@ -1876,6 +1877,7 @@ version = "0.12.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e381ceb8c74fb7d0244b1b613d714426091b4fd9af613010ed8d5c69e8cbe160"
 dependencies = [
+ "axum",
  "bytes",
  "camino",
  "chateau",
@@ -2639,12 +2641,19 @@ dependencies = [
 name = "oath-testing"
 version = "0.11.0"
 dependencies = [
+ "axum",
  "bytes",
  "form_urlencoded",
  "http",
  "http-body-util",
  "hyperdriver",
+ "jaws",
+ "jiff 1.0.3",
+ "pin-project",
+ "serde",
+ "serde_json",
  "tower",
+ "uuid",
 ]
 
 [[package]]
