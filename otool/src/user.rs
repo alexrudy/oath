@@ -1,5 +1,5 @@
 //! Signed-in users: the [`AppUser`] handlers see, the in-memory
-//! [`InMemoryUserStore`] of profiles, and the identity resolver that
+//! [`InMemoryUserStore`](oath::server::InMemoryUserStore) of profiles, and the identity resolver that
 //! fills it from ID tokens.
 
 use std::fmt;
@@ -50,7 +50,7 @@ impl fmt::Display for AppUser {
     }
 }
 
-/// What [`InMemoryUserStore`] remembers about each user.
+/// What [`InMemoryUserStore`](oath::server::InMemoryUserStore) remembers about each user.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {
     /// A human-readable name: the ID token's `name`, else

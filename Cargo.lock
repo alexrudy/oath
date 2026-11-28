@@ -2599,9 +2599,11 @@ dependencies = [
 name = "oath-interop"
 version = "0.11.0"
 dependencies = [
+ "api-client",
  "axum",
  "bastion",
  "http",
+ "hyperdriver",
  "jaws",
  "oath",
  "oath-jwks",

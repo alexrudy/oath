@@ -1,7 +1,7 @@
 //! OAuth2 grants supported by [`crate::endpoint::TokenEndpoint`].
 //!
 //! Each grant has its own builder type that the endpoint accepts via
-//! [`TokenRequest`]. Use [`TokenRequest::from`] (or the impls below) to
+//! [`GrantRequest`]. Use [`Into::into`] (or the impls below) to
 //! convert a grant builder into the enum variant the endpoint expects.
 //!
 //! - [`ClientCredentialsRequest`] — service-to-service.

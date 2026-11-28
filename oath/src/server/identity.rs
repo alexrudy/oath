@@ -1,4 +1,4 @@
-//! Identity extraction from an issued [`crate::TokenSet`].
+//! Identity extraction from an issued [`TokenSet`].
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -13,7 +13,7 @@ use oath_types::{ScopeSet, token::IdentityClaims};
 
 use super::registry::ProviderId;
 
-/// A set of ID token claims and tokens extracted from an issued [`crate::TokenSet`].
+/// A set of ID token claims and tokens extracted from an issued [`TokenSet`].
 #[derive(Debug, Clone)]
 pub struct IdTokenSet {
     /// The access token to attach to outgoing requests.

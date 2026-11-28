@@ -100,7 +100,7 @@ impl AuthenticatedActor {
     /// Only for scopes Bastion interprets. The rest are the vocabulary of the
     /// service that consumes the token, and are for it to check. And this is how a
     /// token is held to what it was *granted*: it is not how Bastion decides who
-    /// may call an endpoint (see [`crate::scope`]).
+    /// may call an endpoint (see [`crate::db::scope`]).
     pub fn require_scope(&self, scope: &Scope) -> Result<(), Error> {
         if self.scope.has(scope) {
             Ok(())
@@ -108,6 +108,30 @@ impl AuthenticatedActor {
             // Authenticated, but the token does not allow this.
             tracing::debug!(%scope, token = %self.token, "Token lacks the required scope");
             Err(Error::forbidden())
+        }
+    }
+
+    pub async fn into_user(self, state: &AppState) -> Result<Option<AuthenticatedUser>, Error> {
+        if matches!(self.kind, ActorKind::User) {
+            let id = self.account.ok_or_else(Error::unauthorized)?;
+
+            let Some(account) = state.db.accounts().get_by_id(id).await? else {
+                tracing::debug!("Session cookie is for an account that no longer exists");
+                return Ok(None);
+            };
+
+            if !account.status.is_active() {
+                return Err(Error::unauthorized());
+            }
+
+            Ok(Some(AuthenticatedUser {
+                id: account.id,
+                email: account.email,
+                admin: account.admin,
+                jar: None,
+            }))
+        } else {
+            Ok(None)
         }
     }
 }
@@ -121,7 +145,7 @@ pub struct AuthenticatedUser {
     pub email: String,
     pub admin: bool,
     #[serde(skip)]
-    jar: PrivateCookieJar<Key>,
+    jar: Option<PrivateCookieJar<Key>>,
 }
 
 impl AuthenticatedUser {
@@ -152,10 +176,10 @@ impl AuthenticatedUser {
         }
     }
 
-    pub fn logout(self) -> LogoutUser {
-        LogoutUser {
-            jar: self.jar.remove(cookie(self.id)),
-        }
+    pub fn logout(self) -> Option<LogoutUser> {
+        self.jar.map(|jar| LogoutUser {
+            jar: jar.remove(cookie(self.id)),
+        })
     }
 }
 
@@ -172,9 +196,15 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
     ) -> Result<Self, Self::Rejection> {
         tracing::trace!("Attempting to extract authenticated user from request");
 
-        cookie_user(parts, state)
-            .await?
-            .ok_or_else(Error::unauthorized)
+        match bearer_actor(parts, state).await {
+            Ok(Some(actor)) => actor
+                .into_user(state)
+                .await?
+                .ok_or_else(Error::unauthorized),
+            _ => cookie_user(parts, state)
+                .await?
+                .ok_or_else(Error::unauthorized),
+        }
     }
 }
 
@@ -289,7 +319,7 @@ async fn cookie_user(
         id: account.id,
         email: account.email,
         admin: account.admin,
-        jar,
+        jar: Some(jar),
     }))
 }
 
@@ -682,7 +712,7 @@ mod test {
             id: Uuid::now_v7(),
             email: "alice@example.com".into(),
             admin,
-            jar: PrivateCookieJar::new(Key::generate()),
+            jar: Some(PrivateCookieJar::new(Key::generate())),
         }
     }
 

@@ -80,7 +80,7 @@ pub struct TrustedPublisher {
 
     /// The scopes of the trusted token that will be minted. Bastion does not
     /// interpret them: they are the vocabulary of the client that consumes the
-    /// token. See [`crate::scope`].
+    /// token. See [`crate::db::scope`].
     pub scopes: ScopeSet,
 
     /// The lifetime of the trusted token

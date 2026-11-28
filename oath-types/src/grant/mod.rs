@@ -17,7 +17,7 @@ mod exchange;
 mod refresh;
 
 pub use self::authorization_code::AuthorizationCodeRequest;
-pub use self::authorization_code::ClientCredentials;
+pub use self::client_credentials::ClientCredentials;
 pub use self::client_credentials::ClientCredentialsRequest;
 pub use self::device_code::{DeviceAuthorizationResponse, DeviceCodeRequest};
 pub use self::exchange::TokenExchangeGrantRequest;
@@ -105,6 +105,10 @@ impl TokenRequest {
                     .ok_or("refresh_token: refresh_token is required")?
                     .into(),
                 scope: self.scope,
+                client_credentials: self.client_id.map(|cid| ClientCredentials {
+                    client_id: cid,
+                    client_secret: self.client_secret,
+                }),
             })),
             "urn:ietf:params:oauth:grant-type:token-exchange" | "token-exchange" => {
                 Ok(GrantRequest::TokenExchange(TokenExchangeGrantRequest {
@@ -190,6 +194,7 @@ impl GrantRequest {
     pub fn client_credentials(&self) -> Option<&ClientCredentials> {
         match self {
             Self::AuthorizationCode(r) => r.client_credentials.as_ref(),
+            Self::Refresh(r) => r.client_credentials.as_ref(),
             _ => None,
         }
     }

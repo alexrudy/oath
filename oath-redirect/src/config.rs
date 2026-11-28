@@ -2,7 +2,7 @@
 //!
 //! The gateway serves several hostnames behind one reverse proxy, so each
 //! provider's redirect URI is built from the origin the request arrived on
-//! (see [`oath::server::ExtractRedirect`]). Which headers carry that origin
+//! (see [`ExtractRedirect`]). Which headers carry that origin
 //! depends on the proxy, so it's chosen in configuration.
 
 use std::str::FromStr as _;

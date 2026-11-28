@@ -22,7 +22,7 @@
 //! The crate is layered so you can drop down when you need to:
 //!
 //! 1. [`TokenEndpoint`] is the low-level handle on `/token`. It accepts
-//!    any [`TokenRequest`] (via [`From`] on the per-grant builder
+//!    any [`GrantRequest`] (via [`From`] on the per-grant builder
 //!    types), POSTs a form-encoded body with the configured client
 //!    auth, and returns a [`TokenResponse`].
 //! 2. [`AuthorizationUrl`] builds the user-agent redirect URL for the

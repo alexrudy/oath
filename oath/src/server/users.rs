@@ -40,7 +40,7 @@ pub trait UserStore: Send + Sync + 'static {
     ) -> Result<(), Self::Error>;
 }
 
-/// An in-memory [`UserStore`] of [`UserProfile`]s, keyed by
+/// An in-memory [`UserStore`] of `UserProfile`s, keyed by
 /// `(provider, username)`.
 ///
 /// Like the session store, it's lost on restart; the two are in step, so

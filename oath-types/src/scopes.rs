@@ -46,7 +46,7 @@ impl Scope {
 
     /// `email`: the ID token and `userinfo` also carry the user's email address.
     ///
-    /// Only meaningful with [`Scope::OpenId`]. Emails are not stable identifiers
+    /// Only meaningful with [`Scope::OPENID`]. Emails are not stable identifiers
     /// (a user can change theirs), so clients must key on `sub`, not the address.
     ///
     /// # Safety

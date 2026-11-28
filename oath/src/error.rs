@@ -1,7 +1,7 @@
 //! OAuth2 error types.
 //!
 //! [`Error`] is the crate-wide error returned by most fallible operations.
-//! [`TokenErrorResponse`] models the structured error body defined by
+//! [`OAuthErrorResponse`] models the structured error body defined by
 //! RFC 6749 §5.2.
 
 use oath_types::token::OAuthErrorResponse;
@@ -83,7 +83,7 @@ pub enum Error {
     DeviceFlowTimeout,
 
     /// [`crate::client::OAuth2Client::from_authorization_code`] was
-    /// given a [`crate::token::TokenSet`] without a `refresh_token`, so
+    /// given a [`TokenSet`](oath_types::token::TokenSet) without a `refresh_token`, so
     /// no refresh strategy can be constructed.
     #[error("TokenSet has no refresh_token; cannot build a refreshable OAuth2Client")]
     NoRefreshToken,

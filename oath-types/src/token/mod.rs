@@ -3,9 +3,9 @@
 //! - [`TokenResponse`] models the wire shape returned by an OAuth2 token
 //!   endpoint (RFC 6749 §5.1).
 //! - [`TokenType`] is the `token_type` field of a token response.
-//! - [`TokenErrorResponse`] models the wire shape returned by an OAuth2 token
+//! - [`OAuthErrorResponse`] models the wire shape returned by an OAuth2 token
 //!   endpoint when an error occurs (RFC 6749 §5.2).
-//! - [`TokenErrorCode`] is the `error` field of a token error response.
+//! - [`OAuthErrorCode`] is the `error` field of a token error response.
 
 use std::convert::Infallible;
 use std::str::FromStr;
@@ -256,7 +256,7 @@ impl FromStr for TokenKind {
 
 /// A token endpoint response (RFC 6749 §5.1).
 ///
-/// Unknown fields are captured in [`TokenResponse::extra`] so
+/// Unknown fields are captured in `PreserveFields` so
 /// provider-specific extensions remain inspectable.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TokenResponse {

@@ -6,9 +6,9 @@
 //! - [`AccessToken`] is the live credential that implements
 //!   [`api_client::Authentication`]. It carries an optional expiry so the
 //!   higher-level client can decide whether to refresh before sending.
-//! - [`RefreshToken`] is a separate newtype to avoid mixing access and
+//! - [`RefreshToken`](oath_types::token::RefreshToken) is a separate newtype to avoid mixing access and
 //!   refresh tokens in signatures.
-//! - [`TokenSet`] is the convenience bundle produced from a `TokenResponse`,
+//! - [`TokenSet`](oath_types::token::TokenSet) is the convenience bundle produced from a `TokenResponse`,
 //!   with the relative `expires_in` resolved into an absolute `expires_at`.
 
 use std::time::Duration;

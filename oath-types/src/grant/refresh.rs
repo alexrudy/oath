@@ -4,7 +4,7 @@ use secret::Secret;
 
 use crate::scopes::ScopeSet;
 
-use super::IntoFields;
+use super::{ClientCredentials, IntoFields};
 
 /// Request a new access token using a refresh token.
 #[derive(Debug, Clone)]
@@ -14,6 +14,9 @@ pub struct RefreshRequest {
 
     /// Optionally narrow the requested scopes.
     pub scope: Option<ScopeSet>,
+
+    /// Client credentials for the authorization code request.
+    pub client_credentials: Option<ClientCredentials>,
 }
 
 impl RefreshRequest {
@@ -22,7 +25,14 @@ impl RefreshRequest {
         Self {
             refresh_token,
             scope: None,
+            client_credentials: None,
         }
+    }
+
+    /// Optionally set the client credentials for the authorization code request.
+    pub fn client_credentials(mut self, client_credentials: ClientCredentials) -> Self {
+        self.client_credentials = Some(client_credentials);
+        self
     }
 
     /// Optionally narrow the requested scopes.
@@ -43,6 +53,12 @@ impl IntoFields for RefreshRequest {
         fields.push(("refresh_token", self.refresh_token.revealed().to_owned()));
         if let Some(scope) = self.scope {
             fields.push(("scope", scope.to_string()));
+        }
+        if let Some(client_credentials) = self.client_credentials {
+            fields.push(("client_id", client_credentials.client_id.to_string()));
+            if let Some(client_secret) = client_credentials.client_secret.as_deref() {
+                fields.push(("client_secret", client_secret.to_string()));
+            }
         }
         fields
     }

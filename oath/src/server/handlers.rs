@@ -363,7 +363,7 @@ fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<Stri
     jar.signed(key).get(name).map(|c| c.value().to_owned())
 }
 
-/// Convenience: classify a [`TokenErrorCode`] returned in the callback.
+/// Convenience: classify a [`OAuthErrorCode`] returned in the callback.
 ///
 /// Useful when a handler wants to react to RFC 8628's
 /// `access_denied`/`expired_token` codes differently from generic

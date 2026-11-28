@@ -76,7 +76,7 @@ impl Error {
 
     /// The description that is safe to send to an API caller.
     ///
-    /// [`Error::invalid_request`] messages describe the request itself (a
+    /// `Error::invalid_request` messages describe the request itself (a
     /// missing parameter, say) and are written for the caller, so they are kept.
     /// Every other error is reduced to [`Error::user_description`]: their
     /// context and source describe what the server evaluated, not what the
@@ -125,7 +125,7 @@ impl Error {
     /// This is the canonical machine-readable representation
     /// (`{ "error", "error_description" }`). HTML, login-redirect and HTMX
     /// presentations are chosen by the response-rendering middleware in
-    /// [`crate::server`], which calls this for requests that want JSON.
+    /// `crate::server`, which calls this for requests that want JSON.
     ///
     /// The description is [`Error::public_description`]: callers are told what
     /// kind of failure happened, never the internal context or source (which
@@ -145,7 +145,7 @@ impl Error {
 /// Convert an [`enum@Error`] into an HTTP response.
 ///
 /// The error is stashed in the response extensions with only its status code on
-/// the body; the top-level middleware ([`crate::server::render_errors`]) removes
+/// the body; the top-level middleware (`crate::server::render_errors`) removes
 /// it and renders the presentation appropriate to the request (JSON for `/api`,
 /// an HTML error page, a login redirect for unauthenticated navigations, or an
 /// HTMX-aware response). The bare status is a safe fallback if that layer is

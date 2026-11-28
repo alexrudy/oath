@@ -17,6 +17,8 @@ oath-testing.workspace = true
 oath-types.workspace = true
 
 [dev-dependencies]
+api-client.workspace = true
+hyperdriver.workspace = true
 jaws.workspace = true
 oath.workspace = true
 oath-jwks.workspace = true

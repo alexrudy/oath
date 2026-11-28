@@ -1,8 +1,8 @@
 //! Low-level OAuth2 token endpoint.
 //!
-//! [`TokenEndpoint`] knows how to POST a [`crate::grant::TokenRequest`]
+//! [`TokenEndpoint`] knows how to POST a [`GrantRequest`]
 //! to the configured `/token` URL and parse the response back into a
-//! [`oath_types::token::TokenResponse`]. It does not own a [`crate::token::TokenSet`]
+//! [`oath_types::token::TokenResponse`]. It does not own a [`TokenSet`](oath_types::token::TokenSet)
 //! — refreshing a long-lived credential happens at the layer above
 //! (see [`crate::client::OAuth2Client`]).
 //!

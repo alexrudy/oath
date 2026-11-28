@@ -228,10 +228,13 @@ pub async fn token(
 
     // Extract any presented client secret (Basic header or form body)
     let credentials = ClientCredentials::extract_any(&headers)
-        .map_err(|_| {
-            tracing::trace!("Invalid client credentials");
+        .map_err(|err| {
+            tracing::trace!("Invalid client credentials: {err}");
             Error::invalid_request("Client credentials not found".to_string())
         })?
+        .inspect(|creds| {
+            tracing::trace!("Client credentials extracted: {creds:?}");
+        })
         .or_else(|| grant_request.client_credentials().cloned());
 
     let presented_secret = credentials
@@ -468,7 +471,7 @@ async fn handle_refresh_token_grant(
     };
 
     // Verify and extract claims from refresh token
-    let claims = state
+    let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
         .token_manager
         .verify_token(req.refresh_token.revealed(), &state.db)
         .await?;
@@ -525,6 +528,16 @@ async fn handle_refresh_token_grant(
         None,
     )?;
 
+    // Revoke the old refresh token and access token
+    state
+        .token_manager
+        .revoke_token(&state.db, claims.jti)
+        .await?;
+    state
+        .token_manager
+        .revoke_token(&state.db, claims.jti)
+        .await?;
+
     tracing::info!("Refresh token exchanged for new tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
     Ok(Json(TokenResponse {
@@ -550,7 +563,7 @@ async fn handle_refresh_token_grant(
 /// caller sent, so they can be specific. Everything after that evaluates server
 /// state (does the client trust this token) and is refused with a
 /// bare `invalid_grant`, so the response does not reveal which check failed. The
-/// reason is logged; see [`reject_exchange`].
+/// reason is logged; see [`reject_exchange`](crate::oauth::trust::reject_exchange).
 async fn handle_token_exchange_grant(
     state: &AppState,
     request: RequestInfo,

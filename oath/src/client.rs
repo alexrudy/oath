@@ -28,7 +28,7 @@
 //! [`OAuth2Client::ensure_fresh`] takes a `tokio::sync::Mutex`,
 //! double-checks the token after acquiring it, and only the first
 //! caller actually refreshes — the rest reuse the freshly-installed
-//! [`AccessToken`] from the `ApiClient`'s `ArcSwap` slot.
+//! [`AccessToken`](oath_types::token::AccessToken) from the `ApiClient`'s `ArcSwap` slot.
 //!
 //! For server-side revocation (a 401 from a token the client still
 //! thinks is fresh), call [`OAuth2Client::refresh`] explicitly and
@@ -107,6 +107,16 @@ impl RefreshStrategy {
             *refresh_token = RefreshToken::new(rotated.clone());
         }
     }
+
+    /// Construct an [`AccessTokenAuth`] and [`RefreshStrategy`] from a [`TokenSet`] using the refresh token strategy.
+    pub fn from_token_set(token_set: TokenSet) -> Result<(AccessTokenAuth, Self), Error> {
+        let auth = AccessTokenAuth(token_set.access_token);
+        let strategy = RefreshStrategy::RefreshToken {
+            refresh_token: token_set.refresh_token.ok_or(Error::NoRefreshToken)?,
+            scope: None,
+        };
+        Ok((auth, strategy))
+    }
 }
 
 /// An OAuth2-aware HTTP client that refreshes its access token
@@ -123,7 +133,7 @@ impl OAuth2Client {
     /// [`TokenEndpoint`] to refresh against, and a [`RefreshStrategy`].
     ///
     /// The `ApiClient`'s authentication slot already holds the current
-    /// [`AccessToken`]; `OAuth2Client::ensure_fresh` will call
+    /// [`AccessToken`](oath_types::token::AccessToken); `OAuth2Client::ensure_fresh` will call
     /// [`ApiClient::refresh_auth`] to install new tokens via the same
     /// `ArcSwap` slot.
     pub fn new(

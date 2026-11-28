@@ -9,23 +9,23 @@ use jaws::Token;
 use jaws::key::VerifyJWKSet;
 use jaws::token::Unverified;
 use oath::server::{Provider, ProviderId};
-use oath::{AuthorizationUrl, ClientAuthStyle, TokenEndpoint};
+use oath::{AuthorizationUrl, ClientAuthStyle, OAuth2Client, RefreshStrategy, TokenEndpoint};
 use oath_interop::Idp;
 use oath_testing::http::{Fixture, Form};
 use oath_types::token::{OAuthClaims, TokenClaims, TokenKind};
 use uuid::Uuid;
+
+async fn get_metadata(idp: &Idp) -> Result<oath::discovery::ProviderMetadata, oath::Error> {
+    let url = format!("{}/.well-known/openid-configuration", idp.origin()).parse()?;
+    oath::discovery::fetch_with_transport(url, idp.transport()).await
+}
 
 #[tokio::test]
 #[test_log::test]
 async fn discovery() {
     let idp: Idp = Idp::new(TestApp::builder()).await;
 
-    let transport = idp.transport();
-
-    let url = format!("{}/.well-known/openid-configuration", idp.origin())
-        .parse()
-        .unwrap();
-    let metadata = oath::discovery::fetch_with_transport(url, transport)
+    let metadata = get_metadata(&idp)
         .await
         .expect("invalid provider metadata returned");
 
@@ -164,11 +164,7 @@ async fn jwks() {
 #[test_log::test]
 async fn authorize_confidential_client() {
     let mut idp: Idp = Idp::new(TestApp::builder()).await;
-
-    let url = format!("{}/.well-known/openid-configuration", idp.origin())
-        .parse()
-        .unwrap();
-    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+    let metadata = get_metadata(&idp)
         .await
         .expect("invalid provider metadata returned");
 
@@ -279,10 +275,7 @@ async fn authorize_confidential_client() {
 async fn authorize_public_client() {
     let mut idp: Idp = Idp::new(TestApp::builder()).await;
 
-    let url = format!("{}/.well-known/openid-configuration", idp.origin())
-        .parse()
-        .unwrap();
-    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+    let metadata = get_metadata(&idp)
         .await
         .expect("invalid provider metadata returned");
 
@@ -387,11 +380,7 @@ async fn authorize_public_client() {
 async fn client_auth_styles() {
     let idp: Idp = Idp::new(TestApp::builder()).await;
 
-    let url = format!("{}/.well-known/openid-configuration", idp.origin())
-        .parse()
-        .unwrap();
-
-    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+    let metadata = get_metadata(&idp)
         .await
         .expect("invalid provider metadata returned");
 
@@ -429,4 +418,132 @@ async fn client_auth_styles() {
             .unwrap();
         assert!(!info.active);
     }
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn refresh() {
+    let mut idp: Idp = Idp::new(TestApp::builder()).await;
+    let metadata = get_metadata(&idp)
+        .await
+        .expect("invalid provider metadata returned");
+    let wks = oath_jwks::fetch_keys(&mut idp.transport(), metadata.jwks_uri.as_deref().unwrap())
+        .await
+        .expect("failed to fetch jwks");
+
+    let endpoint = TokenEndpoint::builder()
+        .transport(idp.transport())
+        .client_id(Idp::CONFIDENTIAL_CLIENT_ID)
+        .client_secret(
+            idp.app
+                .client_secret(Idp::CONFIDENTIAL_CLIENT_ID)
+                .map(|s| s.to_owned())
+                .expect("secret missing for confidential client"),
+        )
+        .redirect_uri("https://idp.confidential.test/redirect".parse().unwrap())
+        .keys(wks)
+        .from_metadata(&metadata)
+        .unwrap()
+        .build()
+        .unwrap();
+    let id = ProviderId::new("bastion").unwrap();
+    let provder = Provider::new(id.clone(), endpoint);
+
+    idp.browser_login(None::<http::Uri>).await;
+    let (url, pending) = AuthorizationUrl::new(provder.endpoint())
+        .scopes("openid email".parse().unwrap())
+        .begin()
+        .unwrap();
+    let visit = idp
+        .browser
+        .get(&url.to_string())
+        .await
+        .expect("visit the authorize page");
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/authorize");
+    let params = Form::from(visit.url.clone());
+
+    let csrf = idp.app.csrf();
+    let mut fields = vec![("csrf", csrf.as_str()), ("action", "allow")];
+    fields.extend(params.iter());
+
+    // Authorize -> Redirect to oath
+    let visit = idp
+        .browser
+        .post_form_until(visit.url, &fields, |target| {
+            target.host() != Some("idp.test")
+        })
+        .await
+        .unwrap();
+    assert!(
+        visit.response.status.is_redirection(),
+        "{} after authorize",
+        visit.response.status
+    );
+
+    let tokens = pending
+        .complete(
+            provder.endpoint(),
+            &visit
+                .redirect_param("state")
+                .expect("state missing from redirect"),
+            visit
+                .redirect_param("code")
+                .expect("code missing from redirect"),
+        )
+        .await
+        .unwrap();
+
+    let (auth, strategy) = RefreshStrategy::from_token_set(tokens.clone()).unwrap();
+
+    let client = OAuth2Client::new(
+        provder.endpoint().clone(),
+        api_client::ApiClient::new_with_inner_service(
+            "https://idp.test/".parse().unwrap(),
+            auth,
+            idp.transport(),
+        ),
+        strategy,
+    );
+
+    let info = client
+        .get("/api/account/@me/info")
+        .body(Body::empty())
+        .send()
+        .await
+        .unwrap();
+
+    let (_, res, _) = info.into_parts();
+    assert_eq!(res.status, StatusCode::OK);
+
+    client.refresh().await.unwrap();
+
+    let info = client
+        .get("/api/account/@me/info")
+        .body(Body::empty())
+        .send()
+        .await
+        .unwrap();
+    let (_, res, _) = info.into_parts();
+    assert_eq!(res.status, StatusCode::OK);
+
+    // Using an old token after refresh should fail.
+    let (auth, strategy) = RefreshStrategy::from_token_set(tokens.clone()).unwrap();
+    let client = OAuth2Client::new(
+        provder.endpoint().clone(),
+        api_client::ApiClient::new_with_inner_service(
+            "https://idp.test/".parse().unwrap(),
+            auth,
+            idp.transport(),
+        ),
+        strategy,
+    );
+    let info = client
+        .get("/api/account/@me/info")
+        .body(Body::empty())
+        .send()
+        .await
+        .unwrap();
+    let (_, res, _) = info.into_parts();
+    assert_eq!(res.status, StatusCode::OK);
 }

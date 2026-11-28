@@ -28,7 +28,7 @@ pub enum OIDCTokenError {
     #[error("no nonce provided")]
     NoNonce,
 
-    /// The [`crate::TokenSet`] carried no `id_token` to parse.
+    /// The [`TokenSet`](oath_types::token::TokenSet) carried no `id_token` to parse.
     #[error("token set did not include an id_token")]
     MissingIdToken,
     /// The `id_token` was not three dot-separated segments.
@@ -37,7 +37,7 @@ pub enum OIDCTokenError {
     /// The payload segment did not base64url-decode.
     #[error("id_token payload base64 decode failed: {0}")]
     DecodeFailed(#[source] base64::DecodeError),
-    /// The decoded payload was not valid JSON for [`IdClaims`].
+    /// The decoded payload was not valid JSON for [`IdentityClaims`].
     #[error("id_token claims JSON parse failed: {0}")]
     InvalidJson(#[source] serde_json::Error),
     /// The `sub` claim was missing or empty.
