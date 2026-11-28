@@ -141,12 +141,20 @@ pub fn create_router(state: AppState) -> Router {
 /// Header HTMX sets on every request it issues.
 const HX_REQUEST: &str = "hx-request";
 
+fn is_api(request: &Request) -> bool {
+    request.uri().path().starts_with("/api")
+        || request
+            .headers()
+            .get(http::header::ACCEPT)
+            .is_some_and(|v| v == "application/json")
+}
+
 pub async fn render_not_found(
     State(state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
-    let is_api = request.uri().path().starts_with("/api");
+    let is_api = is_api(&request);
     let is_htmx = request.headers().contains_key(HX_REQUEST);
     let description = format!("{} not found", request.uri());
 
@@ -198,7 +206,7 @@ pub async fn render_errors(
     request: Request,
     next: Next,
 ) -> Response {
-    let is_api = request.uri().path().starts_with("/api");
+    let is_api = is_api(&request);
     let is_htmx = request.headers().contains_key(HX_REQUEST);
     let return_to = encode_return_to(request.uri());
     let bearer = presented_bearer(&request);

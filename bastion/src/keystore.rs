@@ -19,6 +19,7 @@ use crate::config::KeysConfig;
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::error::{Error, Result};
+use crate::models::keys::PEMKey;
 
 /// Fill in whichever of the signing and cookie keys the database lacks.
 pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Result<()> {
@@ -43,13 +44,17 @@ pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Res
         None => None,
     };
 
-    let mut new_keys: Vec<(&str, String)> = Vec::new();
+    let mut new_keys: Vec<(&str, PEMKey)> = Vec::new();
 
     if need_signing {
         let downloaded = match &bucket {
             Some((bucket, storage)) => download(bucket, &storage.signing_key)
                 .await?
-                .map(|pem| validate_signing_pem(&pem).map(|()| pem))
+                .map(|key| {
+                    let pk: PEMKey = serde_json::from_str(&key)?;
+                    validate_signing_pem(&pk.pem)?;
+                    Ok::<PEMKey, Error>(pk)
+                })
                 .transpose()?,
             None => None,
         };
@@ -60,7 +65,17 @@ pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Res
             }
             None => {
                 tracing::info!(bits = config.bits, "Generating signing key");
-                generate_signing_pem(config.bits).await?
+                let signing = PEMKey::new(generate_signing_pem(config.bits).await?.into());
+                if let Some((bucket, storage)) = &bucket {
+                    tracing::info!("Uploading signing key to storage");
+                    upload(
+                        bucket,
+                        &storage.signing_key,
+                        &serde_json::to_string_pretty(&signing).unwrap(),
+                    )
+                    .await?;
+                };
+                signing
             }
         };
         new_keys.push((JWT_PRIVATE_KEY, pem));
@@ -70,7 +85,11 @@ pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Res
         let downloaded = match &bucket {
             Some((bucket, storage)) => download(bucket, &storage.cookie_key)
                 .await?
-                .map(|pem| cookie_key_from_pem(&pem).map(|_| pem))
+                .map(|value| {
+                    let key: PEMKey = serde_json::from_str(&value)?;
+                    cookie_key_from_pem(&key.pem)?;
+                    Ok::<PEMKey, Error>(key)
+                })
                 .transpose()?,
             None => None,
         };
@@ -81,17 +100,23 @@ pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Res
             }
             None => {
                 tracing::info!("Generating cookie key");
-                cookie_key_to_pem(&Key::generate())?.to_string()
+                let cookie = PEMKey::new(cookie_key_to_pem(&Key::generate())?.to_string().into());
+                if let Some((bucket, storage)) = &bucket {
+                    tracing::info!("Uploading cookie key to storage");
+                    upload(
+                        bucket,
+                        &storage.cookie_key,
+                        &serde_json::to_string_pretty(&cookie).unwrap(),
+                    )
+                    .await?;
+                };
+                cookie
             }
         };
         new_keys.push((COOKIE_KEY, pem));
     }
 
-    let entries: Vec<(&str, &str)> = new_keys
-        .iter()
-        .map(|(name, pem)| (*name, pem.as_str()))
-        .collect();
-    keys.put_all(&entries).await
+    keys.put_all(&new_keys).await
 }
 
 /// Download a key file; `None` if it does not exist.
@@ -113,6 +138,13 @@ async fn download(bucket: &StorageBucket, path: &Utf8Path) -> Result<Option<Stri
             bucket.bucket
         ))),
     }
+}
+
+async fn upload(bucket: &StorageBucket, path: &Utf8Path, content: &str) -> Result<()> {
+    bucket
+        .upload(path, &mut content.as_bytes())
+        .await
+        .map_err(|e| Error::internal(format!("Failed to upload key: {e}")))
 }
 
 fn validate_signing_pem(pem: &str) -> Result<()> {
@@ -154,6 +186,10 @@ mod tests {
         }
     }
 
+    fn key(pem: &str) -> PEMKey {
+        PEMKey::new(pem.to_owned().into())
+    }
+
     #[tokio::test]
     async fn generates_missing_keys_by_default() {
         let db = database().await;
@@ -168,14 +204,17 @@ mod tests {
     #[tokio::test]
     async fn existing_keys_are_kept() {
         let db = database().await;
+        let a = key("a");
+        let b = key("b");
+
         db.keys()
-            .put_all(&[(JWT_PRIVATE_KEY, "a"), (COOKIE_KEY, "b")])
+            .put_all(&[(JWT_PRIVATE_KEY, a.clone()), (COOKIE_KEY, b.clone())])
             .await
             .unwrap();
         ensure_keys(&small(), &db).await.unwrap();
 
-        assert_eq!(db.keys().get(JWT_PRIVATE_KEY).await.unwrap().unwrap(), "a");
-        assert_eq!(db.keys().get(COOKIE_KEY).await.unwrap().unwrap(), "b");
+        assert_eq!(db.keys().get(JWT_PRIVATE_KEY).await.unwrap().unwrap(), a);
+        assert_eq!(db.keys().get(COOKIE_KEY).await.unwrap().unwrap(), b);
     }
 
     #[tokio::test]
@@ -184,15 +223,19 @@ mod tests {
         let path = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
         // LocalDriver keeps a bucket's files under `{root}/{bucket}/b/`.
         std::fs::create_dir_all(path.join("secrets/b")).unwrap();
-        let cookie = cookie_key_to_pem(&Key::generate()).unwrap();
-        std::fs::write(path.join("secrets/b/cookie-key.pem"), cookie.as_bytes()).unwrap();
+        let cookie = PEMKey::new(cookie_key_to_pem(&Key::generate()).unwrap());
+        std::fs::write(
+            path.join("secrets/b/cookie-key.json"),
+            serde_json::to_string_pretty(&cookie).unwrap(),
+        )
+        .unwrap();
 
         let config = KeysConfig {
             storage: Some(KeyStorageConfig {
                 backend: storage::StorageConfig::Local { path },
                 bucket: "secrets".into(),
-                signing_key: "signing-key.pem".into(),
-                cookie_key: "cookie-key.pem".into(),
+                signing_key: "signing-key.json".into(),
+                cookie_key: "cookie-key.json".into(),
             }),
             bits: 1024,
         };
@@ -200,12 +243,32 @@ mod tests {
         let db = database().await;
         ensure_keys(&config, &db).await.unwrap();
 
-        assert_eq!(
-            db.keys().get(COOKIE_KEY).await.unwrap().unwrap(),
-            cookie.as_str()
-        );
+        assert_eq!(db.keys().get(COOKIE_KEY).await.unwrap().unwrap(), cookie);
         // The signing key was absent from storage, so it was generated.
         db.keys().get_signing_key().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn uploads_to_storage_when_generating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
+        std::fs::create_dir_all(path.join("secrets/b")).unwrap();
+
+        let config = KeysConfig {
+            storage: Some(KeyStorageConfig {
+                backend: storage::StorageConfig::Local { path: path.clone() },
+                bucket: "secrets".into(),
+                signing_key: "signing-key.json".into(),
+                cookie_key: "cookie-key.json".into(),
+            }),
+            bits: 1024,
+        };
+
+        let db = database().await;
+        ensure_keys(&config, &db).await.unwrap();
+
+        assert!(path.join("secrets/b/signing-key.json").exists());
+        assert!(path.join("secrets/b/cookie-key.json").exists());
     }
 
     #[tokio::test]
@@ -213,14 +276,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
         std::fs::create_dir_all(path.join("secrets/b")).unwrap();
-        std::fs::write(path.join("secrets/b/signing-key.pem"), b"garbage").unwrap();
+        std::fs::write(path.join("secrets/b/signing-key.json"), b"garbage").unwrap();
 
         let config = KeysConfig {
             storage: Some(KeyStorageConfig {
                 backend: storage::StorageConfig::Local { path },
                 bucket: "secrets".into(),
-                signing_key: "signing-key.pem".into(),
-                cookie_key: "cookie-key.pem".into(),
+                signing_key: "signing-key.json".into(),
+                cookie_key: "cookie-key.json".into(),
             }),
             bits: 1024,
         };

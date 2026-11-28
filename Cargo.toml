@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "bastion",
     "oath",
+    "oath-interop",
     "oath-jwks",
     "oath-redirect",
     "oath-testing",
@@ -86,6 +87,7 @@ webauthn-rs-proto = "0.5"
 zeroize = "1"
 
 # Workspace crates
+bastion = { path = "bastion" }
 oath = { path = "oath" }
 oath-jwks = { path = "oath-jwks" }
 oath-pkce = { path = "oath-pkce" }

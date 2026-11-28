@@ -545,12 +545,14 @@ async fn signing_keys_upsert_by_name() {
 
     SigningKeyRow::upsert_by_name(JWT_PRIVATE_KEY)
         .pem("first")
+        .kid(Uuid::new_v4())
         .created_at(1)
         .exec(&mut db)
         .await
         .unwrap();
     SigningKeyRow::upsert_by_name(JWT_PRIVATE_KEY)
         .pem("second")
+        .kid(Uuid::new_v4())
         .created_at(2)
         .exec(&mut db)
         .await

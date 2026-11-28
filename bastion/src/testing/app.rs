@@ -15,6 +15,7 @@ use crate::auth::middleware::cookie_key_to_pem;
 use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+use crate::models::keys::PEMKey;
 use crate::models::{Account, TrustedIssuer, WebKeySet};
 use crate::passwords::Password;
 use crate::server::{AppState, create_router};
@@ -142,6 +143,11 @@ impl TestApp {
     /// Converts the application into a service, for use with `axum::serve`.
     pub fn into_service(self) -> Router {
         self.router
+    }
+
+    /// Returns the URL for the given path, using the application's origin.
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.state.config.server.origin, path)
     }
 }
 
@@ -353,8 +359,8 @@ async fn seed_keys(database: &Database, signing_key: &KeySet) {
     database
         .keys()
         .put_all(&[
-            (JWT_PRIVATE_KEY, signing_pem.as_str()),
-            (COOKIE_KEY, cookie_pem.as_str()),
+            (JWT_PRIVATE_KEY, PEMKey::new(signing_pem.into())),
+            (COOKIE_KEY, PEMKey::new(cookie_pem)),
         ])
         .await
         .expect("store keys");

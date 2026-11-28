@@ -1,5 +1,6 @@
 use jaws::key::{JwkSet, PublicWebKey};
 use toasty::Json;
+use uuid::Uuid;
 
 /// Well-known [`SigningKeyRow::name`] for the RSA private key that signs JWTs
 /// and CSRF tokens (PKCS#8 PEM).
@@ -16,6 +17,8 @@ pub const COOKIE_KEY: &str = "cookie";
 pub struct SigningKeyRow {
     #[key]
     pub name: String,
+
+    pub kid: Uuid,
 
     pub pem: String,
 

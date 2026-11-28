@@ -78,7 +78,7 @@ impl CsrfManager {
             Error::config("Private key not found. Run 'bastion keys generate' first.")
         })?;
 
-        let private_key = PrivateKey::from_pkcs8_pem(&private_pem)
+        let private_key = PrivateKey::from_pkcs8_pem(&private_pem.pem)
             .map_err(|e| Error::config(format!("Failed to parse private key: {}", e)))?;
 
         let public_key: PublicKey = private_key.to_public_key();

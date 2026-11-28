@@ -4,32 +4,75 @@ version = 1
 
 [[schema.tables]]
 id = 0
-name = "revoked_tokens"
+name = "authorizations"
 primary_key = { columns = [{ table = 0, index = 0 }], index = { table = 0, index = 0 } }
 
 [[schema.tables.columns]]
 id = { table = 0, index = 0 }
-name = "jti"
+name = "id"
 ty = "Bytes"
 storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 0, index = 1 }
-name = "revoked_at"
+name = "account_id"
+ty = "Bytes"
+storage_ty = "Blob"
+
+[[schema.tables.columns]]
+id = { table = 0, index = 2 }
+name = "client_id"
+ty = "String"
+storage_ty = "Text"
+
+[[schema.tables.columns]]
+id = { table = 0, index = 3 }
+name = "scopes"
+ty = { List = "String" }
+storage_ty = { List = "Text" }
+
+[[schema.tables.columns]]
+id = { table = 0, index = 4 }
+name = "granted_at"
+ty = "I64"
+storage_ty = { Integer = 8 }
+
+[[schema.tables.columns]]
+id = { table = 0, index = 5 }
+name = "last_used"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 0, index = 0 }
-name = "index_revoked_tokens_by_jti"
+name = "index_authorizations_by_id"
 on = 0
 columns = [{ column = { table = 0, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
 primary_key = true
 
+[[schema.tables.indices]]
+id = { table = 0, index = 1 }
+name = "index_authorizations_by_account_id_and_client_id"
+on = 0
+columns = [{ column = { table = 0, index = 1 }, op = "Eq", scope = "Partition" }, { column = { table = 0, index = 2 }, op = "Eq", scope = "Local" }]
+unique = true
+
+[[schema.tables.indices]]
+id = { table = 0, index = 2 }
+name = "index_authorizations_by_account_id"
+on = 0
+columns = [{ column = { table = 0, index = 1 }, op = "Eq", scope = "Partition" }]
+
+[[schema.tables.indices]]
+id = { table = 0, index = 3 }
+name = "index_authorizations_by_client_id"
+on = 0
+columns = [{ column = { table = 0, index = 2 }, op = "Eq", scope = "Partition" }]
+
 [[schema.tables]]
 id = 1
-name = "mail_outbox"
+name = "accounts"
 primary_key = { columns = [{ table = 1, index = 0 }], index = { table = 1, index = 0 } }
 
 [[schema.tables.columns]]
@@ -40,43 +83,38 @@ storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 1, index = 1 }
-name = "recipient"
+name = "email"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 1, index = 2 }
-name = "sender"
+name = "status"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 1, index = 3 }
-name = "subject"
-ty = "String"
-storage_ty = "Text"
+name = "admin"
+ty = "Bool"
+storage_ty = "Boolean"
 
 [[schema.tables.columns]]
 id = { table = 1, index = 4 }
-name = "text"
+name = "password"
 ty = "String"
 storage_ty = "Text"
+nullable = true
 
 [[schema.tables.columns]]
 id = { table = 1, index = 5 }
-name = "html"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 1, index = 6 }
-name = "sent_at"
+name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 1, index = 0 }
-name = "index_mail_outbox_by_id"
+name = "index_accounts_by_id"
 on = 1
 columns = [{ column = { table = 1, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -84,9 +122,10 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 1, index = 1 }
-name = "index_mail_outbox_by_recipient"
+name = "index_accounts_by_email"
 on = 1
 columns = [{ column = { table = 1, index = 1 }, op = "Eq", scope = "Partition" }]
+unique = true
 
 [[schema.tables]]
 id = 2
@@ -139,7 +178,7 @@ columns = [{ column = { table = 2, index = 1 }, op = "Eq", scope = "Partition" }
 
 [[schema.tables]]
 id = 3
-name = "accounts"
+name = "trusted_tokens"
 primary_key = { columns = [{ table = 3, index = 0 }], index = { table = 3, index = 0 } }
 
 [[schema.tables.columns]]
@@ -150,38 +189,50 @@ storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 3, index = 1 }
-name = "email"
-ty = "String"
-storage_ty = "Text"
+name = "publisher_id"
+ty = "Bytes"
+storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 3, index = 2 }
-name = "status"
+name = "jti"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 3, index = 3 }
-name = "admin"
-ty = "Bool"
-storage_ty = "Boolean"
+name = "issued_at"
+ty = "I64"
+storage_ty = { Integer = 8 }
 
 [[schema.tables.columns]]
 id = { table = 3, index = 4 }
-name = "password"
+name = "expires_at"
+ty = "I64"
+storage_ty = { Integer = 8 }
+
+[[schema.tables.columns]]
+id = { table = 3, index = 5 }
+name = "minted"
 ty = "String"
 storage_ty = "Text"
 nullable = true
 
 [[schema.tables.columns]]
-id = { table = 3, index = 5 }
-name = "created_at"
-ty = "I64"
-storage_ty = { Integer = 8 }
+id = { table = 3, index = 6 }
+name = "presented"
+ty = "String"
+storage_ty = "Text"
+
+[[schema.tables.columns]]
+id = { table = 3, index = 7 }
+name = "request"
+ty = "String"
+storage_ty = "Text"
 
 [[schema.tables.indices]]
 id = { table = 3, index = 0 }
-name = "index_accounts_by_id"
+name = "index_trusted_tokens_by_id"
 on = 3
 columns = [{ column = { table = 3, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -189,14 +240,20 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 3, index = 1 }
-name = "index_accounts_by_email"
+name = "index_trusted_tokens_by_publisher_id_and_jti"
+on = 3
+columns = [{ column = { table = 3, index = 1 }, op = "Eq", scope = "Partition" }, { column = { table = 3, index = 2 }, op = "Eq", scope = "Local" }]
+unique = true
+
+[[schema.tables.indices]]
+id = { table = 3, index = 2 }
+name = "index_trusted_tokens_by_publisher_id"
 on = 3
 columns = [{ column = { table = 3, index = 1 }, op = "Eq", scope = "Partition" }]
-unique = true
 
 [[schema.tables]]
 id = 4
-name = "authorizations"
+name = "publishers"
 primary_key = { columns = [{ table = 4, index = 0 }], index = { table = 4, index = 0 } }
 
 [[schema.tables.columns]]
@@ -207,37 +264,43 @@ storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 4, index = 1 }
-name = "account_id"
-ty = "Bytes"
-storage_ty = "Blob"
-
-[[schema.tables.columns]]
-id = { table = 4, index = 2 }
 name = "client_id"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
+id = { table = 4, index = 2 }
+name = "issuer"
+ty = "String"
+storage_ty = "Text"
+
+[[schema.tables.columns]]
 id = { table = 4, index = 3 }
+name = "claims"
+ty = "String"
+storage_ty = "Text"
+
+[[schema.tables.columns]]
+id = { table = 4, index = 4 }
 name = "scopes"
 ty = { List = "String" }
 storage_ty = { List = "Text" }
 
 [[schema.tables.columns]]
-id = { table = 4, index = 4 }
-name = "granted_at"
+id = { table = 4, index = 5 }
+name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.columns]]
-id = { table = 4, index = 5 }
-name = "last_used"
-ty = "I64"
-storage_ty = { Integer = 8 }
+id = { table = 4, index = 6 }
+name = "lifetime"
+ty = "U64"
+storage_ty = { UnsignedInteger = 8 }
 
 [[schema.tables.indices]]
 id = { table = 4, index = 0 }
-name = "index_authorizations_by_id"
+name = "index_publishers_by_id"
 on = 4
 columns = [{ column = { table = 4, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -245,22 +308,9 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 4, index = 1 }
-name = "index_authorizations_by_account_id_and_client_id"
-on = 4
-columns = [{ column = { table = 4, index = 1 }, op = "Eq", scope = "Partition" }, { column = { table = 4, index = 2 }, op = "Eq", scope = "Local" }]
-unique = true
-
-[[schema.tables.indices]]
-id = { table = 4, index = 2 }
-name = "index_authorizations_by_account_id"
+name = "index_publishers_by_client_id"
 on = 4
 columns = [{ column = { table = 4, index = 1 }, op = "Eq", scope = "Partition" }]
-
-[[schema.tables.indices]]
-id = { table = 4, index = 3 }
-name = "index_authorizations_by_client_id"
-on = 4
-columns = [{ column = { table = 4, index = 2 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 5
@@ -308,7 +358,7 @@ primary_key = true
 
 [[schema.tables]]
 id = 6
-name = "trusted_tokens"
+name = "mail_outbox"
 primary_key = { columns = [{ table = 6, index = 0 }], index = { table = 6, index = 0 } }
 
 [[schema.tables.columns]]
@@ -319,50 +369,43 @@ storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 6, index = 1 }
-name = "publisher_id"
-ty = "Bytes"
-storage_ty = "Blob"
+name = "recipient"
+ty = "String"
+storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 6, index = 2 }
-name = "jti"
+name = "sender"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 6, index = 3 }
-name = "issued_at"
-ty = "I64"
-storage_ty = { Integer = 8 }
+name = "subject"
+ty = "String"
+storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 6, index = 4 }
-name = "expires_at"
-ty = "I64"
-storage_ty = { Integer = 8 }
+name = "text"
+ty = "String"
+storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 6, index = 5 }
-name = "minted"
+name = "html"
 ty = "String"
 storage_ty = "Text"
-nullable = true
 
 [[schema.tables.columns]]
 id = { table = 6, index = 6 }
-name = "presented"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 6, index = 7 }
-name = "request"
-ty = "String"
-storage_ty = "Text"
+name = "sent_at"
+ty = "I64"
+storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 6, index = 0 }
-name = "index_trusted_tokens_by_id"
+name = "index_mail_outbox_by_id"
 on = 6
 columns = [{ column = { table = 6, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -370,77 +413,34 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 6, index = 1 }
-name = "index_trusted_tokens_by_publisher_id_and_jti"
-on = 6
-columns = [{ column = { table = 6, index = 1 }, op = "Eq", scope = "Partition" }, { column = { table = 6, index = 2 }, op = "Eq", scope = "Local" }]
-unique = true
-
-[[schema.tables.indices]]
-id = { table = 6, index = 2 }
-name = "index_trusted_tokens_by_publisher_id"
+name = "index_mail_outbox_by_recipient"
 on = 6
 columns = [{ column = { table = 6, index = 1 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 7
-name = "publishers"
+name = "revoked_tokens"
 primary_key = { columns = [{ table = 7, index = 0 }], index = { table = 7, index = 0 } }
 
 [[schema.tables.columns]]
 id = { table = 7, index = 0 }
-name = "id"
+name = "jti"
 ty = "Bytes"
 storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 7, index = 1 }
-name = "client_id"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 7, index = 2 }
-name = "issuer"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 7, index = 3 }
-name = "claims"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 7, index = 4 }
-name = "scopes"
-ty = { List = "String" }
-storage_ty = { List = "Text" }
-
-[[schema.tables.columns]]
-id = { table = 7, index = 5 }
-name = "created_at"
+name = "revoked_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
-[[schema.tables.columns]]
-id = { table = 7, index = 6 }
-name = "lifetime"
-ty = "U64"
-storage_ty = { UnsignedInteger = 8 }
-
 [[schema.tables.indices]]
 id = { table = 7, index = 0 }
-name = "index_publishers_by_id"
+name = "index_revoked_tokens_by_jti"
 on = 7
 columns = [{ column = { table = 7, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
 primary_key = true
-
-[[schema.tables.indices]]
-id = { table = 7, index = 1 }
-name = "index_publishers_by_client_id"
-on = 7
-columns = [{ column = { table = 7, index = 1 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 8
@@ -527,7 +527,7 @@ columns = [{ column = { table = 8, index = 9 }, op = "Eq", scope = "Partition" }
 
 [[schema.tables]]
 id = 9
-name = "registration_sessions"
+name = "registration_links"
 primary_key = { columns = [{ table = 9, index = 0 }], index = { table = 9, index = 0 } }
 
 [[schema.tables.columns]]
@@ -538,50 +538,31 @@ storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 9, index = 1 }
-name = "session_id"
-ty = "Bytes"
-storage_ty = "Blob"
+name = "registration"
+ty = "String"
+storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 9, index = 2 }
-name = "account_id"
-ty = "Bytes"
-storage_ty = "Blob"
+name = "used"
+ty = "Bool"
+storage_ty = "Boolean"
 
 [[schema.tables.columns]]
 id = { table = 9, index = 3 }
-name = "passkey_name"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 9, index = 4 }
-name = "return_to"
-ty = "String"
-storage_ty = "Text"
-nullable = true
-
-[[schema.tables.columns]]
-id = { table = 9, index = 5 }
-name = "state"
-ty = "String"
-storage_ty = "Text"
-
-[[schema.tables.columns]]
-id = { table = 9, index = 6 }
 name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.columns]]
-id = { table = 9, index = 7 }
+id = { table = 9, index = 4 }
 name = "expires_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 9, index = 0 }
-name = "index_registration_sessions_by_token"
+name = "index_registration_links_by_token"
 on = 9
 columns = [{ column = { table = 9, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -589,55 +570,67 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 9, index = 1 }
-name = "index_registration_sessions_by_expires_at"
+name = "index_registration_links_by_expires_at"
 on = 9
-columns = [{ column = { table = 9, index = 7 }, op = "Eq", scope = "Partition" }]
+columns = [{ column = { table = 9, index = 4 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 10
-name = "auth_sessions"
+name = "registration_sessions"
 primary_key = { columns = [{ table = 10, index = 0 }], index = { table = 10, index = 0 } }
 
 [[schema.tables.columns]]
 id = { table = 10, index = 0 }
-name = "id"
+name = "token"
 ty = "Bytes"
 storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 10, index = 1 }
-name = "account_id"
+name = "session_id"
 ty = "Bytes"
 storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 10, index = 2 }
+name = "account_id"
+ty = "Bytes"
+storage_ty = "Blob"
+
+[[schema.tables.columns]]
+id = { table = 10, index = 3 }
+name = "passkey_name"
+ty = "String"
+storage_ty = "Text"
+
+[[schema.tables.columns]]
+id = { table = 10, index = 4 }
 name = "return_to"
 ty = "String"
 storage_ty = "Text"
 nullable = true
 
 [[schema.tables.columns]]
-id = { table = 10, index = 3 }
+id = { table = 10, index = 5 }
 name = "state"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
-id = { table = 10, index = 4 }
+id = { table = 10, index = 6 }
 name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.columns]]
-id = { table = 10, index = 5 }
+id = { table = 10, index = 7 }
 name = "expires_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 10, index = 0 }
-name = "index_auth_sessions_by_id"
+name = "index_registration_sessions_by_token"
 on = 10
 columns = [{ column = { table = 10, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -645,48 +638,55 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 10, index = 1 }
-name = "index_auth_sessions_by_expires_at"
+name = "index_registration_sessions_by_expires_at"
 on = 10
-columns = [{ column = { table = 10, index = 5 }, op = "Eq", scope = "Partition" }]
+columns = [{ column = { table = 10, index = 7 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 11
-name = "registration_links"
+name = "auth_sessions"
 primary_key = { columns = [{ table = 11, index = 0 }], index = { table = 11, index = 0 } }
 
 [[schema.tables.columns]]
 id = { table = 11, index = 0 }
-name = "token"
+name = "id"
 ty = "Bytes"
 storage_ty = "Blob"
 
 [[schema.tables.columns]]
 id = { table = 11, index = 1 }
-name = "registration"
+name = "account_id"
+ty = "Bytes"
+storage_ty = "Blob"
+
+[[schema.tables.columns]]
+id = { table = 11, index = 2 }
+name = "return_to"
+ty = "String"
+storage_ty = "Text"
+nullable = true
+
+[[schema.tables.columns]]
+id = { table = 11, index = 3 }
+name = "state"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
-id = { table = 11, index = 2 }
-name = "used"
-ty = "Bool"
-storage_ty = "Boolean"
-
-[[schema.tables.columns]]
-id = { table = 11, index = 3 }
+id = { table = 11, index = 4 }
 name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.columns]]
-id = { table = 11, index = 4 }
+id = { table = 11, index = 5 }
 name = "expires_at"
 ty = "I64"
 storage_ty = { Integer = 8 }
 
 [[schema.tables.indices]]
 id = { table = 11, index = 0 }
-name = "index_registration_links_by_token"
+name = "index_auth_sessions_by_id"
 on = 11
 columns = [{ column = { table = 11, index = 0 }, op = "Eq", scope = "Partition" }]
 unique = true
@@ -694,9 +694,9 @@ primary_key = true
 
 [[schema.tables.indices]]
 id = { table = 11, index = 1 }
-name = "index_registration_links_by_expires_at"
+name = "index_auth_sessions_by_expires_at"
 on = 11
-columns = [{ column = { table = 11, index = 4 }, op = "Eq", scope = "Partition" }]
+columns = [{ column = { table = 11, index = 5 }, op = "Eq", scope = "Partition" }]
 
 [[schema.tables]]
 id = 12
@@ -748,12 +748,18 @@ storage_ty = "Text"
 
 [[schema.tables.columns]]
 id = { table = 13, index = 1 }
+name = "kid"
+ty = "Bytes"
+storage_ty = "Blob"
+
+[[schema.tables.columns]]
+id = { table = 13, index = 2 }
 name = "pem"
 ty = "String"
 storage_ty = "Text"
 
 [[schema.tables.columns]]
-id = { table = 13, index = 2 }
+id = { table = 13, index = 3 }
 name = "created_at"
 ty = "I64"
 storage_ty = { Integer = 8 }

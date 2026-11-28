@@ -1,0 +1,30 @@
+[package]
+name = "oath-interop"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum.workspace = true
+bastion = { workspace = true, features = ["testing"] }
+http.workspace = true
+oath.workspace = true
+tower.workspace = true
+
+# oath crates
+oath-testing.workspace = true
+oath-types.workspace = true
+
+[dev-dependencies]
+jaws.workspace = true
+test-log = { version = "0.2", default-features = false, features = ["trace"] }
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+oath-jwks.workspace = true
+
+[lints]
+workspace = true

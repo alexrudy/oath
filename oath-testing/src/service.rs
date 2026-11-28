@@ -1,6 +1,7 @@
 //! Service adaptor for axum to hyperdriver.
 
 use http::{Request, Response};
+use tower::ServiceExt;
 
 /// Adapter service to make an axum-native service request and respond
 /// with hyperdriver native types.
@@ -92,5 +93,116 @@ mod future {
                     .map_err(|e| hyperdriver::client::Error::Service(e.into()))
             })
         }
+    }
+}
+
+/// Extends the Axum routers with convenience methods for common HTTP operations.
+#[async_trait::async_trait]
+pub trait ClientExt {
+    /// Sends an OPTIONS request to the specified URL.
+    async fn options(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+
+    /// Sends a GET request to the specified URL.
+    async fn get(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+
+    /// Sends a HEAD request to the specified URL.
+    async fn head(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+
+    /// Sends a POST request to the specified URL with the given body.
+    async fn post(
+        &self,
+        url: &str,
+        body: hyperdriver::Body,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+
+    /// Sends a PUT request to the specified URL with the given body.
+    async fn put(
+        &self,
+        url: &str,
+        body: hyperdriver::Body,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+
+    /// Sends a DELETE request to the specified URL.
+    async fn delete(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error>;
+}
+
+#[async_trait::async_trait]
+impl<R> ClientExt for AxumService<R>
+where
+    R: tower::Service<Request<axum::body::Body>, Response = Response<axum::body::Body>>
+        + Clone
+        + Send
+        + Sync,
+    R::Future: Send + 'static,
+    R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    async fn options(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::options(url)
+            .body(hyperdriver::Body::empty())
+            .unwrap();
+        self.clone().oneshot(req).await
+    }
+
+    async fn get(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::get(url)
+            .body(hyperdriver::Body::empty())
+            .unwrap();
+        self.clone().oneshot(req).await
+    }
+
+    async fn head(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::head(url)
+            .body(hyperdriver::Body::empty())
+            .unwrap();
+        self.clone().oneshot(req).await
+    }
+
+    async fn post(
+        &self,
+        url: &str,
+        body: hyperdriver::Body,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::post(url).body(body).unwrap();
+        self.clone().oneshot(req).await
+    }
+
+    async fn put(
+        &self,
+        url: &str,
+        body: hyperdriver::Body,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::put(url).body(body).unwrap();
+        self.clone().oneshot(req).await
+    }
+
+    async fn delete(
+        &self,
+        url: &str,
+    ) -> Result<Response<hyperdriver::Body>, hyperdriver::client::Error> {
+        let req = http::Request::delete(url)
+            .body(hyperdriver::Body::empty())
+            .unwrap();
+        self.clone().oneshot(req).await
     }
 }

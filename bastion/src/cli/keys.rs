@@ -4,6 +4,7 @@ use crate::auth::middleware::cookie_key_to_pem;
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::error::{Error, Result};
+use crate::models::keys::PEMKey;
 use axum_extra::extract::cookie::Key;
 use clap::{Args, Subcommand};
 use jaws::crypto::rsa::PrivateKey;
@@ -74,8 +75,8 @@ impl GenerateKeysCommand {
         database
             .keys()
             .put_all(&[
-                (JWT_PRIVATE_KEY, private_pem.as_str()),
-                (COOKIE_KEY, cookie_pem.as_str()),
+                (JWT_PRIVATE_KEY, PEMKey::new(private_pem)),
+                (COOKIE_KEY, PEMKey::new(cookie_pem)),
             ])
             .await?;
 
@@ -94,7 +95,7 @@ async fn show_key_info(database: &Database) -> Result<()> {
             Error::config("No private key found. Run 'bastion keys generate' first.")
         })?;
 
-    let private_key = PrivateKey::from_pkcs8_pem(&private_pem)
+    let private_key = PrivateKey::from_pkcs8_pem(&private_pem.pem)
         .map_err(|e| Error::config(format!("Failed to parse private key: {e}")))?;
     let public_pem = private_key
         .to_public_key()

@@ -581,7 +581,7 @@ pub async fn read_cookie_key(database: &Database) -> Result<Key, Error> {
         database.keys().get(COOKIE_KEY).await?.ok_or_else(|| {
             Error::config("Cookie key not found. Run 'bastion keys generate' first.")
         })?;
-    cookie_key_from_pem(&key_pem)
+    cookie_key_from_pem(&key_pem.pem)
 }
 
 /// Decode a cookie key from the PEM written by [`cookie_key_to_pem`].

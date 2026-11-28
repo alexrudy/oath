@@ -15,7 +15,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use http::Uri;
-use jaws::key::JsonWebKey;
+use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_redirect::encode_redirect;
 use oath_types::grant::{
@@ -701,7 +701,7 @@ pub async fn audience(State(state): State<AppState>) -> Result<Json<AudienceResp
 #[derive(Debug, Serialize)]
 pub struct JwksResponse {
     /// Array of JWKs
-    pub keys: Vec<JsonWebKey>,
+    pub keys: Vec<Identified<PublicWebKey>>,
 }
 
 /// JWKS (JSON Web Key Set) endpoint
@@ -709,7 +709,7 @@ pub struct JwksResponse {
 /// Returns the public keys used to verify JWT signatures.
 #[tracing::instrument(skip(state))]
 pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
-    let jwk = state.token_manager.get_jwk()?;
+    let jwk = state.token_manager.get_jwk();
 
     Ok(Json(JwksResponse { keys: vec![jwk] }))
 }

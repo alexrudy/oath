@@ -4,6 +4,8 @@ use std::sync::OnceLock;
 use jaws::crypto::rsa;
 use jaws::crypto::rsa::PrivateKey;
 use jaws::crypto::rsa::pkcs8::DecodePrivateKey as _;
+use jaws::key::Identified;
+use jaws::key::SigningWebKey;
 
 use crate::db::entities::JWT_PRIVATE_KEY;
 use crate::db::entities::SigningKeyRow;
@@ -13,6 +15,7 @@ use crate::error::Error;
 use crate::error::Result;
 use crate::models::TrustedIssuer;
 use crate::models::WebKeySet;
+use crate::models::keys::PEMKey;
 
 pub type SigningKey = Arc<rsa::pkcs1v15::SigningKey<sha2::Sha256>>;
 
@@ -32,27 +35,35 @@ impl<'a> Keys<'a> {
     }
 
     /// The PEM stored under `name`, if any.
-    pub async fn get(&self, name: &str) -> Result<Option<String>> {
+    pub async fn get(&self, name: &str) -> Result<Option<PEMKey>> {
         let mut db = self.database.handle();
         let row = SigningKeyRow::filter_by_name(name)
             .first()
             .exec(&mut db)
             .await?;
-        Ok(row.map(|row| row.pem))
+        Ok(row.map(|row| PEMKey {
+            pem: row.pem.into(),
+            id: row.kid,
+        }))
     }
 
     /// The signing key used for all JWT signing operations in Bastion.
-    pub async fn get_signing_key(&self) -> Result<SigningKey> {
+    pub async fn get_signing_key(&self) -> Result<Arc<Identified<SigningWebKey>>> {
         // Load private key
         let private_pem = self.get(JWT_PRIVATE_KEY).await?.ok_or_else(|| {
             Error::config("Private key not found. Run 'bastion keys generate' first.")
         })?;
 
-        let private_key = PrivateKey::from_pkcs8_pem(&private_pem)
+        let private_key = PrivateKey::from_pkcs8_pem(&private_pem.pem)
             .map_err(|e| Error::config(format!("Failed to parse private key: {}", e)))?;
 
         // Create signing and verifying keys
-        let signing_key = Arc::new(rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private_key));
+        let signing_key = Arc::new(
+            Identified::unidentified(
+                rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private_key).into(),
+            )
+            .with_id(private_pem.id.to_string()),
+        );
 
         Ok(signing_key)
     }
@@ -67,14 +78,15 @@ impl<'a> Keys<'a> {
     /// All keys are written in one transaction, so a failure part-way never
     /// leaves a mismatched set (for example a new signing key beside an old
     /// cookie key).
-    pub async fn put_all(&self, keys: &[(&str, &str)]) -> Result<()> {
+    pub async fn put_all(&self, keys: &[(&str, PEMKey)]) -> Result<()> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
         let now = time::now();
         for (name, pem) in keys {
             SigningKeyRow::upsert_by_name(*name)
-                .pem(*pem)
+                .pem(pem.pem.as_str())
+                .kid(pem.id)
                 .created_at(now)
                 .exec(&mut tx)
                 .await?;
@@ -137,6 +149,7 @@ impl<'a> WebKeys<'a> {
 mod tests {
     use crate::db::Database;
     use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+    use crate::models::keys::PEMKey;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
@@ -157,28 +170,50 @@ mod tests {
         let database = database().await;
         let keys = database.keys();
 
-        keys.put_all(&[(JWT_PRIVATE_KEY, "private-1"), (COOKIE_KEY, "cookie-1")])
-            .await
-            .unwrap();
+        keys.put_all(&[
+            (JWT_PRIVATE_KEY, PEMKey::new("private-1".to_owned().into())),
+            (COOKIE_KEY, PEMKey::new("cookie-1".to_owned().into())),
+        ])
+        .await
+        .unwrap();
         assert_eq!(
-            keys.get(JWT_PRIVATE_KEY).await.unwrap().as_deref(),
+            keys.get(JWT_PRIVATE_KEY)
+                .await
+                .unwrap()
+                .as_ref()
+                .map(|k| k.pem.as_str()),
             Some("private-1")
         );
         assert_eq!(
-            keys.get(COOKIE_KEY).await.unwrap().as_deref(),
+            keys.get(COOKIE_KEY)
+                .await
+                .unwrap()
+                .as_ref()
+                .map(|k| k.pem.as_str()),
             Some("cookie-1")
         );
         assert!(keys.exists(JWT_PRIVATE_KEY).await.unwrap());
 
-        keys.put_all(&[(JWT_PRIVATE_KEY, "private-2"), (COOKIE_KEY, "cookie-2")])
-            .await
-            .unwrap();
+        keys.put_all(&[
+            (JWT_PRIVATE_KEY, PEMKey::new("private-2".to_owned().into())),
+            (COOKIE_KEY, PEMKey::new("cookie-2".to_owned().into())),
+        ])
+        .await
+        .unwrap();
         assert_eq!(
-            keys.get(JWT_PRIVATE_KEY).await.unwrap().as_deref(),
+            keys.get(JWT_PRIVATE_KEY)
+                .await
+                .unwrap()
+                .as_ref()
+                .map(|k| k.pem.as_str()),
             Some("private-2")
         );
         assert_eq!(
-            keys.get(COOKIE_KEY).await.unwrap().as_deref(),
+            keys.get(COOKIE_KEY)
+                .await
+                .unwrap()
+                .as_ref()
+                .map(|k| k.pem.as_str()),
             Some("cookie-2")
         );
     }

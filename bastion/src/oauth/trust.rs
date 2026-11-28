@@ -808,9 +808,12 @@ impl ExpectedParameters {
 mod tests {
     use super::*;
 
-    use crate::oauth::{
-        TokenManager,
-        testing::{TrustedKeySet as _, publisher, trust_keys},
+    use crate::{
+        models::keys::PEMKey,
+        oauth::{
+            TokenManager,
+            testing::{TrustedKeySet as _, publisher, trust_keys},
+        },
     };
     use jaws::crypto::rsa;
     use oath_testing::{jwt::KeySet, log::capture_logs};
@@ -849,7 +852,7 @@ mod tests {
             let pem = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, rsa::pkcs8::LineEnding::LF)
                 .unwrap();
             db.keys()
-                .put_all(&[(crate::db::entities::JWT_PRIVATE_KEY, pem.as_str())])
+                .put_all(&[(crate::db::entities::JWT_PRIVATE_KEY, PEMKey::new(pem))])
                 .await
                 .unwrap();
 

@@ -3,13 +3,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jaws::Token;
-use jaws::crypto::rsa;
-use jaws::crypto::rsa::PublicKey;
-use jaws::crypto::rsa::pkcs1v15::{SigningKey, VerifyingKey};
-use jaws::crypto::rsa::signature::Keypair;
-use jaws::crypto::sha2::Sha256;
-use jaws::key::JsonWebKey;
+use jaws::crypto::signature::Keypair;
+use jaws::key::{Identified, PublicWebKey, SigningWebKey, VerifyingWebKey};
+use jaws::{SignatureBytes, Token};
 use jiff::Timestamp;
 
 use crate::config::Config;
@@ -56,15 +52,18 @@ impl TokenPropertySet {
 #[derive(Debug)]
 pub struct TokenManager {
     properties: TokenPropertySet,
-    signing_key: Arc<SigningKey<Sha256>>,
-    verifying_key: Arc<VerifyingKey<Sha256>>,
+    signing_key: Arc<Identified<SigningWebKey>>,
+    verifying_key: Arc<Identified<VerifyingWebKey>>,
 }
 
 impl TokenManager {
     /// Create a new token manager
     pub async fn new(config: &Config, database: &Database) -> Result<Self> {
         let signing_key = database.keys().get_signing_key().await?;
-        let verifying_key = Arc::new(signing_key.verifying_key());
+        let verifying_key = Arc::new(Identified {
+            key: signing_key.key.verifying_key(),
+            id: signing_key.id.clone(),
+        });
 
         let mut properties = TokenPropertySet::new(config.oauth.issuer.clone());
         properties.set(TokenKind::AccessToken, config.oauth.access_token_ttl);
@@ -149,9 +148,10 @@ impl TokenManager {
     pub fn sign_claims<C: serde::Serialize>(&self, claims: TokenClaims<C>) -> Result<String> {
         let mut token = Token::compact((), claims);
         *token.header_mut().r#type() = Some("JWT".to_string());
+        *token.header_mut().key_id() = self.signing_key.id.clone();
 
         let signed = token
-            .sign::<_, rsa::pkcs1v15::Signature>(&*self.signing_key)
+            .sign::<_, SignatureBytes>(&self.signing_key.key)
             .map_err(|e| {
                 OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("signing token")
@@ -207,7 +207,7 @@ impl TokenManager {
 
         // Verify signature
         let verified = token
-            .verify::<_, jaws::algorithms::SignatureBytes>(&*self.verifying_key)
+            .verify::<_, jaws::algorithms::SignatureBytes>(&self.verifying_key.key)
             .map_err(|e| {
                 OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("verifying token signature")
@@ -274,10 +274,17 @@ impl TokenManager {
     }
 
     /// Get the JSON Web Key for this token manager
-    pub fn get_jwk(&self) -> Result<JsonWebKey> {
-        Ok(JsonWebKey::build(AsRef::<PublicKey>::as_ref(
-            &*self.verifying_key,
-        )))
+    pub fn get_jwk(&self) -> Identified<PublicWebKey> {
+        let key = self
+            .verifying_key
+            .key
+            .clone()
+            .try_into()
+            .expect("verifying key uses algorithm supported by public web key");
+        Identified {
+            id: self.verifying_key.id.clone(),
+            key,
+        }
     }
 
     /// Refresh an access token using a refresh token
@@ -309,13 +316,14 @@ impl TokenManager {
 #[cfg(test)]
 mod tests {
     use crate::db::entities::JWT_PRIVATE_KEY;
+    use crate::models::keys::PEMKey;
 
     use super::*;
     use base64::Engine;
+    use jaws::crypto::pkcs8::{self, EncodePrivateKey as _};
+    use jaws::crypto::rsa::PrivateKey;
     use rand::rand_core::UnwrapErr;
     use rand::rngs::SysRng;
-    use rsa::PrivateKey;
-    use rsa::pkcs8::EncodePrivateKey;
 
     async fn setup_test_keys() -> (Config, Database) {
         let config = Config::default();
@@ -325,13 +333,11 @@ mod tests {
         // Generate test keys
         let mut rng = UnwrapErr(SysRng);
         let private_key = PrivateKey::new(&mut rng, 2048).unwrap();
-        let private_pem = private_key
-            .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
-            .unwrap();
+        let private_pem = private_key.to_pkcs8_pem(pkcs8::LineEnding::LF).unwrap();
 
         database
             .keys()
-            .put_all(&[(JWT_PRIVATE_KEY, private_pem.as_str())])
+            .put_all(&[(JWT_PRIVATE_KEY, PEMKey::new(private_pem))])
             .await
             .unwrap();
 

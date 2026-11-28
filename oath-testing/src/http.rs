@@ -1,5 +1,6 @@
 //! HTTP Helpers
 
+use std::fmt;
 use std::ops::Deref;
 
 use axum::body::Body;
@@ -7,6 +8,7 @@ use bytes::Bytes;
 use http::response::Parts;
 use http::{HeaderMap, Request, StatusCode, Uri};
 use http::{Response, header};
+use serde::Serialize;
 use tower::ServiceExt as _;
 
 /// A recorded request, including the path, `Authorization` header, and body.
@@ -115,6 +117,17 @@ where
 #[derive(Debug, Clone)]
 pub struct Form(pub Vec<(String, String)>);
 
+impl fmt::Display for Form {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut buf = String::new();
+        form_urlencoded::Serializer::new(&mut buf)
+            .extend_pairs(self.0.iter())
+            .finish();
+
+        write!(f, "{}", buf)
+    }
+}
+
 impl Form {
     /// Parses a URL-encoded form string into a `Form`.
     pub fn parse(data: &str) -> Form {
@@ -123,6 +136,12 @@ impl Form {
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect(),
         )
+    }
+
+    /// Serializes the given data as a URL-encoded form and parses it into a `Form`.
+    pub fn from_payload<T: Serialize>(data: T) -> Form {
+        let data = serde_urlencoded::to_string(data).expect("invalid data");
+        Form::parse(&data)
     }
 
     /// Parses a URL-encoded form from a `Body` into a `Form`.
