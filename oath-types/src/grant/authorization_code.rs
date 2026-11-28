@@ -4,6 +4,7 @@ use base64::Engine as _;
 use http::{HeaderMap, Uri};
 
 use oath_pkce::PkceVerifier;
+use serde::{Deserialize, Serialize};
 
 use super::IntoFields;
 
@@ -23,7 +24,7 @@ pub enum InvalidClientCredentials {
 }
 
 /// Client credentials for the authorization code request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientCredentials {
     /// The client ID used to identify the client.
     pub client_id: String,
@@ -34,7 +35,7 @@ pub struct ClientCredentials {
 
 impl ClientCredentials {
     /// Extracts the client credentials from the request.
-    pub fn extract(&self, headers: &HeaderMap) -> Result<Self, InvalidClientCredentials> {
+    pub fn extract_any(headers: &HeaderMap) -> Result<Option<Self>, InvalidClientCredentials> {
         if let Some(value) = headers.get(http::header::AUTHORIZATION) {
             let value = value
                 .to_str()
@@ -53,22 +54,26 @@ impl ClientCredentials {
                     .decode_utf8()
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
 
-                if id != self.client_id {
-                    return Err(InvalidClientCredentials::ClientIdMismatch);
-                }
                 let secret = percent_encoding::percent_decode_str(secret)
                     .decode_utf8()
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
-                return Ok(ClientCredentials {
+                return Ok(Some(ClientCredentials {
                     client_id: id.into_owned(),
                     client_secret: Some(secret.into_owned()),
-                });
+                }));
             }
         }
-        Ok(ClientCredentials {
-            client_id: self.client_id.clone(),
-            client_secret: self.client_secret.clone(),
-        })
+        Ok(None)
+    }
+
+    /// Extracts the client credentials from the request, only if they match this client's ID.
+    pub fn extract(&self, headers: &HeaderMap) -> Result<Self, InvalidClientCredentials> {
+        let credentials = ClientCredentials::extract_any(headers)?
+            .ok_or(InvalidClientCredentials::MissingClientId)?;
+        if credentials.client_id != self.client_id {
+            return Err(InvalidClientCredentials::ClientIdMismatch);
+        }
+        Ok(credentials)
     }
 
     /// Encodes the client credentials as a `Basic` authorization header value.

@@ -57,6 +57,8 @@ impl PartialEq for Audience {
     }
 }
 
+impl Eq for Audience {}
+
 impl PartialEq<&str> for Audience {
     fn eq(&self, other: &&str) -> bool {
         match self {

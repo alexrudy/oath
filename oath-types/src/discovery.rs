@@ -152,6 +152,11 @@ impl ProviderMetadata {
         )
     }
 
+    /// Parse `introspection_endpoint` as a [`Uri`], if present.
+    pub fn introspection_uri(&self) -> Result<Option<Uri>, InvalidUri> {
+        opt_uri(&self.introspection_endpoint, "introspection_endpoint")
+    }
+
     /// Parse `userinfo_endpoint` as a [`Uri`], if present.
     pub fn userinfo_uri(&self) -> Result<Option<Uri>, InvalidUri> {
         opt_uri(&self.userinfo_endpoint, "userinfo_endpoint")

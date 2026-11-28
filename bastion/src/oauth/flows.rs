@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use crate::auth::middleware::AuthenticatedClient;
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
@@ -12,6 +13,7 @@ use http::Uri;
 use http::uri::Authority;
 use moka::future::Cache;
 use oath_types::ScopeSet;
+use oath_types::grant::ClientCredentials;
 use oath_types::token::OAuthErrorCode;
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
@@ -65,6 +67,37 @@ impl OAuth2Manager {
     /// Look up a registered client (cached). Errors with `InvalidClient` if unknown.
     pub async fn client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
         self.get_client(db, client_id).await
+    }
+
+    pub async fn authenticate_client(
+        &self,
+        db: &Database,
+        credentials: &ClientCredentials,
+    ) -> Result<AuthenticatedClient> {
+        // A client that does not exist is refused like one with the wrong secret.
+        let client =
+            self.get_client(db, &credentials.client_id)
+                .await
+                .map_err(|error| match error {
+                    Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
+                        Error::unauthorized()
+                    }
+                    other => other,
+                })?;
+
+        if !client.is_confidential()
+            || !credentials
+                .client_secret
+                .as_deref()
+                .is_some_and(|secret| client.verify_secret(secret))
+        {
+            tracing::debug!(client_id=%credentials.client_id, "Client failed to authenticate");
+            return Err(Error::unauthorized().into());
+        }
+
+        Ok(AuthenticatedClient {
+            client_id: credentials.client_id.clone(),
+        })
     }
 
     /// Create an authorization grant (authorization code)

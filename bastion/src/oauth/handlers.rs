@@ -1,7 +1,7 @@
 //! OAuth2 endpoint handlers
 
 use crate::auth::middleware::{
-    ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser,
+    ActorKind, AuthenticatedActor, AuthenticatedUser, ClientAuthentication,
 };
 use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
@@ -19,10 +19,13 @@ use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_redirect::encode_redirect;
 use oath_types::grant::{
-    AuthorizationCodeRequest, AuthorizationRequest, GrantRequest, RefreshRequest,
-    TokenExchangeGrantRequest, TokenRequest,
+    AuthorizationCodeRequest, AuthorizationRequest, ClientCredentials, GrantRequest,
+    RefreshRequest, TokenExchangeGrantRequest, TokenRequest,
 };
-use oath_types::token::{OAuthErrorCode, TokenKind, TokenResponse, TokenType};
+use oath_types::token::{
+    ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
+    TokenType,
+};
 use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
@@ -155,11 +158,12 @@ pub async fn token(
     let grant_request = req.validate().map_err(Error::invalid_request)?;
 
     // Extract any presented client secret (Basic header or form body)
-    let credentials = grant_request
-        .client_credentials()
-        .map(|c| c.extract(&headers))
-        .transpose()
-        .map_err(|error| Error::invalid_request(error.to_string()))?;
+    let credentials = ClientCredentials::extract_any(&headers)
+        .map_err(|_| {
+            tracing::trace!("Invalid client credentials");
+            Error::invalid_request("Client credentials not found".to_string())
+        })?
+        .or_else(|| grant_request.client_credentials().cloned());
 
     let presented_secret = credentials
         .as_ref()
@@ -575,59 +579,6 @@ pub async fn revoke(
 // Introspect Endpoint
 // ============================================================================
 
-#[derive(Debug, Deserialize)]
-pub struct TokenQuery {
-    token: String,
-    #[allow(unused)]
-    token_type_hint: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct TokenInformation {
-    active: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scope: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    username: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    exp: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    iat: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    nbf: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sub: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    aud: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    iss: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    jti: Option<String>,
-}
-
-impl TokenInformation {
-    pub fn inactive() -> Self {
-        Self {
-            active: false,
-            scope: None,
-            client_id: None,
-            username: None,
-            token_type: None,
-            exp: None,
-            iat: None,
-            nbf: None,
-            sub: None,
-            aud: None,
-            iss: None,
-            jti: None,
-        }
-    }
-}
-
 /// OAuth 2.0 Token Introspection (RFC 7662).
 ///
 /// The caller is a client, authenticated with its secret (RFC 7662 §2.1): a
@@ -636,12 +587,23 @@ impl TokenInformation {
 /// other token, whatever its state, is reported as inactive, as is a token that
 /// is invalid, expired or revoked, so the answer reveals nothing about tokens the
 /// client has no business with.
-#[tracing::instrument(skip_all, fields(client_id = %client.client_id))]
+#[tracing::instrument(skip_all, fields(client_id = tracing::field::Empty))]
 pub async fn introspect(
     State(state): State<AppState>,
-    client: AuthenticatedClient,
+    client_auth: ClientAuthentication,
     Form(request): Form<TokenQuery>,
 ) -> Result<Json<TokenInformation>> {
+    tracing::trace!(id=%request.client.as_ref().map(|c| c.client_id.as_str()).unwrap_or_default(), "finishing client authentication");
+    let client = client_auth
+        .finish(&state, request.client.as_ref())
+        .await
+        .map_err(|reject| {
+            tracing::trace!("Client rejected: {:?}", reject);
+            Error::unauthorized()
+        })?;
+
+    tracing::Span::current().record("client_id", tracing::field::display(&client.client_id));
+
     let claims = match state
         .token_manager
         .verify_token(&request.token, &state.db)
@@ -663,17 +625,19 @@ pub async fn introspect(
 
     Ok(Json(TokenInformation {
         active: true,
-        scope: claims.scope.as_ref().map(ToString::to_string),
-        client_id: Some(claims.aud.clone()),
-        username: None,
-        token_type: None,
-        exp: Some(parts.exp.as_second() as u64),
-        iat: Some(parts.iat.as_second() as u64),
-        nbf: parts.nbf.map(|nbf| nbf.as_second() as u64),
-        sub: Some(claims.sub),
-        aud: Some(claims.aud),
-        iss: Some(parts.iss),
-        jti: Some(claims.jti.to_string()),
+        token: ClaimInformation {
+            scope: claims.scope.clone(),
+            client_id: Some(claims.aud.clone()),
+            username: None,
+            token_type: None,
+            exp: Some(parts.exp),
+            iat: Some(parts.iat),
+            nbf: parts.nbf,
+            sub: Some(claims.sub),
+            aud: Some(claims.aud.clone().into()),
+            iss: Some(parts.iss),
+            jti: Some(claims.jti.to_string()),
+        },
     }))
 }
 

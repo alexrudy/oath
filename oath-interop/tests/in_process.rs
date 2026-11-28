@@ -9,7 +9,7 @@ use jaws::Token;
 use jaws::key::VerifyJWKSet;
 use jaws::token::Unverified;
 use oath::server::{Provider, ProviderId};
-use oath::{AuthorizationUrl, TokenEndpoint};
+use oath::{AuthorizationUrl, ClientAuthStyle, TokenEndpoint};
 use oath_interop::Idp;
 use oath_testing::http::{Fixture, Form};
 use oath_types::token::{OAuthClaims, TokenClaims, TokenKind};
@@ -67,7 +67,8 @@ async fn discovery() {
             "introspection_endpoint",
             Method::POST,
             metadata.introspection_endpoint.as_deref(),
-            &[StatusCode::UNAUTHORIZED],
+            // An empty form is rejected by the extractor (422), before OAuth error handling.
+            &[StatusCode::UNAUTHORIZED, StatusCode::UNPROCESSABLE_ENTITY],
         ),
         (
             "revocation_endpoint",
@@ -379,4 +380,53 @@ async fn authorize_public_client() {
         .unwrap();
 
     assert_eq!(token.email.as_deref(), Some(Idp::EMAIL));
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn client_auth_styles() {
+    let idp: Idp = Idp::new(TestApp::builder()).await;
+
+    let url = format!("{}/.well-known/openid-configuration", idp.origin())
+        .parse()
+        .unwrap();
+
+    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+        .await
+        .expect("invalid provider metadata returned");
+
+    let wks = oath_jwks::fetch_keys(&mut idp.transport(), metadata.jwks_uri.as_deref().unwrap())
+        .await
+        .expect("failed to fetch jwks");
+
+    for auth_style in [
+        ClientAuthStyle::RequestBody,
+        ClientAuthStyle::BasicAuthHeader,
+    ] {
+        let endpoint = TokenEndpoint::builder()
+            .transport(idp.transport())
+            .client_id(Idp::CONFIDENTIAL_CLIENT_ID)
+            .client_secret(
+                idp.app
+                    .client_secret(Idp::CONFIDENTIAL_CLIENT_ID)
+                    .map(|s| s.to_owned())
+                    .expect("secret missing for confidential client"),
+            )
+            .redirect_uri("https://idp.confidential.test/redirect".parse().unwrap())
+            .keys(wks.clone())
+            .auth_style(auth_style)
+            .from_metadata(&metadata)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let id = ProviderId::new("bastion").unwrap();
+        let provider = Provider::new(id.clone(), endpoint);
+        let info = provider
+            .endpoint()
+            .introspect_token("not.a.real-token")
+            .await
+            .unwrap();
+        assert!(!info.active);
+    }
 }

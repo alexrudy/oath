@@ -21,9 +21,11 @@ use crate::scopes::ScopeSet;
 
 mod access;
 mod identity;
+mod introspection;
 
 pub use self::access::OAuthClaims;
 pub use self::identity::{Audience, IdentityClaims};
+pub use self::introspection::{ClaimInformation, TokenInformation, TokenQuery};
 
 /// Token properties for JWT token generation
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -34,7 +34,7 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
-use oath_types::token::{OAuthErrorCode, OAuthErrorResponse};
+use oath_types::token::{OAuthErrorCode, OAuthErrorResponse, TokenInformation};
 use secret::Secret;
 use thiserror::Error;
 use tower::ServiceExt as _;
@@ -76,6 +76,7 @@ struct Inner {
     token_uri: Uri,
     device_uri: Option<Uri>,
     redirect_uri: Option<Uri>,
+    introspection_uri: Option<Uri>,
     issuer: Option<String>,
     iss_parameter_supported: bool,
     validate_nonce: bool,
@@ -93,6 +94,7 @@ impl fmt::Debug for Inner {
             .field("token_uri", &self.token_uri)
             .field("device_uri", &self.device_uri)
             .field("redirect_uri", &self.redirect_uri)
+            .field("introspection_uri", &self.introspection_uri)
             .field("issuer", &self.issuer)
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
@@ -136,6 +138,11 @@ impl TokenEndpoint {
         self.inner.device_uri.as_ref()
     }
 
+    /// The introspection endpoint URI, if configured.
+    pub fn introspection_uri(&self) -> Option<&Uri> {
+        self.inner.introspection_uri.as_ref()
+    }
+
     /// The configured redirect URI, if any. Sent as `redirect_uri` in
     /// authorization-code exchanges and in the authorization URL.
     pub fn redirect_uri(&self) -> Option<&Uri> {
@@ -174,6 +181,7 @@ impl TokenEndpoint {
     }
 
     /// Exchange a grant for a token response.
+    #[tracing::instrument(skip_all)]
     pub async fn exchange(&self, grant: impl Into<GrantRequest>) -> Result<TokenResponse, Error> {
         let fields = grant.into().build_fields(self.inner.redirect_uri.as_ref());
         self.post_form_for(&self.inner.token_uri, fields).await
@@ -185,6 +193,7 @@ impl TokenEndpoint {
     /// `device_uri`. The returned [`DeviceAuthorizationResponse`] holds
     /// the `user_code` you display to the user and the `device_code`
     /// you feed to [`Self::poll_device_token`].
+    #[tracing::instrument(skip_all)]
     pub async fn start_device_flow(
         &self,
         scope: Option<ScopeSet>,
@@ -201,6 +210,19 @@ impl TokenEndpoint {
         self.post_form_for(&device_uri, fields).await
     }
 
+    /// Introspects a token to get its information.
+    #[tracing::instrument(skip_all)]
+    pub async fn introspect_token(&self, token: &str) -> Result<TokenInformation, Error> {
+        let Some(uri) = self.introspection_uri() else {
+            return Err(Error::Metadata(MetadataError::MissingField(
+                "introspect_uri",
+            )));
+        };
+
+        let fields = vec![("token", token.into())];
+        self.post_form_for(uri, fields).await
+    }
+
     /// Poll the token endpoint until the user completes the device flow.
     ///
     /// Honors the server's `interval` and `expires_in`. Per RFC 8628 §3.5,
@@ -209,6 +231,7 @@ impl TokenEndpoint {
     /// errors (including `access_denied` and `expired_token`) propagate as
     /// [`Error::TokenError`]. If `expires_in` elapses without a result,
     /// returns [`Error::DeviceFlowTimeout`].
+    #[tracing::instrument(skip_all)]
     pub async fn poll_device_token(
         &self,
         auth: &DeviceAuthorizationResponse,
@@ -279,6 +302,7 @@ impl TokenEndpoint {
         }
 
         let body = oath_types::uri::serialize_form(fields.into_iter());
+        tracing::trace!("form body: {body}");
         let request = builder
             .body(Body::from(body))
             .expect("OAuth2 form request must build");
@@ -337,6 +361,7 @@ pub struct TokenEndpointBuilder {
     token_uri: Option<Uri>,
     device_uri: Option<Uri>,
     redirect_uri: Option<Uri>,
+    introspection_uri: Option<Uri>,
     issuer: Option<String>,
     iss_parameter_supported: bool,
     validate_nonce: bool,
@@ -354,6 +379,7 @@ impl fmt::Debug for TokenEndpointBuilder {
             .field("token_uri", &self.token_uri)
             .field("device_uri", &self.device_uri)
             .field("redirect_uri", &self.redirect_uri)
+            .field("introspection_uri", &self.introspection_uri)
             .field("issuer", &self.issuer)
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
@@ -429,6 +455,10 @@ impl TokenEndpointBuilder {
         if let Some(uri) = metadata.device_authorization_uri()? {
             self.device_uri = Some(uri);
         }
+        if let Some(uri) = metadata.introspection_uri()? {
+            self.introspection_uri = Some(uri);
+        }
+
         self.issuer = Some(metadata.issuer.clone());
         self.iss_parameter_supported = metadata.authorization_response_iss_parameter_supported;
         self.validate_nonce = metadata.supports_id_token();
@@ -458,6 +488,12 @@ impl TokenEndpointBuilder {
     /// the value used in the authorization request.
     pub fn redirect_uri(mut self, uri: Uri) -> Self {
         self.redirect_uri = Some(uri);
+        self
+    }
+
+    /// Optional: the introspection URI registered with the provider.
+    pub fn introspection_uri(mut self, uri: Uri) -> Self {
+        self.introspection_uri = Some(uri);
         self
     }
 
@@ -502,6 +538,7 @@ impl TokenEndpointBuilder {
                 token_uri,
                 device_uri: self.device_uri,
                 redirect_uri: self.redirect_uri,
+                introspection_uri: self.introspection_uri,
                 issuer: self.issuer,
                 iss_parameter_supported: self.iss_parameter_supported,
                 validate_nonce: self.validate_nonce,

@@ -26,7 +26,7 @@ use crate::{
     server::AppState,
 };
 
-use oath_types::{Scope, ScopeSet, token::OAuthErrorCode};
+use oath_types::{Scope, ScopeSet, grant::ClientCredentials, token::OAuthErrorCode};
 
 use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
@@ -36,7 +36,6 @@ use axum_extra::extract::{
     PrivateCookieJar,
     cookie::{Cookie, Key, SameSite},
 };
-use base64::Engine as _;
 use der::{SecretDocument, Sequence, asn1::OctetStringRef, zeroize::Zeroizing};
 use http::{header::AUTHORIZATION, request::Parts};
 use serde::Serialize;
@@ -432,61 +431,58 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let (client_id, secret) = basic_credentials(parts)?.ok_or_else(Error::unauthorized)?;
+        let creds = ClientCredentials::extract_any(&parts.headers)
+            .map_err(|_| Error::unauthorized())?
+            .ok_or_else(Error::unauthorized)?;
 
         // A client that does not exist is refused like one with the wrong secret.
         let client = state
             .oauth_manager
-            .client(&state.db, &client_id)
+            .authenticate_client(&state.db, &creds)
             .await
-            .map_err(|error| match error {
-                Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
-                    Error::unauthorized()
-                }
-                other => other,
-            })?;
+            .map_err(|_| Error::unauthorized())?;
 
-        if !client.is_confidential() || !client.verify_secret(&secret) {
-            tracing::debug!(%client_id, "Client failed to authenticate");
-            return Err(Error::unauthorized().into());
-        }
-
-        Ok(AuthenticatedClient { client_id })
+        Ok(client)
     }
 }
 
-/// The client id and secret of a request's HTTP Basic credentials, if it has
-/// them. As for [`bearer_token`], another scheme is not ours to judge, but Basic
-/// credentials that cannot be read are an error.
-fn basic_credentials(parts: &Parts) -> Result<Option<(String, String)>, Error> {
-    let Some(value) = parts.headers.get(AUTHORIZATION) else {
-        return Ok(None);
-    };
-    let value = value.to_str().map_err(|_| Error::unauthorized())?;
-
-    let (scheme, credentials) = value.split_once(' ').unwrap_or((value, ""));
-    if !scheme.eq_ignore_ascii_case("basic") {
-        return Ok(None);
-    }
-
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(credentials.trim())
-        .ok()
-        .and_then(|decoded| String::from_utf8(decoded).ok())
-        .ok_or_else(Error::unauthorized)?;
-    let (id, secret) = decoded.split_once(':').ok_or_else(Error::unauthorized)?;
-
-    // RFC 6749 §2.3.1: the id and secret are form-url-encoded before they are
-    // joined.
-    let decode = |part: &str| {
-        percent_encoding::percent_decode_str(part)
-            .decode_utf8()
-            .map(|part| part.into_owned())
-            .map_err(|_| Error::unauthorized())
-    };
-    Ok(Some((decode(id)?, decode(secret)?)))
+pub struct ClientAuthentication {
+    creds: Option<ClientCredentials>,
 }
 
+impl ClientAuthentication {
+    pub async fn finish(
+        self,
+        state: &AppState,
+        body: Option<&ClientCredentials>,
+    ) -> Result<AuthenticatedClient, ClientRejection> {
+        let creds = self.creds.as_ref().or(body).ok_or_else(|| {
+            tracing::trace!("no client credentials presented");
+            Error::unauthorized()
+        })?;
+        Ok(state
+            .oauth_manager
+            .authenticate_client(&state.db, creds)
+            .await
+            .map_err(|_| {
+                tracing::trace!("client authentication failed");
+                Error::unauthorized()
+            })?)
+    }
+}
+
+impl<S> FromRequestParts<S> for ClientAuthentication
+where
+    S: Sync + 'static,
+{
+    type Rejection = ClientRejection;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let creds =
+            ClientCredentials::extract_any(&parts.headers).map_err(|_| Error::unauthorized())?;
+        Ok(ClientAuthentication { creds })
+    }
+}
 /// Admin user information
 #[derive(Debug, Clone, Serialize)]
 pub struct AdminUser {
@@ -608,11 +604,12 @@ pub fn cookie_key_from_pem(key_pem: &str) -> Result<Key, Error> {
 #[cfg(test)]
 mod test {
     use axum_extra::extract::cookie::SameSite;
+    use oath_types::grant::ClientCredentials;
     use time::Duration;
 
     use super::{
-        ActorKind, AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, basic_credentials,
-        bearer_token, cookie, cookie_key_from_pem, cookie_key_to_pem, session_account_id,
+        ActorKind, AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, bearer_token, cookie,
+        cookie_key_from_pem, cookie_key_to_pem, session_account_id,
     };
     use crate::error::Error;
     use axum_extra::extract::PrivateCookieJar;
@@ -804,8 +801,9 @@ mod test {
         assert!(actor("").require_scope(&Scope::OPENID).is_err());
     }
 
-    fn basic(header: &str) -> Result<Option<(String, String)>, Error> {
-        basic_credentials(&parts(Some(header)))
+    fn basic(header: &str) -> Result<Option<ClientCredentials>, Error> {
+        ClientCredentials::extract_any(&parts(Some(header)).headers)
+            .map_err(|_| Error::unauthorized())
     }
 
     fn encoded(credentials: &str) -> String {
@@ -820,11 +818,17 @@ mod test {
     fn basic_credentials_are_a_client_id_and_secret() {
         assert_eq!(
             basic(&encoded("rs:s3cret")).unwrap(),
-            Some(("rs".into(), "s3cret".into()))
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: Some("s3cret".into()),
+            })
         );
         assert_eq!(
             basic(&encoded("rs:s3cret").replace("Basic", "basic")).unwrap(),
-            Some(("rs".into(), "s3cret".into()))
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: Some("s3cret".into()),
+            })
         );
     }
 
@@ -833,18 +837,27 @@ mod test {
         // RFC 6749 §2.3.1: a colon or space in either part is encoded.
         assert_eq!(
             basic(&encoded("a%3Ab:p%40ss%20word")).unwrap(),
-            Some(("a:b".into(), "p@ss word".into()))
+            Some(ClientCredentials {
+                client_id: "a:b".into(),
+                client_secret: Some("p@ss word".into()),
+            })
         );
         // The first colon separates them, so the secret may be empty.
         assert_eq!(
             basic(&encoded("rs:")).unwrap(),
-            Some(("rs".into(), String::new()))
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: None,
+            })
         );
     }
 
     #[test]
     fn another_scheme_is_not_basic_credentials() {
-        assert_eq!(basic_credentials(&parts(None)).unwrap(), None);
+        assert_eq!(
+            ClientCredentials::extract_any(&parts(None).headers).unwrap(),
+            None
+        );
         assert_eq!(basic("Bearer abc").unwrap(), None);
     }
 
