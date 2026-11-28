@@ -2607,6 +2607,7 @@ dependencies = [
  "oath-jwks",
  "oath-testing",
  "oath-types",
+ "otool",
  "test-log",
  "tokio",
  "tower",

@@ -58,12 +58,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let state = AppState::new(config.oath, config.providers, config.sessions).await?;
 
     tracing::info!("Proxy verification at {}", config.server.verify_route);
-    let mut oauth_router = build_router(&state).await?;
-    if let Some(origin) = config.server.origin()? {
+    let oauth_router = build_router(&state).await?;
+    let router = if let Some(origin) = config.server.origin()? {
         tracing::info!(?origin, "deriving redirect URIs from the request origin");
-        oauth_router = oauth_router.redirect(Arc::new(OriginExtractor::try_from(&origin)?));
-    }
-    let router = router_with_chooser(oauth_router)
+        router_with_chooser(oauth_router.redirect(Arc::new(OriginExtractor::try_from(&origin)?)))
+    } else {
+        router_with_chooser(oauth_router)
+    };
+    let router = router
         .route(&config.server.verify_route, get(handle_verify))
         .with_state(state);
     let router = standard_layers(router);

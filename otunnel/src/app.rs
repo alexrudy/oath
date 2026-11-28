@@ -85,7 +85,7 @@ pub async fn build(
         .layer(Http1ChecksLayer::new())
         .service(ClientExecutorService::new());
 
-    let router = router_with_chooser(build_router::<http::Uri>(&state.inner).await?)
+    let router = router_with_chooser(build_router(&state.inner).await?)
         .fallback_service(service)
         .layer(SetRequestIdLayer::new(
             HeaderName::from_static("x-proxy-request-id"),

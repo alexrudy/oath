@@ -189,38 +189,50 @@ impl TestBrowser {
     }
 
     /// GET `url`, following redirects to the end.
-    pub async fn get(&mut self, url: &str) -> Result<Visit, BrowserError> {
+    pub async fn get<T>(&mut self, url: T) -> Result<Visit, BrowserError>
+    where
+        T: TryInto<Uri> + fmt::Display,
+    {
         self.navigate(Method::GET, url, HeaderMap::new(), Bytes::new(), |_| false)
             .await
     }
 
     /// GET `url`, following redirects until the next one would go to a URL
     /// for which `stop` returns true. That redirect is returned unfollowed.
-    pub async fn get_until(
+    pub async fn get_until<T>(
         &mut self,
-        url: &str,
+        url: T,
         stop: impl Fn(&Uri) -> bool,
-    ) -> Result<Visit, BrowserError> {
+    ) -> Result<Visit, BrowserError>
+    where
+        T: TryInto<Uri> + fmt::Display,
+    {
         self.navigate(Method::GET, url, HeaderMap::new(), Bytes::new(), stop)
             .await
     }
 
     /// POST a form to `url`, following redirects to the end.
-    pub async fn post_form(
+    pub async fn post_form<T>(
         &mut self,
-        url: &str,
+        url: T,
         fields: &[(&str, &str)],
-    ) -> Result<Visit, BrowserError> {
+    ) -> Result<Visit, BrowserError>
+    where
+        T: TryInto<Uri> + fmt::Display,
+    {
         self.post_form_until(url, fields, |_| false).await
     }
 
     /// As [`post_form`](Self::post_form), stopping as [`get_until`](Self::get_until) does.
-    pub async fn post_form_until(
+    pub async fn post_form_until<T>(
         &mut self,
-        url: &str,
+        url: T,
         fields: &[(&str, &str)],
         stop: impl Fn(&Uri) -> bool,
-    ) -> Result<Visit, BrowserError> {
+    ) -> Result<Visit, BrowserError>
+    where
+        T: TryInto<Uri> + fmt::Display,
+    {
         let body = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(fields)
             .finish();
@@ -235,17 +247,19 @@ impl TestBrowser {
 
     /// Make a request and follow redirects. `stop` is consulted with each
     /// redirect target before following it.
-    pub async fn navigate(
+    pub async fn navigate<T>(
         &mut self,
         method: Method,
-        url: &str,
+        url: T,
         headers: HeaderMap,
         body: Bytes,
         stop: impl Fn(&Uri) -> bool,
-    ) -> Result<Visit, BrowserError> {
-        let mut url: Uri = url
-            .parse()
-            .map_err(|_| BrowserError::RelativeUrl(url.into()))?;
+    ) -> Result<Visit, BrowserError>
+    where
+        T: TryInto<Uri> + fmt::Display,
+    {
+        let raw = url.to_string();
+        let mut url: Uri = url.try_into().map_err(|_| BrowserError::RelativeUrl(raw))?;
         let mut method = method;
         let mut headers = headers;
         let mut body = body;

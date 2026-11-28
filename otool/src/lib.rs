@@ -106,29 +106,27 @@ pub enum ProviderSetupError {
 /// pick it up again. If it was the `default_provider`, `{prefix}/login`
 /// falls back to the usual default (the only remaining provider, or the
 /// chooser). Only if *every* provider fails is this an error.
-pub async fn build_router<C>(
-    state: &AppState,
-) -> Result<OAuth2Router<Sessions, Users, C>, BuildError> {
+pub async fn build_router(state: &AppState) -> Result<OAuth2Router<Sessions, Users>, BuildError> {
     build_router_with(state, user::identity_resolver()).await
 }
 
 /// Like [`build_router`], for apps that keep their own profile type `P`
 /// in the user store and map ID token claims to it with `identity`.
-pub async fn build_router_with<P, C>(
+pub async fn build_router_with<P>(
     state: &AppState<P>,
     identity: IdentityResolver<P>,
-) -> Result<OAuth2Router<Sessions, Users<P>, C>, BuildError>
+) -> Result<OAuth2Router<Sessions, Users<P>>, BuildError>
 where
     P: Clone + Send + Sync + Serialize + DeserializeOwned + 'static,
 {
     build_router_with_timeout(state, identity, PROVIDER_SETUP_TIMEOUT).await
 }
 
-async fn build_router_with_timeout<P, C>(
+async fn build_router_with_timeout<P>(
     state: &AppState<P>,
     identity: IdentityResolver<P>,
     timeout: Duration,
-) -> Result<OAuth2Router<Sessions, Users<P>, C>, BuildError>
+) -> Result<OAuth2Router<Sessions, Users<P>>, BuildError>
 where
     P: Clone + Send + Sync + Serialize + DeserializeOwned + 'static,
 {
@@ -345,7 +343,7 @@ mod tests {
         .await
         .unwrap();
 
-        let oauth = build_router_with_timeout::<_, http::Uri>(
+        let oauth = build_router_with_timeout(
             &state,
             user::identity_resolver(),
             Duration::from_millis(200),

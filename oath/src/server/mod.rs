@@ -104,7 +104,6 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::Extension;
 use axum::routing::{get, post};
-use cookie::Key;
 use http::Uri;
 
 use crate::{ScopeSet, TokenEndpoint};
@@ -118,6 +117,7 @@ pub use self::identity::{IdTokenSet, Identity, IdentityError, IdentityResolver};
 pub use self::registry::{InvalidProviderId, IssParameterError, Provider, ProviderId};
 pub use self::session::{InMemorySessionStore, SessionData, SessionId, SessionStore};
 pub use crate::provider::IssParameter;
+pub use cookie::Key;
 
 pub use oath_redirect::extract::{
     ExtractRedirect, ForwardedError, ForwardedHeader, TrustedHeader, XForwardedHeaders,
@@ -218,7 +218,13 @@ where
             redirect: None,
         }
     }
+}
 
+impl<S, U, C> OAuth2Router<S, U, C>
+where
+    S: SessionStore,
+    U: UserStore,
+{
     /// Register a provider.
     ///
     /// # Panics
@@ -314,9 +320,17 @@ where
     /// [`TokenEndpoint`], for both the authorization request and the
     /// code exchange. Use [`TrustedHeader`] when serving several hosts
     /// behind a proxy, or a fixed [`Uri`] origin for a single host.
-    pub fn redirect(mut self, redirect: Arc<C>) -> Self {
-        self.redirect = Some(redirect);
-        self
+    pub fn redirect<C2>(self, redirect: Arc<C2>) -> OAuth2Router<S, U, C2> {
+        OAuth2Router {
+            providers: self.providers,
+            default_provider: self.default_provider,
+            sessions: self.sessions,
+            users: self.users,
+            identity: self.identity,
+            cookie_key: self.cookie_key,
+            config: self.config,
+            redirect: Some(redirect),
+        }
     }
 
     /// The router configuration.

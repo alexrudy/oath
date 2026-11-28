@@ -6,10 +6,15 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::time::Duration;
 
+use oath_types::Nonce;
+use oath_types::token::{IdentityClaims, TokenClaims};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::error::OIDCTokenError;
+use crate::identity::IdClaimValidator;
 use crate::provider::IssParameter;
 use crate::{ScopeSet, TokenEndpoint};
 
@@ -340,6 +345,24 @@ impl Provider {
     /// Whether to validate ID tokens' `nonce` claim.
     pub(crate) fn validate_nonce(&self) -> bool {
         self.endpoint.validate_nonce()
+    }
+
+    /// Validates an ID token against this provider's configuration.
+    pub fn validate_id_token(
+        &self,
+        token: &str,
+        nonce: Option<&Nonce>,
+        clock_drift_offset: Duration,
+    ) -> Result<TokenClaims<IdentityClaims>, OIDCTokenError> {
+        let mut validator = IdClaimValidator::new(self.endpoint())
+            .with_nonce(nonce)
+            .with_clock_drift_offset(clock_drift_offset);
+
+        if self.expected_issuer().is_none() {
+            validator = validator.ignore_issuer();
+        };
+
+        validator.validate(token)
     }
 }
 

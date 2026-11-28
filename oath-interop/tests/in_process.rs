@@ -1,13 +1,17 @@
 //! In-process tests which exercise the low-level oath crate against the bastion server.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use bastion::testing::TestApp;
 use jaws::Token;
 use jaws::key::VerifyJWKSet;
 use jaws::token::Unverified;
+use oath::server::{Provider, ProviderId};
+use oath::{AuthorizationUrl, TokenEndpoint};
 use oath_interop::Idp;
-use oath_testing::http::Fixture;
+use oath_testing::http::{Fixture, Form};
 use oath_types::token::{OAuthClaims, TokenClaims, TokenKind};
 use uuid::Uuid;
 
@@ -120,22 +124,7 @@ async fn jwks() {
 
     let mut transport = idp.transport();
 
-    let url = format!("{}/.well-known/openid-configuration", idp.origin())
-        .parse()
-        .unwrap();
-    let metadata = oath::discovery::fetch_with_transport(url, transport.clone())
-        .await
-        .expect("invalid provider metadata returned");
-
-    assert_eq!(metadata.issuer, idp.issuer());
-
-    let uri = metadata
-        .jwks_uri
-        .as_deref()
-        .expect("jwks_uri is not advertised")
-        .parse()
-        .expect("jwks_uri is not a valid Uri");
-    let keys = oath_jwks::fetch_keys(&mut transport, &uri)
+    let wks = oath_jwks::resolve_keys(&mut transport, &idp.issuer(), &idp.issuer(), None)
         .await
         .expect("failed to fetch jwks");
 
@@ -156,7 +145,8 @@ async fn jwks() {
         .unwrap();
 
     let token: Token<TokenClaims<OAuthClaims>, Unverified<()>> = signed.parse().expect("valid JWT");
-    let token = keys
+    let token = wks
+        .keys
         .verify_token(token)
         .expect("JWT validated by JWKS signatures");
 
@@ -167,4 +157,226 @@ async fn jwks() {
         .into_inner();
     assert_eq!(claims.sub, "subject");
     assert_eq!(claims.aud, "audience");
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn authorize_confidential_client() {
+    let mut idp: Idp = Idp::new(TestApp::builder()).await;
+
+    let url = format!("{}/.well-known/openid-configuration", idp.origin())
+        .parse()
+        .unwrap();
+    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+        .await
+        .expect("invalid provider metadata returned");
+
+    let wks = oath_jwks::fetch_keys(&mut idp.transport(), metadata.jwks_uri.as_deref().unwrap())
+        .await
+        .expect("failed to fetch jwks");
+
+    let endpoint = TokenEndpoint::builder()
+        .transport(idp.transport())
+        .client_id(Idp::CONFIDENTIAL_CLIENT_ID)
+        .client_secret(
+            idp.app
+                .client_secret(Idp::CONFIDENTIAL_CLIENT_ID)
+                .map(|s| s.to_owned())
+                .expect("secret missing for confidential client"),
+        )
+        .redirect_uri("https://idp.confidential.test/redirect".parse().unwrap())
+        .keys(wks)
+        .from_metadata(&metadata)
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let id = ProviderId::new("bastion").unwrap();
+    let provder = Provider::new(id.clone(), endpoint);
+
+    let (url, pending) = AuthorizationUrl::new(provder.endpoint())
+        .scopes("openid email".parse().unwrap())
+        .begin()
+        .unwrap();
+    let visit = idp
+        .browser
+        .get(&url.to_string())
+        .await
+        .expect("visit the login page");
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/login");
+
+    let return_to = visit
+        .response
+        .headers
+        .get("x-return-to")
+        .and_then(|h| h.to_str().ok())
+        .unwrap();
+
+    // Login -> Consent Page
+    let visit = idp
+        .browser
+        .post_form(
+            &visit.url,
+            &[
+                ("email", Idp::EMAIL),
+                ("password", Idp::PASSWORD),
+                ("via", "password"),
+                ("csrf", &idp.app.csrf()),
+                ("returnTo", return_to),
+            ],
+        )
+        .await
+        .expect("login");
+
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/authorize");
+    let params = Form::from(visit.url.clone());
+
+    let csrf = idp.app.csrf();
+    let mut fields = vec![("csrf", csrf.as_str()), ("action", "allow")];
+    fields.extend(params.iter());
+
+    // Authorize -> Redirect to oath
+    let visit = idp
+        .browser
+        .post_form_until(visit.url, &fields, |target| {
+            target.host() != Some("idp.test")
+        })
+        .await
+        .unwrap();
+    assert!(
+        visit.response.status.is_redirection(),
+        "{} after authorize",
+        visit.response.status
+    );
+
+    let nonce = pending.nonce.clone();
+    let tokens = pending
+        .complete(
+            provder.endpoint(),
+            &visit
+                .redirect_param("state")
+                .expect("state missing from redirect"),
+            visit
+                .redirect_param("code")
+                .expect("code missing from redirect"),
+        )
+        .await
+        .unwrap();
+
+    let claims = tokens.id_token.as_deref().expect("id_token missing");
+    let token = provder
+        .validate_id_token(claims, nonce.as_ref(), Duration::from_mins(1))
+        .unwrap();
+
+    assert_eq!(token.email.as_deref(), Some(Idp::EMAIL));
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn authorize_public_client() {
+    let mut idp: Idp = Idp::new(TestApp::builder()).await;
+
+    let url = format!("{}/.well-known/openid-configuration", idp.origin())
+        .parse()
+        .unwrap();
+    let metadata = oath::discovery::fetch_with_transport(url, idp.transport())
+        .await
+        .expect("invalid provider metadata returned");
+
+    let wks = oath_jwks::fetch_keys(&mut idp.transport(), metadata.jwks_uri.as_deref().unwrap())
+        .await
+        .expect("failed to fetch jwks");
+
+    let endpoint = TokenEndpoint::builder()
+        .transport(idp.transport())
+        .client_id(Idp::PUBLIC_CLIENT_ID)
+        .redirect_uri("https://idp.public.test/redirect".parse().unwrap())
+        .keys(wks)
+        .from_metadata(&metadata)
+        .unwrap()
+        .build()
+        .unwrap();
+
+    let id = ProviderId::new("bastion").unwrap();
+    let provder = Provider::new(id.clone(), endpoint);
+
+    let (url, pending) = AuthorizationUrl::new(provder.endpoint())
+        .scopes("openid email".parse().unwrap())
+        .begin()
+        .unwrap();
+    let visit = idp
+        .browser
+        .get(&url.to_string())
+        .await
+        .expect("visit the login page");
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/login");
+
+    let return_to = visit
+        .response
+        .headers
+        .get("x-return-to")
+        .and_then(|h| h.to_str().ok())
+        .unwrap();
+
+    // Login -> Consent Page
+    let visit = idp
+        .browser
+        .post_form(
+            &visit.url,
+            &[
+                ("email", Idp::EMAIL),
+                ("password", Idp::PASSWORD),
+                ("via", "password"),
+                ("csrf", &idp.app.csrf()),
+                ("returnTo", return_to),
+            ],
+        )
+        .await
+        .expect("login");
+
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/authorize");
+    let params = Form::from(visit.url.clone());
+
+    let csrf = idp.app.csrf();
+    let mut fields = vec![("csrf", csrf.as_str()), ("action", "allow")];
+    fields.extend(params.iter());
+
+    // Authorize -> Redirect to oath
+    let visit = idp
+        .browser
+        .post_form_until(visit.url, &fields, |target| {
+            target.host() != Some("idp.test")
+        })
+        .await
+        .unwrap();
+    assert!(
+        visit.response.status.is_redirection(),
+        "{} after authorize",
+        visit.response.status
+    );
+
+    let nonce = pending.nonce.clone();
+    let tokens = pending
+        .complete(
+            provder.endpoint(),
+            &visit
+                .redirect_param("state")
+                .expect("state missing from redirect"),
+            visit
+                .redirect_param("code")
+                .expect("code missing from redirect"),
+        )
+        .await
+        .unwrap();
+
+    let claims = tokens.id_token.as_deref().expect("id_token missing");
+    let token = provder
+        .validate_id_token(claims, nonce.as_ref(), Duration::from_mins(1))
+        .unwrap();
+
+    assert_eq!(token.email.as_deref(), Some(Idp::EMAIL));
 }

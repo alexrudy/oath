@@ -34,7 +34,7 @@ async fn app(providers: ProvidersConfig) -> Router {
     )
     .await
     .unwrap();
-    router_with_chooser(build_router::<http::Uri>(&state).await.unwrap())
+    router_with_chooser(build_router(&state).await.unwrap())
 }
 
 fn multi() -> ProvidersConfig {
@@ -191,7 +191,7 @@ async fn every_provider_unavailable_is_an_error() {
     .await
     .unwrap();
 
-    let err = build_router::<http::Uri>(&state).await.unwrap_err();
+    let err = build_router(&state).await.unwrap_err();
     let message = err.to_string();
     assert!(matches!(err, otool::BuildError::NoProviders(ref f) if f.len() == 2));
     assert!(
@@ -209,5 +209,5 @@ async fn invalid_config_is_an_error() {
     )
     .await
     .unwrap();
-    assert!(build_router::<http::Uri>(&state).await.is_err());
+    assert!(build_router(&state).await.is_err());
 }

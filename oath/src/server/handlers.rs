@@ -13,7 +13,6 @@ use oath_types::token::OAuthErrorCode;
 use serde::Deserialize;
 
 use crate::AuthorizationUrl;
-use crate::identity::IdClaimValidator;
 use crate::server::identity::IdTokenSet;
 use crate::token::CLOCK_DRIFT_OFFSET;
 
@@ -223,17 +222,9 @@ where
     // OIDC providers return an id_token; make sure it's from this
     // provider and for this client before the app's resolver sees it.
     let id_claims = if let Some(claims) = token_set.id_token.as_deref() {
-        let mut validator = IdClaimValidator::new(provider.endpoint())
-            .with_nonce(nonce.as_ref())
-            .with_clock_drift_offset(CLOCK_DRIFT_OFFSET);
-
-        if provider.expected_issuer().is_none() {
-            validator = validator.ignore_issuer();
-        };
-
         Some(
-            validator
-                .validate(claims)
+            provider
+                .validate_id_token(claims, nonce.as_ref(), CLOCK_DRIFT_OFFSET)
                 .map_err(ServerError::InvalidIdToken)?,
         )
     } else {

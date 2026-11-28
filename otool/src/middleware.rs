@@ -22,7 +22,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     router
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &http::Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), uri=%req.uri().path(), version=?req.version())))
         .layer(PropagateHeaderLayer::new(HeaderName::from_static(
             "x-request-id",
         )))

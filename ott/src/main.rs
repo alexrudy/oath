@@ -54,7 +54,7 @@ async fn main() -> eyre::Result<()> {
     let state = OtoolState::<AppUser>::new(config.oath, config.providers, config.sessions)
         .await
         .wrap_err("opening session stores")?;
-    let oauth_router = build_router_with::<_, http::Uri>(&state, user::identity_resolver())
+    let oauth_router = build_router_with(&state, user::identity_resolver())
         .await?
         .into_router();
 

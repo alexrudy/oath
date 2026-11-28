@@ -162,6 +162,17 @@ impl Form {
             .find(|(k, _)| k == param)
             .map(|(_, v)| v.as_ref())
     }
+
+    /// Returns an iterator over the form's key-value pairs.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+}
+
+impl From<Uri> for Form {
+    fn from(uri: Uri) -> Self {
+        Self::parse(uri.query().unwrap_or(""))
+    }
 }
 
 impl Deref for Form {

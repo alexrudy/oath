@@ -135,7 +135,7 @@ pub fn create_router(state: AppState) -> Router {
         ))
         // Add state and tracing layer
         .with_state(state)
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), uri=%req.uri().path(), version=?req.version())))
 }
 
 /// Header HTMX sets on every request it issues.

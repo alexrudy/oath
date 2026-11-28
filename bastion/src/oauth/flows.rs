@@ -9,6 +9,7 @@ use crate::models::authorization::AuthorizationInfo;
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::passwords::Password;
 use http::Uri;
+use http::uri::Authority;
 use moka::future::Cache;
 use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
@@ -270,6 +271,14 @@ impl OAuth2Manager {
         name: &str,
         confidential: bool,
     ) -> Result<Option<Password>> {
+        if let Err(error) = redirect_domain.parse::<Authority>() {
+            tracing::warn!("invalid redirect domain: {}", error);
+            return Err(Error::invalid_request(format!(
+                "invalid redirect domain: {}",
+                redirect_domain
+            )));
+        }
+
         let (client, secret) = if confidential {
             let secret = Password::generate();
             let client = OAuthClient::new_confidential(

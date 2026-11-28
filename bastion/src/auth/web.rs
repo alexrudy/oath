@@ -64,7 +64,13 @@ pub async fn login_page(
         csrf: token.generate(),
     })?;
 
-    Ok(html.into_response())
+    // Setting this header makes it easier to extract the return-to value
+    // from the response.
+    let mut headers = http::HeaderMap::new();
+    if let Some(return_to) = params.return_to.as_deref() {
+        headers.insert("x-return-to", return_to.parse().unwrap());
+    }
+    Ok((headers, html).into_response())
 }
 
 pub async fn post_login(

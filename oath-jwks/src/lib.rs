@@ -170,13 +170,14 @@ where
 }
 
 /// Fetch the JWKS from the given URI.
-pub async fn fetch_keys<T, B>(transport: &mut T, uri: &Uri) -> Result<JwkSet<PublicWebKey>, Error>
+pub async fn fetch_keys<T, U, B>(transport: &mut T, uri: U) -> Result<JwkSet<PublicWebKey>, Error>
 where
     T: tower::Service<http::Request<B>, Response = http::Response<B>>,
     T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     B: HttpBody + Default + Send + 'static,
     B::Data: Send,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    U: TryInto<Uri> + fmt::Display,
 {
     let keys: JwkSet<PublicWebKey> = get_json(transport, uri).await?;
 
@@ -218,7 +219,7 @@ where
     Ok(jwks_uri)
 }
 
-async fn get_json<T, B, R>(transport: &mut T, uri: &Uri) -> Result<R, Error>
+async fn get_json<T, U, B, R>(transport: &mut T, uri: U) -> Result<R, Error>
 where
     T: tower::Service<http::Request<B>, Response = http::Response<B>>,
     T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -226,7 +227,13 @@ where
     B::Data: Send,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     R: serde::de::DeserializeOwned,
+    U: TryInto<Uri> + fmt::Display,
 {
+    let msg = format!("invalid {uri}");
+    let uri = uri
+        .try_into()
+        .map_err(|_| ErrorKind::ConfigurationError.error(msg))?;
+
     let fail =
         |what: &dyn std::fmt::Display| ErrorKind::FetchError.error(format!("GET {uri}: {what}"));
 

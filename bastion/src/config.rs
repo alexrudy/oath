@@ -278,12 +278,14 @@ impl Default for WebAuthnConfig {
 #[serde(default)]
 pub struct SiteConfig {
     pub name: String,
+    pub icon: String,
 }
 
 impl Default for SiteConfig {
     fn default() -> Self {
         Self {
             name: String::from("Bastion OAuth"),
+            icon: String::from("🏰"),
         }
     }
 }

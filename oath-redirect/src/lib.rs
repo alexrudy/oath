@@ -55,7 +55,7 @@ pub fn decode_redirect_uri(proposed: Option<&'_ str>) -> Option<Cow<'_, str>> {
 /// Decode a proposed redirect URI as a relative path, falling back to the given fallback if decoding fails.
 pub fn relative_redirect<'a>(proposed: Option<&'a str>, fallback: &'a str) -> Cow<'a, str> {
     decode_redirect_uri(proposed).unwrap_or_else(|| {
-        tracing::trace!(proposed=%proposed.is_some(), "Using fallback redirect URI: {}", fallback);
+        tracing::debug!(proposed=%proposed.is_some(), "Using fallback redirect URI: {}", fallback);
         fallback.into()
     })
 }

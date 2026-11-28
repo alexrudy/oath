@@ -46,7 +46,7 @@ pub async fn discover(issuer: &Uri) -> Result<ProviderMetadata, Error> {
     fetch_with_transport(url, DEFAULT_TRANSPORT.clone()).await
 }
 
-/// Fetch metadata from an explicit URL using an injected transport.
+/// Fetch metadata from an explicit <issuer> URL using an injected transport.
 /// Used by tests with a `MockService`; production callers usually
 /// want [`discover`].
 pub async fn fetch_with_transport<S>(url: Uri, transport: S) -> Result<ProviderMetadata, Error>

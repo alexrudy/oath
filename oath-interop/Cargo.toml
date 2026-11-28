@@ -10,7 +10,6 @@ publish = false
 axum.workspace = true
 bastion = { workspace = true, features = ["testing"] }
 http.workspace = true
-oath.workspace = true
 tower.workspace = true
 
 # oath crates
@@ -19,12 +18,13 @@ oath-types.workspace = true
 
 [dev-dependencies]
 jaws.workspace = true
+oath.workspace = true
+oath-jwks.workspace = true
+otool.workspace = true
 test-log = { version = "0.2", default-features = false, features = ["trace"] }
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-
-oath-jwks.workspace = true
 
 [lints]
 workspace = true

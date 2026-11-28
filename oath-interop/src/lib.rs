@@ -1,6 +1,7 @@
 //! Interoperability tests between `oath` and `bastion`.
 
 use axum::Router;
+use http::Uri;
 use oath_testing::{browser::TestBrowser, service::AxumService};
 
 /// Represents an identity provider (IdP) that uses `bastion` for authentication.
@@ -14,9 +15,14 @@ pub struct Idp {
 }
 
 impl Idp {
-    const EMAIL: &str = "alice@example.com";
-    const PASSWORD: &str = "hunter2";
-    const ADMIN: bool = false;
+    /// The email address of the test user.
+    pub const EMAIL: &str = "alice@example.com";
+
+    /// The password of the test user.
+    pub const PASSWORD: &str = "hunter2";
+
+    /// Whether the test user is an admin.
+    pub const ADMIN: bool = false;
 
     /// The client ID for the public client.
     pub const PUBLIC_CLIENT_ID: &str = "public";
@@ -46,13 +52,13 @@ impl Idp {
             .account(Self::EMAIL, Self::PASSWORD, Self::ADMIN)
             .client(
                 Self::PUBLIC_CLIENT_ID,
-                "https://idp.public.test",
+                "idp.public.test",
                 "public client",
                 false,
             )
             .client(
                 Self::CONFIDENTIAL_CLIENT_ID,
-                "https://idp.confidential.test",
+                "idp.confidential.test",
                 "confidential client",
                 true,
             )
@@ -66,11 +72,22 @@ impl Idp {
     }
 
     /// Logs in the browser using the credentials of the IDP.
-    pub async fn browser_login(&mut self) {
+    pub async fn browser_login<T>(&mut self, url: Option<T>)
+    where
+        T: TryInto<Uri> + std::fmt::Display,
+    {
+        let uri = url
+            .map(|u| {
+                let raw = u.to_string();
+                u.try_into()
+                    .unwrap_or_else(|_| -> Uri { panic!("invalid url: {raw}") })
+            })
+            .unwrap_or_else(|| self.app.url("/login").parse().unwrap());
+
         let token = self.app.csrf();
         self.browser
             .post_form(
-                &self.app.url("/login"),
+                &uri,
                 &[
                     ("email", Self::EMAIL),
                     ("password", Self::PASSWORD),
