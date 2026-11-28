@@ -68,7 +68,7 @@ async fn discovery() {
             Method::POST,
             metadata.introspection_endpoint.as_deref(),
             // An empty form is rejected by the extractor (422), before OAuth error handling.
-            &[StatusCode::UNAUTHORIZED, StatusCode::UNPROCESSABLE_ENTITY],
+            &[StatusCode::UNAUTHORIZED],
         ),
         (
             "revocation_endpoint",

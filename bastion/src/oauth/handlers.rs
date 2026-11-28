@@ -1,13 +1,15 @@
 //! OAuth2 endpoint handlers
 
 use crate::auth::middleware::{
-    ActorKind, AuthenticatedActor, AuthenticatedUser, ClientAuthentication,
+    ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser, ClientRejection,
 };
 use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
 use crate::oauth::flows::GrantParameters;
 use crate::server::AppState;
-use axum::extract::OriginalUri;
+use axum::RequestExt;
+use axum::extract::rejection::FormRejection;
+use axum::extract::{FromRequest, OriginalUri, RawForm, Request};
 use axum::{
     Form, Json,
     extract::{Query, State},
@@ -27,7 +29,68 @@ use oath_types::token::{
     TokenType,
 };
 use oath_types::{Scope, ScopeSet};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+/// Trait for types that have client credentials.
+pub trait HasClientCredentials {
+    /// Returns the client credentials, if available.
+    fn client_credentials(&self) -> Option<ClientCredentials>;
+}
+
+impl HasClientCredentials for TokenQuery {
+    fn client_credentials(&self) -> Option<ClientCredentials> {
+        self.client.clone()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthenticatedOAuthClient<T>(pub AuthenticatedClient, pub T);
+
+impl<T> FromRequest<AppState> for AuthenticatedOAuthClient<T>
+where
+    T: HasClientCredentials + DeserializeOwned + Send + 'static,
+{
+    type Rejection = ClientRejection;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let creds = ClientCredentials::extract_any(req.headers()).map_err(|error| {
+            tracing::trace!("Error extracting client credentials: {}", error);
+            Error::unauthorized()
+        })?;
+
+        let body = match req.extract().await {
+            Ok(RawForm(bytes)) => bytes,
+            Err(error) if creds.is_none() => {
+                tracing::trace!("Error extracting client credentials from body: {}", error);
+                return Err(Error::unauthorized().into());
+            }
+            Err(error) => {
+                tracing::trace!("Error extracting client credentials from body: {}", error);
+                return Err(Error::invalid_request("unprocessable form").into());
+            }
+        };
+
+        let payload: T = serde_urlencoded::from_bytes(&body).map_err(|error| {
+            tracing::trace!("Error parsing client credentials: {}", error);
+            if creds.is_none() {
+                Error::unauthorized()
+            } else {
+                Error::invalid_request("unprocessable form")
+            }
+        })?;
+
+        let creds = creds
+            .or_else(|| payload.client_credentials())
+            .ok_or(Error::unauthorized())?;
+
+        let client = state
+            .oauth_manager
+            .authenticate_client(&state.db, &creds)
+            .await?;
+        Ok(AuthenticatedOAuthClient(client, payload))
+    }
+}
 
 // ============================================================================
 // Authorization Endpoint
@@ -138,21 +201,27 @@ pub async fn authorize(
 /// OAuth2 token endpoint
 ///
 /// Exchanges authorization code or refresh token for access tokens.
-#[tracing::instrument(skip(state, headers, req))]
+#[tracing::instrument(skip_all, fields(grant_type = tracing::field::Empty, client_id = tracing::field::Empty))]
 pub async fn token(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Form(req): Form<TokenRequest>,
+    extracted: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Json<TokenResponse>> {
-    tracing::info!(
-        client_id = tracing::field::Empty,
-        grant_type = %req.grant_type,
-        "Token request"
-    );
+    let req = match extracted {
+        Ok(Form(req)) => req,
+        Err(err) => {
+            tracing::trace!("Invalid token request: {:?}", err);
+            return Err(Error::unauthorized());
+        }
+    };
 
+    let span = tracing::Span::current();
+    span.record("grant_type", tracing::field::display(&req.grant_type));
     if let Some(client_id) = req.client_id.as_deref() {
-        tracing::Span::current().record("client_id", tracing::field::display(client_id));
+        span.record("client_id", tracing::field::display(client_id));
     }
+
+    tracing::info!("Token request");
 
     // Validate the token request
     let grant_request = req.validate().map_err(Error::invalid_request)?;
@@ -587,23 +656,11 @@ pub async fn revoke(
 /// other token, whatever its state, is reported as inactive, as is a token that
 /// is invalid, expired or revoked, so the answer reveals nothing about tokens the
 /// client has no business with.
-#[tracing::instrument(skip_all, fields(client_id = tracing::field::Empty))]
+#[tracing::instrument(skip_all, fields(client_id = client.client_id))]
 pub async fn introspect(
     State(state): State<AppState>,
-    client_auth: ClientAuthentication,
-    Form(request): Form<TokenQuery>,
+    AuthenticatedOAuthClient(client, request): AuthenticatedOAuthClient<TokenQuery>,
 ) -> Result<Json<TokenInformation>> {
-    tracing::trace!(id=%request.client.as_ref().map(|c| c.client_id.as_str()).unwrap_or_default(), "finishing client authentication");
-    let client = client_auth
-        .finish(&state, request.client.as_ref())
-        .await
-        .map_err(|reject| {
-            tracing::trace!("Client rejected: {:?}", reject);
-            Error::unauthorized()
-        })?;
-
-    tracing::Span::current().record("client_id", tracing::field::display(&client.client_id));
-
     let claims = match state
         .token_manager
         .verify_token(&request.token, &state.db)

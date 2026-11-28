@@ -31,7 +31,7 @@ pub struct GrantParameters {
 }
 
 /// Manages OAuth2 authorization flows
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OAuth2Manager {
     authorization_code_ttl: Duration,
     clients: Cache<String, OAuthClient>,

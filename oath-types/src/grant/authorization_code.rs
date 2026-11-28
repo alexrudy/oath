@@ -40,7 +40,10 @@ impl ClientCredentials {
             let value = value
                 .to_str()
                 .map_err(|_| InvalidClientCredentials::InvalidAuthorizationHeader)?;
-            if let Some(b64) = value.strip_prefix("Basic ") {
+            if let Some(b64) = value
+                .strip_prefix("Basic ")
+                .or_else(|| value.strip_prefix("basic "))
+            {
                 let decoded = base64::engine::general_purpose::STANDARD
                     .decode(b64.trim())
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
@@ -53,6 +56,13 @@ impl ClientCredentials {
                 let id = percent_encoding::percent_decode_str(id)
                     .decode_utf8()
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
+
+                if secret.is_empty() {
+                    return Ok(Some(ClientCredentials {
+                        client_id: id.into_owned(),
+                        client_secret: None,
+                    }));
+                }
 
                 let secret = percent_encoding::percent_decode_str(secret)
                     .decode_utf8()
@@ -68,8 +78,8 @@ impl ClientCredentials {
 
     /// Extracts the client credentials from the request, only if they match this client's ID.
     pub fn extract(&self, headers: &HeaderMap) -> Result<Self, InvalidClientCredentials> {
-        let credentials = ClientCredentials::extract_any(headers)?
-            .ok_or(InvalidClientCredentials::MissingClientId)?;
+        let credentials = ClientCredentials::extract_any(headers)?.unwrap_or_else(|| self.clone());
+
         if credentials.client_id != self.client_id {
             return Err(InvalidClientCredentials::ClientIdMismatch);
         }
@@ -236,5 +246,88 @@ mod tests {
         let grant = req.clone().validate().unwrap();
 
         assert!(extract_secret(grant.client_credentials(), &headers).is_err());
+    }
+
+    fn parts(authorization: Option<&str>) -> http::request::Parts {
+        let mut request = http::Request::builder();
+        if let Some(value) = authorization {
+            request = request.header(http::header::AUTHORIZATION, value);
+        }
+        request.body(()).unwrap().into_parts().0
+    }
+
+    fn basic(header: &str) -> Result<Option<ClientCredentials>, InvalidClientCredentials> {
+        ClientCredentials::extract_any(&parts(Some(header)).headers)
+    }
+
+    fn encoded(credentials: &str) -> String {
+        use base64::Engine;
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(credentials)
+        )
+    }
+
+    #[test]
+    fn basic_credentials_are_a_client_id_and_secret() {
+        assert_eq!(
+            basic(&encoded("rs:s3cret")).unwrap(),
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: Some("s3cret".into()),
+            })
+        );
+        assert_eq!(
+            basic(&encoded("rs:s3cret").replace("Basic", "basic")).unwrap(),
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: Some("s3cret".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn basic_credentials_are_form_url_decoded() {
+        // RFC 6749 §2.3.1: a colon or space in either part is encoded.
+        assert_eq!(
+            basic(&encoded("a%3Ab:p%40ss%20word")).unwrap(),
+            Some(ClientCredentials {
+                client_id: "a:b".into(),
+                client_secret: Some("p@ss word".into()),
+            })
+        );
+        // The first colon separates them, so the secret may be empty.
+        assert_eq!(
+            basic(&encoded("rs:")).unwrap(),
+            Some(ClientCredentials {
+                client_id: "rs".into(),
+                client_secret: None,
+            })
+        );
+    }
+
+    #[test]
+    fn another_scheme_is_not_basic_credentials() {
+        assert_eq!(
+            ClientCredentials::extract_any(&parts(None).headers).unwrap(),
+            None
+        );
+        assert_eq!(basic("Bearer abc").unwrap(), None);
+    }
+
+    #[test]
+    fn basic_credentials_that_cannot_be_read_are_refused() {
+        for header in [
+            "Basic",
+            "Basic ",
+            "Basic not-base64!",
+            &encoded("no-colon"),
+            &encoded("%ff:secret"),
+        ] {
+            assert!(!matches!(basic(header), Ok(Some(_))), "{header:?}");
+        }
+        use base64::Engine;
+        let not_utf8 = base64::engine::general_purpose::STANDARD.encode([0xff, b':', 0xfe]);
+        assert!(basic(&format!("Basic {not_utf8}")).is_err());
     }
 }

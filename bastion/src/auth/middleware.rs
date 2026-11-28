@@ -446,11 +446,16 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
     }
 }
 
+/// Represents the client authentication credentials for an OAuth request.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct ClientAuthentication {
     creds: Option<ClientCredentials>,
 }
 
 impl ClientAuthentication {
+    /// Finishes the client authentication process, returning an authenticated client.
+    #[allow(dead_code)]
     pub async fn finish(
         self,
         state: &AppState,
@@ -604,14 +609,12 @@ pub fn cookie_key_from_pem(key_pem: &str) -> Result<Key, Error> {
 #[cfg(test)]
 mod test {
     use axum_extra::extract::cookie::SameSite;
-    use oath_types::grant::ClientCredentials;
     use time::Duration;
 
     use super::{
         ActorKind, AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, bearer_token, cookie,
         cookie_key_from_pem, cookie_key_to_pem, session_account_id,
     };
-    use crate::error::Error;
     use axum_extra::extract::PrivateCookieJar;
     use axum_extra::extract::cookie::{Cookie, Key};
     use http::{Request, header::AUTHORIZATION, request::Parts};
@@ -799,81 +802,5 @@ mod test {
     #[test]
     fn an_actor_with_no_scope_may_do_nothing_that_needs_one() {
         assert!(actor("").require_scope(&Scope::OPENID).is_err());
-    }
-
-    fn basic(header: &str) -> Result<Option<ClientCredentials>, Error> {
-        ClientCredentials::extract_any(&parts(Some(header)).headers)
-            .map_err(|_| Error::unauthorized())
-    }
-
-    fn encoded(credentials: &str) -> String {
-        use base64::Engine;
-        format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(credentials)
-        )
-    }
-
-    #[test]
-    fn basic_credentials_are_a_client_id_and_secret() {
-        assert_eq!(
-            basic(&encoded("rs:s3cret")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: Some("s3cret".into()),
-            })
-        );
-        assert_eq!(
-            basic(&encoded("rs:s3cret").replace("Basic", "basic")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: Some("s3cret".into()),
-            })
-        );
-    }
-
-    #[test]
-    fn basic_credentials_are_form_url_decoded() {
-        // RFC 6749 §2.3.1: a colon or space in either part is encoded.
-        assert_eq!(
-            basic(&encoded("a%3Ab:p%40ss%20word")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "a:b".into(),
-                client_secret: Some("p@ss word".into()),
-            })
-        );
-        // The first colon separates them, so the secret may be empty.
-        assert_eq!(
-            basic(&encoded("rs:")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: None,
-            })
-        );
-    }
-
-    #[test]
-    fn another_scheme_is_not_basic_credentials() {
-        assert_eq!(
-            ClientCredentials::extract_any(&parts(None).headers).unwrap(),
-            None
-        );
-        assert_eq!(basic("Bearer abc").unwrap(), None);
-    }
-
-    #[test]
-    fn basic_credentials_that_cannot_be_read_are_refused() {
-        for header in [
-            "Basic",
-            "Basic ",
-            "Basic not-base64!",
-            &encoded("no-colon"),
-            &encoded("%ff:secret"),
-        ] {
-            assert!(basic(header).is_err(), "{header:?}");
-        }
-        use base64::Engine;
-        let not_utf8 = base64::engine::general_purpose::STANDARD.encode([0xff, b':', 0xfe]);
-        assert!(basic(&format!("Basic {not_utf8}")).is_err());
     }
 }
