@@ -485,6 +485,14 @@ async fn handle_refresh_token_grant(
             .into());
     }
 
+    let Some(ati) = claims.access_token_identifier else {
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .client_id(&claims.aud)
+            .context("access token identifier is missing")
+            .build()
+            .into());
+    };
+
     // Look up and authenticate the client
     let client = state.oauth_manager.client(&state.db, &claims.aud).await?;
     authenticate_client(&client, presented_secret)?;
@@ -528,14 +536,10 @@ async fn handle_refresh_token_grant(
         None,
     )?;
 
-    // Revoke the old refresh token and access token
+    // Revoke the old refresh token and access token;
     state
         .token_manager
-        .revoke_token(&state.db, claims.jti)
-        .await?;
-    state
-        .token_manager
-        .revoke_token(&state.db, claims.jti)
+        .revoke_tokens(&state.db, &[ati, claims.jti])
         .await?;
 
     tracing::info!("Refresh token exchanged for new tokens");

@@ -17,6 +17,10 @@ pub struct OAuthClaims {
     /// Token ID
     pub jti: Uuid,
 
+    /// Access token identifier
+    #[serde(default, rename = "ati", skip_serializing_if = "Option::is_none")]
+    pub access_token_identifier: Option<Uuid>,
+
     /// Granted scope (space-delimited)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ScopeSet>,
@@ -33,17 +37,19 @@ impl OAuthClaims {
             sub,
             aud,
             jti: Uuid::now_v7(),
+            access_token_identifier: None,
             scope,
             token_type: TokenKind::AccessToken,
         }
     }
 
     /// Create new refresh token claims
-    pub fn refresh_token(sub: String, aud: String, scope: Option<ScopeSet>) -> Self {
+    pub fn refresh_token(sub: String, aud: String, scope: Option<ScopeSet>, ati: Uuid) -> Self {
         Self {
             sub,
             aud,
             jti: Uuid::now_v7(),
+            access_token_identifier: Some(ati),
             scope,
             token_type: TokenKind::RefreshToken,
         }
@@ -100,6 +106,7 @@ mod tests {
             "user-123".to_string(),
             "my-app".to_string(),
             Some("openid".parse().unwrap()),
+            Uuid::now_v7(),
         );
 
         assert!(claims.is_refresh_token());

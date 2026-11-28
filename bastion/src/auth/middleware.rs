@@ -215,7 +215,39 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        cookie_user(parts, state).await
+        match bearer_actor(parts, state).await {
+            Ok(Some(actor)) => Ok(actor.into_user(state).await?),
+            _ => Ok(cookie_user(parts, state).await?),
+        }
+    }
+}
+
+/// Extracts a [`SessionUser`] from the request, ignoring Bearer tokens.
+#[derive(Debug, Clone)]
+pub struct SessionUser(pub AuthenticatedUser);
+
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        cookie_user(parts, state)
+            .await?
+            .ok_or_else(Error::unauthorized)
+            .map(SessionUser)
+    }
+}
+
+impl OptionalFromRequestParts<AppState> for SessionUser {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Option<Self>, Self::Rejection> {
+        Ok(cookie_user(parts, state).await?.map(SessionUser))
     }
 }
 

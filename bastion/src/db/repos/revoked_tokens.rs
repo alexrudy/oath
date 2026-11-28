@@ -28,13 +28,17 @@ impl<'a> RevokedTokens<'a> {
 
     /// Revoke the token with this `jti`. Revoking twice is harmless and keeps
     /// the time of the first revocation.
-    pub async fn revoke(&self, jti: Uuid) -> Result<()> {
+    pub async fn revoke(&self, tokens: &[Uuid]) -> Result<()> {
         let mut db = self.database.handle();
-        RevokedTokenRow::upsert_by_jti(jti)
-            .revoked_at(time::now())
-            .or_ignore()
-            .exec(&mut db)
-            .await?;
+        let mut tx = db.transaction().await?;
+        for jti in tokens {
+            RevokedTokenRow::upsert_by_jti(*jti)
+                .revoked_at(time::now())
+                .or_ignore()
+                .exec(&mut tx)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 }
@@ -52,9 +56,8 @@ mod tests {
         let jti = Uuid::new_v4();
         assert!(!revoked.is_revoked(jti).await.unwrap());
 
-        revoked.revoke(jti).await.unwrap();
-        revoked.revoke(jti).await.unwrap();
-
+        revoked.revoke(&[jti]).await.unwrap();
+        revoked.revoke(&[jti]).await.unwrap();
         assert!(revoked.is_revoked(jti).await.unwrap());
         assert!(!revoked.is_revoked(Uuid::new_v4()).await.unwrap());
     }

@@ -27,6 +27,8 @@ use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::middleware::SessionUser;
+
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
     error: Option<String>,
@@ -173,12 +175,12 @@ pub async fn post_login(
 }
 
 pub async fn logout_page(
-    user: Option<AuthenticatedUser>,
+    user: Option<SessionUser>,
     Query(logout): Query<LoginQuery>,
 ) -> impl IntoResponse {
     let uri = relative_redirect(logout.return_to.as_deref(), "/");
     match user {
-        Some(user) => (user.logout(), Redirect::to(&uri)).into_response(),
+        Some(SessionUser(user)) => (user.logout(), Redirect::to(&uri)).into_response(),
         None => {
             tracing::debug!("User was not logged in");
             Redirect::to(&uri).into_response()
@@ -427,7 +429,7 @@ fn register_error_page(
 pub async fn account_page(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let account_id = user.manage_account(&account)?;
@@ -472,7 +474,7 @@ pub async fn accounts_page(
 pub async fn new_passkey(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
 ) -> Result<Response> {
     let link = state
         .registration_manager
@@ -590,7 +592,7 @@ pub async fn reset_password_page(
 
 pub async fn set_password_page(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     csrf: CsrfToken,
 ) -> Result<Html<String>> {
     let link = state

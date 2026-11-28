@@ -97,7 +97,7 @@ impl TokenManager {
             OAuthClaims::access_token(sub.clone(), client_id.clone(), scope.clone());
 
         // Create refresh token claims
-        let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope);
+        let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope, access_claims.jti);
 
         // Sign tokens
         let now = Timestamp::now();
@@ -267,9 +267,18 @@ impl TokenManager {
     pub async fn revoke_token(&self, db: &Database, jti: uuid::Uuid) -> Result<()> {
         tracing::info!(jti = %jti, "Revoking token");
 
-        db.revoked_tokens().revoke(jti).await?;
+        db.revoked_tokens().revoke(&[jti]).await?;
 
         tracing::info!(jti = %jti, "Token revoked successfully");
+        Ok(())
+    }
+
+    /// Revoke several tokens by their JTI
+    #[tracing::instrument(skip(self, db))]
+    pub async fn revoke_tokens(&self, db: &Database, jtis: &[uuid::Uuid]) -> Result<()> {
+        tracing::info!(?jtis, "Revoking tokens");
+        db.revoked_tokens().revoke(jtis).await?;
+        tracing::info!(?jtis, "Tokens revoked successfully");
         Ok(())
     }
 

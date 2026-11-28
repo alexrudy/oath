@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser};
+use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser, SessionUser};
 use crate::models::AccountStatus;
 use crate::oauth::testing::{TrustedKeySet as _, publisher};
 use crate::server::{AppState, create_router, render_errors};
@@ -58,12 +58,17 @@ async fn maybe_actor(actor: Option<AuthenticatedActor>) -> Json<Value> {
     Json(json!({ "known": actor.is_some() }))
 }
 
+async fn session_only(SessionUser(user): SessionUser) -> Json<Value> {
+    Json(json!({ "account": user.id }))
+}
+
 fn probes(state: AppState) -> Router {
     Router::new()
         .route("/api/probe/whoami", get(whoami))
         .route("/api/probe/actor", get(actor_only))
         .route("/api/probe/email", get(email))
         .route("/api/probe/user", get(user_only))
+        .route("/api/probe/session", get(session_only))
         .route("/api/probe/maybe", get(maybe))
         .route("/api/probe/maybe-actor", get(maybe_actor))
         .layer(axum::middleware::from_fn_with_state(
@@ -486,13 +491,13 @@ async fn a_user_is_a_session_and_never_a_bearer_token() {
 
     let response = fx
         .server
-        .get("/api/probe/user")
+        .get("/api/probe/session")
         .authorization_bearer(token.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
     fx.login("a@example.com").await;
-    let response = fx.server.get("/api/probe/user").await;
+    let response = fx.server.get("/api/probe/session").await;
     assert_eq!(response.status_code(), StatusCode::OK);
     assert_eq!(response.json::<Value>(), json!({ "account": account.id }));
 }

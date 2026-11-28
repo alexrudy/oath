@@ -139,6 +139,7 @@ async fn jwks() {
                 sub: "subject".into(),
                 aud: "audience".into(),
                 jti: Uuid::new_v4(),
+                access_token_identifier: None,
                 scope: None,
                 token_type: TokenKind::AccessToken,
             },
@@ -545,5 +546,10 @@ async fn refresh() {
         .await
         .unwrap();
     let (_, res, _) = info.into_parts();
-    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    assert!(
+        client.refresh().await.is_err(),
+        "Refresh with revoked token"
+    );
 }

@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::CredentialID;
 
+use super::middleware::SessionUser;
+
 // ===============
 // Manage Passkeys
 // ===============
@@ -51,7 +53,7 @@ pub async fn list_passkeys(
 /// route's parameters, so two separate `Path`s cannot work.
 pub async fn hx_revoke_passkey(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path((account, passkey)): Path<(String, CredentialID)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;
@@ -158,7 +160,7 @@ pub struct RevokeAuthorizationResponse {
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_revoke_authorization(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path((account, authorization_id)): Path<(String, Uuid)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;
@@ -337,7 +339,7 @@ async fn toggle_account_status_impl(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_account_status(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -411,7 +413,7 @@ async fn toggle_admin_status_impl(state: &AppState, admin_id: Uuid, target_id: U
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_admin_status(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -435,7 +437,7 @@ pub async fn hx_toggle_admin_status(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_admin_status_detail(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -459,7 +461,7 @@ pub async fn hx_toggle_admin_status_detail(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_account_status_detail(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -481,7 +483,7 @@ pub async fn hx_toggle_account_status_detail(
 
 pub async fn hx_revoke_password(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    SessionUser(user): SessionUser,
     Path(account): Path<String>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;
