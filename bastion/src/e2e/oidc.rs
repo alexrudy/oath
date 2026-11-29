@@ -249,7 +249,11 @@ async fn public_client_must_use_pkce() {
 }
 
 /// Log in, authorize `client_id` and return the redirect's `code`.
-async fn authorization_code(app: &TestApp, client_id: &str, redirect_uri: &str) -> String {
+pub(super) async fn authorization_code(
+    app: &TestApp,
+    client_id: &str,
+    redirect_uri: &str,
+) -> String {
     let authorize = app
         .server
         .get("/api/oauth/authorize")
@@ -264,7 +268,7 @@ async fn authorization_code(app: &TestApp, client_id: &str, redirect_uri: &str) 
     query_param(location.to_str().unwrap(), "code").expect("authorization code in redirect")
 }
 
-async fn exchange(
+pub(super) async fn exchange(
     app: &TestApp,
     client_id: &str,
     secret: &str,

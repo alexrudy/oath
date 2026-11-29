@@ -192,7 +192,7 @@ impl Idp {
     ///
     /// Logs in first if the IdP asks for it. Returns the visit that stopped at the redirect
     /// back to the client, which carries the `code` and `state` (or an `error`). If the IdP
-    /// refuses to redirect, returns whatever page it showed instead.
+    /// refuses to redirect or to prompt, returns whatever page it showed instead.
     ///
     /// Bastion remembers consent per client, so on a repeat authorization there is no prompt
     /// and `action` is moot: the first redirect to the client is returned.
@@ -231,10 +231,13 @@ impl Idp {
                 .expect("login");
         }
 
-        if visit.redirect.is_some() || visit.url.path() != "/authorize" {
+        // Either the IdP redirected already, or it refused to show a consent prompt.
+        if visit.redirect.is_some()
+            || visit.url.path() != "/authorize"
+            || visit.response.status != StatusCode::OK
+        {
             return visit;
         }
-        assert_eq!(visit.response.status, StatusCode::OK, "consent page");
 
         let params = Form::from(visit.url.clone());
         let csrf = self.app.csrf();

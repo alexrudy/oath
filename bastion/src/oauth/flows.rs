@@ -131,6 +131,30 @@ impl OAuth2Manager {
         })
     }
 
+    /// Check, before anything is shown or sent to it, that `redirect_uri` may receive
+    /// responses for `client_id`.
+    ///
+    /// Until this passes the IdP must not redirect to the URI, not even to report an
+    /// error: an unregistered URI belongs to whoever crafted the link (RFC 6749 section
+    /// 3.1.2.4). Failures are plain bad requests, so they are shown to the user and
+    /// never mistaken for an authentication problem.
+    pub async fn validate_redirect(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_uri: &str,
+    ) -> Result<()> {
+        let redirect_uri: Uri = redirect_uri
+            .parse()
+            .map_err(|_| Error::invalid_request("redirect_uri is not a valid URI"))?;
+        let client = self
+            .get_client(db, client_id)
+            .await
+            .map_err(|_| Error::invalid_request("unknown client"))?;
+        check_redirect(&client, &redirect_uri)
+            .map_err(|_| Error::invalid_request("redirect_uri is not registered for this client"))
+    }
+
     /// Create an authorization grant (authorization code)
     #[tracing::instrument(skip(self, db, params))]
     pub async fn create_authorization_code(
@@ -143,28 +167,7 @@ impl OAuth2Manager {
     ) -> Result<String> {
         let client = self.get_client(db, &client_id).await?;
 
-        if !client.is_confidential()
-            && redirect_uri
-                .host()
-                .is_some_and(|host| host != client.domain)
-        {
-            tracing::debug!(
-                client=%client_id,
-                domain=%client.domain,
-                "Invalid client redirect host in request: {}",
-                redirect_uri.host().unwrap_or("-")
-            );
-            return Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
-                .client_id(&client_id)
-                .redirect_uri(redirect_uri.to_string())
-                .context(format!(
-                    "redirect host {} does not match registered domain {}",
-                    redirect_uri.host().unwrap_or("-"),
-                    client.domain
-                ))
-                .build()
-                .into());
-        }
+        check_redirect(&client, &redirect_uri)?;
 
         tracing::info!(
             %account_id,
@@ -429,6 +432,29 @@ impl OAuth2Manager {
 }
 
 /// Generate a random authorization code
+/// Every client, confidential or not, may only be sent to its registered redirect host.
+fn check_redirect(client: &OAuthClient, redirect_uri: &Uri) -> Result<()> {
+    match redirect_uri.host() {
+        Some(host) if host != client.domain => {
+            tracing::debug!(
+                client = %client.client_id,
+                domain = %client.domain,
+                "Invalid client redirect host in request: {host}",
+            );
+            Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
+                .client_id(&client.client_id)
+                .redirect_uri(redirect_uri.to_string())
+                .context(format!(
+                    "redirect host {host} does not match registered domain {}",
+                    client.domain
+                ))
+                .build()
+                .into())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn generate_authorization_code() -> String {
     const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     const CODE_LEN: usize = 32;
@@ -765,5 +791,77 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn test_validate_redirect_accepts_the_registered_host() {
+        let (manager, db, client) = setup().await;
+        for uri in [
+            "https://app.example.com/callback",
+            "https://app.example.com/callback?tenant=a",
+            // No host: the registered one is filled in when the code is issued.
+            "/callback",
+        ] {
+            manager
+                .validate_redirect(&db, &client.client_id, uri)
+                .await
+                .unwrap_or_else(|e| panic!("{uri}: {e}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_validate_redirect_refuses_everything_else() {
+        let (manager, db, client) = setup().await;
+        manager
+            .register_client(&db, "conf", "app.example.com", "Conf", true)
+            .await
+            .unwrap();
+
+        // Public and confidential clients alike.
+        for client_id in [client.client_id.as_str(), "conf"] {
+            for uri in [
+                "https://evil.test/callback",
+                "https://app.example.com.evil.test/callback",
+                "https://evil.test@app.example.com.evil.test/",
+                "not a uri",
+            ] {
+                let error = manager
+                    .validate_redirect(&db, client_id, uri)
+                    .await
+                    .expect_err(uri);
+                assert_eq!(
+                    error.status_code(),
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "{client_id} {uri}"
+                );
+            }
+        }
+
+        let unknown = manager
+            .validate_redirect(&db, "nobody", "https://app.example.com/callback")
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.status_code(), axum::http::StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_a_confidential_client_gets_no_code_for_an_unregistered_host() {
+        let (manager, db, _) = setup().await;
+        manager
+            .register_client(&db, "conf", "app.example.com", "Conf", true)
+            .await
+            .unwrap();
+
+        let error = manager
+            .create_authorization_code(
+                &db,
+                ACCOUNT,
+                "conf".into(),
+                "https://evil.test/callback".parse().unwrap(),
+                GrantParameters::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidRedirect);
     }
 }

@@ -644,6 +644,21 @@ pub async fn authorize_page(
         return Ok((StatusCode::BAD_REQUEST, html).into_response());
     }
 
+    // An unknown client or unregistered redirect URI is shown here, never redirected to.
+    if let Err(error) = state
+        .oauth_manager
+        .validate_redirect(&state.db, &params.client_id, &params.redirect_uri)
+        .await
+    {
+        tracing::debug!(%error, client_id = %params.client_id, "Refused authorization request");
+        let html = state.templates.view(&ErrorView {
+            error: "Invalid Request".into(),
+            error_description: Some(error.public_description()),
+            user: Some(&user),
+        })?;
+        return Ok((StatusCode::BAD_REQUEST, html).into_response());
+    }
+
     // Check if already authorized
     let is_authorized = state
         .oauth_manager
@@ -744,6 +759,12 @@ pub async fn authorize_post(
     csrf: CsrfToken,
     Form(authorize): Form<AuthorizeForm>,
 ) -> Result<Response> {
+    // Both answers redirect to the client, so check it first.
+    state
+        .oauth_manager
+        .validate_redirect(&state.db, &authorize.client_id, &authorize.redirect_uri)
+        .await?;
+
     if authorize.action == AuthorizeAction::Allow {
         csrf.verify(&authorize.csrf)?;
 
@@ -787,6 +808,11 @@ pub async fn authorize_post(
             }
         }
     } else {
-        Ok(Redirect::to("/").into_response())
+        // RFC 6749 section 4.1.2.1: tell the client the user said no.
+        let error_url = AuthorizationRequest::from(authorize).build_error_url(
+            &OAuthErrorCode::AccessDenied,
+            Some("The user denied the request"),
+        );
+        Ok(Redirect::to(&error_url).into_response())
     }
 }

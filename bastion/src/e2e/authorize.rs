@@ -1,0 +1,330 @@
+//! End-to-end tests of what the authorization and token endpoints refuse, and how they say so:
+//! redirects only ever go to a client's registered host, a denial reaches the client, and the
+//! token endpoint answers with the error codes RFC 6749 names.
+
+use axum::http::{StatusCode, header};
+use base64::Engine as _;
+use serde::Serialize;
+use serde_json::Value;
+
+use oath_testing::http::query_param;
+
+use super::oidc::{authorization_code, exchange};
+use super::support::TestApp;
+
+const REDIRECT: &str = "https://app.example.com/callback";
+
+/// An app with a signed-in user, a confidential client `web-app` and a public client `spa`.
+/// Returns the confidential client's secret.
+async fn app() -> (TestApp, String) {
+    let app = TestApp::spawn().await;
+    app.seed_account("ivy@example.com", "pw-12345678", false)
+        .await;
+    let secret = app
+        .register_client("web-app", "app.example.com", "Web App", true)
+        .await
+        .expect("confidential client has a secret");
+    app.register_client("spa", "spa.example.com", "SPA", false)
+        .await;
+    app.login("ivy@example.com", "pw-12345678").await;
+    (app, secret)
+}
+
+fn query<'a>(client_id: &'a str, redirect_uri: &'a str) -> [(&'a str, &'a str); 5] {
+    [
+        ("response_type", "code"),
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("scope", "openid"),
+        ("state", "state-xyz"),
+    ]
+}
+
+#[derive(Serialize)]
+struct Consent<'a> {
+    client_id: &'a str,
+    redirect_uri: &'a str,
+    scope: &'a str,
+    state: &'a str,
+    action: &'a str,
+    csrf: &'a str,
+}
+
+fn consent<'a>(
+    client_id: &'a str,
+    redirect_uri: &'a str,
+    action: &'a str,
+    csrf: &'a str,
+) -> Consent<'a> {
+    Consent {
+        client_id,
+        redirect_uri,
+        scope: "openid",
+        state: "state-xyz",
+        action,
+        csrf,
+    }
+}
+
+/// A response that is not a redirect at all, and so cannot have sent anything anywhere.
+fn assert_refused(response: &axum_test::TestResponse) {
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+    assert!(
+        response.maybe_header(header::LOCATION).is_none(),
+        "refusal redirected to {:?}",
+        response.maybe_header(header::LOCATION)
+    );
+}
+
+#[tokio::test]
+async fn no_client_is_redirected_to_a_host_it_did_not_register() {
+    let (app, _) = app().await;
+
+    for client in ["web-app", "spa"] {
+        for evil in [
+            "https://evil.test/callback",
+            "https://app.example.com.evil.test/",
+        ] {
+            let q = query(client, evil);
+
+            // The consent page, the API endpoint and the consent POST all refuse.
+            assert_refused(&app.server.get("/authorize").add_query_params(q).await);
+            assert_refused(
+                &app.server
+                    .get("/api/oauth/authorize")
+                    .add_query_params(q)
+                    .await,
+            );
+
+            let csrf = app.csrf();
+            for action in ["allow", "deny"] {
+                let posted = app
+                    .server
+                    .post("/authorize")
+                    .form(&consent(client, evil, action, &csrf))
+                    .await;
+                assert!(
+                    posted.maybe_header(header::LOCATION).is_none(),
+                    "{client} {action} to {evil} redirected to {:?}",
+                    posted.maybe_header(header::LOCATION)
+                );
+                assert!(
+                    posted.status_code().is_client_error(),
+                    "{}",
+                    posted.status_code()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_client_is_refused_not_bounced_to_login() {
+    let (app, _) = app().await;
+    let q = query("nobody", REDIRECT);
+
+    assert_refused(&app.server.get("/authorize").add_query_params(q).await);
+    assert_refused(
+        &app.server
+            .get("/api/oauth/authorize")
+            .add_query_params(q)
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_redirect_uri_is_refused() {
+    let (app, _) = app().await;
+    assert_refused(
+        &app.server
+            .get("/authorize")
+            .add_query_params(query("web-app", "https://app.example.com/call back"))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn a_registered_redirect_keeps_its_own_query() {
+    let (app, _) = app().await;
+    let redirect = "https://app.example.com/callback?tenant=a";
+
+    let response = app
+        .server
+        .get("/api/oauth/authorize")
+        .add_query_params(query("web-app", redirect))
+        .await;
+    assert!(
+        response.status_code().is_redirection(),
+        "{}",
+        response.text()
+    );
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+    assert!(
+        location.starts_with("https://app.example.com/callback?tenant=a&code="),
+        "{location}"
+    );
+    assert_eq!(query_param(location, "tenant").as_deref(), Some("a"));
+    assert_eq!(query_param(location, "state").as_deref(), Some("state-xyz"));
+}
+
+#[tokio::test]
+async fn denying_consent_tells_the_client() {
+    let (app, _) = app().await;
+    let csrf = app.csrf();
+
+    let response = app
+        .server
+        .post("/authorize")
+        .form(&consent("web-app", REDIRECT, "deny", &csrf))
+        .await;
+    assert!(
+        response.status_code().is_redirection(),
+        "{}",
+        response.status_code()
+    );
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("access_denied")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("state-xyz"));
+    assert_eq!(query_param(location, "code"), None);
+
+    // A denial doesn't count as consent.
+    let again = app
+        .server
+        .get("/authorize")
+        .add_query_params(query("web-app", REDIRECT))
+        .await;
+    assert_eq!(
+        again.status_code(),
+        StatusCode::OK,
+        "expected the consent page"
+    );
+}
+
+#[derive(Serialize)]
+struct RefreshBody<'a> {
+    grant_type: &'a str,
+    refresh_token: &'a str,
+    client_id: &'a str,
+    client_secret: &'a str,
+}
+
+#[tokio::test]
+async fn a_spent_refresh_token_is_an_invalid_grant() {
+    let (app, secret) = app().await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let refresh_token = tokens["refresh_token"].as_str().unwrap();
+
+    let refresh = || async {
+        app.server
+            .post("/api/oauth/token")
+            .form(&RefreshBody {
+                grant_type: "refresh_token",
+                refresh_token,
+                client_id: "web-app",
+                client_secret: &secret,
+            })
+            .await
+    };
+
+    assert_eq!(refresh().await.status_code(), StatusCode::OK);
+
+    let spent = refresh().await;
+    assert_eq!(spent.status_code(), StatusCode::BAD_REQUEST);
+    let body: Value = spent.json();
+    assert_eq!(body["error"], "invalid_grant");
+
+    // So is something that was never a token.
+    let garbage = app
+        .server
+        .post("/api/oauth/token")
+        .form(&RefreshBody {
+            grant_type: "refresh_token",
+            refresh_token: "not.a.token",
+            client_id: "web-app",
+            client_secret: &secret,
+        })
+        .await;
+    let body: Value = garbage.json();
+    assert_eq!(body["error"], "invalid_grant");
+}
+
+#[derive(Serialize)]
+struct BareCodeBody<'a> {
+    grant_type: &'a str,
+    code: &'a str,
+    redirect_uri: &'a str,
+}
+
+fn basic(client_id: &str, secret: &str) -> String {
+    let credentials =
+        base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{secret}"));
+    format!("Basic {credentials}")
+}
+
+/// RFC 6749 section 3.2.1: a client that authenticates with HTTP Basic doesn't repeat its
+/// `client_id` in the body.
+#[tokio::test]
+async fn basic_auth_alone_identifies_the_client_for_a_code() {
+    let (app, secret) = app().await;
+
+    let exchange = |code: String, authorization: String| {
+        let app = &app;
+        async move {
+            app.server
+                .post("/api/oauth/token")
+                .add_header(header::AUTHORIZATION, authorization)
+                .form(&BareCodeBody {
+                    grant_type: "authorization_code",
+                    code: &code,
+                    redirect_uri: REDIRECT,
+                })
+                .await
+        }
+    };
+
+    // A wrong secret is refused, and doesn't spend the code.
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let refused = exchange(code.clone(), basic("web-app", "not-the-secret")).await;
+    assert!(
+        refused.status_code().is_client_error(),
+        "wrong secret was accepted: {}",
+        refused.text()
+    );
+
+    let accepted = exchange(code, basic("web-app", &secret)).await;
+    assert_eq!(
+        accepted.status_code(),
+        StatusCode::OK,
+        "{}",
+        accepted.text()
+    );
+    let body: Value = accepted.json();
+    assert!(body["access_token"].is_string());
+
+    // With no credentials at all there's no client to authenticate.
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let anonymous = app
+        .server
+        .post("/api/oauth/token")
+        .form(&BareCodeBody {
+            grant_type: "authorization_code",
+            code: &code,
+            redirect_uri: REDIRECT,
+        })
+        .await;
+    assert!(
+        anonymous.status_code().is_client_error(),
+        "{}",
+        anonymous.text()
+    );
+}

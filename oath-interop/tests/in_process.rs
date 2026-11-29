@@ -312,7 +312,6 @@ async fn authorization_codes_are_single_use() {
 /// RFC 6749 4.1.2.1: the client must be told, by redirect, that the user said no.
 #[tokio::test]
 #[test_log::test]
-#[ignore = "bastion bug: denying consent redirects to `/` and never tells the client"]
 async fn denied_consent_reports_access_denied() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let provider = idp.provider(Idp::CONFIDENTIAL.client_id).await;
@@ -375,7 +374,6 @@ async fn public_client_redirects_are_validated() {
 
 #[tokio::test]
 #[test_log::test]
-#[ignore = "bastion bug: redirect hosts are only validated for public clients"]
 async fn confidential_client_redirects_are_validated() {
     let visit =
         authorize_with_redirect(Idp::CONFIDENTIAL.client_id, "https://evil.test/callback").await;
@@ -393,7 +391,6 @@ async fn confidential_client_redirects_are_validated() {
 
 #[tokio::test]
 #[test_log::test]
-#[ignore = "bastion bug: an unknown client_id redirects /authorize and /login to each other forever"]
 async fn unknown_client_gets_an_error_page() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let provider = idp.provider("nobody").await;
@@ -491,7 +488,6 @@ async fn client_auth_styles() {
 /// `client_id` in the body, but the token endpoint insists on it for authorization codes.
 #[tokio::test]
 #[test_log::test]
-#[ignore = "bug: TokenRequest::validate requires client_id in the body, so Basic auth can't exchange a code"]
 async fn basic_auth_can_exchange_an_authorization_code() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let endpoint = idp
@@ -509,7 +505,6 @@ async fn basic_auth_can_exchange_an_authorization_code() {
 /// RFC 6749 5.2: a refresh token that is no longer valid is an `invalid_grant`.
 #[tokio::test]
 #[test_log::test]
-#[ignore = "bastion bug: a spent refresh token is refused with `jwt_error`, not `invalid_grant`"]
 async fn spent_refresh_token_is_an_invalid_grant() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let provider = idp.provider(Idp::CONFIDENTIAL.client_id).await;

@@ -10,6 +10,7 @@ mod support;
 
 mod account;
 mod auth;
+mod authorize;
 mod bearer;
 mod clients;
 mod oidc;

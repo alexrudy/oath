@@ -92,10 +92,10 @@ impl TokenRequest {
                                 .map_err(|_| "authorization_code: redirect_uri is invalid")
                         })?,
                 ),
-                client_credentials: Some(ClientCredentials {
-                    client_id: self
-                        .client_id
-                        .ok_or("authorization_code: client_id is required")?,
+                // A client that authenticates with HTTP Basic doesn't repeat its id in the
+                // body (RFC 6749 section 3.2.1), so the credentials may come from elsewhere.
+                client_credentials: self.client_id.map(|client_id| ClientCredentials {
+                    client_id,
                     client_secret: self.client_secret,
                 }),
             })),
@@ -300,33 +300,70 @@ impl AuthorizationRequest {
     }
 
     /// Build authorization response URL
+    ///
+    /// The parameters are added to the redirect URI's own query, if it has one.
     pub fn build_response_url(&self, code: &str) -> String {
-        let mut url = format!("{}?code={}", self.redirect_uri, code);
-
+        let mut params = vec![("code", code)];
         if let Some(state) = &self.state {
-            url.push_str(&format!("&state={}", state));
+            params.push(("state", state));
         }
-
-        url
+        append_query(&self.redirect_uri, &params)
     }
 
     /// Build error response URL
+    ///
+    /// The parameters are added to the redirect URI's own query, if it has one.
     pub fn build_error_url(&self, error: &OAuthErrorCode, description: Option<&str>) -> String {
-        let mut url = format!("{}?error={}", self.redirect_uri, error.as_str());
-
+        let mut params = vec![("error", error.as_str())];
         if let Some(desc) = description {
-            url.push_str(&format!(
-                "&error_description={}",
-                percent_encoding::percent_encode(desc.as_bytes(), NON_ALPHANUMERIC)
-            ));
+            params.push(("error_description", desc));
         }
-
         if let Some(state) = &self.state {
-            url.push_str(&format!("&state={}", state));
+            params.push(("state", state));
         }
-
-        url
+        append_query(&self.redirect_uri, &params)
     }
+}
+
+/// Everything but the unreserved characters of RFC 3986 is escaped.
+const QUERY_VALUE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// Add `params` to the query of `uri`, keeping whatever query it already has (RFC 6749
+/// section 3.1.2: the redirection endpoint may include a query component, which must be
+/// retained) and placing them ahead of any fragment. Values are percent-encoded.
+fn append_query(uri: &str, params: &[(&str, &str)]) -> String {
+    let (base, fragment) = match uri.split_once('#') {
+        Some((base, fragment)) => (base, Some(fragment)),
+        None => (uri, None),
+    };
+
+    let mut url = base.to_owned();
+    let mut separator = if !url.contains('?') {
+        '?'
+    } else if url.ends_with('?') || url.ends_with('&') {
+        '\0'
+    } else {
+        '&'
+    };
+    for (key, value) in params {
+        if separator != '\0' {
+            url.push(separator);
+        }
+        url.push_str(key);
+        url.push('=');
+        url.extend(percent_encoding::utf8_percent_encode(value, QUERY_VALUE));
+        separator = '&';
+    }
+
+    if let Some(fragment) = fragment {
+        url.push('#');
+        url.push_str(fragment);
+    }
+    url
 }
 
 #[cfg(test)]
@@ -441,5 +478,82 @@ mod tests {
             ..Default::default()
         };
         assert!(invalid_req.validate().is_err());
+    }
+
+    fn request(redirect_uri: &str, state: Option<&str>) -> AuthorizationRequest {
+        AuthorizationRequest {
+            client_id: "my-app".into(),
+            redirect_uri: redirect_uri.into(),
+            response_type: "code".into(),
+            state: state.map(Into::into),
+            scope: None,
+            nonce: None,
+            code_challenge: None,
+            code_challenge_method: None,
+        }
+    }
+
+    #[test]
+    fn response_url_starts_a_query() {
+        let req = request("https://app.example.com/cb", Some("abc-DEF_1.2~3"));
+        assert_eq!(
+            req.build_response_url("the-code"),
+            "https://app.example.com/cb?code=the-code&state=abc-DEF_1.2~3"
+        );
+        assert_eq!(
+            request("https://app.example.com/cb", None).build_response_url("c"),
+            "https://app.example.com/cb?code=c"
+        );
+    }
+
+    #[test]
+    fn response_url_keeps_the_redirect_uris_own_query() {
+        let req = request("https://app.example.com/cb?tenant=a%20b&x=1", Some("s"));
+        assert_eq!(
+            req.build_response_url("c"),
+            "https://app.example.com/cb?tenant=a%20b&x=1&code=c&state=s"
+        );
+
+        // A dangling separator is not doubled.
+        assert_eq!(
+            request("https://app.example.com/cb?", None).build_response_url("c"),
+            "https://app.example.com/cb?code=c"
+        );
+        assert_eq!(
+            request("https://app.example.com/cb?x=1&", None).build_response_url("c"),
+            "https://app.example.com/cb?x=1&code=c"
+        );
+    }
+
+    #[test]
+    fn parameters_go_before_a_fragment() {
+        let req = request("https://app.example.com/cb?x=1#frag", Some("s"));
+        assert_eq!(
+            req.build_response_url("c"),
+            "https://app.example.com/cb?x=1&code=c&state=s#frag"
+        );
+    }
+
+    #[test]
+    fn values_are_percent_encoded() {
+        let req = request("https://app.example.com/cb", Some("a b&c=d#e"));
+        assert_eq!(
+            req.build_response_url("c/d+e"),
+            "https://app.example.com/cb?code=c%2Fd%2Be&state=a%20b%26c%3Dd%23e"
+        );
+    }
+
+    #[test]
+    fn error_url_keeps_the_query_and_encodes_the_description() {
+        let req = request("https://app.example.com/cb?tenant=a", Some("s"));
+        assert_eq!(
+            req.build_error_url(&OAuthErrorCode::AccessDenied, Some("no way")),
+            "https://app.example.com/cb?tenant=a&error=access_denied&error_description=no%20way&state=s"
+        );
+        assert_eq!(
+            request("https://app.example.com/cb", None)
+                .build_error_url(&OAuthErrorCode::InvalidRequest, None),
+            "https://app.example.com/cb?error=invalid_request"
+        );
     }
 }

@@ -226,6 +226,16 @@ pub async fn authorize(
         return Ok((StatusCode::BAD_REQUEST, error_msg).into_response());
     }
 
+    // Never redirect to a URI that isn't the client's, not even with an error.
+    if let Err(error) = state
+        .oauth_manager
+        .validate_redirect(&state.db, &req.client_id, &req.redirect_uri)
+        .await
+    {
+        tracing::warn!(%error, client_id = %req.client_id, "Refused authorization request");
+        return Ok((StatusCode::BAD_REQUEST, error.public_description()).into_response());
+    }
+
     // Check if client is already authorized
     let is_authorized = match state
         .oauth_manager
@@ -344,7 +354,11 @@ pub async fn token(
         .and_then(|c| c.client_secret.as_deref());
 
     match grant_request {
-        GrantRequest::AuthorizationCode(auth) => {
+        GrantRequest::AuthorizationCode(mut auth) => {
+            // The client may have identified itself only in the Authorization header.
+            if let Some(credentials) = credentials.clone() {
+                auth.client_credentials = Some(credentials);
+            }
             handle_authorization_code_grant(&state, auth, presented_secret).await
         }
         GrantRequest::Refresh(refresh) => {
@@ -576,7 +590,19 @@ async fn handle_refresh_token_grant(
     let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
         .token_manager
         .verify_token(req.refresh_token.revealed(), &state.db)
-        .await?;
+        .await
+        .map_err(|error| match error {
+            // RFC 6749 section 5.2: a refresh token that is expired, revoked, or not ours
+            // is an invalid grant. (`verify_token` also serves bearer tokens, where it is
+            // a plain JWT failure.)
+            Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::JwtError => {
+                OAuthError::builder(OAuthErrorCode::InvalidGrant)
+                    .context("refresh token is not valid")
+                    .build()
+                    .into()
+            }
+            other => other,
+        })?;
 
     // Verify it's a refresh token
     if !claims.is_refresh_token() {
