@@ -8,7 +8,7 @@ document
     const token = document.getElementById("token").value;
     const code = document.getElementById("registration-code").value;
     const passkey = document.getElementById("passkey").value;
-    const returnTo = document.getElementById("return-to").value;
+    const returnTo = document.getElementById("returnTo").value;
 
     try {
       // Request registration challenge

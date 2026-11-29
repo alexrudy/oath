@@ -138,7 +138,7 @@ impl OAuth2RouterConfig {
         Some(value.to_owned())
     }
 
-    /// Append `return_to` to `path` as a base65 encoded query parameter, e.g.
+    /// Append `return_to` to `path` as a base64 encoded query parameter, e.g.
     /// `/auth/login?return_to=L2FwcA`.
     ///
     /// `return_to` is checked with

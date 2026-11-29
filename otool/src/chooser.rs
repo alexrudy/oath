@@ -9,11 +9,18 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Query;
-use axum::response::Html;
+use axum::extract::{OriginalUri, Query};
+use axum::response::{AppendHeaders, Html, IntoResponse, Redirect};
 use axum::routing::get;
 use oath::server::{OAuth2Router, OAuth2RouterConfig, SessionStore, UserStore};
+use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
+use oath_redirect::decode_redirect_uri;
 use serde::Deserialize;
+
+use crate::cookies::CookieJar;
+
+/// Cookie retaining the post-login destination while the user picks a provider.
+const RETURN_TO_COOKIE: &str = "otool-return-to";
 
 #[derive(Debug, Deserialize)]
 struct ChooserParams {
@@ -50,17 +57,33 @@ where
 
     Some(Router::new().route(
         &oauth.router_config().login_path(),
-        get(move |Query(params): Query<ChooserParams>| {
-            let choices = choices.clone();
-            let config = config.clone();
-            async move {
-                Html(render(
-                    &choices,
-                    &config,
-                    oath_redirect::decode_redirect_uri(params.return_to.as_deref()).as_deref(),
-                ))
-            }
-        }),
+        get(
+            move |OriginalUri(original): OriginalUri,
+                  Query(params): Query<ChooserParams>,
+                  jar: CookieJar| {
+                let choices = choices.clone();
+                let config = config.clone();
+                async move {
+                    // Retain a valid `return_to` in a cookie and reload without
+                    // the (long) query parameter.
+                    if let Some(cookie) = params
+                        .return_to
+                        .as_deref()
+                        .and_then(|token| return_to_cookie(RETURN_TO_COOKIE, token))
+                    {
+                        return (
+                            AppendHeaders([(http::header::SET_COOKIE, cookie.to_string())]),
+                            Redirect::to(original.path()),
+                        )
+                            .into_response();
+                    }
+
+                    let token = cookie_return_to(jar.get(RETURN_TO_COOKIE).as_ref());
+                    let return_to = decode_redirect_uri(token.as_deref());
+                    Html(render(&choices, &config, return_to.as_deref())).into_response()
+                }
+            },
+        ),
     ))
 }
 

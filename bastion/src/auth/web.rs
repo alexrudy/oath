@@ -17,12 +17,13 @@ use crate::views::{
 use axum::Form;
 use axum::response::Response;
 use axum::{
-    extract::{Path, Query, State},
+    extract::{OriginalUri, Path, Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Redirect},
 };
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
+use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -36,7 +37,6 @@ pub struct LoginQuery {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct LoginForm {
     pub email: String,
     pub password: Password,
@@ -45,31 +45,65 @@ pub struct LoginForm {
     pub csrf: String,
 }
 
+/// Name of the cookie which retains the (Base64-encoded) post-login destination.
+const RETURN_TO_COOKIE: &str = "bastion-return-to";
+
+/// Read a stored return-to value from the cookie, if it is still valid.
+fn stored_return_to(jar: &PrivateCookieJar<Key>) -> Option<String> {
+    cookie_return_to(jar.get(RETURN_TO_COOKIE).as_ref())
+}
+
 /// Login page
 pub async fn login_page(
     State(state): State<AppState>,
+    OriginalUri(original): OriginalUri,
     Query(params): Query<LoginQuery>,
     token: CsrfToken,
+    jar: PrivateCookieJar<Key>,
     user: Option<AuthenticatedUser>,
 ) -> Result<Response> {
+    // A valid query parameter takes precedence and is retained in a cookie;
+    // otherwise fall back to a previously stored cookie value.
+    let query_cookie = params
+        .return_to
+        .as_deref()
+        .and_then(|value| return_to_cookie(RETURN_TO_COOKIE, value));
+    let return_to = query_cookie
+        .as_ref()
+        .map(|cookie| cookie.value().to_owned())
+        .or_else(|| stored_return_to(&jar));
+
     if user.is_some() {
-        let uri = relative_redirect(params.return_to.as_deref(), "/account/@me");
+        let uri = relative_redirect(return_to.as_deref(), "/account/@me");
         tracing::trace!("User already logged in, redirecting to {uri}");
-        return Ok(Redirect::to(&uri).into_response());
+        return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
+    }
+
+    // Move the destination out of the URL and into the cookie, then reload
+    // the page without the (long) query parameter.
+    if let Some(cookie) = query_cookie {
+        let mut location = original.path().to_owned();
+        if let Some(error) = params.error.as_deref() {
+            let query = serde_urlencoded::to_string([("error", error)])
+                .map_err(|e| Error::internal(e.to_string()))?;
+            location.push('?');
+            location.push_str(&query);
+        }
+        return Ok((jar.add(cookie), Redirect::to(&location)).into_response());
     }
 
     let html = state.templates.view(&LoginView {
         passwords_allowed: state.config.registration.allow_password_accounts,
         recovery_enabled: state.config.registration.recovery_enabled,
         error: params.error.as_deref().map(Cow::from),
-        return_to: params.return_to.as_deref(),
+        return_to: return_to.as_deref(),
         csrf: token.generate(),
     })?;
 
     // Setting this header makes it easier to extract the return-to value
     // from the response.
     let mut headers = http::HeaderMap::new();
-    if let Some(return_to) = params.return_to.as_deref() {
+    if let Some(return_to) = return_to.as_deref() {
         headers.insert("x-return-to", return_to.parse().unwrap());
     }
     Ok((headers, html).into_response())
@@ -82,10 +116,12 @@ pub async fn post_login(
     user: Option<AuthenticatedUser>,
     Form(login): Form<LoginForm>,
 ) -> Result<Response> {
+    let return_to = login.return_to.clone().or_else(|| stored_return_to(&jar));
+
     if user.is_some() {
-        let uri = relative_redirect(login.return_to.as_deref(), "/account/@me");
+        let uri = relative_redirect(return_to.as_deref(), "/account/@me");
         tracing::trace!("User already logged in, redirecting to {uri}");
-        return Ok(Redirect::to(&uri).into_response());
+        return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
     }
 
     token.verify(&login.csrf)?;
@@ -146,14 +182,14 @@ pub async fn post_login(
     match password.verify(&login.password) {
         Ok(()) => {
             // Create session cookie (use refresh token TTL for session duration)
-            let jar = jar.add(cookie(account.id));
+            let jar = jar.add(cookie(account.id)).remove(RETURN_TO_COOKIE);
 
             tracing::info!(
                 account_id = %account.id,
                 "Password authentication completed successfully"
             );
 
-            let uri = relative_redirect(login.return_to.as_deref(), "/account/@me");
+            let uri = relative_redirect(return_to.as_deref(), "/account/@me");
             Ok((jar, Redirect::to(&uri)).into_response())
         }
         Err(PasswordError::Internal(msg)) => Err(Error::internal(msg)),
@@ -165,7 +201,7 @@ pub async fn post_login(
                 passwords_allowed: state.config.registration.allow_password_accounts,
                 recovery_enabled: state.config.registration.recovery_enabled,
                 error: Some("Incorrect Password".into()),
-                return_to: login.return_to.as_deref(),
+                return_to: return_to.as_deref(),
                 csrf: token.generate(),
             })?;
 

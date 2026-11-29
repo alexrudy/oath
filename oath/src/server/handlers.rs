@@ -52,8 +52,9 @@ where
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct LoginParams {
-    /// Where to redirect after a successful callback. Only honored if
-    /// it passes [`OAuth2RouterConfig::sanitize_return_to`].
+    /// Where to redirect after a successful callback, as a Base64 token or a
+    /// plain path. Only honored if it passes
+    /// [`OAuth2RouterConfig::sanitize_return_to`].
     #[serde(default)]
     return_to: Option<String>,
 }
@@ -111,8 +112,11 @@ where
 
     let (url, pending) = auth_uri.begin()?;
 
+    // Accept either a Base64 token or a plain path; the session stores the
+    // validated plain path.
     let return_to = params
         .return_to
+        .and_then(|value| oath_redirect::parse_return_to(&value))
         .and_then(|value| state.config.sanitize_return_to(&value));
     let session_id = state
         .sessions
@@ -278,7 +282,12 @@ where
     response_headers.append(SET_COOKIE, preauth_clear);
     response_headers.append(SET_COOKIE, session_cookie);
 
-    let dest = oath_redirect::relative_redirect(return_to.as_deref(), &state.config.login_landing);
+    // Re-validate on the way out. `parse_return_to` also accepts the encoded
+    // form, for sessions created before the plain path was stored.
+    let dest = return_to
+        .as_deref()
+        .and_then(oath_redirect::parse_return_to)
+        .unwrap_or_else(|| state.config.login_landing.clone());
     Ok((response_headers, Redirect::to(&dest)).into_response())
 }
 

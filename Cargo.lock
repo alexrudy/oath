@@ -2672,6 +2672,7 @@ dependencies = [
 name = "oath-redirect"
 version = "0.11.0"
 dependencies = [
+ "cookie",
  "data-encoding",
  "http",
  "hyproxy",

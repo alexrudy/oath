@@ -5,7 +5,22 @@ use std::borrow::Cow;
 use http::Uri;
 
 pub mod config;
+pub mod cookie;
 pub mod extract;
+
+/// Parse a `return_to` value that is either a Base64 token (as produced by
+/// [`encode_return_to_str`]) or a plain same-origin path, returning the
+/// validated plain path.
+///
+/// The two forms can't be confused: a plain path starts with `/`, which is
+/// not in the Base64 URL alphabet.
+pub fn parse_return_to(value: &str) -> Option<String> {
+    if value.starts_with('/') {
+        sanitize_return_to(value).map(str::to_owned)
+    } else {
+        decode_redirect_uri(Some(value)).map(Cow::into_owned)
+    }
+}
 
 /// Decode a proposed redirect URI as a `Cow<str>`, returning `None` if decoding fails.
 pub fn decode_redirect_uri(proposed: Option<&'_ str>) -> Option<Cow<'_, str>> {
@@ -173,6 +188,16 @@ mod tests {
                 value
             );
         }
+    }
+
+    #[test]
+    fn parse_accepts_token_or_plain_path() {
+        assert_eq!(parse_return_to("/a/b?c=1").as_deref(), Some("/a/b?c=1"));
+        let token = encode_return_to_str("/a/b?c=1").unwrap();
+        assert_eq!(parse_return_to(&token).as_deref(), Some("/a/b?c=1"));
+        assert!(parse_return_to("//evil.example.com").is_none());
+        let evil = data_encoding::BASE64URL_NOPAD.encode(b"//evil.example.com");
+        assert!(parse_return_to(&evil).is_none());
     }
 
     #[test]

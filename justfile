@@ -12,6 +12,12 @@ rust := env("RUSTUP_TOOLCHAIN", pinned-stable)
 
 tls := env("OATH_TLS", "tls-ring")
 
+# Features for test runs: the TLS backend, plus the optional `oath` features
+# that gate its server tests (`server_login` has `required-features`, so it is
+# silently skipped without them).
+
+features := tls + ",oath/server,oath/json-file-user-store"
+
 # Run all checks
 all: fmt check-all deny clippy examples docs test msrv
     @echo "All checks passed 🍻"
@@ -69,14 +75,14 @@ test:
     just test-run --no-fail-fast
 
 test-run *args:
-    cargo +{{ rust }} nextest run --workspace --features {{ tls }} {{ args }}
+    cargo +{{ rust }} nextest run --workspace --features {{ features }} {{ args }}
 
 test-build *args:
-    cargo +{{ rust }} nextest run --workspace --features {{ tls }} --no-run {{ args }}
+    cargo +{{ rust }} nextest run --workspace --features {{ features }} --no-run {{ args }}
 
 # Test a single TLS-dependent crate, e.g. `just test-crate oath`.
 test-crate crate *args:
-    cargo +{{ rust }} test -p {{ crate }} --features {{ tls }} {{ args }}
+    cargo +{{ rust }} test -p {{ crate }} --features {{ features }} {{ args }}
 
 [env("RUST_LOG", "axum=trace,oath_redirect=trace,toasty=info,oath=trace,bastion=trace,debug")]
 test-interop *args:
@@ -84,7 +90,7 @@ test-interop *args:
 
 # Run coverage tests (single TLS backend, see `tls`)
 coverage:
-    cargo +{{ rust }} tarpaulin -o html --workspace --features {{ tls }}
+    cargo +{{ rust }} tarpaulin -o html --workspace --features {{ features }}
 
 alias timing := timings
 

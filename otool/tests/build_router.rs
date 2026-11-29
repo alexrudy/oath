@@ -52,7 +52,22 @@ fn multi() -> ProvidersConfig {
 async fn multiple_providers_without_default_get_a_chooser() {
     let router = Fixture(app(multi()).await);
 
+    // The destination moves from the URL into a cookie.
     let resp = router.get("/auth/login?return_to=L2FwcA").await.unwrap();
+    assert!(resp.status.is_redirection());
+    assert_eq!(resp.location(), Some("/auth/login"));
+    let set_cookie = resp.headers[http::header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        set_cookie.starts_with("otool-return-to=L2FwcA"),
+        "{set_cookie}"
+    );
+
+    let request = http::Request::builder()
+        .uri("/auth/login")
+        .header(http::header::COOKIE, "otool-return-to=L2FwcA")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = router.send(request).await.unwrap();
     assert_eq!(resp.status, StatusCode::OK);
     assert!(
         resp.body_as_str()

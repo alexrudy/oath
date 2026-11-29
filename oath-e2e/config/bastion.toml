@@ -36,7 +36,7 @@ name = "Bastion (e2e demo)"
 enabled = false
 
 [tracing.file]
-filter = "info,bastion=debug,tower_http=info"
+filter = "info,bastion=debug,oath_redirect=trace,tower_http=info"
 directory = "."
 name = "bastion.log"
 rotation = "never"

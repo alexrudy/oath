@@ -10,7 +10,8 @@ use oath_redirect::encode_return_to;
 use std::ops::Deref;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
-use tower_http::trace::TraceLayer;
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
+use tracing::{Level, Span};
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
@@ -135,7 +136,10 @@ pub fn create_router(state: AppState) -> Router {
         ))
         // Add state and tracing layer
         .with_state(state)
-        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), uri=%req.uri().path(), version=?req.version())))
+        .layer(TraceLayer::new_for_http()
+            .make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), uri=%req.uri().path(), version=?req.version()))
+            .on_request(|req: &'_ Request<axum::body::Body>, _: &'_ Span| tracing::debug!("processing request for {}", req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or_default()))
+            .on_response(DefaultOnResponse::new().level(Level::INFO)))
 }
 
 /// Header HTMX sets on every request it issues.

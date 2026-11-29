@@ -24,6 +24,7 @@ use storage_driver::Driver as _;
 use tower::ServiceExt as _;
 
 const APP_BUCKET: &str = "users";
+const ISSUER: &str = "https://provider.example.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct AppUser {
@@ -31,8 +32,16 @@ struct AppUser {
     sub: String,
 }
 
-fn id_token(sub: &str, email: &str) -> String {
+fn id_token(sub: &str, email: &str, nonce: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let payload = serde_json::json!({
+        "iat": now,
+        "exp": now + 3600,
+        "iss": ISSUER,
+        "nonce": nonce,
         "sub": sub,
         "email": email,
         "email_verified": true,
@@ -56,6 +65,8 @@ fn token_response_bytes(id_tok: &str) -> Vec<u8> {
 struct Setup {
     router: Router,
     mock: ScriptedMock,
+    sub: String,
+    email: String,
     storage: std::sync::Arc<MemoryStorage>,
     #[allow(dead_code)]
     sessions: InMemorySessionStore,
@@ -63,15 +74,11 @@ struct Setup {
 
 async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
     let mock = ScriptedMock::new();
-    mock.enqueue_json(
-        "/oauth/token",
-        StatusCode::OK,
-        &token_response_bytes(&id_token(id_tok_sub, id_tok_email)),
-    );
 
     let endpoint = TokenEndpoint::builder()
         .client_id("the-client")
         .client_secret(Secret::from("the-secret"))
+        .issuer(ISSUER)
         .auth_uri(
             "https://provider.example.com/oauth/authorize"
                 .parse()
@@ -118,6 +125,8 @@ async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
     Setup {
         router,
         mock,
+        sub: id_tok_sub.to_owned(),
+        email: id_tok_email.to_owned(),
         storage,
         sessions,
     }
@@ -172,6 +181,24 @@ impl storage_driver::Driver for SharedStorage {
         prefix: Option<&camino::Utf8Path>,
     ) -> Result<Vec<String>, storage_driver::StorageError> {
         self.0.list(bucket, prefix).await
+    }
+}
+
+impl Setup {
+    /// Script the token endpoint's response, with an ID token answering the
+    /// `nonce` from the authorization URL the provider was sent.
+    fn respond_to_login(&self, authorize_url: &str) {
+        let url: url::Url = authorize_url.parse().unwrap();
+        let nonce = url
+            .query_pairs()
+            .find(|(k, _)| k == "nonce")
+            .map(|(_, v)| v.into_owned())
+            .expect("authorize URL must carry a nonce param");
+        self.mock.enqueue_json(
+            "/oauth/token",
+            StatusCode::OK,
+            &token_response_bytes(&id_token(&self.sub, &self.email, &nonce)),
+        );
     }
 }
 
@@ -231,6 +258,8 @@ async fn login_callback_logout_round_trip() {
         .find(|(k, _)| k == "state")
         .map(|(_, v)| v.into_owned())
         .expect("authorize URL must carry a state param");
+
+    setup.respond_to_login(&location);
 
     let preauth_value = extract_cookie_value(login_resp.headers(), "oath_preauth")
         .expect("login response must set the preauth cookie");
@@ -343,11 +372,9 @@ async fn login_then_callback(login_uri: &str) -> String {
         )
         .await
         .unwrap();
-    let location: url::Url = login.headers()[header::LOCATION]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
+    let location_str = login.headers()[header::LOCATION].to_str().unwrap();
+    setup.respond_to_login(location_str);
+    let location: url::Url = location_str.parse().unwrap();
     let state = location
         .query_pairs()
         .find(|(k, _)| k == "state")
@@ -369,7 +396,13 @@ async fn login_then_callback(login_uri: &str) -> String {
         )
         .await
         .unwrap();
-    assert!(callback.status().is_redirection());
+    assert!(
+        callback.status().is_redirection(),
+        "{:?}",
+        callback
+            .extensions()
+            .get::<std::sync::Arc<oath::server::ServerError>>()
+    );
     callback.headers()[header::LOCATION]
         .to_str()
         .unwrap()
