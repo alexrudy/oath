@@ -34,6 +34,7 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
+use oath_types::discovery::{MissingRequiredUri, ProviderUri, ProviderUriBuilder};
 use oath_types::token::{OAuthErrorCode, OAuthErrorResponse, TokenInformation};
 use secret::Secret;
 use thiserror::Error;
@@ -65,18 +66,15 @@ pub enum BuilderError {
     #[error("TokenEndpoint requires a client_id")]
     MissingClientId,
     /// `token_uri` was not set.
-    #[error("TokenEndpoint requires a token_uri")]
-    MissingTokenUri,
+    #[error("Endpoint requires a {}", .0.0)]
+    MissingRequiredUri(#[from] MissingRequiredUri),
 }
 
 struct Inner {
     client_id: String,
     client_secret: Option<Secret>,
-    auth_uri: Option<Uri>,
-    token_uri: Uri,
-    device_uri: Option<Uri>,
+    endpoints: ProviderUri,
     redirect_uri: Option<Uri>,
-    introspection_uri: Option<Uri>,
     issuer: Option<String>,
     iss_parameter_supported: bool,
     validate_nonce: bool,
@@ -90,16 +88,13 @@ impl fmt::Debug for Inner {
         f.debug_struct("TokenEndpoint")
             .field("client_id", &self.client_id)
             .field("client_secret", &self.client_secret)
-            .field("auth_uri", &self.auth_uri)
-            .field("token_uri", &self.token_uri)
-            .field("device_uri", &self.device_uri)
             .field("redirect_uri", &self.redirect_uri)
-            .field("introspection_uri", &self.introspection_uri)
             .field("issuer", &self.issuer)
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
             .field("auth_style", &self.auth_style)
             .field("keys", &self.keys)
+            .field("endpoints", &self.endpoints)
             .finish_non_exhaustive()
     }
 }
@@ -125,22 +120,22 @@ impl TokenEndpoint {
 
     /// The authorization endpoint URI, if configured.
     pub fn auth_uri(&self) -> Option<&Uri> {
-        self.inner.auth_uri.as_ref()
+        self.inner.endpoints.authorization_endpoint.as_ref()
     }
 
     /// The token endpoint URI.
     pub fn token_uri(&self) -> &Uri {
-        &self.inner.token_uri
+        &self.inner.endpoints.token_endpoint
     }
 
     /// The device authorization endpoint URI, if configured.
     pub fn device_uri(&self) -> Option<&Uri> {
-        self.inner.device_uri.as_ref()
+        self.inner.endpoints.device_authorization_endpoint.as_ref()
     }
 
     /// The introspection endpoint URI, if configured.
     pub fn introspection_uri(&self) -> Option<&Uri> {
-        self.inner.introspection_uri.as_ref()
+        self.inner.endpoints.introspection_endpoint.as_ref()
     }
 
     /// The configured redirect URI, if any. Sent as `redirect_uri` in
@@ -184,7 +179,8 @@ impl TokenEndpoint {
     #[tracing::instrument(skip_all)]
     pub async fn exchange(&self, grant: impl Into<GrantRequest>) -> Result<TokenResponse, Error> {
         let fields = grant.into().build_fields(self.inner.redirect_uri.as_ref());
-        self.post_form_for(&self.inner.token_uri, fields).await
+        self.post_form_for(&self.inner.endpoints.token_endpoint, fields)
+            .await
     }
 
     /// Initiate the device authorization grant (RFC 8628 §3.1).
@@ -200,7 +196,8 @@ impl TokenEndpoint {
     ) -> Result<DeviceAuthorizationResponse, Error> {
         let device_uri = self
             .inner
-            .device_uri
+            .endpoints
+            .device_authorization_endpoint
             .clone()
             .ok_or(Error::Metadata(MetadataError::MissingField("device_uri")))?;
         let mut fields = Vec::with_capacity(1);
@@ -357,11 +354,8 @@ async fn parse_response<R: serde::de::DeserializeOwned>(
 pub struct TokenEndpointBuilder {
     client_id: Option<String>,
     client_secret: Option<Secret>,
-    auth_uri: Option<Uri>,
-    token_uri: Option<Uri>,
-    device_uri: Option<Uri>,
+    provider_uri: ProviderUriBuilder,
     redirect_uri: Option<Uri>,
-    introspection_uri: Option<Uri>,
     issuer: Option<String>,
     iss_parameter_supported: bool,
     validate_nonce: bool,
@@ -375,11 +369,8 @@ impl fmt::Debug for TokenEndpointBuilder {
         f.debug_struct("TokenEndpointBuilder")
             .field("client_id", &self.client_id)
             .field("client_secret", &self.client_secret)
-            .field("auth_uri", &self.auth_uri)
-            .field("token_uri", &self.token_uri)
-            .field("device_uri", &self.device_uri)
             .field("redirect_uri", &self.redirect_uri)
-            .field("introspection_uri", &self.introspection_uri)
+            .field("provider_uri", &self.provider_uri)
             .field("issuer", &self.issuer)
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
@@ -402,23 +393,21 @@ impl TokenEndpointBuilder {
         self
     }
 
-    /// Required: the token endpoint URI (`/oauth/token`).
-    pub fn token_uri(mut self, uri: Uri) -> Self {
-        self.token_uri = Some(uri);
+    /// Set the token endpoint URI.
+    pub fn token_uri(mut self, token_uri: Uri) -> Self {
+        self.provider_uri = self.provider_uri.token_endpoint(token_uri);
         self
     }
 
-    /// Optional: the authorization endpoint URI. Required for the
-    /// authorization-code grant ([`crate::grant::AuthorizationUrl`]).
-    pub fn auth_uri(mut self, uri: Uri) -> Self {
-        self.auth_uri = Some(uri);
+    /// Set the authorization endpoint URI.
+    pub fn auth_uri(mut self, auth_uri: Uri) -> Self {
+        self.provider_uri = self.provider_uri.authorization_endpoint(auth_uri);
         self
     }
 
-    /// Optional: the device authorization endpoint URI. Required to use
-    /// [`TokenEndpoint::start_device_flow`] (RFC 8628).
-    pub fn device_uri(mut self, uri: Uri) -> Self {
-        self.device_uri = Some(uri);
+    /// Set the device endpoint URI.
+    pub fn device_uri(mut self, device_uri: Uri) -> Self {
+        self.provider_uri = self.provider_uri.device_authorization_endpoint(device_uri);
         self
     }
 
@@ -448,17 +437,7 @@ impl TokenEndpointBuilder {
         mut self,
         metadata: &oath_types::discovery::ProviderMetadata,
     ) -> Result<Self, MetadataError> {
-        self.token_uri = Some(metadata.token_uri()?);
-        if let Some(uri) = metadata.authorization_uri()? {
-            self.auth_uri = Some(uri);
-        }
-        if let Some(uri) = metadata.device_authorization_uri()? {
-            self.device_uri = Some(uri);
-        }
-        if let Some(uri) = metadata.introspection_uri()? {
-            self.introspection_uri = Some(uri);
-        }
-
+        self.provider_uri = metadata.endpoints.validate()?.builder();
         self.issuer = Some(metadata.issuer.clone());
         self.iss_parameter_supported = metadata.authorization_response_iss_parameter_supported;
         self.validate_nonce = metadata.supports_id_token();
@@ -491,12 +470,6 @@ impl TokenEndpointBuilder {
         self
     }
 
-    /// Optional: the introspection URI registered with the provider.
-    pub fn introspection_uri(mut self, uri: Uri) -> Self {
-        self.introspection_uri = Some(uri);
-        self
-    }
-
     /// How to send client credentials. Defaults to
     /// [`ClientAuthStyle::RequestBody`].
     pub fn auth_style(mut self, style: ClientAuthStyle) -> Self {
@@ -526,7 +499,8 @@ impl TokenEndpointBuilder {
     /// Finalize the builder.
     pub fn build(self) -> Result<TokenEndpoint, BuilderError> {
         let client_id = self.client_id.ok_or(BuilderError::MissingClientId)?;
-        let token_uri = self.token_uri.ok_or(BuilderError::MissingTokenUri)?;
+
+        let uris = self.provider_uri.build()?;
 
         let transport = self.transport.unwrap_or_else(default_transport);
 
@@ -534,11 +508,8 @@ impl TokenEndpointBuilder {
             inner: Arc::new(Inner {
                 client_id,
                 client_secret: self.client_secret,
-                auth_uri: self.auth_uri,
-                token_uri,
-                device_uri: self.device_uri,
                 redirect_uri: self.redirect_uri,
-                introspection_uri: self.introspection_uri,
+                endpoints: uris,
                 issuer: self.issuer,
                 iss_parameter_supported: self.iss_parameter_supported,
                 validate_nonce: self.validate_nonce,
@@ -590,7 +561,10 @@ mod tests {
         assert_eq!(err, BuilderError::MissingClientId);
 
         let err = TokenEndpoint::builder().client_id("x").build().unwrap_err();
-        assert_eq!(err, BuilderError::MissingTokenUri);
+        assert_eq!(
+            err,
+            BuilderError::MissingRequiredUri(MissingRequiredUri("token_endpoint"))
+        );
     }
 
     #[tokio::test]

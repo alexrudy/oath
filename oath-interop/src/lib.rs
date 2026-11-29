@@ -142,7 +142,11 @@ impl Idp {
         let metadata = self.metadata().await;
         let keys = oath_jwks::fetch_keys(
             &mut self.transport(),
-            metadata.jwks_uri.as_deref().expect("jwks_uri advertised"),
+            metadata
+                .endpoints
+                .jwks_uri
+                .as_deref()
+                .expect("jwks_uri advertised"),
         )
         .await
         .expect("fetch jwks");

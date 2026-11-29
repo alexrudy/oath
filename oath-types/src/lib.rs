@@ -15,6 +15,9 @@ pub use self::discovery::ProviderMetadata;
 pub use self::nonce::Nonce;
 pub use self::scopes::{Scope, ScopeSet};
 
+/// Extra fields that are not part of the inner type.
+pub type ExtraFields = BTreeMap<String, serde_json::Value>;
+
 /// A wrapper around a type that preserves extra fields that are not part of the inner type.
 ///
 /// This is used when processing foreign JSON data and we want to allow e.g. vendor-specific
@@ -28,7 +31,7 @@ pub struct PreserveFields<T> {
 
     /// Extra fields that are not part of the inner type.
     #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
+    pub extra: ExtraFields,
 }
 
 impl<T> PreserveFields<T> {
@@ -38,6 +41,11 @@ impl<T> PreserveFields<T> {
             inner,
             extra: BTreeMap::new(),
         }
+    }
+
+    /// Returns the inner type and extra fields as separate values.
+    pub fn into_parts(self) -> (T, ExtraFields) {
+        (self.inner, self.extra)
     }
 }
 

@@ -4,10 +4,168 @@
 //! at `<issuer>/.well-known/openid-configuration`.
 
 use http::Uri;
+
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 use crate::uri::{InvalidUri, opt_uri, parse_uri};
+
+/// Maps an endpoint kind to the field type.
+macro_rules! endpoint_ty {
+    (required, $ty:ty) => { $ty };
+    (optional, $ty:ty) => { Option<$ty> };
+}
+
+/// Maps an endpoint kind to the parser for the raw field.
+macro_rules! endpoint_parse {
+    (required, $value:expr, $name:expr) => {
+        parse_uri($value, $name)
+    };
+    (optional, $value:expr, $name:expr) => {
+        opt_uri($value, $name)
+    };
+}
+
+macro_rules! build_endpoint {
+    (required, $value:expr, $name:expr) => {
+        $value.ok_or(MissingRequiredUri($name))?
+    };
+    (optional, $value:expr, $name:expr) => {
+        $value
+    };
+}
+
+macro_rules! into_builder {
+    (required, $value:expr) => {
+        Some($value)
+    };
+    (optional, $value:expr) => {
+        $value
+    };
+}
+
+/// Defines `ProviderEndpoints` (over `String`, serde-enabled) and
+/// `ProviderUri` (over `Uri`) from a single field list, plus
+/// `ProviderEndpoints::validate` and per-field `*_uri` accessors.
+///
+/// Each entry is `<required|optional> <field>, <accessor> => "doc"`.
+macro_rules! provider_endpoints {
+    // Muncher: emit the `String` struct. Macros can't be invoked in field
+    // position, so the fields are accumulated as raw tokens.
+    (@fields { $($acc:tt)* }) => {
+        /// OIDC provider endpoints, in raw form as returned by the provider.
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        pub struct ProviderEndpoints {
+            $($acc)*
+        }
+    };
+    (@fields { $($acc:tt)* } required $field:ident, $accessor:ident => $doc:literal $(, $($rest:tt)*)?) => {
+        provider_endpoints!(@fields {
+            $($acc)*
+            #[doc = $doc]
+            pub $field: String,
+        } $($($rest)*)?);
+    };
+    (@fields { $($acc:tt)* } optional $field:ident, $accessor:ident => $doc:literal $(, $($rest:tt)*)?) => {
+        provider_endpoints!(@fields {
+            $($acc)*
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[doc = $doc]
+            pub $field: Option<String>,
+        } $($($rest)*)?);
+    };
+
+    ( $( $kind:ident $field:ident, $accessor:ident => $doc:literal ),* $(,)? ) => {
+        provider_endpoints!(@fields {} $( $kind $field, $accessor => $doc ),*);
+
+        /// OIDC provider endpoints, parsed into [`Uri`]s.
+        #[derive(Debug, Clone)]
+        pub struct ProviderUri {
+            $(
+                #[doc = $doc]
+                pub $field: endpoint_ty!($kind, Uri),
+            )*
+        }
+
+        impl ProviderUri {
+
+            /// Create a [`ProviderUriBuilder`] from this [`ProviderUri`].
+            pub fn builder(self) -> ProviderUriBuilder {
+                ProviderUriBuilder {
+                    $(
+                        $field: into_builder!($kind, self.$field),
+                    )*
+                }
+            }
+        }
+
+        impl ProviderEndpoints {
+            /// Parse every endpoint into a [`Uri`].
+            pub fn validate(&self) -> Result<ProviderUri, InvalidUri> {
+                Ok(ProviderUri {
+                    $( $field: endpoint_parse!($kind, &self.$field, stringify!($field))?, )*
+                })
+            }
+
+            $(
+                #[doc = $doc]
+                pub fn $accessor(&self) -> Result<endpoint_ty!($kind, Uri), InvalidUri> {
+                    endpoint_parse!($kind, &self.$field, stringify!($field))
+                }
+            )*
+        }
+
+        /// Builder for [`ProviderUri`].
+        #[derive(Debug, Default, Clone)]
+        pub struct ProviderUriBuilder {
+            $(
+                #[doc = $doc]
+                pub $field: Option<Uri>,
+            )*
+        }
+
+        impl ProviderUriBuilder {
+
+            /// Create a new [`ProviderUriBuilder`] with default values.
+            pub fn new() -> Self {
+                Self::default()
+            }
+
+            /// Build a [`ProviderUri`] from the current state, returning an error if any required fields are missing.
+            pub fn build(self) -> Result<ProviderUri, MissingRequiredUri> {
+                Ok(ProviderUri {
+                    $(
+                        $field: build_endpoint!($kind, self.$field, stringify!($field)),
+                    )*
+                })
+            }
+
+            $(
+                #[doc = $doc]
+                pub fn $field(self, $field: Uri) -> Self {
+                    Self { $field: Some($field), ..self }
+                }
+            )*
+        }
+    };
+}
+
+/// Provider endpoints validation error.
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
+#[error("missing required uri: {0}")]
+pub struct MissingRequiredUri(pub &'static str);
+
+provider_endpoints! {
+    optional discovery_endpoint, discovery_uri => "OIDC Discovery endpoint",
+    optional authorization_endpoint, authorization_uri => "/authorize URL. REQUIRED for the authorization-code flow.",
+    required token_endpoint, token_uri => "/token URL. REQUIRED for all flows.",
+    optional device_authorization_endpoint, device_authorization_uri => "RFC 8628 device authorization endpoint, if the provider supports the device flow.",
+    optional userinfo_endpoint, userinfo_uri => "/userinfo URL. Useful for non-id_token-bearing flows or to fetch claims beyond what the id_token carries.",
+    optional revocation_endpoint, revocation_uri => "RFC 7009 token revocation endpoint.",
+    optional introspection_endpoint, introspection_uri => "/introspect URL. Useful for verifying the validity of an access token.",
+    optional registration_endpoint, registration_uri => "RFC 7591 client registration endpoint.",
+    optional end_session_endpoint, end_session_uri => "OIDC end session endpoint.",
+    optional jwks_uri, jwks_uri_parsed => "JWKS endpoint",
+}
 
 /// A subset of the OIDC Discovery / RFC 8414 metadata document.
 ///
@@ -19,42 +177,9 @@ pub struct ProviderMetadata {
     /// The issuer identifier the provider asserts. Required by OIDC.
     pub issuer: String,
 
-    /// `/authorize` URL. REQUIRED for the authorization-code flow.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authorization_endpoint: Option<String>,
-
-    /// `/token` URL. REQUIRED for every grant except implicit.
-    pub token_endpoint: String,
-
-    /// RFC 8628 device authorization endpoint, if the provider supports
-    /// the device-code grant.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device_authorization_endpoint: Option<String>,
-
-    /// `/userinfo` URL. Useful for non-id_token-bearing flows or to
-    /// fetch claims beyond what the id_token carries.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub userinfo_endpoint: Option<String>,
-
-    /// `/introspect` URL. Useful for verifying the validity of an access token.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub introspection_endpoint: Option<String>,
-
-    /// `/register` URL. Useful for registering a new client.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub registration_endpoint: Option<String>,
-
-    /// JWKS URL — required for id_token signature verification.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub jwks_uri: Option<String>,
-
-    /// RFC 7009 token revocation endpoint.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revocation_endpoint: Option<String>,
-
-    /// OIDC end-session endpoint, used by RP-initiated logout.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_session_endpoint: Option<String>,
+    /// Endpoints the provider supports.
+    #[serde(flatten)]
+    pub endpoints: ProviderEndpoints,
 
     /// Scopes the provider advertises support for.
     #[serde(default)]
@@ -108,10 +233,6 @@ pub struct ProviderMetadata {
     /// Claims supported by the provider.
     #[serde(default)]
     pub claims_supported: Vec<String>,
-
-    /// Any additional fields the provider returned.
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl ProviderMetadata {
@@ -136,30 +257,27 @@ impl ProviderMetadata {
 
     /// Parse `token_endpoint` as a [`Uri`].
     pub fn token_uri(&self) -> Result<Uri, InvalidUri> {
-        parse_uri(&self.token_endpoint, "token_endpoint")
+        self.endpoints.token_uri()
     }
 
     /// Parse `authorization_endpoint` as a [`Uri`], if present.
     pub fn authorization_uri(&self) -> Result<Option<Uri>, InvalidUri> {
-        opt_uri(&self.authorization_endpoint, "authorization_endpoint")
+        self.endpoints.authorization_uri()
     }
 
     /// Parse `device_authorization_endpoint` as a [`Uri`], if present.
     pub fn device_authorization_uri(&self) -> Result<Option<Uri>, InvalidUri> {
-        opt_uri(
-            &self.device_authorization_endpoint,
-            "device_authorization_endpoint",
-        )
+        self.endpoints.device_authorization_uri()
     }
 
     /// Parse `introspection_endpoint` as a [`Uri`], if present.
     pub fn introspection_uri(&self) -> Result<Option<Uri>, InvalidUri> {
-        opt_uri(&self.introspection_endpoint, "introspection_endpoint")
+        self.endpoints.introspection_uri()
     }
 
     /// Parse `userinfo_endpoint` as a [`Uri`], if present.
     pub fn userinfo_uri(&self) -> Result<Option<Uri>, InvalidUri> {
-        opt_uri(&self.userinfo_endpoint, "userinfo_endpoint")
+        self.endpoints.userinfo_uri()
     }
 
     /// Returns `true` if the provider supports ID tokens in any of the response types.
@@ -173,6 +291,8 @@ impl ProviderMetadata {
 
 #[cfg(test)]
 mod tests {
+    use crate::PreserveFields;
+
     use super::*;
 
     #[test]
@@ -221,10 +341,12 @@ mod tests {
             "claims_supported": ["sub", "email", "name"],
             "google_specific_field": "some value"
         }"#;
-        let metadata: ProviderMetadata = serde_json::from_str(body).unwrap();
+        let meta: PreserveFields<ProviderMetadata> = serde_json::from_str(body).unwrap();
+        let (metadata, extra) = meta.into_parts();
+
         assert_eq!(metadata.issuer, "https://accounts.google.com");
         assert_eq!(
-            metadata.token_endpoint,
+            metadata.endpoints.token_endpoint,
             "https://oauth2.googleapis.com/token",
         );
         assert_eq!(
@@ -246,7 +368,7 @@ mod tests {
                 .any(|m| m == "S256"),
         );
         // Unknown fields land in `extra`.
-        assert!(metadata.extra.contains_key("google_specific_field"));
+        assert!(extra.contains_key("google_specific_field"));
     }
 
     #[test]

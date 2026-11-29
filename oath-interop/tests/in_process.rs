@@ -76,32 +76,32 @@ async fn discovery() {
         (
             "authorization_endpoint",
             Method::GET,
-            metadata.authorization_endpoint.as_deref(),
+            metadata.endpoints.authorization_endpoint.as_deref(),
             &[StatusCode::SEE_OTHER][..],
         ),
         (
             "token_endpoint",
             Method::POST,
-            Some(metadata.token_endpoint.as_str()),
+            Some(metadata.endpoints.token_endpoint.as_str()),
             &[StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED],
         ),
         (
             "userinfo_endpoint",
             Method::GET,
-            metadata.userinfo_endpoint.as_deref(),
+            metadata.endpoints.userinfo_endpoint.as_deref(),
             &[StatusCode::UNAUTHORIZED],
         ),
         (
             "introspection_endpoint",
             Method::POST,
-            metadata.introspection_endpoint.as_deref(),
+            metadata.endpoints.introspection_endpoint.as_deref(),
             // An empty form is rejected by the extractor (422), before OAuth error handling.
             &[StatusCode::UNAUTHORIZED],
         ),
         (
             "revocation_endpoint",
             Method::POST,
-            metadata.revocation_endpoint.as_deref(),
+            metadata.endpoints.revocation_endpoint.as_deref(),
             // An empty form is rejected by the extractor (422), before OAuth error handling.
             &[
                 StatusCode::BAD_REQUEST,
@@ -112,13 +112,13 @@ async fn discovery() {
         (
             "registration_endpoint",
             Method::POST,
-            metadata.registration_endpoint.as_deref(),
+            metadata.endpoints.registration_endpoint.as_deref(),
             &[StatusCode::UNAUTHORIZED],
         ),
         (
             "jwks_uri",
             Method::GET,
-            metadata.jwks_uri.as_deref(),
+            metadata.endpoints.jwks_uri.as_deref(),
             &[StatusCode::OK],
         ),
     ];

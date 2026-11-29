@@ -174,12 +174,15 @@ impl OAuthProviderConfig {
                 tracing::info!(%issuer, %well_known, "fetching OIDC discovery metadata");
                 let metadata = crate::discovery::discover(issuer).await?;
                 tracing::info!(
-                    token_endpoint = %metadata.token_endpoint,
-                    authorization_endpoint = ?metadata.authorization_endpoint,
+                    token_endpoint = %metadata.endpoints.token_endpoint,
+                    authorization_endpoint = ?metadata.endpoints.authorization_endpoint,
                     "discovery succeeded",
                 );
 
-                let keys = match (self.validate_id_tokens, metadata.jwks_uri.as_deref()) {
+                let keys = match (
+                    self.validate_id_tokens,
+                    metadata.endpoints.jwks_uri.as_deref(),
+                ) {
                     (true, Some(jwks_uri)) => {
                         let uri =
                             parse_uri(jwks_uri, "jwks_uri").map_err(MetadataError::InvalidUri)?;

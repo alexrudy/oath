@@ -5,6 +5,7 @@
 //! capabilities so that clients can configure themselves automatically.
 
 use axum::{Json, extract::State};
+use oath_types::discovery::ProviderEndpoints;
 
 use crate::server::AppState;
 use oath_types::ProviderMetadata;
@@ -26,15 +27,18 @@ pub const SUPPORTED: [Scope; 2] = [Scope::OPENID, Scope::EMAIL];
 fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
     let issuer = issuer.trim_end_matches('/').to_string();
     ProviderMetadata {
-        authorization_endpoint: Some(format!("{issuer}/authorize")),
-        token_endpoint: format!("{issuer}/api/oauth/token"),
-        revocation_endpoint: Some(format!("{issuer}/api/oauth/revoke")),
-        introspection_endpoint: Some(format!("{issuer}/api/oauth/introspect")),
-        registration_endpoint: Some(format!("{issuer}/api/client/register")),
-        userinfo_endpoint: Some(format!("{issuer}/api/oauth/userinfo")),
-        device_authorization_endpoint: None,
-        end_session_endpoint: None,
-        jwks_uri: Some(format!("{issuer}/.well-known/jwks.json")),
+        endpoints: ProviderEndpoints {
+            authorization_endpoint: Some(format!("{issuer}/authorize")),
+            token_endpoint: format!("{issuer}/api/oauth/token"),
+            revocation_endpoint: Some(format!("{issuer}/api/oauth/revoke")),
+            introspection_endpoint: Some(format!("{issuer}/api/oauth/introspect")),
+            registration_endpoint: Some(format!("{issuer}/api/client/register")),
+            userinfo_endpoint: Some(format!("{issuer}/api/oauth/userinfo")),
+            device_authorization_endpoint: None,
+            end_session_endpoint: None,
+            jwks_uri: Some(format!("{issuer}/.well-known/jwks.json")),
+            discovery_endpoint: Some(format!("{issuer}/.well-known/openid-configuration")),
+        },
         response_types_supported: vec!["code".to_string()],
         grant_types_supported: vec![
             "authorization_code".to_string(),
@@ -66,7 +70,6 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
         ],
         authorization_response_iss_parameter_supported: false,
         issuer,
-        extra: Default::default(),
     }
 }
 
@@ -86,23 +89,23 @@ mod tests {
 
         assert_eq!(meta.issuer, "https://auth.example.com");
         assert_eq!(
-            meta.authorization_endpoint.as_deref(),
+            meta.endpoints.authorization_endpoint.as_deref(),
             Some("https://auth.example.com/authorize")
         );
         assert_eq!(
-            meta.token_endpoint,
+            meta.endpoints.token_endpoint,
             "https://auth.example.com/api/oauth/token"
         );
         assert_eq!(
-            meta.revocation_endpoint.as_deref(),
+            meta.endpoints.revocation_endpoint.as_deref(),
             Some("https://auth.example.com/api/oauth/revoke")
         );
         assert_eq!(
-            meta.registration_endpoint.as_deref(),
+            meta.endpoints.registration_endpoint.as_deref(),
             Some("https://auth.example.com/api/client/register")
         );
         assert_eq!(
-            meta.jwks_uri.as_deref(),
+            meta.endpoints.jwks_uri.as_deref(),
             Some("https://auth.example.com/.well-known/jwks.json")
         );
     }
@@ -112,7 +115,7 @@ mod tests {
         let meta = build_provider_metadata("https://auth.example.com/");
         assert_eq!(meta.issuer, "https://auth.example.com");
         assert_eq!(
-            meta.token_endpoint,
+            meta.endpoints.token_endpoint,
             "https://auth.example.com/api/oauth/token"
         );
     }
@@ -137,7 +140,7 @@ mod tests {
             "discovery advertises exactly the scopes Bastion interprets"
         );
         assert_eq!(
-            meta.introspection_endpoint.as_deref(),
+            meta.endpoints.introspection_endpoint.as_deref(),
             Some("https://auth.example.com/api/oauth/introspect")
         );
         assert_eq!(
