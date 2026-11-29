@@ -8,6 +8,8 @@
 //! - `/oauth/authorize` - OAuth2 authorization endpoint (requires authentication)
 //! - `/oauth/token` - OAuth2 token endpoint
 //! - `/oauth/revoke` - OAuth2 token revocation endpoint
+//! - `/oauth/userinfo` - OAuth2 userinfo endpoint
+//! - `/oauth/introspect` - OAuth2 token introspection endpoint
 //! - `/trusted-publishing/audience` - Audience endpoint for trusted publishing
 //!
 //! ## Web Routes (root level)

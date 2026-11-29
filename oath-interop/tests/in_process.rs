@@ -5,6 +5,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use bastion::testing::TestApp;
+use http_body_util::BodyExt as _;
 use jaws::Token;
 use jaws::key::VerifyJWKSet;
 use jaws::token::Unverified;
@@ -551,5 +552,120 @@ async fn refresh() {
     assert!(
         client.refresh().await.is_err(),
         "Refresh with revoked token"
+    );
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn userinfo() {
+    let mut idp: Idp = Idp::new(TestApp::builder()).await;
+    let metadata = get_metadata(&idp)
+        .await
+        .expect("invalid provider metadata returned");
+    let wks = oath_jwks::fetch_keys(&mut idp.transport(), metadata.jwks_uri.as_deref().unwrap())
+        .await
+        .expect("failed to fetch jwks");
+
+    let endpoint = TokenEndpoint::builder()
+        .transport(idp.transport())
+        .client_id(Idp::CONFIDENTIAL_CLIENT_ID)
+        .client_secret(
+            idp.app
+                .client_secret(Idp::CONFIDENTIAL_CLIENT_ID)
+                .map(|s| s.to_owned())
+                .expect("secret missing for confidential client"),
+        )
+        .redirect_uri("https://idp.confidential.test/redirect".parse().unwrap())
+        .keys(wks)
+        .from_metadata(&metadata)
+        .unwrap()
+        .build()
+        .unwrap();
+    let id = ProviderId::new("bastion").unwrap();
+    let provider = Provider::new(id.clone(), endpoint);
+
+    idp.browser_login(None::<http::Uri>).await;
+    let (url, pending) = AuthorizationUrl::new(provider.endpoint())
+        .scopes("openid email".parse().unwrap())
+        .begin()
+        .unwrap();
+    let visit = idp
+        .browser
+        .get(&url.to_string())
+        .await
+        .expect("visit the authorize page");
+    assert_eq!(visit.response.status, StatusCode::OK);
+    assert_eq!(visit.url.path(), "/authorize");
+    let params = Form::from(visit.url.clone());
+
+    let csrf = idp.app.csrf();
+    let mut fields = vec![("csrf", csrf.as_str()), ("action", "allow")];
+    fields.extend(params.iter());
+
+    // Authorize -> Redirect to oath
+    let visit = idp
+        .browser
+        .post_form_until(visit.url, &fields, |target| {
+            target.host() != Some("idp.test")
+        })
+        .await
+        .unwrap();
+    assert!(
+        visit.response.status.is_redirection(),
+        "{} after authorize",
+        visit.response.status
+    );
+    let tokens = pending
+        .complete(
+            provider.endpoint(),
+            &visit
+                .redirect_param("state")
+                .expect("state missing from redirect"),
+            visit
+                .redirect_param("code")
+                .expect("code missing from redirect"),
+        )
+        .await
+        .unwrap();
+
+    let (auth, strategy) = RefreshStrategy::from_token_set(tokens.clone()).unwrap();
+
+    let client = OAuth2Client::new(
+        provider.endpoint().clone(),
+        api_client::ApiClient::new_with_inner_service(
+            "https://idp.test/".parse().unwrap(),
+            auth,
+            idp.transport(),
+        ),
+        strategy,
+    );
+
+    let response = client
+        .get("/api/oauth/userinfo")
+        .body(Body::empty())
+        .send()
+        .await
+        .unwrap();
+
+    let (_, res, body) = response.into_parts();
+    assert_eq!(res.status, StatusCode::OK);
+
+    // Validated ID Claims in UserInfo
+    let bytes = body.collect().await.unwrap().to_bytes();
+    let response: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let pretty = serde_json::to_string_pretty(&response).unwrap();
+
+    assert!(response["sub"].is_string(), "expected 'sub': {pretty}");
+    assert_eq!(
+        response["email"],
+        Idp::EMAIL,
+        "expected 'email': {}",
+        pretty
+    );
+    assert_eq!(
+        response["email_verified"].as_bool(),
+        Some(true),
+        "expected 'email_verified': {}",
+        pretty
     );
 }

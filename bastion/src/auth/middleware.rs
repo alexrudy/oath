@@ -355,13 +355,37 @@ async fn cookie_user(
     }))
 }
 
+/// Why a client was not authenticated. It is `401` with a `Basic` challenge,
+/// whatever the reason: the response does not say whether the client exists.
+#[derive(Debug)]
+pub struct BearerRejection(Error);
+
+impl IntoResponse for BearerRejection {
+    fn into_response(self) -> Response {
+        let mut response = self.0.into_response();
+        if response.status() == http::StatusCode::UNAUTHORIZED {
+            response.headers_mut().insert(
+                http::header::WWW_AUTHENTICATE,
+                http::HeaderValue::from_static(r#"Bearer realm="bastion""#),
+            );
+        }
+        response
+    }
+}
+
+impl From<Error> for BearerRejection {
+    fn from(error: Error) -> Self {
+        BearerRejection(error)
+    }
+}
+
 /// The bearer token of a request, if it carries one.
 ///
 /// `None` when there is no `Authorization` header, or it is for another scheme
 /// (HTTP Basic, say), which is not ours to judge. A `Bearer` header that holds
 /// no usable token is an error.
-fn bearer_token(parts: &Parts) -> Result<Option<&str>, Error> {
-    let Some(value) = parts.headers.get(AUTHORIZATION) else {
+pub(crate) fn bearer_token(headers: &http::HeaderMap) -> Result<Option<&str>, Error> {
+    let Some(value) = headers.get(AUTHORIZATION) else {
         return Ok(None);
     };
     let value = value.to_str().map_err(|_| Error::unauthorized())?;
@@ -378,16 +402,9 @@ fn bearer_token(parts: &Parts) -> Result<Option<&str>, Error> {
     }
 }
 
-/// The actor a bearer token makes, if the request carries one.
-async fn bearer_actor(
-    parts: &Parts,
-    state: &AppState,
-) -> Result<Option<AuthenticatedActor>, Error> {
-    let Some(token) = bearer_token(parts)? else {
-        return Ok(None);
-    };
-
-    let claims = state
+/// Returns the actor that the bearer token represents, if the token is valid.
+pub async fn actor(token: &str, state: &AppState) -> Result<Option<AuthenticatedActor>, Error> {
+    let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
         .token_manager
         .verify_token(token, &state.db)
         .await
@@ -449,6 +466,17 @@ async fn bearer_actor(
         audience: claims.aud,
         token: claims.jti,
     }))
+}
+
+/// The actor a bearer token makes, if the request carries one.
+async fn bearer_actor(
+    parts: &Parts,
+    state: &AppState,
+) -> Result<Option<AuthenticatedActor>, Error> {
+    let Some(token) = bearer_token(&parts.headers)? else {
+        return Ok(None);
+    };
+    actor(token, state).await
 }
 
 /// A registered client that has authenticated with its secret.
@@ -707,7 +735,7 @@ mod test {
     };
     use axum_extra::extract::PrivateCookieJar;
     use axum_extra::extract::cookie::{Cookie, Key};
-    use http::{Request, header::AUTHORIZATION, request::Parts};
+    use http::{Request, header::AUTHORIZATION};
     use oath_types::Scope;
     use uuid::Uuid;
 
@@ -804,49 +832,49 @@ mod test {
         assert!(admin.manage_account("").is_err());
     }
 
-    fn parts(authorization: Option<&str>) -> Parts {
-        let mut request = Request::builder();
+    fn headers(authorization: Option<&str>) -> http::HeaderMap {
+        let mut headers = http::HeaderMap::new();
         if let Some(value) = authorization {
-            request = request.header(AUTHORIZATION, value);
+            headers.insert(AUTHORIZATION, value.parse().unwrap());
         }
-        request.body(()).unwrap().into_parts().0
+        headers
     }
 
     #[test]
     fn a_bearer_token_is_read_from_the_authorization_header() {
         assert_eq!(
-            bearer_token(&parts(Some("Bearer abc"))).unwrap(),
+            bearer_token(&headers(Some("Bearer abc"))).unwrap(),
             Some("abc")
         );
         assert_eq!(
-            bearer_token(&parts(Some("bearer abc"))).unwrap(),
+            bearer_token(&headers(Some("bearer abc"))).unwrap(),
             Some("abc")
         );
         assert_eq!(
-            bearer_token(&parts(Some("BEARER abc"))).unwrap(),
+            bearer_token(&headers(Some("BEARER abc"))).unwrap(),
             Some("abc")
         );
         assert_eq!(
-            bearer_token(&parts(Some("Bearer   abc  "))).unwrap(),
+            bearer_token(&headers(Some("Bearer   abc  "))).unwrap(),
             Some("abc")
         );
     }
 
     #[test]
     fn no_authorization_or_another_scheme_is_no_bearer_token() {
-        assert_eq!(bearer_token(&parts(None)).unwrap(), None);
+        assert_eq!(bearer_token(&headers(None)).unwrap(), None);
         assert_eq!(
-            bearer_token(&parts(Some("Basic dXNlcjpwdw=="))).unwrap(),
+            bearer_token(&headers(Some("Basic dXNlcjpwdw=="))).unwrap(),
             None
         );
-        assert_eq!(bearer_token(&parts(Some("Bearertoken"))).unwrap(), None);
-        assert_eq!(bearer_token(&parts(Some(""))).unwrap(), None);
+        assert_eq!(bearer_token(&headers(Some("Bearertoken"))).unwrap(), None);
+        assert_eq!(bearer_token(&headers(Some(""))).unwrap(), None);
     }
 
     #[test]
     fn a_bearer_header_without_a_token_is_refused() {
         for header in ["Bearer", "Bearer ", "bearer    "] {
-            assert!(bearer_token(&parts(Some(header))).is_err(), "{header:?}");
+            assert!(bearer_token(&headers(Some(header))).is_err(), "{header:?}");
         }
     }
 
@@ -857,7 +885,7 @@ mod test {
             AUTHORIZATION,
             http::HeaderValue::from_bytes(b"Bearer \xff").unwrap(),
         );
-        assert!(bearer_token(&request.into_parts().0).is_err());
+        assert!(bearer_token(request.headers()).is_err());
     }
 
     fn actor(scope: &str) -> AuthenticatedActor {

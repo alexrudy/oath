@@ -1,8 +1,10 @@
 //! OAuth2 endpoint handlers
 
+use std::borrow::Cow;
+
 use crate::auth::middleware::{
-    ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser, ClientRejection,
-    ValidatedClient,
+    ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser, BearerRejection,
+    ClientRejection, ValidatedClient, actor, bearer_token,
 };
 use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
@@ -33,53 +35,54 @@ use oath_types::{Scope, ScopeSet};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// Trait for types that have client credentials.
-pub trait HasClientCredentials {
-    /// Returns the client credentials, if available.
-    fn client_credentials(&self) -> Option<ClientCredentials>;
-}
-
-impl HasClientCredentials for TokenQuery {
-    fn client_credentials(&self) -> Option<ClientCredentials> {
-        self.client.clone()
-    }
-}
-
-async fn extract_credentials<T>(req: Request) -> Result<(T, ClientCredentials), ClientRejection>
+async fn extract_credentials<T>(req: Request) -> Result<(Option<ClientCredentials>, T), Error>
 where
-    T: HasClientCredentials + DeserializeOwned,
+    T: DeserializeOwned,
 {
-    let creds = ClientCredentials::extract_any(req.headers()).map_err(|error| {
+    let mut creds = ClientCredentials::extract_any(req.headers()).map_err(|error| {
         tracing::trace!("Error extracting client credentials: {}", error);
         Error::unauthorized()
     })?;
 
-    let body = match req.extract().await {
-        Ok(RawForm(bytes)) => bytes,
+    match req.extract().await {
+        Ok(RawForm(bytes)) => {
+            creds = creds.or_else(|| {
+                let mut client_id = None;
+                let mut client_secret = None;
+                for (k, v) in form_urlencoded::parse(&bytes) {
+                    match k.as_ref() {
+                        "client_id" => client_id = Some(v.into_owned()),
+                        "client_secret" => client_secret = Some(v.into_owned()),
+                        _ => {}
+                    }
+                }
+
+                Some(ClientCredentials {
+                    client_id: client_id?,
+                    client_secret,
+                })
+            });
+
+            let payload: T = serde_urlencoded::from_bytes(&bytes).map_err(|error| {
+                tracing::trace!("Error parsing client credentials: {}", error);
+                if creds.is_none() {
+                    Error::unauthorized()
+                } else {
+                    Error::invalid_request("unprocessable form")
+                }
+            })?;
+
+            Ok((creds, payload))
+        }
         Err(error) if creds.is_none() => {
             tracing::trace!("Error extracting client credentials from body: {}", error);
-            return Err(Error::unauthorized().into());
+            Err(Error::unauthorized())
         }
         Err(error) => {
             tracing::trace!("Error extracting client credentials from body: {}", error);
-            return Err(Error::invalid_request("unprocessable form").into());
+            Err(Error::invalid_request("unprocessable form"))
         }
-    };
-
-    let payload: T = serde_urlencoded::from_bytes(&body).map_err(|error| {
-        tracing::trace!("Error parsing client credentials: {}", error);
-        if creds.is_none() {
-            Error::unauthorized()
-        } else {
-            Error::invalid_request("unprocessable form")
-        }
-    })?;
-
-    let creds = creds
-        .or_else(|| payload.client_credentials())
-        .ok_or(Error::unauthorized())?;
-
-    Ok((payload, creds))
+    }
 }
 
 /// Validate and authenticat the client. This will reject public clients
@@ -89,12 +92,16 @@ pub struct AuthenticatedOAuthClient<T>(pub AuthenticatedClient, pub T);
 
 impl<T> FromRequest<AppState> for AuthenticatedOAuthClient<T>
 where
-    T: HasClientCredentials + DeserializeOwned + Send + 'static,
+    T: DeserializeOwned + Send + 'static,
 {
     type Rejection = ClientRejection;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-        let (payload, creds) = extract_credentials(req).await?;
+        let (creds, payload) = extract_credentials(req).await?;
+
+        let Some(creds) = creds else {
+            return Err(Error::unauthorized().into());
+        };
 
         let client = state
             .oauth_manager
@@ -110,18 +117,80 @@ pub struct ValidatedOAuthClient<T>(pub ValidatedClient, pub T);
 
 impl<T> FromRequest<AppState> for ValidatedOAuthClient<T>
 where
-    T: HasClientCredentials + DeserializeOwned + Send + 'static,
+    T: DeserializeOwned + Send + 'static,
 {
     type Rejection = ClientRejection;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-        let (payload, creds) = extract_credentials(req).await?;
+        let (creds, payload) = extract_credentials(req).await?;
+
+        let Some(creds) = creds else {
+            return Err(Error::unauthorized().into());
+        };
 
         let client = state
             .oauth_manager
             .validate_client(&state.db, &creds)
             .await?;
         Ok(ValidatedOAuthClient(client, payload))
+    }
+}
+
+async fn extract_actor<T>(
+    req: Request,
+    state: &AppState,
+) -> Result<(Option<AuthenticatedActor>, T), Error>
+where
+    T: DeserializeOwned,
+{
+    let token = bearer_token(&req.headers())?.map(|t| Cow::Owned(t.into()));
+
+    match req.extract().await {
+        Ok(RawForm(form)) => {
+            let token = token.or_else(|| {
+                form_urlencoded::parse(&form)
+                    .find(|(k, _)| k == "access_token")
+                    .map(|(_, v)| v)
+            });
+
+            let payload = serde_urlencoded::from_bytes(&form).map_err(|error| {
+                tracing::trace!("Error parsing client credentials: {}", error);
+                if token.is_none() {
+                    Error::unauthorized()
+                } else {
+                    Error::invalid_request("unprocessable form")
+                }
+            })?;
+
+            if let Some(token) = token {
+                let actor = actor(&token, state).await?;
+                Ok((actor, payload))
+            } else {
+                Err(Error::unauthorized().into())
+            }
+        }
+        Err(_) if token.is_none() => Err(Error::unauthorized().into()),
+        Err(_) => Err(Error::invalid_request("unprocessable form").into()),
+    }
+}
+
+/// Authenticated OAuth actor, either via a bearer token or an access token in the request body.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedOAuthActor<T>(pub AuthenticatedActor, pub T);
+
+impl<T> FromRequest<AppState> for AuthenticatedOAuthActor<T>
+where
+    T: DeserializeOwned + Send + 'static,
+{
+    type Rejection = BearerRejection;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let (actor, payload) = extract_actor(req, state).await?;
+        if let Some(actor) = actor {
+            Ok(AuthenticatedOAuthActor(actor, payload))
+        } else {
+            Err(Error::unauthorized().into())
+        }
     }
 }
 
@@ -660,15 +729,6 @@ pub struct RevokeRequest {
     #[serde(default)]
     #[allow(dead_code)]
     pub token_type_hint: Option<String>,
-
-    #[serde(default, flatten)]
-    pub client: Option<ClientCredentials>,
-}
-
-impl HasClientCredentials for RevokeRequest {
-    fn client_credentials(&self) -> Option<ClientCredentials> {
-        self.client.clone()
-    }
 }
 
 /// OAuth2 token revocation endpoint
@@ -829,7 +889,7 @@ pub struct UserInfoResponse {
 #[tracing::instrument(skip(state, actor))]
 pub async fn userinfo(
     State(state): State<AppState>,
-    actor: AuthenticatedActor,
+    AuthenticatedOAuthActor(actor, _): AuthenticatedOAuthActor<()>,
 ) -> Result<Json<UserInfoResponse>> {
     if actor.kind != ActorKind::User {
         return Err(Error::unauthorized());

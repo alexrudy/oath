@@ -71,7 +71,11 @@ async fn userinfo_requires_a_bearer_token() {
     assert_eq!(resp.status_code(), StatusCode::UNAUTHORIZED);
 
     let challenge = resp.header(header::WWW_AUTHENTICATE);
-    assert!(challenge.to_str().unwrap().contains("Bearer"));
+    assert!(
+        challenge.to_str().unwrap().contains("Bearer"),
+        "expected Bearer challenge: {}",
+        challenge.to_str().unwrap()
+    );
 }
 
 #[tokio::test]

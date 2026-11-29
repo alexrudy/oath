@@ -153,16 +153,22 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
                 {
                     let msg = err.to_string();
                     if let Some(field) = msg.split('`').nth(1) {
+                        tracing::trace!("id token missing field {field}");
                         OIDCTokenError::MissingField(field.to_owned().into())
                     } else {
+                        tracing::trace!("error parsing id token: {}", msg);
                         OIDCTokenError::MalformedIdToken
                     }
                 }
-                _ => OIDCTokenError::MalformedIdToken,
+                err => {
+                    tracing::trace!("error parsing id token: {}", err);
+                    OIDCTokenError::MalformedIdToken
+                }
             })?;
 
         let algorithm = *id_token.header().algorithm();
         if !algorithm.is_asymmetric() {
+            tracing::trace!("unsupported algorithm: {}", algorithm);
             return Err(JWKSetVerifyErrorKind::UnsupportedAlgorithm(algorithm.into()).into());
         }
 
@@ -171,9 +177,11 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
             .map_err(|err| err.kind)?
             .payload()
             .cloned()
-            .ok_or(OIDCTokenError::MalformedIdToken)?;
+            .ok_or(OIDCTokenError::MalformedIdToken)
+            .inspect_err(|_| tracing::trace!("no payload on id token"))?;
 
         if claims.sub.is_empty() {
+            tracing::trace!("sub claim is empty");
             return Err(OIDCTokenError::MissingField("sub".into()));
         }
 
@@ -237,6 +245,7 @@ fn validate_claims(
     if let Some(expected) = expected_issuer
         && claims.iss != expected
     {
+        tracing::trace!("issuer mismatch: expected {expected}, got {}", claims.iss);
         return Err(OIDCTokenError::IssuerMismatch {
             expected: expected.to_owned(),
             actual: Some(claims.iss.clone()),
@@ -245,6 +254,7 @@ fn validate_claims(
 
     let audience = claims.aud.clone().into_vec();
     if !audience.iter().any(|aud| aud == client_id) {
+        tracing::trace!("audience mismatch: expected {client_id}, got {audience:?}");
         return Err(OIDCTokenError::AudienceMismatch {
             expected: client_id.to_owned(),
             actual: audience,
@@ -254,6 +264,7 @@ fn validate_claims(
     if let Some(azp) = claims.azp.as_deref()
         && azp != client_id
     {
+        tracing::trace!("authorized party mismatch: expected {client_id}, got {azp}");
         return Err(OIDCTokenError::AuthorizedPartyMismatch {
             expected: client_id.to_owned(),
             actual: azp.to_owned(),
@@ -261,6 +272,7 @@ fn validate_claims(
     }
 
     if claims.exp < (now - clock_drift_offset) {
+        tracing::trace!("token expired: exp={} now={}", claims.exp, now);
         return Err(OIDCTokenError::TokenExpired);
     }
 
@@ -270,6 +282,10 @@ fn validate_claims(
             .as_deref()
             .is_some_and(|recieved| n.verify(recieved))
     }) {
+        tracing::trace!(
+            "nonce mismatch: expected {nonce:?}, got {}",
+            claims.nonce.as_deref().unwrap_or_default()
+        );
         return Err(OIDCTokenError::NonceMismatch {
             expected: nonce.map(|n| n.revealed()).unwrap_or_default().to_owned(),
             actual: claims.nonce.clone().unwrap_or_default(),
