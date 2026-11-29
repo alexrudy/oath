@@ -2602,6 +2602,7 @@ dependencies = [
  "api-client",
  "axum",
  "bastion",
+ "form_urlencoded",
  "http",
  "http-body-util",
  "hyperdriver",

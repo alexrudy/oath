@@ -10,6 +10,8 @@ publish = false
 axum.workspace = true
 bastion = { workspace = true, features = ["testing"] }
 http.workspace = true
+oath = { workspace = true, features = ["server"] }
+oath-jwks.workspace = true
 tower.workspace = true
 
 # oath crates
@@ -18,11 +20,10 @@ oath-types.workspace = true
 
 [dev-dependencies]
 api-client.workspace = true
+form_urlencoded.workspace = true
 http-body-util.workspace = true
 hyperdriver.workspace = true
 jaws.workspace = true
-oath.workspace = true
-oath-jwks.workspace = true
 otool.workspace = true
 serde_json.workspace = true
 test-log = { version = "0.2", default-features = false, features = ["trace"] }
