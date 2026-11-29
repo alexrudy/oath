@@ -328,3 +328,135 @@ async fn basic_auth_alone_identifies_the_client_for_a_code() {
         anonymous.text()
     );
 }
+
+fn bearer_status(app: &TestApp, token: &str) -> impl Future<Output = StatusCode> {
+    let request = app
+        .server
+        .get("/api/oauth/userinfo")
+        .authorization_bearer(token);
+    async move { request.await.status_code() }
+}
+
+#[derive(Serialize)]
+struct RevokeBody<'a> {
+    token: &'a str,
+    client_id: &'a str,
+}
+
+/// RFC 7009 section 2.1: a client may only revoke tokens issued to it.
+#[tokio::test]
+async fn a_client_can_only_revoke_its_own_tokens() {
+    let (app, secret) = app().await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let access = tokens["access_token"].as_str().unwrap();
+    assert_eq!(bearer_status(&app, access).await, StatusCode::OK);
+
+    // The public client needs no secret to authenticate as itself.
+    let theirs = app
+        .server
+        .post("/api/oauth/revoke")
+        .form(&RevokeBody {
+            token: access,
+            client_id: "spa",
+        })
+        .await;
+    assert!(
+        theirs.status_code().is_client_error(),
+        "{}",
+        theirs.status_code()
+    );
+    assert_eq!(theirs.json::<Value>()["error"], "invalid_grant");
+    assert_eq!(
+        bearer_status(&app, access).await,
+        StatusCode::OK,
+        "revoked by another client"
+    );
+
+    // Its owner can.
+    let ours = app
+        .server
+        .post("/api/oauth/revoke")
+        .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+        .form(&RevokeBodyNoClient { token: access })
+        .await;
+    assert_eq!(ours.status_code(), StatusCode::OK);
+    assert_eq!(bearer_status(&app, access).await, StatusCode::UNAUTHORIZED);
+}
+
+#[derive(Serialize)]
+struct RevokeBodyNoClient<'a> {
+    token: &'a str,
+}
+
+#[derive(Serialize)]
+struct GrantBody<'a> {
+    grant_type: &'a str,
+}
+
+#[tokio::test]
+async fn an_unsupported_grant_type_is_named_as_such() {
+    let (app, secret) = app().await;
+
+    for grant_type in ["password", "client_credentials"] {
+        let response = app
+            .server
+            .post("/api/oauth/token")
+            .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+            .form(&GrantBody { grant_type })
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::BAD_REQUEST,
+            "{grant_type}"
+        );
+        assert_eq!(response.json::<Value>()["error"], "unsupported_grant_type");
+    }
+
+    // No grant type at all is a malformed request, not an unsupported one.
+    let response = app
+        .server
+        .post("/api/oauth/token")
+        .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+        .form(&GrantBody { grant_type: "" })
+        .await;
+    assert_eq!(response.json::<Value>()["error"], "invalid_request");
+}
+
+#[derive(Serialize)]
+struct CodeBody<'a> {
+    grant_type: &'a str,
+    code: &'a str,
+    redirect_uri: &'a str,
+}
+
+/// RFC 6749 section 5.2: a code redeemed at another redirection URI is an invalid grant.
+#[tokio::test]
+async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
+    let (app, secret) = app().await;
+
+    for other in [
+        "https://app.example.com/elsewhere",
+        "https://evil.test/callback",
+    ] {
+        let code = authorization_code(&app, "web-app", REDIRECT).await;
+        let response = app
+            .server
+            .post("/api/oauth/token")
+            .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+            .form(&CodeBody {
+                grant_type: "authorization_code",
+                code: &code,
+                redirect_uri: other,
+            })
+            .await;
+        assert_eq!(response.status_code(), StatusCode::BAD_REQUEST, "{other}");
+        assert_eq!(
+            response.json::<Value>()["error"],
+            "invalid_grant",
+            "{other}"
+        );
+    }
+}

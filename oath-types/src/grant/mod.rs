@@ -79,7 +79,7 @@ pub struct TokenRequest {
 
 impl TokenRequest {
     /// Validates the token request and returns a [`GrantRequest`] if valid.
-    pub fn validate(self) -> Result<GrantRequest, String> {
+    pub fn validate(self) -> Result<GrantRequest, TokenRequestError> {
         match self.grant_type.as_str() {
             "authorization_code" => Ok(GrantRequest::AuthorizationCode(AuthorizationCodeRequest {
                 code: self.code.ok_or("authorization_code: code is required")?,
@@ -125,8 +125,36 @@ impl TokenRequest {
                         .map_err(|_| "token-exchange: subject_token_type is invalid")?,
                 }))
             }
-            _ => Err(format!("unsupported grant type: {}", self.grant_type)),
+            "" => Err("grant_type is required".into()),
+            _ => Err(TokenRequestError::UnsupportedGrantType(self.grant_type)),
         }
+    }
+}
+
+/// Why a [`TokenRequest`] is not a usable [`GrantRequest`].
+///
+/// The two are different OAuth errors (RFC 6749 section 5.2): `unsupported_grant_type` and
+/// `invalid_request`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TokenRequestError {
+    /// The `grant_type` is not one this library knows.
+    #[error("unsupported grant type: {0}")]
+    UnsupportedGrantType(String),
+
+    /// The grant type is known, but the request is missing or mangling a parameter.
+    #[error("{0}")]
+    Invalid(String),
+}
+
+impl From<&str> for TokenRequestError {
+    fn from(message: &str) -> Self {
+        Self::Invalid(message.to_owned())
+    }
+}
+
+impl From<String> for TokenRequestError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
     }
 }
 
@@ -554,6 +582,41 @@ mod tests {
             request("https://app.example.com/cb", None)
                 .build_error_url(&OAuthErrorCode::InvalidRequest, None),
             "https://app.example.com/cb?error=invalid_request"
+        );
+    }
+
+    fn token_request(grant_type: &str) -> TokenRequest {
+        serde_json::from_value(serde_json::json!({ "grant_type": grant_type })).unwrap()
+    }
+
+    #[test]
+    fn an_unknown_grant_type_is_unsupported_not_invalid() {
+        for grant in ["password", "client_credentials", "implicit"] {
+            assert_eq!(
+                token_request(grant).validate().unwrap_err(),
+                TokenRequestError::UnsupportedGrantType(grant.into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_known_grant_with_missing_parameters_is_invalid() {
+        for grant in ["authorization_code", "refresh_token"] {
+            assert!(
+                matches!(
+                    token_request(grant).validate(),
+                    Err(TokenRequestError::Invalid(_))
+                ),
+                "{grant}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_grant_type_is_invalid() {
+        assert_eq!(
+            token_request("").validate().unwrap_err(),
+            TokenRequestError::Invalid("grant_type is required".into())
         );
     }
 }

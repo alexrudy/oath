@@ -1,13 +1,15 @@
 //! Interoperability tests between `oath` and `bastion`.
 
 use axum::Router;
-use http::{StatusCode, Uri};
+use axum::body::Body;
+use base64::Engine as _;
+use http::{Method, Request, StatusCode, Uri, header};
 use oath::discovery::ProviderMetadata;
 use oath::endpoint::TokenEndpointBuilder;
 use oath::server::{Provider, ProviderId};
 use oath::{AuthorizationUrl, PendingAuthorization, TokenEndpoint};
 use oath_testing::browser::{TestBrowser, Visit};
-use oath_testing::http::Form;
+use oath_testing::http::{Fixture, Form, RecordedResponse};
 use oath_testing::service::AxumService;
 use oath_types::Nonce;
 use oath_types::token::TokenSet;
@@ -183,6 +185,9 @@ impl Idp {
     pub fn begin(&self, provider: &Provider, scopes: &str) -> (Uri, PendingAuthorization) {
         AuthorizationUrl::new(provider.endpoint())
             .scopes(scopes.parse().expect("scopes"))
+            // Oath sends no nonce unless asked, which would leave ID token replay protection
+            // untested.
+            .with_nonce()
             .begin()
             .expect("authorization url")
     }
@@ -197,6 +202,12 @@ impl Idp {
     /// Bastion remembers consent per client, so on a repeat authorization there is no prompt
     /// and `action` is moot: the first redirect to the client is returned.
     pub async fn consent(&mut self, url: &Uri, action: &str) -> Visit {
+        self.consent_with(url, action, None).await
+    }
+
+    /// As [`consent`](Self::consent), but submitting `csrf` in the consent form instead of a
+    /// valid token, when given.
+    pub async fn consent_with(&mut self, url: &Uri, action: &str, csrf: Option<&str>) -> Visit {
         let leaves_idp = |target: &Uri| target.host() != Some(Self::HOST);
 
         let mut visit = self
@@ -240,7 +251,7 @@ impl Idp {
         }
 
         let params = Form::from(visit.url.clone());
-        let csrf = self.app.csrf();
+        let csrf = csrf.map_or_else(|| self.app.csrf(), str::to_owned);
         let mut fields = vec![("csrf", csrf.as_str()), ("action", action)];
         fields.extend(params.iter());
 
@@ -275,6 +286,57 @@ impl Idp {
             .await
             .expect("code exchange");
         (tokens, nonce)
+    }
+
+    /// The secret of a confidential client registered by [`Idp::new`].
+    pub fn client_secret(&self, client_id: &str) -> &str {
+        self.app
+            .client_secret(client_id)
+            .unwrap_or_else(|| panic!("{client_id} has no secret"))
+    }
+
+    /// POST a form straight to the IdP, bypassing oath, optionally with HTTP Basic credentials.
+    pub async fn post_form(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+        basic: Option<(&str, &str)>,
+    ) -> RecordedResponse {
+        let body = Form(
+            fields
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )
+        .to_string();
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some((id, secret)) = basic {
+            let credentials =
+                base64::engine::general_purpose::STANDARD.encode(format!("{id}:{secret}"));
+            request = request.header(header::AUTHORIZATION, format!("Basic {credentials}"));
+        }
+        self.send(request.body(Body::from(body)).expect("request"))
+            .await
+    }
+
+    /// GET a path straight from the IdP, optionally with a bearer token.
+    pub async fn get(&self, path: &str, bearer: Option<&str>) -> RecordedResponse {
+        let mut request = Request::builder().uri(path);
+        if let Some(token) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        self.send(request.body(Body::empty()).expect("request"))
+            .await
+    }
+
+    async fn send(&self, request: Request<Body>) -> RecordedResponse {
+        Fixture(self.app.router.clone())
+            .send(request)
+            .await
+            .expect("the router is infallible")
     }
 
     /// Returns the transport layer for the IDP.

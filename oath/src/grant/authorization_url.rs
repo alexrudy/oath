@@ -22,11 +22,24 @@ pub struct AuthorizationUrl<'a> {
     endpoint: &'a TokenEndpoint,
     scopes: ScopeSet,
     state: Option<StateToken>,
-    nonce: Option<Nonce>,
+    nonce: NonceChoice,
     verifier: Option<PkceVerifier>,
     pkce_method: PkceMethod,
     extra: Vec<(String, String)>,
     redirect: Option<Uri>,
+}
+
+/// Whether, and with what, the request carries an OpenID Connect `nonce`.
+#[derive(Debug, Clone, Default)]
+enum NonceChoice {
+    /// A fresh nonce when the request asks for the `openid` scope, which is when the
+    /// provider will return an ID token for it to protect.
+    #[default]
+    Auto,
+    /// No nonce, whatever the scopes.
+    Omit,
+    /// This nonce, whatever the scopes.
+    Given(Nonce),
 }
 
 impl<'a> AuthorizationUrl<'a> {
@@ -36,7 +49,7 @@ impl<'a> AuthorizationUrl<'a> {
             endpoint,
             scopes: ScopeSet::new(),
             state: None,
-            nonce: None,
+            nonce: NonceChoice::Auto,
             verifier: None,
             pkce_method: PkceMethod::S256,
             extra: Vec::new(),
@@ -82,15 +95,18 @@ impl<'a> AuthorizationUrl<'a> {
         self
     }
 
-    /// Remove the nonce (if one was set).
+    /// Send no nonce, even when the `openid` scope is requested.
+    ///
+    /// By default a fresh nonce accompanies every request for the `openid` scope, so that
+    /// the ID token that comes back can be tied to this login (OIDC Core 3.1.2.1).
     pub fn without_nonce(mut self) -> Self {
-        self.nonce = None;
+        self.nonce = NonceChoice::Omit;
         self
     }
 
-    /// Set the nonce to use for this authorization URL.
+    /// Send a fresh nonce whatever the scopes, instead of only when `openid` is requested.
     pub fn with_nonce(mut self) -> Self {
-        self.nonce = Some(Nonce::generate());
+        self.nonce = NonceChoice::Given(Nonce::generate());
         self
     }
 
@@ -114,13 +130,21 @@ impl<'a> AuthorizationUrl<'a> {
     ///
     /// If a state token or PKCE verifier were not pre-set, fresh ones
     /// are generated; the returned [`PendingAuthorization`] always
-    /// carries whichever values were actually used.
+    /// carries whichever values were actually used. The same goes for the
+    /// nonce, which is generated whenever the `openid` scope is requested
+    /// unless [`without_nonce`](Self::without_nonce) was called.
     pub fn begin(self) -> Result<(Uri, PendingAuthorization), Error> {
         let auth_uri = self
             .endpoint
             .auth_uri()
             .cloned()
             .ok_or(Error::Metadata(MetadataError::MissingField("auth_uri")))?;
+
+        let nonce = match self.nonce {
+            NonceChoice::Given(nonce) => Some(nonce),
+            NonceChoice::Auto if self.scopes.has(&Scope::OPENID) => Some(Nonce::generate()),
+            NonceChoice::Auto | NonceChoice::Omit => None,
+        };
 
         let state = self.state.unwrap_or_else(StateToken::generate);
         let verifier = self.verifier.unwrap_or_else(PkceVerifier::generate);
@@ -139,7 +163,7 @@ impl<'a> AuthorizationUrl<'a> {
             params.push(("redirect_uri", redirect.to_string()));
         }
         params.push(("state", state.revealed().to_owned()));
-        if let Some(nonce) = &self.nonce {
+        if let Some(nonce) = &nonce {
             params.push(("nonce", nonce.revealed().to_owned()));
         }
         params.push(("code_challenge", challenge.value));
@@ -156,7 +180,7 @@ impl<'a> AuthorizationUrl<'a> {
             url,
             PendingAuthorization {
                 state,
-                nonce: self.nonce.clone(),
+                nonce,
                 verifier,
                 redirect_uri,
             },
@@ -358,5 +382,72 @@ mod tests {
         json.as_object_mut().unwrap().remove("redirect_uri");
         let parsed: PendingAuthorization = serde_json::from_value(json).unwrap();
         assert!(parsed.redirect_uri.is_none());
+    }
+
+    #[test]
+    fn openid_requests_carry_a_fresh_nonce_by_default() {
+        let endpoint = endpoint();
+        let begin = || {
+            AuthorizationUrl::new(&endpoint)
+                .scopes("openid email".parse().unwrap())
+                .begin()
+                .unwrap()
+        };
+
+        let (url, pending) = begin();
+        let sent = query_map(&url);
+        let nonce = pending
+            .nonce
+            .as_ref()
+            .expect("a nonce is generated for openid");
+        assert_eq!(
+            sent.get("nonce").map(String::as_str),
+            Some(nonce.revealed())
+        );
+
+        // Each login gets its own.
+        let (_, other) = begin();
+        assert_ne!(other.nonce.unwrap().revealed(), nonce.revealed());
+    }
+
+    #[test]
+    fn plain_oauth_requests_carry_no_nonce_by_default() {
+        let endpoint = endpoint();
+        let (url, pending) = AuthorizationUrl::new(&endpoint)
+            .scopes("read write".parse().unwrap())
+            .begin()
+            .unwrap();
+        assert!(!query_map(&url).contains_key("nonce"));
+        assert!(pending.nonce.is_none());
+    }
+
+    #[test]
+    fn the_nonce_can_be_forced_or_omitted() {
+        let endpoint = endpoint();
+
+        let (url, pending) = AuthorizationUrl::new(&endpoint)
+            .scopes("read".parse().unwrap())
+            .with_nonce()
+            .begin()
+            .unwrap();
+        assert!(query_map(&url).contains_key("nonce"));
+        assert!(pending.nonce.is_some());
+
+        let (url, pending) = AuthorizationUrl::new(&endpoint)
+            .scopes("openid".parse().unwrap())
+            .without_nonce()
+            .begin()
+            .unwrap();
+        assert!(!query_map(&url).contains_key("nonce"));
+        assert!(pending.nonce.is_none());
+
+        // The last call wins.
+        let (_, pending) = AuthorizationUrl::new(&endpoint)
+            .scopes("openid".parse().unwrap())
+            .without_nonce()
+            .with_nonce()
+            .begin()
+            .unwrap();
+        assert!(pending.nonce.is_some());
     }
 }

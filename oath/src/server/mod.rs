@@ -66,12 +66,12 @@
 //! 3. **Provider**: the callback must arrive on the route of the provider
 //!    the login was started with (IdP mix-up defense).
 //! 4. **State**, then the PKCE code exchange.
-//! 5. **ID token** ([`crate::identity::IdClaimValidator`]): if one was returned, `aud` must
-//!    include the client id, `azp` (if present) must equal it, and `iss`
-//!    must equal the provider's issuer when known (opt out with
-//!    [`Provider::skip_issuer_validation`]). The signature, `exp`, and
-//!    `nonce` are **not** checked: the token is trusted because it came
-//!    straight from the token endpoint over TLS.
+//! 5. **ID token** ([`crate::identity::IdClaimValidator`]): if one was returned, its signature
+//!    and `exp` are checked against the provider's keys, `aud` must include the client id,
+//!    `azp` (if present) must equal it, and `iss` must equal the provider's issuer when known
+//!    (opt out with [`Provider::skip_issuer_validation`]). Its `nonce` must be the one this
+//!    login sent: every request for the `openid` scope carries a fresh one, so a token from
+//!    another login is refused.
 //! 6. **Identity**: the [`IdentityResolver`] maps the tokens to a
 //!    username (typically the `sub`), which must pass
 //!    [`sanitize_username`].

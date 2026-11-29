@@ -25,7 +25,7 @@ use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_redirect::encode_redirect;
 use oath_types::grant::{
     AuthorizationCodeRequest, AuthorizationRequest, ClientCredentials, GrantRequest,
-    RefreshRequest, TokenExchangeGrantRequest, TokenRequest,
+    RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::token::{
     ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
@@ -336,7 +336,16 @@ pub async fn token(
     tracing::info!("Token request");
 
     // Validate the token request
-    let grant_request = req.validate().map_err(Error::invalid_request)?;
+    let grant_request = req.validate().map_err(|error| match error {
+        TokenRequestError::UnsupportedGrantType(grant_type) => {
+            tracing::debug!(%grant_type, "Unsupported grant type");
+            OAuthError::builder(OAuthErrorCode::UnsupportedGrantType)
+                .context(format!("unsupported grant type {grant_type}"))
+                .build()
+                .into()
+        }
+        TokenRequestError::Invalid(message) => Error::invalid_request(message),
+    })?;
 
     // Extract any presented client secret (Basic header or form body)
     let credentials = ClientCredentials::extract_any(&headers)
@@ -523,7 +532,12 @@ async fn handle_authorization_code_grant(
             grant.redirect_uri,
             redirect_uri
         );
-        return Err(Error::invalid_request("redirect_uri mismatch"));
+        // RFC 6749 section 5.2: the code was issued for a different redirection URI.
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .client_id(&client_creds.client_id)
+            .context("redirect_uri does not match the authorization request")
+            .build()
+            .into());
     }
 
     // Verify PKCE (required for public clients)
@@ -773,6 +787,20 @@ pub async fn revoke(
         .verify_token(&req.token, &state.db)
         .await
     {
+        Ok(claims) if claims.aud != client.client_id => {
+            // RFC 7009 section 2.1: only the client a token was issued to may revoke it.
+            tracing::warn!(
+                jti = %claims.jti,
+                audience = %claims.aud,
+                client_id = %client.client_id,
+                "Client tried to revoke a token that is not its own"
+            );
+            Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+                .client_id(&client.client_id)
+                .context("token was not issued to this client")
+                .build()
+                .into())
+        }
         Ok(claims) => {
             if let Some(ati) = claims.access_token_identifier {
                 state

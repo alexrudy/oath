@@ -111,6 +111,75 @@ fn token_response_with(sub: &str, iss: &str, aud: &str) -> Vec<u8> {
     .unwrap()
 }
 
+thread_local! {
+    /// The nonce of the latest authorization request on this test's thread. Every test runs on
+    /// its own single-threaded runtime, so this is the one the fake IdP was last given.
+    static NONCE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Remember the nonce in an authorization URL for the fake IdP to echo.
+fn remember_nonce(authorize_url: &url::Url) {
+    let nonce = authorize_url
+        .query_pairs()
+        .find(|(k, _)| k == "nonce")
+        .map(|(_, v)| v.into_owned());
+    NONCE.with(|n| *n.borrow_mut() = nonce);
+}
+
+/// A provider that, like every OpenID provider (OIDC Core 3.1.3.7), puts the nonce of the
+/// authorization request into the ID tokens it issues. The scripted responses are queued before
+/// any login begins, so the nonce is added to them as they go out, and the token re-signed.
+#[derive(Debug, Clone)]
+struct EchoNonce(ScriptedMock);
+
+impl tower::Service<http::Request<hyperdriver::Body>> for EchoNonce {
+    type Response = http::Response<hyperdriver::Body>;
+    type Error = hyperdriver::client::Error;
+    type Future = std::pin::Pin<
+        Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send + 'static>,
+    >;
+
+    fn poll_ready(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: http::Request<hyperdriver::Body>) -> Self::Future {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+        use http_body_util::BodyExt as _;
+
+        let response = self.0.call(request);
+        Box::pin(async move {
+            let (parts, body) = response.await?.into_parts();
+            let bytes = body
+                .collect()
+                .await
+                .map(|c| c.to_bytes())
+                .unwrap_or_default();
+
+            let echoed = NONCE.with(|n| n.borrow().clone()).and_then(|nonce| {
+                let mut json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+                let id_token = json.get("id_token")?.as_str()?.to_owned();
+                let payload = id_token.split('.').nth(1)?;
+                let mut claims: serde_json::Value =
+                    serde_json::from_slice(&B64.decode(payload).ok()?).ok()?;
+                claims["nonce"] = nonce.into();
+                json["id_token"] = KeySet::keys().sign(claims).into();
+                serde_json::to_vec(&json).ok()
+            });
+
+            let body = echoed.map_or(bytes, bytes::Bytes::from);
+            Ok(http::Response::from_parts(
+                parts,
+                hyperdriver::Body::from(body),
+            ))
+        })
+    }
+}
+
 fn endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
     TokenEndpoint::builder()
         .client_id(format!("{name}-client"))
@@ -132,7 +201,7 @@ fn endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
         )
         .issuer(format!("https://{name}.example.com"))
         .keys(KeySet::keys().jwks())
-        .transport(mock.clone())
+        .transport(EchoNonce(mock.clone()))
         .build()
         .unwrap()
 }
@@ -224,6 +293,7 @@ async fn begin_login(router: &Router, path: &str) -> (url::Url, String) {
         .unwrap()
         .parse()
         .unwrap();
+    remember_nonce(&location);
     let preauth = format!(
         "oath_preauth={}",
         cookie_value(resp.headers(), "oath_preauth").unwrap()
@@ -381,6 +451,54 @@ async fn id_token_for_another_client_is_rejected() {
 }
 
 #[tokio::test]
+async fn openid_logins_send_a_nonce_and_plain_oauth_logins_do_not() {
+    let setup = setup(|b| b);
+
+    // okta asks for `openid`; google's scopes don't include it.
+    let (okta_url, _) = begin_login(&setup.router, "/auth/okta/login").await;
+    assert!(query(&okta_url, "nonce").is_some(), "{okta_url}");
+
+    let (google_url, _) = begin_login(&setup.router, "/auth/google/login").await;
+    assert!(query(&google_url, "nonce").is_none(), "{google_url}");
+}
+
+#[tokio::test]
+async fn id_token_with_another_nonce_is_rejected() {
+    let setup = setup(|b| b);
+    let (url, preauth) = begin_login(&setup.router, "/auth/okta/login").await;
+    // The provider echoes a nonce this login never sent, as if replaying an old token.
+    NONCE.with(|n| *n.borrow_mut() = Some("the-nonce-of-another-login".into()));
+
+    let state = query(&url, "state").unwrap();
+    let resp = get(
+        &setup.router,
+        &format!("/auth/okta/callback?code=c&state={state}"),
+        Some(&preauth),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    assert!(setup.users.record("okta", "o-456").is_none());
+}
+
+#[tokio::test]
+async fn id_token_without_the_nonce_is_rejected() {
+    let setup = setup(|b| b);
+    let (url, preauth) = begin_login(&setup.router, "/auth/okta/login").await;
+    // The provider drops the nonce altogether.
+    NONCE.with(|n| *n.borrow_mut() = None);
+
+    let state = query(&url, "state").unwrap();
+    let resp = get(
+        &setup.router,
+        &format!("/auth/okta/callback?code=c&state={state}"),
+        Some(&preauth),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    assert!(setup.users.record("okta", "o-456").is_none());
+}
+
+#[tokio::test]
 async fn issuer_check_can_be_skipped_but_audience_still_applies() {
     let mock = ScriptedMock::new();
     let skip = |b: OAuth2Router<InMemorySessionStore, MemoryUsers>| {
@@ -444,7 +562,7 @@ fn iss_endpoint(name: &str, mock: &ScriptedMock) -> TokenEndpoint {
         .issuer(format!("https://{name}.example.com"))
         .authorization_response_iss_parameter_supported(true)
         .keys(KeySet::keys().jwks())
-        .transport(mock.clone())
+        .transport(EchoNonce(mock.clone()))
         .build()
         .unwrap()
 }
@@ -664,6 +782,7 @@ async fn login_via_header(router: &Router, path: &str, origin: &str) -> (url::Ur
         .unwrap()
         .parse()
         .unwrap();
+    remember_nonce(&location);
     let preauth = format!(
         "oath_preauth={}",
         cookie_value(resp.headers(), "oath_preauth").unwrap()
