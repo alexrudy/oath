@@ -1,0 +1,4 @@
+# This folder is for pre-generated keys for the OATH testing server.
+#
+# When these keys are available, they are used instead of generating new ones.
+*.pem

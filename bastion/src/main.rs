@@ -7,13 +7,11 @@ use clap::Parser;
 
 #[tokio::main]
 async fn main() -> bastion::error::Result<()> {
-    // Initialize tracing
-    tracing_subscriber::fmt::init();
-
     // Parse CLI arguments
     let cli = Cli::parse();
 
     if let Commands::Config(cmd) = cli.command {
+        let _ = oath_tracing::TracingConfig::default().init();
         cmd.execute().await?;
         return Ok(());
     }
@@ -24,6 +22,8 @@ async fn main() -> bastion::error::Result<()> {
     } else {
         Config::default()
     };
+
+    let _tracing = config.init_tracing()?;
 
     // Database commands open the database themselves.
     if let Commands::Db(cmd) = cli.command {

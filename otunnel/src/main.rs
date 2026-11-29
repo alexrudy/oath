@@ -27,11 +27,10 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    otool::telemetry::init_tracing("info");
-
     let args = Cli::parse();
 
     let config = Config::load(args.config.as_deref())?;
+    let _tracing = otool::telemetry::init(&config.tracing)?;
 
     tracing::debug!(?config, "loaded configuration");
 

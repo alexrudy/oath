@@ -10,3 +10,12 @@ pub fn init_tracing(default_filter: &str) {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 }
+
+pub use oath_tracing::{TracingConfig, TracingGuard};
+
+/// Install the subscriber described by `config` (console and optional
+/// rotating log file). Keep the returned guard alive until exit so
+/// buffered file output is flushed.
+pub fn init(config: &TracingConfig) -> Result<TracingGuard, oath_tracing::Error> {
+    config.init()
+}

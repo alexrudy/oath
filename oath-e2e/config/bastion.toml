@@ -1,0 +1,42 @@
+# Bastion's configuration for the e2e demo (see oath-e2e/README.md).
+#
+# This file is static. oath-e2e overrides what varies per run through BASTION_* environment
+# variables (`__` separates nested keys): the database path and log directory always, and the
+# port, origin and issuer when --bastion-port is given. Set any other BASTION_* variable
+# yourself to override anything here, e.g. BASTION_TRACING__FILE__FILTER=debug.
+
+[server]
+host = "127.0.0.1"
+port = 3100
+# Bastion is `localhost` and ott is `127.0.0.1`: a browser shares cookies between the ports
+# of one host, so on the same host their session cookies would overwrite each other.
+origin = "http://localhost:3100"
+
+[database]
+path = "bastion.db"
+
+[webauthn]
+rp_name = "Bastion (e2e demo)"
+rp_id = "localhost"
+origin = "http://localhost:3100"
+
+[oauth]
+issuer = "http://localhost:3100"
+
+# Password accounts, and registration links that need no emailed code: demo settings.
+[registration]
+allow_insecure = true
+allow_password_accounts = true
+
+[site]
+name = "Bastion (e2e demo)"
+
+# Logs go to a file, so the terminal stays quiet. Follow it with `tail -f target/e2e/bastion.log`.
+[tracing.console]
+enabled = false
+
+[tracing.file]
+filter = "info,bastion=debug,tower_http=info"
+directory = "."
+name = "bastion.log"
+rotation = "never"

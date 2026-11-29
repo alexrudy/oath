@@ -91,7 +91,7 @@ impl OAuth2Manager {
                 .is_some_and(|s| client.verify_secret(s))
         {
             tracing::debug!(client_id=%credentials.client_id, "Confidential client failed to authenticate");
-            return Err(Error::unauthorized().into());
+            return Err(Error::unauthorized());
         }
 
         Ok(ValidatedClient {
@@ -123,7 +123,7 @@ impl OAuth2Manager {
                 .is_some_and(|secret| client.verify_secret(secret))
         {
             tracing::debug!(client_id=%credentials.client_id, "Client failed to authenticate");
-            return Err(Error::unauthorized().into());
+            return Err(Error::unauthorized());
         }
 
         Ok(AuthenticatedClient {

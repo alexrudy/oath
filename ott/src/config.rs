@@ -11,6 +11,7 @@ use std::path::Path;
 
 use oath::server::OAuth2RouterConfig;
 use otool::config::{ProvidersConfig, ServerConfig, SessionsConfig};
+use otool::telemetry::TracingConfig;
 use serde::{Deserialize, Serialize};
 
 /// Resolved runtime configuration.
@@ -29,6 +30,9 @@ pub struct Config {
 
     /// Where the HTTP listener binds.
     pub server: ServerConfig,
+
+    /// Console and file logging.
+    pub tracing: TracingConfig,
 }
 
 impl Default for Config {
@@ -40,6 +44,7 @@ impl Default for Config {
             server: ServerConfig {
                 bind_addr: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 3000),
             },
+            tracing: TracingConfig::with_filter("info,ott=debug,tower_http=info"),
         }
     }
 }

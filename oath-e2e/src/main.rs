@@ -62,6 +62,11 @@ struct Setup {
     /// Where configuration, the database and logs go. Defaults to `e2e/` beside that directory.
     #[arg(long, env = "E2E_WORK")]
     work_dir: Option<PathBuf>,
+
+    /// Log filter for both servers' log files, in `RUST_LOG` syntax (e.g. `debug`, or
+    /// `info,oath=trace`). Without it, `config/*.toml` decides.
+    #[arg(long, env = "E2E_LOG")]
+    log_filter: Option<String>,
 }
 
 impl Setup {
@@ -85,6 +90,7 @@ impl Setup {
             ott_port: self.ott_port,
             bin_dir,
             work_dir,
+            log_filter: self.log_filter,
         })
     }
 }

@@ -8,6 +8,7 @@ members = [
     "oath-jwks",
     "oath-redirect",
     "oath-testing",
+    "oath-tracing",
     "oath-types",
     "ogateway",
     "olite",
@@ -80,6 +81,7 @@ toml = "1.1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["set-header"] }
 tracing = "0.1"
+tracing-appender = "0.2"
 tracing-error = "0.2"
 url = "2"
 uuid = { version = "1", features = ["v4", "v7"] }
@@ -94,6 +96,7 @@ oath-jwks = { path = "oath-jwks" }
 oath-pkce = { path = "oath-pkce" }
 oath-redirect = { path = "oath-redirect" }
 oath-testing = { path = "oath-testing" }
+oath-tracing = { path = "oath-tracing" }
 oath-types = { path = "oath-types" }
 olite = { path = "olite" }
 otool = { path = "otool" }

@@ -138,6 +138,11 @@ impl TokenEndpoint {
         self.inner.endpoints.introspection_endpoint.as_ref()
     }
 
+    /// The userinfo endpoint URI, if configured.
+    pub fn userinfo_uri(&self) -> Option<&Uri> {
+        self.inner.endpoints.userinfo_endpoint.as_ref()
+    }
+
     /// The configured redirect URI, if any. Sent as `redirect_uri` in
     /// authorization-code exchanges and in the authorization URL.
     pub fn redirect_uri(&self) -> Option<&Uri> {

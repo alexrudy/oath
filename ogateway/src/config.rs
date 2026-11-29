@@ -19,6 +19,9 @@ pub struct Config {
     pub sessions: SessionsConfig,
     #[serde(default)]
     pub server: ServerConfig,
+    /// Console and file logging.
+    #[serde(default)]
+    pub tracing: otool::telemetry::TracingConfig,
 }
 
 impl Config {

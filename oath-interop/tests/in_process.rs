@@ -5,7 +5,6 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use bastion::testing::TestApp;
-use http_body_util::BodyExt as _;
 use jaws::Token;
 use jaws::key::VerifyJWKSet;
 use jaws::token::Unverified;
@@ -643,28 +642,23 @@ async fn userinfo() {
         strategy,
     );
 
-    let response = client
-        .get("/api/oauth/userinfo")
-        .body(Body::empty())
-        .send()
-        .await
-        .unwrap();
-    let (_, res, body) = response.into_parts();
-    assert_eq!(res.status, StatusCode::OK);
+    let info = client.userinfo().await.unwrap();
 
-    let bytes = body.collect().await.unwrap().to_bytes();
-    let info: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let pretty = serde_json::to_string_pretty(&info).unwrap();
 
     // UserInfo describes the same subject the ID token was issued for (OIDC Core 5.3.2).
     assert_eq!(
-        info["sub"],
+        info.sub,
         id_claims.sub.as_str(),
         "sub differs from the ID token: {pretty}"
     );
-    assert_eq!(info["email"], Idp::EMAIL, "expected 'email': {pretty}");
     assert_eq!(
-        info["email_verified"].as_bool(),
+        info.email.as_deref(),
+        Some(Idp::EMAIL),
+        "expected 'email': {pretty}"
+    );
+    assert_eq!(
+        info.email_verified,
         Some(true),
         "expected 'email_verified': {pretty}"
     );

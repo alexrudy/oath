@@ -40,15 +40,35 @@ pub struct Config {
 
     /// Mail Configuration
     pub mail: MailConfig,
+
+    /// Console and file logging
+    pub tracing: oath_tracing::TracingConfig,
+}
+
+/// `BASTION_*` environment variables, with `__` separating nested keys, so that
+/// `BASTION_SERVER__PORT` is `server.port` and `BASTION_TRACING__CONSOLE__FILTER` is
+/// `tracing.console.filter`. Same convention as ott, ogateway and otunnel.
+fn env_source() -> config::Environment {
+    config::Environment::with_prefix("BASTION")
+        .prefix_separator("_")
+        .separator("__")
 }
 
 impl Config {
+    /// Install the configured tracing subscriber. Keep the guard alive until
+    /// exit so file output is flushed.
+    pub fn init_tracing(&self) -> Result<oath_tracing::TracingGuard> {
+        self.tracing
+            .init()
+            .map_err(|e| Error::config(e.to_string()))
+    }
+
     /// Load configuration from a file
     pub fn from_file(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         let settings = config::Config::builder()
             .add_source(config::File::from(path))
-            .add_source(config::Environment::with_prefix("BASTION"))
+            .add_source(env_source())
             .build()
             .map_err(|e| Error::config(e.to_string()))?;
 
@@ -437,6 +457,50 @@ pub struct TrustedPublishingConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_overrides_nested_settings() {
+        let vars = [
+            ("BASTION_SERVER__PORT", "4100"),
+            ("BASTION_OAUTH__ISSUER", "https://idp.example.com"),
+            ("BASTION_REGISTRATION__ALLOW_INSECURE", "true"),
+            ("BASTION_TRACING__CONSOLE__FILTER", "debug"),
+            ("BASTION_TRACING__FILE__DIRECTORY", "/tmp/logs"),
+        ];
+        let config: Config = config::Config::builder()
+            .add_source(config::File::from_str(
+                "[server]\nhost = \"127.0.0.1\"\nport = 3000\norigin = \"http://localhost:3000\"",
+                config::FileFormat::Toml,
+            ))
+            .add_source(
+                env_source().source(Some(
+                    vars.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                )),
+            )
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+
+        assert_eq!(config.server.port, 4100, "env beats the file");
+        assert_eq!(
+            config.server.host, "127.0.0.1",
+            "the rest of the file stands"
+        );
+        assert_eq!(config.oauth.issuer, "https://idp.example.com");
+        assert!(config.registration.allow_insecure);
+        assert_eq!(config.tracing.console.filter, "debug");
+        assert_eq!(
+            config
+                .tracing
+                .file
+                .expect("file output turned on")
+                .directory,
+            std::path::PathBuf::from("/tmp/logs")
+        );
+    }
 
     #[test]
     fn test_default_config() {

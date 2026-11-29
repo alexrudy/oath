@@ -22,7 +22,15 @@ pub(crate) struct Options {
     pub(crate) ott_port: u16,
     pub(crate) bin_dir: PathBuf,
     pub(crate) work_dir: PathBuf,
+    /// Overrides both servers' log filters, e.g. `debug` or `info,oath=trace`.
+    pub(crate) log_filter: Option<String>,
 }
+
+/// The static configuration files, copied to the work dir so what ran can be read afterwards.
+const BASTION_TOML: &str = include_str!("../config/bastion.toml");
+const OTT_TOML: &str = include_str!("../config/ott.toml");
+
+type Env = Vec<(String, String)>;
 
 /// A server, and the name a browser reaches it by.
 #[derive(Debug, Clone)]
@@ -59,7 +67,6 @@ impl Site {
 struct Daemon {
     name: &'static str,
     child: Child,
-    log: PathBuf,
 }
 
 #[derive(Debug)]
@@ -121,7 +128,8 @@ impl Stack {
         }
         std::fs::create_dir_all(&self.options.work_dir).wrap_err("creating the work dir")?;
 
-        std::fs::write(self.work("bastion.toml"), self.bastion_config()?)?;
+        std::fs::write(self.work("bastion.toml"), BASTION_TOML)?;
+        std::fs::write(self.work("ott.toml"), OTT_TOML)?;
 
         // Seed through the CLI before the server starts, so nothing else has the database open.
         step("Registering the ott client and a registration link");
@@ -144,13 +152,11 @@ impl Stack {
             .ok_or_else(|| eyre!("no registration URL in:\n{out}"))?;
 
         step(&format!("Starting Bastion on {}", self.idp.origin()));
+        let config = self.work("bastion.toml").display().to_string();
         self.spawn(
             "bastion",
-            &[
-                "--config",
-                &self.work("bastion.toml").to_string_lossy(),
-                "server",
-            ],
+            &["--config", &config, "server"],
+            self.bastion_env(),
         )?;
         self.wait_ready(self.idp.url("/health")).await?;
 
@@ -160,47 +166,60 @@ impl Stack {
             .await
             .wrap_err("the new account can't sign in")?;
 
-        std::fs::write(self.work("ott.toml"), self.ott_config(&secret)?)?;
         step(&format!("Starting ott on {}", self.app.origin()));
-        self.spawn(
-            "ott",
-            &["--config", &self.work("ott.toml").to_string_lossy()],
-        )?;
+        let config = self.work("ott.toml").display().to_string();
+        self.spawn("ott", &["--config", &config], self.ott_env(&secret))?;
         self.wait_ready(self.app.url("/healthz")).await
     }
 
-    fn bastion_config(&self) -> Result<String> {
+    /// What differs from `config/bastion.toml` on this run, as `BASTION_*` variables.
+    ///
+    /// The file describes the default ports; the origins are always set from the real ones so
+    /// that `--bastion-port` can't leave them disagreeing.
+    fn bastion_env(&self) -> Env {
         let origin = self.idp.origin();
-        config(serde_json::json!({
-            "server": {
-                "host": "127.0.0.1",
-                "port": self.options.bastion_port,
-                "origin": origin,
-            },
-            "database": { "path": self.work("bastion.db").to_string_lossy() },
-            "webauthn": { "rp_name": "Bastion (e2e demo)", "rp_id": "localhost", "origin": origin },
-            "oauth": { "issuer": origin },
-            // Password accounts, and registration links that need no emailed code: demo settings.
-            "registration": { "allow_insecure": true, "allow_password_accounts": true },
-            "site": { "name": "Bastion (e2e demo)" },
-        }))
+        let mut env = vec![
+            (
+                "BASTION_SERVER__PORT".into(),
+                self.idp.addr.port().to_string(),
+            ),
+            ("BASTION_SERVER__ORIGIN".into(), origin.clone()),
+            ("BASTION_WEBAUTHN__ORIGIN".into(), origin.clone()),
+            ("BASTION_OAUTH__ISSUER".into(), origin),
+            (
+                "BASTION_DATABASE__PATH".into(),
+                self.work("bastion.db").to_string_lossy().into_owned(),
+            ),
+            (
+                "BASTION_TRACING__FILE__DIRECTORY".into(),
+                self.options.work_dir.to_string_lossy().into_owned(),
+            ),
+        ];
+        if let Some(filter) = &self.options.log_filter {
+            env.push(("BASTION_TRACING__FILE__FILTER".into(), filter.clone()));
+        }
+        env
     }
 
-    fn ott_config(&self, client_secret: &str) -> Result<String> {
-        config(serde_json::json!({
-            // http://127.0.0.1 is not https.
-            "oath": { "secure_cookies": false },
-            "provider": {
-                "client_id": CLIENT_ID,
-                "client_secret": client_secret,
-                "provider_name": "Bastion",
-                "external_origin": self.app.origin(),
-                // ott finds the endpoints and signing keys through Bastion's discovery document.
-                "endpoints": { "issuer": self.idp.origin() },
-            },
-            "server": { "bind_addr": self.app.addr.to_string() },
-            "sessions": { "key": session_key() },
-        }))
+    /// What differs from `config/ott.toml` on this run, as `OTT_*` variables.
+    fn ott_env(&self, client_secret: &str) -> Env {
+        let mut env = vec![
+            (
+                "OTT_PROVIDER__CLIENT_SECRET".into(),
+                client_secret.to_owned(),
+            ),
+            ("OTT_PROVIDER__EXTERNAL_ORIGIN".into(), self.app.origin()),
+            ("OTT_PROVIDER__ENDPOINTS__ISSUER".into(), self.idp.origin()),
+            ("OTT_SERVER__BIND_ADDR".into(), self.app.addr.to_string()),
+            (
+                "OTT_TRACING__FILE__DIRECTORY".into(),
+                self.options.work_dir.to_string_lossy().into_owned(),
+            ),
+        ];
+        if let Some(filter) = &self.options.log_filter {
+            env.push(("OTT_TRACING__FILE__FILTER".into(), filter.clone()));
+        }
+        env
     }
 
     /// Run a `bastion` subcommand against this stack's configuration.
@@ -209,6 +228,7 @@ impl Stack {
             .arg("--config")
             .arg(self.work("bastion.toml"))
             .args(args)
+            .envs(self.bastion_env())
             .output()
             .await
             .wrap_err("running bastion")?;
@@ -221,17 +241,19 @@ impl Stack {
         Ok(text)
     }
 
-    fn spawn(&mut self, name: &'static str, args: &[&str]) -> Result<()> {
-        let log = self.work(&format!("{name}.log"));
-        let file = File::create(&log)?;
+    /// Start a server. Its logs go to `{name}.log` through its own tracing configuration; what
+    /// it writes to stderr outside tracing (a panic, a config error) goes to `{name}.stderr`.
+    fn spawn(&mut self, name: &'static str, args: &[impl AsRef<str>], env: Env) -> Result<()> {
+        let stderr = File::create(self.work(&format!("{name}.stderr")))?;
         let child = Command::new(self.binary(name)?)
-            .args(args)
-            .stdout(Stdio::from(file.try_clone()?))
-            .stderr(Stdio::from(file))
+            .args(args.iter().map(AsRef::as_ref))
+            .envs(env)
+            .stdout(Stdio::from(stderr.try_clone()?))
+            .stderr(Stdio::from(stderr))
             .kill_on_drop(true)
             .spawn()
             .wrap_err_with(|| format!("starting {name}"))?;
-        self.daemons.push(Daemon { name, child, log });
+        self.daemons.push(Daemon { name, child });
         Ok(())
     }
 
@@ -309,11 +331,11 @@ impl Stack {
     3. You land on ott's profile page. Approving again later skips the consent page.
 
   To see Bastion's own pages, sign in at {idp}/login.
-  Logs: {}
+  Logs: tail -f {work}/bastion.log {work}/ott.log
 
   Ctrl-C stops both.
 ",
-            self.options.work_dir.display()
+            work = self.options.work_dir.display()
         );
     }
 
@@ -334,7 +356,12 @@ impl Stack {
 
     pub(crate) fn print_log_tails(&self) {
         for daemon in &self.daemons {
-            tail(daemon.name, &daemon.log);
+            for extension in ["stderr", "log"] {
+                tail(
+                    &format!("{}.{extension}", daemon.name),
+                    &self.work(&format!("{}.{extension}", daemon.name)),
+                );
+            }
         }
     }
 
@@ -379,16 +406,6 @@ pub(crate) fn form_value(html: &str, name: &str) -> Option<String> {
     Some(html[start..start + len].to_owned())
 }
 
-fn config(value: serde_json::Value) -> Result<String> {
-    toml::to_string(&value).wrap_err("writing configuration")
-}
-
-/// A fresh cookie-signing key, in the encoding ott's config reads. otool owns the format, and
-/// makes the key the same way when a config leaves it out.
-fn session_key() -> String {
-    otool::config::SessionsConfig::default().key.encode()
-}
-
 /// The rest of the first line of `text` that starts with `prefix`.
 fn find_after(text: &str, prefix: &str) -> Option<String> {
     text.lines()
@@ -404,7 +421,7 @@ fn tail(name: &str, log: &Path) {
         return;
     }
     let lines: Vec<&str> = text.lines().collect();
-    eprintln!("\n--- last of {name}.log ---");
+    eprintln!("\n--- last of {name} ---");
     for line in &lines[lines.len().saturating_sub(15)..] {
         eprintln!("{line}");
     }

@@ -1,18 +1,39 @@
 //! Keysets for JWT testing
 
-use std::sync::{Arc, LazyLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-use jaws::{
-    SignatureBytes, Token,
-    crypto::{
-        pkcs8::{EncodePrivateKey, LineEnding},
-        rsa::{self, Generate, PrivateKey},
-        signature::Keypair,
-    },
-    key::{Identified, JwkSet, PublicWebKey, SigningWebKey},
+use jaws::crypto::{
+    pkcs8::{DecodePrivateKey as _, EncodePrivateKey, LineEnding},
+    rsa::{self, Generate, PrivateKey},
+    signature::Keypair,
 };
+use jaws::key::{Identified, JwkSet, PublicWebKey, SigningWebKey};
+use jaws::{SignatureBytes, Token};
 use serde::Serialize;
 use uuid::Uuid;
+
+/// A lazy-loaded set of RSA keys for JWT testing.
+#[derive(Debug)]
+pub struct LazyKeySet {
+    inner: OnceLock<KeySet>,
+    name: &'static str,
+}
+
+impl LazyKeySet {
+    /// Creates a new `LazyKeySet` with the given `id`.
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            inner: OnceLock::new(),
+            name,
+        }
+    }
+
+    /// Returns a reference to the `KeySet`, loading it if necessary.
+    pub fn get(&self) -> &KeySet {
+        self.inner.get_or_init(|| KeySet::load(self.name))
+    }
+}
 
 /// Represents a set of RSA keys for JWT testing.
 #[derive(Debug, Clone)]
@@ -21,21 +42,62 @@ pub struct KeySet {
     kid: Uuid,
 }
 
+const KEYS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/keys/");
+
 impl KeySet {
+    fn load(name: &str) -> Self {
+        let path = Path::new(KEYS).join(format!("{}.pem", name));
+        if std::fs::metadata(&path).is_ok() {
+            let keys = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+                panic!("error reading keys from {}: {error}", path.display())
+            });
+
+            Self::from_pem(&keys, Uuid::now_v7())
+        } else {
+            Self::generate()
+        }
+    }
+
+    /// Saves the key set to disk.
+    pub fn save(&self, name: &str) -> PathBuf {
+        let pem = self.to_pem();
+        let path = Path::new(KEYS).join(format!("{name}.pem"));
+        std::fs::write(&path, pem)
+            .unwrap_or_else(|error| panic!("error writing keys to {}: {error}", path.display()));
+        path
+    }
+
+    /// Creates a new `KeySet` with the given `SigningWebKey`.
+    pub fn new(key: SigningWebKey, kid: Uuid) -> Self {
+        Self {
+            key: Arc::new(key),
+            kid,
+        }
+    }
+
     /// Generates a new RSA key pair and returns a `KeySet` with the private key.
     pub fn generate() -> Self {
+        Self::generate_for(Uuid::now_v7())
+    }
+
+    fn generate_for(kid: Uuid) -> Self {
         Self {
             key: Arc::new(SigningWebKey::RS256(rsa::pkcs1v15::SigningKey::new(
                 PrivateKey::generate(),
             ))),
-            kid: Uuid::new_v4(),
+            kid,
         }
+    }
+
+    /// Returns the key ID of this key set.
+    pub fn kid(&self) -> Uuid {
+        self.kid
     }
 
     /// Returns the shared `KeySet` instance.
     pub fn keys() -> &'static KeySet {
-        static KEYS: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
-        &KEYS
+        static KEYS: LazyKeySet = LazyKeySet::new("shared");
+        KEYS.get()
     }
 
     /// Returns the JWKS for this key set.
@@ -72,6 +134,16 @@ impl KeySet {
                 .to_string(),
             _ => panic!("unsupported signing key type"),
         }
+    }
+
+    /// Creates a new `KeySet` from a PEM-encoded private key.
+    pub fn from_pem(pem: &str, kid: Uuid) -> Self {
+        let key = SigningWebKey::RS256(
+            rsa::PrivateKey::from_pkcs8_pem(pem)
+                .expect("decode private key")
+                .into(),
+        );
+        Self::new(key, kid)
     }
 }
 

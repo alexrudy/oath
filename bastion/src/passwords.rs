@@ -1,6 +1,6 @@
-use std::fmt;
+use std::{fmt, sync::LazyLock};
 
-use argon2::{Argon2, PasswordHasher, PasswordVerifier};
+use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
 use der::zeroize::ZeroizeOnDrop;
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
@@ -22,10 +22,25 @@ impl fmt::Debug for PasswordHash {
     }
 }
 
+static ARGON2: LazyLock<Argon2<'static>> = LazyLock::new(|| {
+    if cfg!(any(test, feature = "testing")) {
+        let params = Params::new(
+            8, // memory cost in KiB
+            1, // iterations
+            1, // parallelism
+            None,
+        )
+        .unwrap();
+
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+    } else {
+        Argon2::default()
+    }
+});
+
 impl PasswordHash {
     fn new(password: &[u8]) -> Result<Self, crate::error::Error> {
-        let argon2 = Argon2::default();
-        let password_hash = argon2
+        let password_hash = ARGON2
             .hash_password(password)
             .map_err(|e| crate::error::Error::internal(e.to_string()))?
             .to_string();
@@ -54,7 +69,7 @@ impl PasswordHash {
         let parsed_hash = argon2::PasswordHash::new(&self.0)
             .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
 
-        Argon2::default()
+        ARGON2
             .verify_password(code.as_bytes(), &parsed_hash)
             .map_err(|_| PasswordError::Invalid)?;
         Ok(())
@@ -69,7 +84,7 @@ impl PasswordHash {
         let parsed_hash = argon2::PasswordHash::new(&self.0)
             .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
 
-        Argon2::default()
+        ARGON2
             .verify_password(password.as_bytes(), &parsed_hash)
             .map_err(|_| PasswordError::Invalid)?;
         Ok(())

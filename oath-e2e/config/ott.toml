@@ -1,0 +1,34 @@
+# ott's configuration for the e2e demo (see oath-e2e/README.md).
+#
+# This file is static. oath-e2e overrides what varies per run through OTT_* environment
+# variables (`__` separates nested keys): the client secret Bastion issues and the log
+# directory always, and the port and origins when --ott-port or --bastion-port is given.
+# Set any other OTT_* variable yourself to override anything here.
+#
+# `sessions.key` is left out: ott makes a random one at startup.
+
+[oath]
+# http://127.0.0.1 is not https.
+secure_cookies = false
+
+[provider]
+client_id = "ott"
+# client_secret comes from OTT_PROVIDER__CLIENT_SECRET.
+provider_name = "Bastion"
+external_origin = "http://127.0.0.1:3000"
+
+[provider.endpoints]
+# ott finds the endpoints and signing keys through Bastion's discovery document.
+issuer = "http://localhost:3100"
+
+[server]
+bind_addr = "127.0.0.1:3000"
+
+[tracing.console]
+enabled = false
+
+[tracing.file]
+filter = "info,ott=debug,oath=debug,tower_http=info"
+directory = "."
+name = "ott.log"
+rotation = "never"

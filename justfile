@@ -64,9 +64,9 @@ e2e-smoke:
 alias t := test
 
 # Run the test suite with one TLS backend (see `tls`); args filter by test name.
-test *args:
-    just test-build {{ args }}
-    just test-run {{ args }}
+test:
+    just test-build
+    just test-run --no-fail-fast
 
 test-run *args:
     cargo +{{ rust }} nextest run --workspace --features {{ tls }} {{ args }}
@@ -77,6 +77,10 @@ test-build *args:
 # Test a single TLS-dependent crate, e.g. `just test-crate oath`.
 test-crate crate *args:
     cargo +{{ rust }} test -p {{ crate }} --features {{ tls }} {{ args }}
+
+[env("RUST_LOG", "axum=trace,oath_redirect=trace,toasty=info,oath=trace,bastion=trace,debug")]
+test-interop *args:
+    cargo +{{ rust }} nextest run -p oath-interop {{ args }}
 
 # Run coverage tests (single TLS backend, see `tls`)
 coverage:

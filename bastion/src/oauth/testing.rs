@@ -1,11 +1,10 @@
 //! Test fixtures for trusted publishing: a stand-in for the external OIDC
 //! issuer (GitHub), and a way to read what the server logs.
 
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use oath_testing::jwt::KeySet;
+use oath_testing::jwt::{KeySet, LazyKeySet};
 use uuid::Uuid;
 
 use crate::models::{TrustedIssuer, TrustedPublisher};
@@ -13,8 +12,8 @@ use crate::models::{TrustedIssuer, TrustedPublisher};
 pub(crate) use crate::testing::trust_keys;
 
 /// Key generation is slow, so the two keys are made once for the whole test run.
-static TRUSTED: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
-static OTHER: LazyLock<KeySet> = LazyLock::new(KeySet::generate);
+static TRUSTED: LazyKeySet = LazyKeySet::new("shared.pem");
+static OTHER: LazyKeySet = LazyKeySet::new("other.pem");
 
 pub trait TrustedKeySet {
     fn trusted() -> &'static Self;
@@ -26,12 +25,12 @@ pub trait TrustedKeySet {
 impl TrustedKeySet for KeySet {
     /// Returns the trusted key set for testing purposes.
     fn trusted() -> &'static KeySet {
-        &TRUSTED
+        TRUSTED.get()
     }
 
     /// Returns the other key set for testing purposes.
     fn untrusted() -> &'static KeySet {
-        &OTHER
+        OTHER.get()
     }
 
     /// The claims of a well-formed GitHub Actions token, valid now.

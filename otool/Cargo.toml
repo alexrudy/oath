@@ -26,6 +26,7 @@ http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 oath = { workspace = true, features = ["server"] }
 oath-redirect = { workspace = true }
+oath-tracing = { workspace = true }
 oath-types = { workspace = true }
 olite = { workspace = true, optional = true }
 ovalkey = { workspace = true, optional = true }

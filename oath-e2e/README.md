@@ -21,17 +21,52 @@ and you land on ott's profile page.
 
 ## What it does
 
-1. Writes `bastion.toml` and seeds Bastion through its own CLI: a confidential client for
-   ott, and a registration link for the user.
+1. Copies the static configuration, `config/bastion.toml` and `config/ott.toml`, into the work
+   dir, and seeds Bastion through its own CLI: a confidential client for ott, and a
+   registration link for the user.
 2. Starts Bastion, then completes the registration (over HTTP, as the page would).
-3. Writes `ott.toml` from the client secret that was just issued and a new cookie key,
-   starts ott, and lets it discover Bastion's endpoints and keys.
+3. Starts ott, with the client secret that was just issued, and lets it discover Bastion's
+   endpoints and keys.
 4. For `up`, prints the banner and waits. For `smoke`, walks the login:
    sign in to Bastion, start at ott, consent, follow the callback, and check ott's profile
    page shows the user. A replayed callback must be refused.
 
-Everything it writes is under `target/e2e/` and is recreated on each run, along with
-`bastion.log` and `ott.log`.
+## Configuration
+
+The two files in `config/` are static: the default ports, origins, and the demo settings
+(password accounts, no emailed codes, insecure cookies for plain `http`). Whatever differs
+on a run is passed as an environment variable, which both servers apply over their file
+(`__` separates nested keys):
+
+| Variable | Why |
+|---|---|
+| `BASTION_DATABASE__PATH`, `BASTION_TRACING__FILE__DIRECTORY` | the run's work dir |
+| `BASTION_SERVER__PORT`, `BASTION_SERVER__ORIGIN`, `BASTION_WEBAUTHN__ORIGIN`, `BASTION_OAUTH__ISSUER` | the ports in use |
+| `OTT_PROVIDER__CLIENT_SECRET` | issued by Bastion during seeding |
+| `OTT_PROVIDER__EXTERNAL_ORIGIN`, `OTT_PROVIDER__ENDPOINTS__ISSUER`, `OTT_SERVER__BIND_ADDR`, `OTT_TRACING__FILE__DIRECTORY` | the ports in use, the work dir |
+
+Variables you set yourself reach the servers too, and win over the file, but not over the
+ones above. For example, `BASTION_SITE__NAME="My IdP"` or `OTT_OATH__SCOPES="openid"`. (The
+demo settings in the files are load-bearing: the tool completes the registration itself, so
+turning off `allow_insecure`, which would require an emailed code, makes startup fail.)
+
+## Logging
+
+Both servers log through their `[tracing]` configuration, to files, so the terminal stays
+quiet: `target/e2e/bastion.log` and `target/e2e/ott.log`.
+
+```sh
+tail -f target/e2e/bastion.log target/e2e/ott.log
+just e2e                      # or: oath-e2e up --log-filter debug
+E2E_LOG=info,oath=trace just e2e
+```
+
+`--log-filter` (or `E2E_LOG`) sets the filter of both files, in `RUST_LOG` syntax. For one
+server, set its own variable, such as `OTT_TRACING__FILE__FILTER=trace`; that beats the
+default in the file. Anything the servers print outside tracing, such as a panic, goes to
+`bastion.stderr` and `ott.stderr`. When a run fails, the tail of all four is printed.
+
+Everything lives under `target/e2e/` and is recreated on each run.
 
 ## Options
 
@@ -43,6 +78,7 @@ Each is a flag or an environment variable (`oath-e2e up --help`):
 | `--ott-port` | `E2E_OTT_PORT` | 3000 |
 | `--bin-dir` | `E2E_BIN` | the directory `oath-e2e` is in |
 | `--work-dir` | `E2E_WORK` | `e2e/` beside that directory |
+| `--log-filter` | `E2E_LOG` | from `config/*.toml` |
 
 Bastion is `localhost` and ott is `127.0.0.1` on purpose: a browser shares cookies between
 the ports of one host, so the two would overwrite each other's session cookies.

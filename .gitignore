@@ -2,3 +2,4 @@
 .cargo/
 /data
 *.db
+flamegraph.svg

@@ -27,6 +27,7 @@ use oath_types::grant::{
     AuthorizationCodeRequest, AuthorizationRequest, ClientCredentials, GrantRequest,
     RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
+use oath_types::oidc::UserInfo;
 use oath_types::token::{
     ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
     TokenType,
@@ -143,7 +144,7 @@ async fn extract_actor<T>(
 where
     T: DeserializeOwned,
 {
-    let token = bearer_token(&req.headers())?.map(|t| Cow::Owned(t.into()));
+    let token = bearer_token(req.headers())?.map(|t| Cow::Owned(t.into()));
 
     match req.extract().await {
         Ok(RawForm(form)) => {
@@ -166,11 +167,11 @@ where
                 let actor = actor(&token, state).await?;
                 Ok((actor, payload))
             } else {
-                Err(Error::unauthorized().into())
+                Err(Error::unauthorized())
             }
         }
-        Err(_) if token.is_none() => Err(Error::unauthorized().into()),
-        Err(_) => Err(Error::invalid_request("unprocessable form").into()),
+        Err(_) if token.is_none() => Err(Error::unauthorized()),
+        Err(_) => Err(Error::invalid_request("unprocessable form")),
     }
 }
 
@@ -920,19 +921,6 @@ pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
 // UserInfo Endpoint
 // ============================================================================
 
-/// OIDC UserInfo response
-#[derive(Debug, Serialize)]
-pub struct UserInfoResponse {
-    /// Subject — the stable account identifier (UUID), matching the ID token `sub`
-    pub sub: String,
-    /// End-user's email (when the `email` scope was granted)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    /// Whether the email is verified
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub email_verified: Option<bool>,
-}
-
 /// OIDC UserInfo endpoint
 ///
 /// Returns claims about the authenticated end-user. Requires a Bearer access token
@@ -944,7 +932,7 @@ pub struct UserInfoResponse {
 pub async fn userinfo(
     State(state): State<AppState>,
     AuthenticatedOAuthActor(actor, _): AuthenticatedOAuthActor<()>,
-) -> Result<Json<UserInfoResponse>> {
+) -> Result<Json<UserInfo>> {
     if actor.kind != ActorKind::User {
         return Err(Error::unauthorized());
     }
@@ -962,7 +950,7 @@ pub async fn userinfo(
         (None, None)
     };
 
-    Ok(Json(UserInfoResponse {
+    Ok(Json(UserInfo {
         sub: account.id.to_string(),
         email,
         email_verified,

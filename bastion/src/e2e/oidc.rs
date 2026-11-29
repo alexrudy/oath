@@ -345,7 +345,7 @@ async fn a_revoked_token_stops_working() {
     let revoked = app
         .server
         .post("/api/oauth/revoke")
-        .authorization(&basic("web-app", &secret))
+        .authorization(basic("web-app", &secret))
         .form(&RevokeBody {
             token: access_token,
         })
@@ -358,7 +358,7 @@ async fn a_revoked_token_stops_working() {
     let again = app
         .server
         .post("/api/oauth/revoke")
-        .authorization(&basic("web-app", &secret))
+        .authorization(basic("web-app", &secret))
         .form(&RevokeBody {
             token: access_token,
         })

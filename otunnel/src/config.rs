@@ -24,6 +24,9 @@ pub struct Config {
     pub server: ServerConfig,
     #[serde(default)]
     pub proxy: ProxyConfig,
+    /// Console and file logging.
+    #[serde(default)]
+    pub tracing: otool::telemetry::TracingConfig,
 }
 
 impl Config {

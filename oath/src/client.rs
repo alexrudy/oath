@@ -40,10 +40,11 @@ use std::time::Duration;
 
 use api_client::ApiClient;
 use api_client::request::RequestBuilder;
-use api_client::response::Response;
+use api_client::response::{Response, ResponseBodyExt as _, ResponseExt as _};
 use http::header::{HeaderName, HeaderValue};
 use http::{Method, Uri};
 use hyperdriver::Body;
+use oath_types::oidc::UserInfo;
 use oath_types::token::{RefreshToken, TokenResponse, TokenSet};
 use serde::Serialize;
 use tokio::sync::Mutex;
@@ -231,6 +232,45 @@ impl OAuth2Client {
         let set = TokenSet::from_response(response, CLOCK_DRIFT_OFFSET);
         self.api.refresh_auth(AccessTokenAuth(set.access_token));
         Ok(())
+    }
+
+    /// Get the user info for the current token.
+    pub async fn userinfo(&self) -> Result<UserInfo, Error> {
+        let response = self
+            .get(
+                self.endpoint
+                    .userinfo_uri()
+                    .ok_or_else(|| {
+                        Error::Metadata(crate::error::MetadataError::MissingField(
+                            "userinfo_endpoint",
+                        ))
+                    })?
+                    .path_and_query()
+                    .map(|pq| pq.as_str())
+                    .unwrap_or_default(),
+            )
+            .body(Body::empty())
+            .send()
+            .await?
+            .error_for_status()
+            .await
+            .map_err(|error| Error::BadResponse {
+                status: error.status,
+                body: error.message,
+                url: "/userinfo".to_string(),
+            })?;
+
+        let url = response.uri().to_string();
+        let text = response
+            .text()
+            .await
+            .map_err(|e| Error::Transport(api_client::Error::ResponseBody(e)))?;
+        let userinfo: UserInfo = serde_json::from_str(&text).map_err(|e| Error::Deserialize {
+            source: e,
+            body: text,
+            url,
+        })?;
+        Ok(userinfo)
     }
 
     fn access_token_expired(&self) -> bool {

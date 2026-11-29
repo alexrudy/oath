@@ -43,6 +43,7 @@ oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
 oath-testing = { workspace = true, optional = true }
+oath-tracing.workspace = true
 oath-types.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true

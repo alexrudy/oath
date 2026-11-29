@@ -3,6 +3,7 @@
 pub mod discovery;
 pub mod grant;
 pub mod nonce;
+pub mod oidc;
 pub mod scopes;
 pub mod token;
 pub mod uri;

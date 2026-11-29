@@ -45,10 +45,9 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
-    otool::telemetry::init_tracing("info,ott=debug,tower_http=info");
-
     let args = Cli::parse();
     let config = Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
+    let _tracing = otool::telemetry::init(&config.tracing).wrap_err("initializing tracing")?;
     tracing::debug!(?config, "loaded configuration");
 
     let state = OtoolState::<AppUser>::new(config.oath, config.providers, config.sessions)
