@@ -29,11 +29,19 @@ pub struct OAuthProviderConfig {
     #[serde(default)]
     pub scopes: Option<ScopeSet>,
 
-    /// Whether to validate ID tokens and provide them with token sets
+    /// Whether to validate ID tokens and provide them with token sets.
+    ///
+    /// On by default: a login that trusts an ID token should check its signature, so
+    /// the provider's keys (its `jwks_uri`) are fetched at startup. A provider found by
+    /// discovery that publishes no `jwks_uri` is used without keys, and then can't
+    /// return an ID token that is accepted. Set this to `false` to skip fetching the
+    /// keys, for a provider that only speaks OAuth2.
+    ///
+    /// With explicit endpoints, the keys are fetched when `jwks_uri` is set, whatever this says.
     #[serde(
-        default,
+        default = "default_validate_id_tokens",
         deserialize_with = "bool_or_string::deserialize",
-        skip_serializing_if = "std::ops::Not::not"
+        skip_serializing_if = "is_true"
     )]
     pub validate_id_tokens: bool,
 
@@ -111,6 +119,14 @@ impl std::str::FromStr for IssParameter {
 #[error("invalid iss parameter policy {0:?}: expected auto, required, or ignored")]
 pub struct InvalidIssParameter(String);
 
+fn default_validate_id_tokens() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 impl OAuthProviderConfig {
     /// Public redirect URI sent in the authorization request: the
     /// configured `external_origin` joined to `callback_path`.
@@ -163,17 +179,20 @@ impl OAuthProviderConfig {
                     "discovery succeeded",
                 );
 
-                let keys = if self.validate_id_tokens {
-                    let uri = parse_uri(
-                        metadata.jwks_uri.as_deref().ok_or_else(|| {
-                            Error::Metadata(MetadataError::MissingField("jwks_uri"))
-                        })?,
-                        "jwks_uri",
-                    )
-                    .map_err(MetadataError::InvalidUri)?;
-                    Some(crate::discovery::fetch_jwks(uri).await?)
-                } else {
-                    None
+                let keys = match (self.validate_id_tokens, metadata.jwks_uri.as_deref()) {
+                    (true, Some(jwks_uri)) => {
+                        let uri =
+                            parse_uri(jwks_uri, "jwks_uri").map_err(MetadataError::InvalidUri)?;
+                        Some(crate::discovery::fetch_jwks(uri).await?)
+                    }
+                    (true, None) => {
+                        tracing::warn!(
+                            %issuer,
+                            "discovery document has no jwks_uri; ID tokens can't be validated"
+                        );
+                        None
+                    }
+                    (false, _) => None,
                 };
 
                 let mut builder = builder.from_metadata(&metadata)?;
@@ -357,6 +376,50 @@ mod tests {
         assert_eq!(
             cfg.redirect_uri("/sso/callback").unwrap().to_string(),
             "/sso/callback",
+        );
+    }
+
+    #[test]
+    fn id_tokens_are_validated_unless_turned_off() {
+        let parse = |extra: serde_json::Value| {
+            let mut config = serde_json::json!({
+                "provider_name": "Test",
+                "client_id": "c",
+                "endpoints": { "issuer": "https://issuer.example.com" },
+            });
+            if !extra.is_null() {
+                config["validate_id_tokens"] = extra;
+            }
+            serde_json::from_value::<OAuthProviderConfig>(config)
+                .unwrap()
+                .validate_id_tokens
+        };
+
+        assert!(parse(serde_json::Value::Null), "on by default");
+        assert!(parse(serde_json::json!(true)));
+        assert!(parse(serde_json::json!("true")));
+        assert!(!parse(serde_json::json!(false)));
+        assert!(!parse(serde_json::json!("false")), "env vars are strings");
+    }
+
+    #[test]
+    fn only_the_non_default_is_written_back() {
+        let mut config = config(Some("https://app.example.com"));
+        config.validate_id_tokens = true;
+        assert!(
+            !serde_json::to_string(&config)
+                .unwrap()
+                .contains("validate_id_tokens"),
+            "the default is left out"
+        );
+
+        config.validate_id_tokens = false;
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["validate_id_tokens"], false);
+        let back: OAuthProviderConfig = serde_json::from_value(json).unwrap();
+        assert!(
+            !back.validate_id_tokens,
+            "an explicit false survives a round trip"
         );
     }
 }

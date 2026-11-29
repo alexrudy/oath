@@ -1,0 +1,23 @@
+[package]
+name = "oath-e2e"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Runs Bastion and ott as real processes, wired together, for a browser demo or a smoke test"
+
+[dependencies]
+clap = { workspace = true, features = ["env"] }
+eyre.workspace = true
+form_urlencoded.workspace = true
+http.workspace = true
+hyperdriver = { workspace = true, features = ["tls-ring"] }
+oath-testing.workspace = true
+otool.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "signal", "time", "net"] }
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "bastion",
     "oath",
+    "oath-e2e",
     "oath-interop",
     "oath-jwks",
     "oath-redirect",

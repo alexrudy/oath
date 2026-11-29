@@ -2596,6 +2596,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oath-e2e"
+version = "0.11.0"
+dependencies = [
+ "clap",
+ "eyre",
+ "form_urlencoded",
+ "http",
+ "hyperdriver",
+ "oath-testing",
+ "otool",
+ "serde_json",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "oath-interop"
 version = "0.11.0"
 dependencies = [

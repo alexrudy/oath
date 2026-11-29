@@ -51,6 +51,16 @@ msrv:
     cargo +{{ msrv }} check --target-dir target/msrv/ --all-targets --all-features
     cargo +{{ msrv }} doc --target-dir target/msrv/ --all-features --no-deps
 
+# Run Bastion and ott as real processes for a browser demo (Ctrl-C stops both). See oath-e2e.
+e2e:
+    cargo +{{ rust }} build -p bastion -p ott -p oath-e2e
+    target/debug/oath-e2e up
+
+# As `e2e`, but sign in over HTTP and exit; non-zero if the login fails.
+e2e-smoke:
+    cargo +{{ rust }} build -p bastion -p ott -p oath-e2e
+    target/debug/oath-e2e smoke
+
 alias t := test
 
 # Run the test suite with one TLS backend (see `tls`); args filter by test name.

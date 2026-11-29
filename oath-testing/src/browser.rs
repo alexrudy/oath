@@ -157,6 +157,14 @@ impl TestBrowser {
         self
     }
 
+    /// Mount a server that is really listening at `addr`, for `authority`.
+    ///
+    /// The browser still sees `authority` (cookies are kept per authority, redirects
+    /// are matched on it), so `localhost` and `127.0.0.1` can front servers on one machine.
+    pub fn mount_remote(&mut self, authority: &str, addr: std::net::SocketAddr) -> &mut Self {
+        self.mount(authority, crate::remote::Remote::new(addr))
+    }
+
     /// Change how many redirects a navigation may follow.
     pub fn max_redirects(&mut self, max: usize) -> &mut Self {
         self.max_redirects = max;
