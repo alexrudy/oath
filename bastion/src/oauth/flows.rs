@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use crate::auth::middleware::{AuthenticatedClient, ValidatedClient};
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
 use crate::models::authorization::AuthorizationInfo;
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
+use crate::oauth::access::{AuthenticatedClient, ValidatedClient};
 use crate::passwords::Password;
 use http::Uri;
 use http::uri::Authority;

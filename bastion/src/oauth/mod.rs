@@ -1,5 +1,6 @@
 //! OAuth2 implementation
 
+pub mod access;
 pub mod flows;
 pub mod handlers;
 pub mod jwks;
