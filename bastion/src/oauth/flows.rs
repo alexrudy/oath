@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::auth::middleware::AuthenticatedClient;
+use crate::auth::middleware::{AuthenticatedClient, ValidatedClient};
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
@@ -67,6 +67,37 @@ impl OAuth2Manager {
     /// Look up a registered client (cached). Errors with `InvalidClient` if unknown.
     pub async fn client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
         self.get_client(db, client_id).await
+    }
+
+    pub async fn validate_client(
+        &self,
+        db: &Database,
+        credentials: &ClientCredentials,
+    ) -> Result<ValidatedClient> {
+        let client =
+            self.get_client(db, &credentials.client_id)
+                .await
+                .map_err(|error| match error {
+                    Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
+                        Error::unauthorized()
+                    }
+                    other => other,
+                })?;
+
+        if client.is_confidential()
+            && !credentials
+                .client_secret
+                .as_deref()
+                .is_some_and(|s| client.verify_secret(s))
+        {
+            tracing::debug!(client_id=%credentials.client_id, "Confidential client failed to authenticate");
+            return Err(Error::unauthorized().into());
+        }
+
+        Ok(ValidatedClient {
+            client_id: credentials.client_id.clone(),
+            confidential: client.is_confidential(),
+        })
     }
 
     pub async fn authenticate_client(

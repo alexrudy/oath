@@ -508,6 +508,34 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ValidatedClient {
+    pub client_id: String,
+    pub confidential: bool,
+}
+
+impl FromRequestParts<AppState> for ValidatedClient {
+    type Rejection = ClientRejection;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let creds = ClientCredentials::extract_any(&parts.headers)
+            .map_err(|_| Error::unauthorized())?
+            .ok_or_else(Error::unauthorized)?;
+
+        // A client that does not exist is refused like one with the wrong secret.
+        let client = state
+            .oauth_manager
+            .validate_client(&state.db, &creds)
+            .await
+            .map_err(|_| Error::unauthorized())?;
+
+        Ok(client)
+    }
+}
+
 /// Represents the client authentication credentials for an OAuth request.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]

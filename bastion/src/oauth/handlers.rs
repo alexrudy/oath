@@ -2,6 +2,7 @@
 
 use crate::auth::middleware::{
     ActorKind, AuthenticatedActor, AuthenticatedClient, AuthenticatedUser, ClientRejection,
+    ValidatedClient,
 };
 use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
@@ -44,6 +45,45 @@ impl HasClientCredentials for TokenQuery {
     }
 }
 
+async fn extract_credentials<T>(req: Request) -> Result<(T, ClientCredentials), ClientRejection>
+where
+    T: HasClientCredentials + DeserializeOwned,
+{
+    let creds = ClientCredentials::extract_any(req.headers()).map_err(|error| {
+        tracing::trace!("Error extracting client credentials: {}", error);
+        Error::unauthorized()
+    })?;
+
+    let body = match req.extract().await {
+        Ok(RawForm(bytes)) => bytes,
+        Err(error) if creds.is_none() => {
+            tracing::trace!("Error extracting client credentials from body: {}", error);
+            return Err(Error::unauthorized().into());
+        }
+        Err(error) => {
+            tracing::trace!("Error extracting client credentials from body: {}", error);
+            return Err(Error::invalid_request("unprocessable form").into());
+        }
+    };
+
+    let payload: T = serde_urlencoded::from_bytes(&body).map_err(|error| {
+        tracing::trace!("Error parsing client credentials: {}", error);
+        if creds.is_none() {
+            Error::unauthorized()
+        } else {
+            Error::invalid_request("unprocessable form")
+        }
+    })?;
+
+    let creds = creds
+        .or_else(|| payload.client_credentials())
+        .ok_or(Error::unauthorized())?;
+
+    Ok((payload, creds))
+}
+
+/// Validate and authenticat the client. This will reject public clients
+/// entirely.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOAuthClient<T>(pub AuthenticatedClient, pub T);
 
@@ -54,41 +94,34 @@ where
     type Rejection = ClientRejection;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-        let creds = ClientCredentials::extract_any(req.headers()).map_err(|error| {
-            tracing::trace!("Error extracting client credentials: {}", error);
-            Error::unauthorized()
-        })?;
-
-        let body = match req.extract().await {
-            Ok(RawForm(bytes)) => bytes,
-            Err(error) if creds.is_none() => {
-                tracing::trace!("Error extracting client credentials from body: {}", error);
-                return Err(Error::unauthorized().into());
-            }
-            Err(error) => {
-                tracing::trace!("Error extracting client credentials from body: {}", error);
-                return Err(Error::invalid_request("unprocessable form").into());
-            }
-        };
-
-        let payload: T = serde_urlencoded::from_bytes(&body).map_err(|error| {
-            tracing::trace!("Error parsing client credentials: {}", error);
-            if creds.is_none() {
-                Error::unauthorized()
-            } else {
-                Error::invalid_request("unprocessable form")
-            }
-        })?;
-
-        let creds = creds
-            .or_else(|| payload.client_credentials())
-            .ok_or(Error::unauthorized())?;
+        let (payload, creds) = extract_credentials(req).await?;
 
         let client = state
             .oauth_manager
             .authenticate_client(&state.db, &creds)
             .await?;
         Ok(AuthenticatedOAuthClient(client, payload))
+    }
+}
+
+/// Validate the client. For public clients, no authentication is performed.
+#[derive(Debug, Clone)]
+pub struct ValidatedOAuthClient<T>(pub ValidatedClient, pub T);
+
+impl<T> FromRequest<AppState> for ValidatedOAuthClient<T>
+where
+    T: HasClientCredentials + DeserializeOwned + Send + 'static,
+{
+    type Rejection = ClientRejection;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let (payload, creds) = extract_credentials(req).await?;
+
+        let client = state
+            .oauth_manager
+            .validate_client(&state.db, &creds)
+            .await?;
+        Ok(ValidatedOAuthClient(client, payload))
     }
 }
 
@@ -627,6 +660,15 @@ pub struct RevokeRequest {
     #[serde(default)]
     #[allow(dead_code)]
     pub token_type_hint: Option<String>,
+
+    #[serde(default, flatten)]
+    pub client: Option<ClientCredentials>,
+}
+
+impl HasClientCredentials for RevokeRequest {
+    fn client_credentials(&self) -> Option<ClientCredentials> {
+        self.client.clone()
+    }
 }
 
 /// OAuth2 token revocation endpoint
@@ -635,7 +677,7 @@ pub struct RevokeRequest {
 #[tracing::instrument(skip(state, req))]
 pub async fn revoke(
     State(state): State<AppState>,
-    Form(req): Form<RevokeRequest>,
+    ValidatedOAuthClient(client, req): ValidatedOAuthClient<RevokeRequest>,
 ) -> Result<StatusCode> {
     tracing::info!("Token revocation request");
 
@@ -646,10 +688,18 @@ pub async fn revoke(
         .await
     {
         Ok(claims) => {
-            state
-                .token_manager
-                .revoke_token(&state.db, claims.jti)
-                .await?;
+            if let Some(ati) = claims.access_token_identifier {
+                state
+                    .token_manager
+                    .revoke_tokens(&state.db, &[claims.jti, ati])
+                    .await?;
+            } else {
+                state
+                    .token_manager
+                    .revoke_token(&state.db, claims.jti)
+                    .await?;
+            }
+
             tracing::info!(jti = %claims.jti, "Token revoked");
             Ok(StatusCode::OK)
         }

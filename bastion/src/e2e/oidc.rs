@@ -11,6 +11,15 @@ use oath_types::ScopeSet;
 
 use super::support::TestApp;
 
+/// HTTP Basic credentials for a client.
+fn basic(client_id: &str, secret: &str) -> String {
+    use base64::Engine;
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{secret}"))
+    )
+}
+
 #[derive(Serialize)]
 struct TokenBody<'a> {
     grant_type: &'a str,
@@ -328,6 +337,7 @@ async fn a_revoked_token_stops_working() {
     let revoked = app
         .server
         .post("/api/oauth/revoke")
+        .authorization(&basic("web-app", &secret))
         .form(&RevokeBody {
             token: access_token,
         })
@@ -340,6 +350,7 @@ async fn a_revoked_token_stops_working() {
     let again = app
         .server
         .post("/api/oauth/revoke")
+        .authorization(&basic("web-app", &secret))
         .form(&RevokeBody {
             token: access_token,
         })

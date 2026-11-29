@@ -346,6 +346,11 @@ async fn a_refresh_token_does_not_authenticate_requests() {
 async fn a_revoked_token_is_refused() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
+    let secret = fx
+        .app
+        .register_client("web-app", "app.test", "test web app", false)
+        .await;
+    assert_eq!(secret, None, "secret returned for public client");
     let token = fx.access_token(account.id, None);
 
     let ok = fx
@@ -358,7 +363,7 @@ async fn a_revoked_token_is_refused() {
     let revoked = fx
         .server
         .post("/api/oauth/revoke")
-        .form(&json!({ "token": token.revealed() }))
+        .form(&json!({ "token": token.revealed(), "client_id": "web-app" }))
         .await;
     assert_eq!(revoked.status_code(), StatusCode::OK);
 
@@ -764,6 +769,7 @@ async fn introspection_reports_bad_tokens_as_inactive() {
     let revoked = fx.access_token(account.id, None);
     fx.server
         .post("/api/oauth/revoke")
+        .authorization(&authorization)
         .form(&json!({ "token": revoked.revealed() }))
         .await;
 
