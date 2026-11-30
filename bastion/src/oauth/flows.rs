@@ -1,5 +1,6 @@
 //! OAuth2 authorization code flow implementation
 
+use crate::models::AccountId;
 use std::time::Duration;
 
 use crate::config::Config;
@@ -18,7 +19,6 @@ use oath_types::token::OAuthErrorCode;
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use uuid::Uuid;
 
 pub const BASTION_CLIENT_PREFIX: &str = "bastion:";
 
@@ -172,7 +172,7 @@ impl OAuth2Manager {
     pub async fn create_authorization_code(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: String,
         redirect_uri: Uri,
         params: GrantParameters,
@@ -275,7 +275,7 @@ impl OAuth2Manager {
     pub async fn authorize_client(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: String,
         scopes: &ScopeSet,
     ) -> Result<Authorization> {
@@ -306,7 +306,7 @@ impl OAuth2Manager {
     pub async fn is_client_authorized(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: &str,
     ) -> Result<bool> {
         // Validate the client
@@ -321,7 +321,7 @@ impl OAuth2Manager {
     pub async fn get_authorization(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: &str,
     ) -> Result<Authorization> {
         // Validate the client
@@ -471,7 +471,7 @@ impl OAuth2Manager {
     pub async fn revoke_authorization(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: &str,
     ) -> Result<()> {
         tracing::info!(
@@ -496,7 +496,7 @@ impl OAuth2Manager {
     pub async fn list_authorizations(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
     ) -> Result<Vec<AuthorizationInfo>> {
         let mut authorizations = Vec::new();
         for auth in db.authorizations().list(account_id).await? {
@@ -555,9 +555,10 @@ fn generate_authorization_code() -> String {
 mod tests {
     use super::*;
     use crate::models::Account;
+    use uuid::Uuid;
 
     const EMAIL: &str = "test@example.com";
-    const ACCOUNT: Uuid = Uuid::from_u128(1);
+    const ACCOUNT: AccountId = AccountId::new(Uuid::from_u128(1));
 
     /// A migrated in-memory database holding one account and one public client.
     async fn setup() -> (OAuth2Manager, Database, OAuthClient) {
@@ -735,7 +736,7 @@ mod tests {
         let error = manager
             .authorize_client(
                 &db,
-                Uuid::now_v7(),
+                AccountId::generate(),
                 client.client_id.clone(),
                 &ScopeSet::default(),
             )

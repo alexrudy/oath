@@ -2,6 +2,7 @@
 
 use crate::auth::middleware::{ActorKind, AuthenticatedUser};
 use crate::error::{Error, OAuthError, Result};
+use crate::models::AccountId;
 use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
@@ -489,7 +490,7 @@ async fn handle_refresh_token_grant(
     // Reload the account the token was issued to, to confirm it is still active.
     // The token names it by id, so a token issued to an account that was deleted
     // does not reach a new account that took over its email.
-    let account_id = claims.account_id().ok_or_else(|| {
+    let account_id = claims.account_id().map(AccountId::new).ok_or_else(|| {
         OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&claims.aud)
             .context("refresh token subject is not an account")
@@ -800,7 +801,7 @@ pub async fn userinfo(
     // The extractor has checked that the account is active; load it for its email.
     let account = state
         .account_manager
-        .load_account(&state.db, actor.id)
+        .load_account(&state.db, actor.account.ok_or_else(Error::unauthorized)?)
         .await?;
 
     let (email, email_verified) = if actor.scope.has(&Scope::EMAIL) {
@@ -843,7 +844,7 @@ mod tests {
     fn grant_for(client_id: &str) -> AuthorizationGrant {
         AuthorizationGrant::new(
             "code".into(),
-            uuid::Uuid::now_v7(),
+            AccountId::generate(),
             client_id.into(),
             "https://app.example.com/cb".into(),
             Duration::from_mins(10),

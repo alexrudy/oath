@@ -17,6 +17,7 @@
 //! request carries no credentials of that kind, but a credential that is
 //! present and bad is still an error, never a silent downgrade to anonymous.
 
+use crate::models::AccountId;
 use std::convert::Infallible;
 
 use crate::{
@@ -95,7 +96,7 @@ pub struct AuthenticatedActor {
 
     /// The account acted for: a user's own, which is `id`. A publisher acts for
     /// no account.
-    pub account: Option<Uuid>,
+    pub account: Option<AccountId>,
 
     pub kind: ActorKind,
 
@@ -133,7 +134,7 @@ impl AuthenticatedActor {
 /// A user is their account's `id`. The `email` is carried for display only.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedUser {
-    pub id: Uuid,
+    pub id: AccountId,
     pub email: String,
     pub admin: bool,
     #[serde(skip)]
@@ -144,12 +145,13 @@ impl AuthenticatedUser {
     /// The account named by an `/account/{id}/...` path segment, if this user
     /// may manage it: `@me` is the user's own account, and any other account is
     /// for administrators only.
-    pub fn manage_account(&self, account: &str) -> Result<Uuid, Error> {
+    pub fn manage_account(&self, account: &str) -> Result<AccountId, Error> {
         if account == "@me" {
             return Ok(self.id);
         }
 
-        let account = Uuid::parse_str(account)
+        let account: AccountId = account
+            .parse()
             .map_err(|_| Error::invalid_request("an account is identified by its id"))?;
         if account == self.id || self.admin {
             Ok(account)
@@ -353,7 +355,7 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
         return Err(Error::unauthorized());
     }
 
-    let (id, account, kind) = match claims.account_id() {
+    let (id, account, kind) = match claims.account_id().map(AccountId::new) {
         // Bastion's own local-access token (see `ActorKind::Local`). It is named by its
         // subject *and* audience, so a token that has only one of them is nobody's.
         None if claims.sub == LOCAL_SUBJECT => {
@@ -363,7 +365,7 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
             }
             (claims.jti, None, ActorKind::Local)
         }
-        Some(account) => (account, Some(account), ActorKind::User),
+        Some(account) => (account.uuid(), Some(account), ActorKind::User),
         None => {
             let publisher = match TrustedPublisher::id_from_subject(&claims.sub) {
                 Some(id) => state.db.trusted_publishers().get(id).await?,
@@ -425,7 +427,7 @@ pub struct AdminUser {
 }
 
 impl AdminUser {
-    pub fn id(&self) -> Uuid {
+    pub fn id(&self) -> AccountId {
         self.user.id
     }
 }
@@ -451,13 +453,13 @@ pub const COOKIE_NAME: &str = "bastion-id";
 /// The id of the account a session cookie was issued to. A cookie that does not
 /// hold an account id (say, one from before sessions were keyed by id) is no
 /// session at all.
-fn session_account_id(jar: &PrivateCookieJar<Key>) -> Option<Uuid> {
-    Uuid::parse_str(jar.get(COOKIE_NAME)?.value()).ok()
+fn session_account_id(jar: &PrivateCookieJar<Key>) -> Option<AccountId> {
+    jar.get(COOKIE_NAME)?.value().parse().ok()
 }
 
 /// The session cookie for an account. Sessions are keyed by account id, so one
 /// does not outlive its account, even if the email is later registered again.
-pub fn cookie(account_id: Uuid) -> Cookie<'static> {
+pub fn cookie(account_id: AccountId) -> Cookie<'static> {
     Cookie::build((COOKIE_NAME, account_id.to_string()))
         .path("/")
         .http_only(true)
@@ -537,6 +539,7 @@ pub fn cookie_key_from_pem(key_pem: &str) -> Result<Key, Error> {
 
 #[cfg(test)]
 mod test {
+    use crate::models::AccountId;
     use axum_extra::extract::cookie::SameSite;
     use time::Duration;
 
@@ -581,7 +584,7 @@ mod test {
 
     #[test]
     fn cookie_samesite_http_lax() {
-        let cookie = cookie(Uuid::now_v7());
+        let cookie = cookie(AccountId::generate());
         assert_eq!(cookie.same_site(), Some(SameSite::Lax));
         assert!(cookie.http_only().unwrap());
         assert_eq!(cookie.path(), Some("/"));
@@ -590,7 +593,7 @@ mod test {
 
     #[test]
     fn the_session_cookie_holds_the_account_id() {
-        let id = Uuid::now_v7();
+        let id = AccountId::generate();
         let jar = PrivateCookieJar::new(Key::generate()).add(cookie(id));
         assert_eq!(session_account_id(&jar), Some(id));
     }
@@ -608,7 +611,7 @@ mod test {
 
     fn user(admin: bool) -> AuthenticatedUser {
         AuthenticatedUser {
-            id: Uuid::now_v7(),
+            id: AccountId::generate(),
             email: "alice@example.com".into(),
             admin,
             jar: Some(PrivateCookieJar::new(Key::generate())),
@@ -632,7 +635,7 @@ mod test {
     #[test]
     fn an_admin_manages_any_account() {
         let admin = user(true);
-        let other = Uuid::now_v7();
+        let other = AccountId::generate();
         assert_eq!(admin.manage_account(&other.to_string()).unwrap(), other);
     }
 
@@ -700,9 +703,9 @@ mod test {
     }
 
     fn actor(scope: &str) -> AuthenticatedActor {
-        let id = Uuid::now_v7();
+        let id = AccountId::generate();
         AuthenticatedActor {
-            id,
+            id: id.uuid(),
             account: Some(id),
             kind: ActorKind::User,
             scope: scope.parse().unwrap(),

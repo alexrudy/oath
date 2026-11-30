@@ -1,5 +1,6 @@
 //! Account management endpoint handlers
 
+use crate::models::AccountId;
 use axum::response::Html;
 use axum::{
     Json,
@@ -207,7 +208,7 @@ pub async fn revoke_authorization(
     let revoked = state
         .db
         .authorizations()
-        .revoke_by_id(account_id.get(), req.authorization_id)
+        .revoke_by_id(account_id.id(), req.authorization_id)
         .await?;
 
     if let Some(auth) = &revoked {
@@ -240,7 +241,7 @@ pub async fn revoke_authorization(
 #[derive(Debug, Serialize)]
 pub struct AccountInfoResponse {
     /// The account's id
-    pub id: Uuid,
+    pub id: AccountId,
     /// Email address of the account
     pub email: String,
     /// Number of registered passkeys
@@ -264,11 +265,11 @@ pub async fn get_account_info(
     // Load account to get passkey count
     let account = state
         .account_manager
-        .load_account(&state.db, account_id.get())
+        .load_account(&state.db, account_id.id())
         .await?;
 
     // Count authorizations
-    let authorization_count = state.db.authorizations().count(account_id.get()).await?;
+    let authorization_count = state.db.authorizations().count(account_id.id()).await?;
 
     Ok(Json(AccountInfoResponse {
         id: account.id,
@@ -298,8 +299,8 @@ pub async fn get_account_info(
 /// * `target_id` - Id of the account to toggle
 async fn toggle_account_status_impl(
     state: &AppState,
-    admin_id: Uuid,
-    target_id: Uuid,
+    admin_id: AccountId,
+    target_id: AccountId,
 ) -> Result<()> {
     if target_id == admin_id {
         return Err(Error::invalid_request("Can't toggle current user"));
@@ -375,7 +376,11 @@ pub async fn hx_toggle_account_status(
 /// * `state` - Application state containing account manager
 /// * `admin_id` - Id of the admin performing the action
 /// * `target_id` - Id of the account to toggle
-async fn toggle_admin_status_impl(state: &AppState, admin_id: Uuid, target_id: Uuid) -> Result<()> {
+async fn toggle_admin_status_impl(
+    state: &AppState,
+    admin_id: AccountId,
+    target_id: AccountId,
+) -> Result<()> {
     if target_id == admin_id {
         return Err(Error::invalid_request("Can't toggle current user"));
     }
@@ -509,7 +514,7 @@ mod tests {
 
     #[test]
     fn test_authorization_info_conversion() {
-        let auth = Authorization::new(Uuid::now_v7(), "my-app".to_string());
+        let auth = Authorization::new(AccountId::generate(), "my-app".to_string());
         let info: AuthorizationInfo = auth.clone().into();
 
         assert_eq!(info.id, auth.id);

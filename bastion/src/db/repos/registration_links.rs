@@ -132,6 +132,7 @@ fn link_from_row(row: &RegistrationLinkRow) -> Result<RegistrationLink> {
 
 #[cfg(test)]
 mod tests {
+    use crate::models::AccountId;
     use std::time::Duration;
 
     use super::*;
@@ -190,7 +191,7 @@ mod tests {
     async fn every_link_kind_round_trips() {
         let database = database().await;
         let links = database.registration_links();
-        let account = Uuid::now_v7();
+        let account = AccountId::generate();
         let ttl = Duration::from_secs(60);
 
         let all = [

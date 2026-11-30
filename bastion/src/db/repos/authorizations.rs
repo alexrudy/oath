@@ -1,3 +1,4 @@
+use crate::models::AccountId;
 use uuid::Uuid;
 
 use crate::db::entities::{AccountRow, AuthorizationRow};
@@ -24,9 +25,9 @@ impl<'a> Authorizations<'a> {
 
     /// All of an account's authorizations, oldest grant first. An unknown
     /// account has none.
-    pub async fn list(&self, account_id: Uuid) -> Result<Vec<Authorization>> {
+    pub async fn list(&self, account_id: AccountId) -> Result<Vec<Authorization>> {
         let mut db = self.database.handle();
-        let rows = AuthorizationRow::filter_by_account_id(account_id)
+        let rows = AuthorizationRow::filter_by_account_id(account_id.uuid())
             .exec(&mut db)
             .await?;
         let mut authorizations = rows
@@ -38,22 +39,27 @@ impl<'a> Authorizations<'a> {
     }
 
     /// The account's authorization for this client, if any.
-    pub async fn get(&self, account_id: Uuid, client_id: &str) -> Result<Option<Authorization>> {
+    pub async fn get(
+        &self,
+        account_id: AccountId,
+        client_id: &str,
+    ) -> Result<Option<Authorization>> {
         let mut db = self.database.handle();
-        let row = AuthorizationRow::filter_by_account_id_and_client_id(account_id, client_id)
-            .first()
-            .exec(&mut db)
-            .await?;
+        let row =
+            AuthorizationRow::filter_by_account_id_and_client_id(account_id.uuid(), client_id)
+                .first()
+                .exec(&mut db)
+                .await?;
         row.as_ref().map(authorization_from_row).transpose()
     }
 
     /// Whether the account has authorized this client.
-    pub async fn exists(&self, account_id: Uuid, client_id: &str) -> Result<bool> {
+    pub async fn exists(&self, account_id: AccountId, client_id: &str) -> Result<bool> {
         Ok(self.get(account_id, client_id).await?.is_some())
     }
 
     /// How many applications the account has authorized.
-    pub async fn count(&self, account_id: Uuid) -> Result<usize> {
+    pub async fn count(&self, account_id: AccountId) -> Result<usize> {
         Ok(self.list(account_id).await?.len())
     }
 
@@ -65,7 +71,7 @@ impl<'a> Authorizations<'a> {
     /// given. Returns `None` if there is no such account.
     pub async fn grant(
         &self,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: &str,
         scopes: &ScopeSet,
     ) -> Result<Option<Authorization>> {
@@ -89,23 +95,24 @@ impl<'a> Authorizations<'a> {
 
         let last_used = time::to_db(new.last_used);
 
-        let row = AuthorizationRow::upsert_by_account_id_and_client_id(account_id, client_id)
-            .on_create(|row| {
-                row.id(new.id)
-                    .scopes(created_scopes.to_vec_string())
-                    .granted_at(time::to_db(new.granted_at))
-                    .last_used(last_used)
-            })
-            .on_update(|row| {
-                let row = row.last_used(last_used);
-                if scopes.is_empty() {
-                    row
-                } else {
-                    row.scopes(scopes.to_vec_string())
-                }
-            })
-            .exec(&mut tx)
-            .await?;
+        let row =
+            AuthorizationRow::upsert_by_account_id_and_client_id(account_id.uuid(), client_id)
+                .on_create(|row| {
+                    row.id(new.id)
+                        .scopes(created_scopes.to_vec_string())
+                        .granted_at(time::to_db(new.granted_at))
+                        .last_used(last_used)
+                })
+                .on_update(|row| {
+                    let row = row.last_used(last_used);
+                    if scopes.is_empty() {
+                        row
+                    } else {
+                        row.scopes(scopes.to_vec_string())
+                    }
+                })
+                .exec(&mut tx)
+                .await?;
 
         tx.commit().await?;
         authorization_from_row(&row).map(Some)
@@ -113,14 +120,15 @@ impl<'a> Authorizations<'a> {
 
     /// Revoke the account's authorization for this client. Returns whether
     /// there was one.
-    pub async fn revoke(&self, account_id: Uuid, client_id: &str) -> Result<bool> {
+    pub async fn revoke(&self, account_id: AccountId, client_id: &str) -> Result<bool> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let Some(row) = AuthorizationRow::filter_by_account_id_and_client_id(account_id, client_id)
-            .first()
-            .exec(&mut tx)
-            .await?
+        let Some(row) =
+            AuthorizationRow::filter_by_account_id_and_client_id(account_id.uuid(), client_id)
+                .first()
+                .exec(&mut tx)
+                .await?
         else {
             return Ok(false);
         };
@@ -132,7 +140,11 @@ impl<'a> Authorizations<'a> {
 
     /// Revoke the authorization with this id, but only if it belongs to this
     /// account. Returns the revoked authorization.
-    pub async fn revoke_by_id(&self, account_id: Uuid, id: Uuid) -> Result<Option<Authorization>> {
+    pub async fn revoke_by_id(
+        &self,
+        account_id: AccountId,
+        id: Uuid,
+    ) -> Result<Option<Authorization>> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
@@ -140,7 +152,7 @@ impl<'a> Authorizations<'a> {
             .first()
             .exec(&mut tx)
             .await?
-            .filter(|row| row.account_id == account_id)
+            .filter(|row| row.account_id == account_id.uuid())
         else {
             return Ok(None);
         };
@@ -152,8 +164,8 @@ impl<'a> Authorizations<'a> {
     }
 }
 
-async fn account_exists(db: &mut dyn toasty::Executor, id: Uuid) -> Result<bool> {
-    Ok(AccountRow::filter_by_id(id)
+async fn account_exists(db: &mut dyn toasty::Executor, id: AccountId) -> Result<bool> {
+    Ok(AccountRow::filter_by_id(id.uuid())
         .select(AccountRow::fields().id())
         .first()
         .exec(db)
@@ -164,7 +176,7 @@ async fn account_exists(db: &mut dyn toasty::Executor, id: Uuid) -> Result<bool>
 fn authorization_from_row(row: &AuthorizationRow) -> Result<Authorization> {
     Ok(Authorization {
         id: row.id,
-        account_id: row.account_id,
+        account_id: AccountId::new(row.account_id),
         client_id: row.client_id.clone(),
         granted_at: time::from_db(row.granted_at)?,
         last_used: time::from_db(row.last_used)?,
@@ -185,7 +197,7 @@ mod tests {
     }
 
     /// Save an account with this email, returning its id.
-    async fn account(database: &Database, email: &str) -> Uuid {
+    async fn account(database: &Database, email: &str) -> AccountId {
         let account = Account::new(email.to_string());
         database.accounts().save(&account).await.unwrap();
         account.id
@@ -261,7 +273,7 @@ mod tests {
 
         let outcome = database
             .authorizations()
-            .grant(Uuid::now_v7(), "app", &ScopeSet::default())
+            .grant(AccountId::generate(), "app", &ScopeSet::default())
             .await
             .unwrap();
         assert!(outcome.is_none());
@@ -293,7 +305,7 @@ mod tests {
         assert_eq!(clients, ["one", "two"]);
         assert!(
             authorizations
-                .list(Uuid::now_v7())
+                .list(AccountId::generate())
                 .await
                 .unwrap()
                 .is_empty()
@@ -328,7 +340,12 @@ mod tests {
 
         assert!(authorizations.revoke(alice, "one").await.unwrap());
         assert!(!authorizations.revoke(alice, "one").await.unwrap());
-        assert!(!authorizations.revoke(Uuid::now_v7(), "two").await.unwrap());
+        assert!(
+            !authorizations
+                .revoke(AccountId::generate(), "two")
+                .await
+                .unwrap()
+        );
 
         let revoked = authorizations.revoke_by_id(alice, one.id).await.unwrap();
         assert!(revoked.is_none(), "already revoked");

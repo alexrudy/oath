@@ -1,3 +1,4 @@
+use crate::models::AccountId;
 use uuid::Uuid;
 use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
 
@@ -34,7 +35,7 @@ impl<'a> Sessions<'a> {
         let mut db = self.database.handle();
         RegistrationSessionRow::upsert_by_token(token)
             .session_id(session.session_id)
-            .account_id(session.account_id)
+            .account_id(session.account_id.uuid())
             .passkey_name(&session.passkey)
             .return_to(session.return_to.clone())
             .state(state.clone())
@@ -58,7 +59,7 @@ impl<'a> Sessions<'a> {
         row.map(|row| {
             let session = RegistrationSession {
                 session_id: row.session_id,
-                account_id: row.account_id,
+                account_id: AccountId::new(row.account_id),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
                 passkey: row.passkey_name.clone(),
@@ -88,7 +89,7 @@ impl<'a> Sessions<'a> {
     ) -> Result<()> {
         let mut db = self.database.handle();
         AuthSessionRow::upsert_by_id(session.session_id)
-            .account_id(session.account_id)
+            .account_id(session.account_id.uuid())
             .return_to(session.return_to.clone())
             .state(state.clone())
             .created_at(time::to_db(session.created_at))
@@ -111,7 +112,7 @@ impl<'a> Sessions<'a> {
         row.map(|row| {
             let session = AuthenticationSession {
                 session_id: row.id,
-                account_id: row.account_id,
+                account_id: AccountId::new(row.account_id),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
                 return_to: row.return_to.clone(),
@@ -181,7 +182,7 @@ mod tests {
         let sessions = database.sessions();
         let token = Uuid::now_v7();
         let state = registration_state();
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let session = RegistrationSession::new(
             account_id,
             "laptop".into(),
@@ -217,7 +218,7 @@ mod tests {
 
         for name in ["first", "second"] {
             let session = RegistrationSession::new(
-                Uuid::now_v7(),
+                AccountId::generate(),
                 name.into(),
                 Duration::from_secs(600),
                 None,
@@ -237,7 +238,7 @@ mod tests {
         let database = database().await;
         let sessions = database.sessions();
         let state = authentication_state();
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let session = AuthenticationSession::new(account_id, Duration::from_secs(600), None);
         sessions
             .store_authentication(&session, &state)
@@ -275,9 +276,10 @@ mod tests {
         let sessions = database.sessions();
 
         let mut stale_auth =
-            AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(600), None);
+            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(600), None);
         stale_auth.expires_at = stale_auth.created_at - Duration::from_secs(60);
-        let live_auth = AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(600), None);
+        let live_auth =
+            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(600), None);
         sessions
             .store_authentication(&stale_auth, &authentication_state())
             .await
@@ -289,11 +291,19 @@ mod tests {
 
         let stale_token = Uuid::now_v7();
         let live_token = Uuid::now_v7();
-        let mut stale_reg =
-            RegistrationSession::new(Uuid::now_v7(), "k".into(), Duration::from_secs(600), None);
+        let mut stale_reg = RegistrationSession::new(
+            AccountId::generate(),
+            "k".into(),
+            Duration::from_secs(600),
+            None,
+        );
         stale_reg.expires_at = stale_reg.created_at - Duration::from_secs(60);
-        let live_reg =
-            RegistrationSession::new(Uuid::now_v7(), "k".into(), Duration::from_secs(600), None);
+        let live_reg = RegistrationSession::new(
+            AccountId::generate(),
+            "k".into(),
+            Duration::from_secs(600),
+            None,
+        );
         sessions
             .store_registration(stale_token, &stale_reg, &registration_state())
             .await

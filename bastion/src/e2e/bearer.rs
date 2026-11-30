@@ -5,6 +5,7 @@
 //! The extractors are exercised on probe routes mounted beside the real
 //! application, so each is tried against every kind of caller.
 
+use crate::models::AccountId;
 use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
 use axum_test::TestServer;
 use oath_testing::jwt::KeySet;
@@ -109,7 +110,7 @@ async fn manage(
 ) -> Result<Json<Value>, crate::error::Error> {
     let account = caller.manage(&account)?;
     Ok(Json(
-        json!({ "account": account.get(), "via": format!("{:?}", caller.via()) }),
+        json!({ "account": account.id(), "via": format!("{:?}", caller.via()) }),
     ))
 }
 
@@ -190,11 +191,11 @@ impl Fixture {
     }
 
     /// An access token for `account`, as an OAuth client would hold.
-    fn access_token(&self, account: Uuid, scope: Option<&str>) -> AccessToken {
+    fn access_token(&self, account: AccountId, scope: Option<&str>) -> AccessToken {
         self.token_pair(account, scope).access_token
     }
 
-    fn token_pair(&self, account: Uuid, scope: Option<&str>) -> TokenSet {
+    fn token_pair(&self, account: AccountId, scope: Option<&str>) -> TokenSet {
         self.app
             .state
             .token_manager
@@ -509,7 +510,7 @@ async fn a_token_does_not_outlive_its_account() {
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
     // A token for an account that never existed is no better.
-    let stranger = fx.access_token(Uuid::now_v7(), None);
+    let stranger = fx.access_token(AccountId::generate(), None);
     let response = fx
         .server
         .get("/api/probe/actor")
@@ -1303,7 +1304,7 @@ async fn only_a_users_token_manages_an_account() {
     let response = get_with(&fx, "/api/guard/account/@me", &local).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
-    let stranger = fx.access_token(Uuid::now_v7(), Some("bastion:account"));
+    let stranger = fx.access_token(AccountId::generate(), Some("bastion:account"));
     let response = get_with(&fx, "/api/guard/account/@me", stranger.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }

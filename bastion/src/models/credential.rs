@@ -3,6 +3,7 @@
 //! Since WebAuthn state objects implement serde, we can serialize them directly.
 //! However, we wrap them in our own types to add metadata.
 
+use crate::models::AccountId;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -22,7 +23,7 @@ pub struct RegistrationSession {
     pub session_id: Uuid,
 
     /// The account being created, or changed, by this ceremony
-    pub account_id: Uuid,
+    pub account_id: AccountId,
 
     /// When this session was created
     pub created_at: Timestamp,
@@ -41,7 +42,7 @@ pub struct RegistrationSession {
 impl RegistrationSession {
     /// Create a new registration session
     pub fn new(
-        account_id: Uuid,
+        account_id: AccountId,
         passkey: String,
         ttl: Duration,
         return_to: Option<String>,
@@ -70,7 +71,7 @@ pub struct AuthenticationSession {
     pub session_id: Uuid,
 
     /// The account being authenticated
-    pub account_id: Uuid,
+    pub account_id: AccountId,
 
     /// When this session was created
     pub created_at: Timestamp,
@@ -84,7 +85,7 @@ pub struct AuthenticationSession {
 
 impl AuthenticationSession {
     /// Create a new authentication session
-    pub fn new(account_id: Uuid, ttl: Duration, return_to: Option<String>) -> Self {
+    pub fn new(account_id: AccountId, ttl: Duration, return_to: Option<String>) -> Self {
         let now = Timestamp::now();
         Self {
             session_id: Uuid::now_v7(),
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn test_registration_session() {
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let session = RegistrationSession::new(
             account_id,
             "Passkey".to_string(),
@@ -120,7 +121,7 @@ mod tests {
 
     #[test]
     fn test_authentication_session() {
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let session = AuthenticationSession::new(account_id, Duration::from_mins(10), None);
         assert_eq!(session.account_id, account_id);
         assert!(!session.is_expired());
@@ -128,8 +129,12 @@ mod tests {
 
     #[test]
     fn test_session_expiry() {
-        let mut session =
-            RegistrationSession::new(Uuid::now_v7(), "Passkey".to_string(), Duration::ZERO, None);
+        let mut session = RegistrationSession::new(
+            AccountId::generate(),
+            "Passkey".to_string(),
+            Duration::ZERO,
+            None,
+        );
         // Expired 1 minute ago
         session.expires_at -= Duration::from_mins(1);
 

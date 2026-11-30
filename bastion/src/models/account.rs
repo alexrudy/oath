@@ -2,10 +2,10 @@
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 use webauthn_rs::prelude::{AuthenticationResult, CredentialID, Passkey};
 
 use crate::error::{AuthError, AuthErrorKind, Result};
+use crate::models::AccountId;
 use crate::passwords::{Password, PasswordError, PasswordHash};
 
 /// The canonical form of an email address.
@@ -26,7 +26,7 @@ pub fn normalize_email(email: &str) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     /// The account's identity. Refer to an account by this, not by its email.
-    pub id: Uuid,
+    pub id: AccountId,
 
     /// Email address. Unique, and normalized; see [`normalize_email`]. Used to
     /// find an account at login and for display, not as an identifier.
@@ -51,12 +51,12 @@ pub struct Account {
 impl Account {
     /// Create a new account. The email is normalized; see [`normalize_email`].
     pub fn new(email: String) -> Self {
-        Self::with_id(Uuid::now_v7(), email)
+        Self::with_id(AccountId::generate(), email)
     }
 
     /// Create a new account with an id that was chosen earlier, such as the one
     /// recorded in its registration link. The email is normalized.
-    pub fn with_id(id: Uuid, email: String) -> Self {
+    pub fn with_id(id: AccountId, email: String) -> Self {
         Self {
             id,
             email: normalize_email(&email),
@@ -197,7 +197,7 @@ pub struct PasskeyInfo {
 #[derive(Debug, Serialize)]
 pub struct AccountInfo {
     /// The account's id
-    pub id: Uuid,
+    pub id: AccountId,
 
     /// Email address of the account
     pub email: String,
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn test_account_with_chosen_id() {
-        let id = Uuid::now_v7();
+        let id = AccountId::generate();
         let account = Account::with_id(id, " Test@Example.com ".to_string());
         assert_eq!(account.id, id);
         assert_eq!(account.email, "test@example.com");

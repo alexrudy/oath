@@ -1,6 +1,7 @@
 use crate::db::entities::AuthorizationGrantRow;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
+use crate::models::AccountId;
 use crate::models::AuthorizationGrant;
 
 /// OAuth authorization codes: short-lived, single-use grants.
@@ -19,7 +20,7 @@ impl<'a> Grants<'a> {
         let mut db = self.database.handle();
         AuthorizationGrantRow::create()
             .code(&grant.code)
-            .account_id(grant.account_id)
+            .account_id(grant.account_id.uuid())
             .client_id(&grant.client_id)
             .redirect_uri(&grant.redirect_uri)
             .scope(grant.scope.clone().map(|s| s.to_string()))
@@ -71,7 +72,7 @@ impl<'a> Grants<'a> {
 fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
     Ok(AuthorizationGrant {
         code: row.code.clone(),
-        account_id: row.account_id,
+        account_id: AccountId::new(row.account_id),
         client_id: row.client_id.clone(),
         redirect_uri: row.redirect_uri.clone(),
         created_at: time::from_db(row.created_at)?,
@@ -106,7 +107,7 @@ mod tests {
     fn grant(code: &str, ttl: Duration) -> AuthorizationGrant {
         AuthorizationGrant::new(
             code.into(),
-            Uuid::from_u128(1),
+            AccountId::new(Uuid::from_u128(1)),
             "app".into(),
             "https://app.example.com/callback".into(),
             ttl,
@@ -126,7 +127,7 @@ mod tests {
         grants.create(&original).await.unwrap();
 
         let taken = grants.take("code-1").await.unwrap().unwrap();
-        assert_eq!(taken.account_id, Uuid::from_u128(1));
+        assert_eq!(taken.account_id, AccountId::new(Uuid::from_u128(1)));
         assert_eq!(taken.client_id, "app");
         assert_eq!(taken.redirect_uri, "https://app.example.com/callback");
         assert_eq!(taken.scope.as_ref(), Some(&"openid email".parse().unwrap()));

@@ -1,6 +1,5 @@
+use crate::models::AccountId;
 use std::collections::HashMap;
-
-use uuid::Uuid;
 
 use crate::db::entities::{AccountRow, PasskeyRow};
 use crate::db::{Database, time};
@@ -39,16 +38,16 @@ impl<'a> Accounts<'a> {
     }
 
     /// The account by ID
-    pub async fn get_by_id(&self, id: Uuid) -> Result<Option<Account>> {
+    pub async fn get_by_id(&self, id: AccountId) -> Result<Option<Account>> {
         let mut db = self.database.handle();
         let row = find_by_id(&mut db, id).await?;
         row.map(account_from_row).transpose()
     }
 
     /// Whether an account with this id exists.
-    pub async fn exists(&self, id: Uuid) -> Result<bool> {
+    pub async fn exists(&self, id: AccountId) -> Result<bool> {
         let mut db = self.database.handle();
-        let id = AccountRow::filter_by_id(id)
+        let id = AccountRow::filter_by_id(id.uuid())
             .select(AccountRow::fields().id())
             .first()
             .exec(&mut db)
@@ -108,7 +107,7 @@ impl<'a> Accounts<'a> {
     /// Returns `Ok(None)` if there is no such account. If `change` returns an
     /// error nothing is written and the error is returned. `change` must not
     /// alter the account's id or email.
-    pub async fn update<T, F>(&self, id: Uuid, change: F) -> Result<Option<T>>
+    pub async fn update<T, F>(&self, id: AccountId, change: F) -> Result<Option<T>>
     where
         F: FnOnce(&mut Account) -> Result<T> + Send,
         T: Send,
@@ -122,7 +121,7 @@ impl<'a> Accounts<'a> {
 
         let mut account = account_from_row_ref(&row)?;
         let outcome = change(&mut account)?;
-        if account.id != row.id {
+        if account.id.uuid() != row.id {
             return Err(Error::internal("An account update must not change its id"));
         }
 
@@ -133,11 +132,15 @@ impl<'a> Accounts<'a> {
 
     /// Delete the account, its passkeys and its authorizations. Returns whether
     /// there was an account to delete.
-    pub async fn delete(&self, id: Uuid) -> Result<bool> {
+    pub async fn delete(&self, id: AccountId) -> Result<bool> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let Some(row) = AccountRow::filter_by_id(id).first().exec(&mut tx).await? else {
+        let Some(row) = AccountRow::filter_by_id(id.uuid())
+            .first()
+            .exec(&mut tx)
+            .await?
+        else {
             return Ok(false);
         };
 
@@ -162,7 +165,7 @@ pub(super) async fn find_account_by_email(
 /// Load an account by id inside an existing transaction (or any executor).
 pub(super) async fn find_account_by_id(
     db: &mut dyn toasty::Executor,
-    id: Uuid,
+    id: AccountId,
 ) -> Result<Option<Account>> {
     find_by_id(db, id).await?.map(account_from_row).transpose()
 }
@@ -190,8 +193,8 @@ async fn find_by_email(db: &mut dyn toasty::Executor, email: &str) -> Result<Opt
 }
 
 /// Load an account row together with its passkeys.
-async fn find_by_id(db: &mut dyn toasty::Executor, id: Uuid) -> Result<Option<AccountRow>> {
-    Ok(AccountRow::filter_by_id(id)
+async fn find_by_id(db: &mut dyn toasty::Executor, id: AccountId) -> Result<Option<AccountRow>> {
+    Ok(AccountRow::filter_by_id(id.uuid())
         .include(AccountRow::fields().passkeys())
         .first()
         .exec(db)
@@ -200,7 +203,7 @@ async fn find_by_id(db: &mut dyn toasty::Executor, id: Uuid) -> Result<Option<Ac
 
 async fn create(db: &mut dyn toasty::Executor, account: &Account) -> Result<()> {
     let mut row = AccountRow::create()
-        .id(account.id)
+        .id(account.id.uuid())
         .email(normalize_email(&account.email))
         .status(status_to_str(account.status))
         .admin(account.admin)
@@ -223,7 +226,7 @@ async fn create_passkey(
 ) -> Result<()> {
     PasskeyRow::create()
         .credential_id(PasskeyRow::credential_key(stored.passkey.cred_id()))
-        .account_id(account.id)
+        .account_id(account.id.uuid())
         .name(&stored.name)
         .passkey(stored.passkey.clone())
         .created_at(time::to_db(stored.created_at))
@@ -322,7 +325,7 @@ fn account_from_row_ref(row: &AccountRow) -> Result<Account> {
         })?;
 
     Ok(Account {
-        id: row.id,
+        id: AccountId::new(row.id),
         email: row.email.clone(),
         passkeys,
         password,
@@ -434,7 +437,13 @@ mod tests {
         assert_eq!(found.email, "alice@example.com");
         assert_eq!(passkey_names(&found), ["laptop"]);
 
-        assert!(accounts.get_by_id(Uuid::now_v7()).await.unwrap().is_none());
+        assert!(
+            accounts
+                .get_by_id(AccountId::generate())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -594,7 +603,7 @@ mod tests {
 
         let outcome = database
             .accounts()
-            .update(Uuid::now_v7(), |_| Ok(()))
+            .update(AccountId::generate(), |_| Ok(()))
             .await
             .unwrap();
         assert!(outcome.is_none());

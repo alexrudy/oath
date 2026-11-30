@@ -1,5 +1,6 @@
 //! Registration token manager
 
+use crate::models::AccountId;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -143,7 +144,7 @@ fn account_with_password(
 }
 
 /// The account with this id, or the error for it not existing.
-async fn existing_account(db: &Database, account: Uuid) -> Result<Account> {
+async fn existing_account(db: &Database, account: AccountId) -> Result<Account> {
     db.accounts()
         .get_by_id(account)
         .await?
@@ -174,7 +175,7 @@ impl PasswordInfo {
 #[derive(Debug, Clone, Serialize)]
 pub struct RegistrationLinkInfo {
     /// The account the link is for. For a new account, the id it will have.
-    pub account_id: Uuid,
+    pub account_id: AccountId,
     /// The address to send the link to: the new account's, or the existing
     /// account's current one.
     pub email: String,
@@ -230,7 +231,7 @@ impl RegistrationManager {
     pub async fn reset_password(
         &self,
         db: &Database,
-        account: Uuid,
+        account: AccountId,
     ) -> Result<RegistrationLinkInfo> {
         tracing::info!("Creating password reset link");
 
@@ -254,7 +255,11 @@ impl RegistrationManager {
         })
     }
 
-    pub async fn set_password(&self, db: &Database, account: Uuid) -> Result<RegistrationLinkInfo> {
+    pub async fn set_password(
+        &self,
+        db: &Database,
+        account: AccountId,
+    ) -> Result<RegistrationLinkInfo> {
         tracing::info!("Creating password reset flow");
 
         let email = existing_account(db, account).await?.email;
@@ -324,7 +329,7 @@ impl RegistrationManager {
     pub async fn reset_account(
         &self,
         db: &Database,
-        account: Uuid,
+        account: AccountId,
     ) -> Result<RegistrationLinkInfo> {
         tracing::info!("Creating account reset link");
 
@@ -347,7 +352,7 @@ impl RegistrationManager {
         })
     }
 
-    pub async fn add_passkey(&self, db: &Database, account: Uuid) -> Result<RegistrationLink> {
+    pub async fn add_passkey(&self, db: &Database, account: AccountId) -> Result<RegistrationLink> {
         existing_account(db, account).await?;
 
         let link = RegistrationLink::add_passkey(account, self.config.add_passkey_ttl);
@@ -451,7 +456,7 @@ mod tests {
 
     #[test]
     fn passkey_links_do_not_work_on_the_password_path() {
-        let id = Uuid::now_v7();
+        let id = AccountId::generate();
         let links = [
             RegistrationLink::add_passkey(id, TTL),
             RegistrationLink::reset_passkey(id, Passcode::generate().hash().unwrap(), TTL),
@@ -601,7 +606,7 @@ mod tests {
     async fn links_for_an_unknown_account_are_not_created() {
         let db = database().await;
         let manager = insecure_manager();
-        let nobody = Uuid::now_v7();
+        let nobody = AccountId::generate();
 
         let error = manager.reset_password(&db, nobody).await.unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);

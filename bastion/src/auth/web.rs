@@ -1,5 +1,6 @@
 //! Authentication-related HTML page handlers
 
+use crate::models::AccountId;
 use std::borrow::Cow;
 
 use axum::Form;
@@ -566,7 +567,7 @@ pub async fn registration_link_page(
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ResetAccountRequest {
-    account: Uuid,
+    account: AccountId,
     csrf: String,
 }
 

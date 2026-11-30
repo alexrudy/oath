@@ -1,12 +1,12 @@
 //! Authentication and WebAuthn errors
 
+use crate::models::AccountId;
 use axum::http::StatusCode;
 use oath_types::token::OAuthErrorCode;
 use std::backtrace::Backtrace;
 use std::error::Error as StdError;
 use std::fmt;
 use tracing_error::SpanTrace;
-use uuid::Uuid;
 
 /// Authentication error kinds - semantic categorization
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +155,7 @@ impl ErrorTrace {
 pub struct AuthError {
     kind: AuthErrorKind,
     email: Option<String>,
-    account_id: Option<Uuid>,
+    account_id: Option<AccountId>,
     credential_id: Option<String>,
     ceremony_type: Option<CeremonyType>,
     context: Option<String>,
@@ -232,7 +232,7 @@ impl AuthError {
     }
 
     /// Get the associated account ID
-    pub fn account_id(&self) -> Option<Uuid> {
+    pub fn account_id(&self) -> Option<AccountId> {
         self.account_id
     }
 
@@ -378,7 +378,7 @@ impl From<webauthn_rs::prelude::WebauthnError> for AuthError {
 pub struct AuthErrorBuilder {
     kind: AuthErrorKind,
     email: Option<String>,
-    account_id: Option<Uuid>,
+    account_id: Option<AccountId>,
     credential_id: Option<String>,
     ceremony_type: Option<CeremonyType>,
     context: Option<String>,
@@ -405,7 +405,7 @@ impl AuthErrorBuilder {
 
     /// The account the error is about. Prefer this to [`Self::email`] whenever
     /// the account is known; an email is for when only a login attempt is.
-    pub fn account_id(mut self, account_id: Uuid) -> Self {
+    pub fn account_id(mut self, account_id: AccountId) -> Self {
         self.account_id = Some(account_id);
         self
     }
@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn test_account_id_context() {
-        let id = Uuid::now_v7();
+        let id = AccountId::generate();
         let error = AuthError::builder(AuthErrorKind::AccountNotFound)
             .account_id(id)
             .build();

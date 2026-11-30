@@ -2,8 +2,8 @@
 
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, Error, Result};
+use crate::models::AccountId;
 use crate::models::{Account, AccountStatus};
-use uuid::Uuid;
 use webauthn_rs::prelude::{CredentialID, Passkey};
 
 /// Manages account CRUD operations and modifications
@@ -26,7 +26,7 @@ impl AccountManager {
 
     /// Load an account by id
     #[tracing::instrument(skip(self, db))]
-    pub async fn load_account(&self, db: &Database, account_id: Uuid) -> Result<Account> {
+    pub async fn load_account(&self, db: &Database, account_id: AccountId) -> Result<Account> {
         tracing::info!("Loading account");
 
         db.accounts()
@@ -66,7 +66,7 @@ impl AccountManager {
 
     /// Check if an account exists
     #[tracing::instrument(skip(self, db))]
-    pub async fn account_exists(&self, db: &Database, account_id: Uuid) -> Result<bool> {
+    pub async fn account_exists(&self, db: &Database, account_id: AccountId) -> Result<bool> {
         tracing::debug!("Checking if account exists");
 
         db.accounts().exists(account_id).await
@@ -87,7 +87,7 @@ impl AccountManager {
     ///
     /// The database removes the account's passkeys and authorizations with it.
     #[tracing::instrument(skip(self, db))]
-    pub async fn delete_account(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn delete_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!("Deleting account");
 
         if !db.accounts().delete(account_id).await? {
@@ -106,7 +106,7 @@ impl AccountManager {
     pub async fn add_passkey(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         passkey: Passkey,
         name: String,
     ) -> Result<()> {
@@ -132,7 +132,7 @@ impl AccountManager {
     pub async fn remove_passkey(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         credential_id: &CredentialID,
     ) -> Result<()> {
         tracing::info!(%account_id, "Removing passkey from account");
@@ -166,7 +166,7 @@ impl AccountManager {
 
     /// Disable an account (prevent authentication)
     #[tracing::instrument(skip(self, db))]
-    pub async fn disable_account(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn disable_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Disabling account");
 
         self.modify(db, account_id, "account not found to disable", |account| {
@@ -181,7 +181,7 @@ impl AccountManager {
 
     /// Enable a previously disabled account
     #[tracing::instrument(skip(self, db))]
-    pub async fn enable_account(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn enable_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Enabling account");
 
         self.modify(db, account_id, "account not found to enable", |account| {
@@ -196,7 +196,7 @@ impl AccountManager {
 
     /// Promote an account to admin status
     #[tracing::instrument(skip(self, db))]
-    pub async fn promote_to_admin(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn promote_to_admin(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Promoting account to admin");
 
         self.modify(db, account_id, "account not found to promote", |account| {
@@ -211,7 +211,7 @@ impl AccountManager {
 
     /// Demote an account from admin status
     #[tracing::instrument(skip(self, db))]
-    pub async fn demote_from_admin(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn demote_from_admin(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Demoting account from admin");
 
         self.modify(db, account_id, "account not found to demote", |account| {
@@ -226,7 +226,7 @@ impl AccountManager {
 
     /// Revoke the password of an account
     #[tracing::instrument(skip(self, db))]
-    pub async fn revoke_password(&self, db: &Database, account_id: Uuid) -> Result<()> {
+    pub async fn revoke_password(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Revoking password");
 
         self.modify(
@@ -249,7 +249,7 @@ impl AccountManager {
     async fn modify<T, F>(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         missing: &str,
         change: F,
     ) -> Result<T>
@@ -265,7 +265,7 @@ impl AccountManager {
 }
 
 /// The error for an account id that names no account.
-pub(crate) fn account_not_found(account_id: Uuid, context: &str) -> Error {
+pub(crate) fn account_not_found(account_id: AccountId, context: &str) -> Error {
     AuthError::builder(AuthErrorKind::AccountNotFound)
         .account_id(account_id)
         .context(context)
@@ -300,7 +300,12 @@ mod tests {
         let manager = AccountManager::new();
         let db = test_database().await;
 
-        assert!(manager.load_account(&db, Uuid::now_v7()).await.is_err());
+        assert!(
+            manager
+                .load_account(&db, AccountId::generate())
+                .await
+                .is_err()
+        );
         assert!(
             manager
                 .load_account_by_email(&db, "nonexistent@example.com")
@@ -406,7 +411,7 @@ mod tests {
         let manager = AccountManager::new();
         let db = test_database().await;
 
-        let result = manager.delete_account(&db, Uuid::now_v7()).await;
+        let result = manager.delete_account(&db, AccountId::generate()).await;
         assert!(result.is_err());
     }
 
@@ -416,13 +421,13 @@ mod tests {
         let db = test_database().await;
 
         let error = manager
-            .promote_to_admin(&db, Uuid::now_v7())
+            .promote_to_admin(&db, AccountId::generate())
             .await
             .unwrap_err();
         assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND);
 
         let error = manager
-            .revoke_password(&db, Uuid::now_v7())
+            .revoke_password(&db, AccountId::generate())
             .await
             .unwrap_err();
         assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND);

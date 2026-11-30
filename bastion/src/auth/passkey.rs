@@ -4,6 +4,7 @@ use crate::auth::registration::{completed, link_unusable, load_link};
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::AccountId;
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::{Passcode, PasswordError};
@@ -18,7 +19,7 @@ fn account_with_passkey(
     passkey: Passkey,
     name: String,
 ) -> Result<Account> {
-    let missing_account = |account_id: Uuid| {
+    let missing_account = |account_id: AccountId| {
         AuthError::builder(AuthErrorKind::AccountNotFound)
             .account_id(account_id)
             .ceremony_type(CeremonyType::Registration)
@@ -68,7 +69,7 @@ fn account_with_passkey(
 
 /// The email of an existing account, which the authenticator shows as the name
 /// of the passkey. Errors if the account is gone.
-async fn existing_account_email(db: &Database, account_id: Uuid) -> Result<String> {
+async fn existing_account_email(db: &Database, account_id: AccountId) -> Result<String> {
     Ok(db
         .accounts()
         .get_by_id(account_id)
@@ -118,7 +119,7 @@ impl PasskeyManager {
         db: &Database,
         token: Uuid,
         registration_code: &Passcode,
-    ) -> Result<(Uuid, CreationChallengeResponse, PasskeyRegistration)> {
+    ) -> Result<(AccountId, CreationChallengeResponse, PasskeyRegistration)> {
         tracing::info!("Starting passkey registration");
 
         // Load registration link
@@ -207,7 +208,9 @@ impl PasskeyManager {
 
         // Start WebAuthn registration
         let (challenge, registration_state) = self.webauthn.start_passkey_registration(
-            account_id, &user_name, &user_name,
+            account_id.uuid(),
+            &user_name,
+            &user_name,
             None, // No exclude credentials for new registration
         )?;
 
@@ -266,7 +269,7 @@ impl PasskeyManager {
         &self,
         db: &Database,
         email: &str,
-    ) -> Result<(Uuid, RequestChallengeResponse, PasskeyAuthentication)> {
+    ) -> Result<(AccountId, RequestChallengeResponse, PasskeyAuthentication)> {
         tracing::info!(email = %email, "Starting passkey authentication");
 
         // Load account
@@ -310,7 +313,7 @@ impl PasskeyManager {
     pub async fn finish_authentication(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         auth: &PublicKeyCredential,
         state: PasskeyAuthentication,
     ) -> Result<Account> {
@@ -442,7 +445,7 @@ mod tests {
 
     #[test]
     fn a_password_reset_link_does_not_work_on_the_passkey_path() {
-        let link = RegistrationLink::reset_password(Uuid::now_v7(), None, TTL);
+        let link = RegistrationLink::reset_password(AccountId::generate(), None, TTL);
 
         let error = account_with_passkey(
             &link,

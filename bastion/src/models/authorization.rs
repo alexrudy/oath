@@ -1,5 +1,6 @@
 //! Authorization model for OAuth2 grants
 
+use crate::models::AccountId;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -16,7 +17,7 @@ pub struct Authorization {
     pub id: Uuid,
 
     /// The account that granted authorization
-    pub account_id: Uuid,
+    pub account_id: AccountId,
 
     /// Client ID of the authorized application
     pub client_id: String,
@@ -33,7 +34,7 @@ pub struct Authorization {
 
 impl Authorization {
     /// Create a new authorization
-    pub fn new(account_id: Uuid, client_id: String) -> Self {
+    pub fn new(account_id: AccountId, client_id: String) -> Self {
         let now = Timestamp::now();
         Self {
             id: Uuid::now_v7(),
@@ -68,7 +69,7 @@ pub struct AuthorizationGrant {
     pub code: String,
 
     /// The account the code was issued to
-    pub account_id: Uuid,
+    pub account_id: AccountId,
 
     /// Client ID
     pub client_id: String,
@@ -103,7 +104,7 @@ impl AuthorizationGrant {
     /// Create a new authorization grant
     pub fn new(
         code: String,
-        account_id: Uuid,
+        account_id: AccountId,
         client_id: String,
         redirect_uri: String,
         ttl: Duration,
@@ -201,7 +202,7 @@ mod tests {
 
     #[test]
     fn test_new_authorization() {
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let auth = Authorization::new(account_id, "my-app".to_string());
 
         assert_eq!(auth.account_id, account_id);
@@ -212,7 +213,7 @@ mod tests {
 
     #[test]
     fn test_authorization_touch() {
-        let mut auth = Authorization::new(Uuid::now_v7(), "my-app".to_string());
+        let mut auth = Authorization::new(AccountId::generate(), "my-app".to_string());
         let original_last_used = auth.last_used;
 
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -225,7 +226,7 @@ mod tests {
     fn test_authorization_grant() {
         let grant = AuthorizationGrant::new(
             "code123".to_string(),
-            Uuid::now_v7(),
+            AccountId::generate(),
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
             Duration::from_mins(10),
@@ -240,7 +241,7 @@ mod tests {
     fn test_authorization_grant_expiry() {
         let mut grant = AuthorizationGrant::new(
             "code123".to_string(),
-            Uuid::now_v7(),
+            AccountId::generate(),
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
             Duration::ZERO,
@@ -255,7 +256,7 @@ mod tests {
 
     #[test]
     fn test_authorization_serialization() {
-        let auth = Authorization::new(Uuid::now_v7(), "my-app".to_string());
+        let auth = Authorization::new(AccountId::generate(), "my-app".to_string());
         let json = serde_json::to_string(&auth).unwrap();
         let deserialized: Authorization = serde_json::from_str(&json).unwrap();
 
@@ -292,7 +293,7 @@ mod tests {
     fn test_grant_oidc_fields_default_none() {
         let grant = AuthorizationGrant::new(
             "code".into(),
-            Uuid::now_v7(),
+            AccountId::generate(),
             "c".into(),
             "https://app.example.com/cb".into(),
             Duration::from_mins(10),

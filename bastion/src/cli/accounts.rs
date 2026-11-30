@@ -4,13 +4,13 @@ use crate::auth::{AccountManager, RegistrationManager};
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{OAuthError, Result};
+use crate::models::AccountId;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::Passcode;
 
 use clap::{Args, Subcommand};
 use oath_types::token::OAuthErrorCode;
 use std::time::Duration;
-use uuid::Uuid;
 
 /// The account an operator means by `account`: an id, or an email address.
 ///
@@ -18,7 +18,7 @@ use uuid::Uuid;
 /// account that was found, whichever way it was named.
 async fn resolve_account(db: &Database, account: &str) -> Result<Account> {
     let manager = AccountManager::new();
-    match Uuid::parse_str(account.trim()) {
+    match account.trim().parse::<AccountId>() {
         Ok(id) => manager.load_account(db, id).await,
         Err(_) => manager.load_account_by_email(db, account).await,
     }

@@ -28,3 +28,4 @@ pub mod testing;
 pub use self::cli::{Cli, Commands};
 pub use self::config::Config;
 pub use self::db::Database;
+pub use self::models::ids::AccountId;

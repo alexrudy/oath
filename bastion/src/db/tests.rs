@@ -1,6 +1,7 @@
 //! Tests for the database foundation: migrations, the entity schema, and the
 //! Toasty behaviors the repositories will rely on.
 
+use crate::models::AccountId;
 use toasty_core::driver::operation::TransactionMode;
 use uuid::Uuid;
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PasskeyRegistration};
@@ -449,7 +450,7 @@ async fn registration_link_mode_round_trips() {
 
     let hash = Password::from("temporary".to_string()).hash().unwrap();
     let mode = RegistrationMode::NewAccount {
-        account: Uuid::now_v7(),
+        account: AccountId::generate(),
         email: "alice@example.com".to_string(),
         code_hash: Some(hash),
     };

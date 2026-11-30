@@ -3,6 +3,7 @@
 use crate::auth::middleware::{AuthenticatedUser, cookie};
 use crate::auth::registration::load_link;
 use crate::error::{Error, Result};
+use crate::models::AccountId;
 use crate::models::account::normalize_email;
 use crate::passwords::{Passcode, Password};
 use crate::server::AppState;
@@ -99,7 +100,7 @@ pub struct FinishRegistrationResponse {
     /// Whether registration was successful
     pub success: bool,
     /// Id of the account that was created or changed
-    pub account_id: Uuid,
+    pub account_id: AccountId,
     /// Email address of the account
     pub email: String,
     /// Where to redirect the user after successful registration
@@ -233,7 +234,7 @@ pub struct FinishAuthenticationResponse {
     /// Whether authentication was successful
     pub success: bool,
     /// Id of the authenticated account
-    pub account_id: Uuid,
+    pub account_id: AccountId,
     /// Email address of the authenticated account
     pub email: String,
     /// Return URL to redirect to after successful authentication
@@ -316,7 +317,7 @@ pub struct RegistrationRequest {
 
 #[derive(Debug, Serialize)]
 pub struct RegistrationResponse {
-    pub account: Uuid,
+    pub account: AccountId,
     pub email: String,
 }
 
@@ -384,7 +385,7 @@ mod tests {
     fn test_response_serialization() {
         let resp = FinishRegistrationResponse {
             success: true,
-            account_id: Uuid::now_v7(),
+            account_id: AccountId::generate(),
             email: "test@example.com".to_string(),
             return_to: "/account/@me".to_string(),
         };

@@ -1,5 +1,6 @@
 //! Registration link model for account creation
 
+use crate::models::AccountId;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -18,19 +19,19 @@ use crate::passwords::PasswordHash;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum RegistrationMode {
     NewAccount {
-        account: Uuid,
+        account: AccountId,
         email: String,
         code_hash: Option<PasswordHash>,
     },
     AddPasskey {
-        account: Uuid,
+        account: AccountId,
     },
     ResetPasskey {
-        account: Uuid,
+        account: AccountId,
         code_hash: PasswordHash,
     },
     ResetPassword {
-        account: Uuid,
+        account: AccountId,
         code_hash: Option<PasswordHash>,
     },
 }
@@ -75,7 +76,7 @@ impl RegistrationLink {
     pub fn new(email: String, password_hash: PasswordHash, ttl: Duration) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
-                account: Uuid::now_v7(),
+                account: AccountId::generate(),
                 email: normalize_email(&email),
                 code_hash: Some(password_hash),
             },
@@ -86,7 +87,7 @@ impl RegistrationLink {
     pub fn new_insecure(email: String, ttl: Duration) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
-                account: Uuid::now_v7(),
+                account: AccountId::generate(),
                 email: normalize_email(&email),
                 code_hash: None,
             },
@@ -94,20 +95,24 @@ impl RegistrationLink {
         )
     }
 
-    pub fn add_passkey(account: Uuid, ttl: Duration) -> Self {
+    pub fn add_passkey(account: AccountId, ttl: Duration) -> Self {
         Self::with_mode(RegistrationMode::AddPasskey { account }, ttl)
     }
 
-    pub fn reset_passkey(account: Uuid, code_hash: PasswordHash, ttl: Duration) -> Self {
+    pub fn reset_passkey(account: AccountId, code_hash: PasswordHash, ttl: Duration) -> Self {
         Self::with_mode(RegistrationMode::ResetPasskey { account, code_hash }, ttl)
     }
 
-    pub fn reset_password(account: Uuid, code_hash: Option<PasswordHash>, ttl: Duration) -> Self {
+    pub fn reset_password(
+        account: AccountId,
+        code_hash: Option<PasswordHash>,
+        ttl: Duration,
+    ) -> Self {
         Self::with_mode(RegistrationMode::ResetPassword { account, code_hash }, ttl)
     }
 
     /// The account this link creates or changes.
-    pub fn account_id(&self) -> Uuid {
+    pub fn account_id(&self) -> AccountId {
         match &self.registration {
             RegistrationMode::NewAccount { account, .. }
             | RegistrationMode::AddPasskey { account }
@@ -227,12 +232,12 @@ mod tests {
             Duration::from_hours(1),
         );
         assert_eq!(link.new_account_email(), Some("alice@example.com"));
-        assert_ne!(link.account_id(), Uuid::nil());
+        assert_ne!(link.account_id(), AccountId::new(Uuid::nil()));
     }
 
     #[test]
     fn a_link_for_an_existing_account_names_only_the_account() {
-        let account = Uuid::now_v7();
+        let account = AccountId::generate();
         let link = RegistrationLink::add_passkey(account, Duration::from_hours(1));
         assert_eq!(link.account_id(), account);
         assert_eq!(link.new_account_email(), None);

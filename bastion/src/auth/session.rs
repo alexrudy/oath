@@ -1,5 +1,6 @@
 //! Session management for WebAuthn ceremonies and user sessions
 
+use crate::models::AccountId;
 use std::time::Duration;
 
 use crate::config::Config;
@@ -30,7 +31,7 @@ impl SessionManager {
         &self,
         db: &Database,
         token: Uuid,
-        account_id: Uuid,
+        account_id: AccountId,
         passkey: String,
         return_to: Option<String>,
         state: &PasskeyRegistration,
@@ -95,7 +96,7 @@ impl SessionManager {
     pub async fn store_authentication_state(
         &self,
         db: &Database,
-        account_id: Uuid,
+        account_id: AccountId,
         return_to: Option<String>,
         state: &PasskeyAuthentication,
     ) -> Result<AuthenticationSession> {
@@ -192,7 +193,7 @@ mod tests {
             .start_passkey_authentication(&[passkey(b"credential")])
             .unwrap();
 
-        let account_id = Uuid::now_v7();
+        let account_id = AccountId::generate();
         let session = manager
             .store_authentication_state(&db, account_id, Some("/next".into()), &state)
             .await
@@ -226,7 +227,8 @@ mod tests {
             .start_passkey_authentication(&[passkey(b"credential")])
             .unwrap();
 
-        let mut expired = AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(60), None);
+        let mut expired =
+            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(60), None);
         expired.expires_at = expired.created_at - Duration::from_secs(1);
         db.sessions()
             .store_authentication(&expired, &state)
@@ -254,7 +256,7 @@ mod tests {
 
         // Sweeping removes expired sessions that nobody loaded.
         let mut also_expired =
-            AuthenticationSession::new(Uuid::now_v7(), Duration::from_secs(60), None);
+            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(60), None);
         also_expired.expires_at = also_expired.created_at - Duration::from_secs(1);
         db.sessions()
             .store_authentication(&also_expired, &state)

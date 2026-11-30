@@ -40,6 +40,7 @@
 // Remove this once they do.
 #![allow(dead_code)]
 
+use crate::models::AccountId;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -344,7 +345,7 @@ pub enum Caller {
     /// An administrator signed in to the web UI.
     Session {
         /// Their account.
-        account: Uuid,
+        account: AccountId,
     },
     /// A script holding the local-access token.
     Local {
@@ -387,7 +388,7 @@ impl<S: AdminScope> Admin<S> {
     }
 
     /// The signed-in administrator's account, or `None` for the local token.
-    pub fn account(&self) -> Option<Uuid> {
+    pub fn account(&self) -> Option<AccountId> {
         match self.caller {
             Caller::Session { account } => Some(account),
             Caller::Local { .. } => None,
@@ -469,17 +470,19 @@ pub enum Via {
 
 /// An account a caller has been shown to be allowed to manage. It is made only by
 /// [`Account::manage`], so a function that takes one cannot be handed an arbitrary path segment.
+///
+/// An [`AccountId`] only says which account. This says the caller may manage it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AccountId(Uuid);
+pub struct ManagedAccount(AccountId);
 
-impl AccountId {
+impl ManagedAccount {
     /// The account's id.
-    pub fn get(self) -> Uuid {
+    pub fn id(self) -> AccountId {
         self.0
     }
 }
 
-impl fmt::Display for AccountId {
+impl fmt::Display for ManagedAccount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -491,7 +494,7 @@ impl fmt::Display for AccountId {
 /// A token only ever reaches its own account. The administrator's right to manage any account
 /// is a right of the *session*, and is not extended to tokens.
 pub struct Account<S: AccountScope> {
-    id: Uuid,
+    id: AccountId,
     admin: bool,
     via: Via,
     _scope: PhantomData<fn() -> S>,
@@ -509,7 +512,7 @@ impl<S: AccountScope> fmt::Debug for Account<S> {
 
 impl<S: AccountScope> Account<S> {
     /// The caller's own account.
-    pub fn id(&self) -> Uuid {
+    pub fn id(&self) -> AccountId {
         self.id
     }
 
@@ -521,15 +524,16 @@ impl<S: AccountScope> Account<S> {
     /// The account named by an `/account/{account}/...` path segment, if this caller may
     /// manage it: `@me`, or the caller's own id, for anyone; any other account only for an
     /// administrator's session.
-    pub fn manage(&self, segment: &str) -> Result<AccountId, Error> {
+    pub fn manage(&self, segment: &str) -> Result<ManagedAccount, Error> {
         if segment == "@me" {
-            return Ok(AccountId(self.id));
+            return Ok(ManagedAccount(self.id));
         }
 
-        let account = Uuid::parse_str(segment)
+        let account: AccountId = segment
+            .parse()
             .map_err(|_| Error::invalid_request("an account is identified by its id"))?;
         if account == self.id || self.admin {
-            Ok(AccountId(account))
+            Ok(ManagedAccount(account))
         } else {
             tracing::debug!(%account, caller = %self.id, "Not allowed to manage another account");
             Err(Error::forbidden())
@@ -585,7 +589,7 @@ impl<S: AccountScope> FromRequestParts<AppState> for Account<S> {
 /// A user's token holding the scope `S`, and nothing else: a session is not a token, and so is
 /// a `401` here. The OpenID Connect `userinfo` endpoint is the example.
 pub struct UserToken<S: ProtocolScope> {
-    account: Uuid,
+    account: AccountId,
     scope: ScopeSet,
     audience: String,
     token: Uuid,
@@ -604,7 +608,7 @@ impl<S: ProtocolScope> fmt::Debug for UserToken<S> {
 
 impl<S: ProtocolScope> UserToken<S> {
     /// The account the token is for.
-    pub fn account(&self) -> Uuid {
+    pub fn account(&self) -> AccountId {
         self.account
     }
 
@@ -833,13 +837,16 @@ mod tests {
 
     #[test]
     fn a_caller_is_named_for_the_log() {
-        let account = Uuid::nil();
+        let account = AccountId::new(Uuid::nil());
         assert_eq!(
             Caller::Session { account }.to_string(),
             format!("session:{account}")
         );
         assert_eq!(
-            Caller::Local { token: account }.to_string(),
+            Caller::Local {
+                token: account.uuid()
+            }
+            .to_string(),
             format!("local:{account}")
         );
     }
