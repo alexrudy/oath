@@ -8,6 +8,7 @@ pub mod keys;
 pub mod mail;
 pub mod server;
 pub mod sessions;
+pub mod token;
 
 use clap::{Parser, Subcommand};
 
@@ -41,6 +42,14 @@ pub enum Commands {
     /// Key generation utilities
     #[command(subcommand)]
     Keys(keys::KeysCommand),
+
+    /// Mint a short-lived administrator token for local scripts
+    ///
+    /// The token is signed with the key in the database, so it works whether or not
+    /// the server is running. Use the server's configuration: it only accepts tokens
+    /// from its own issuer. A token cannot be listed or withdrawn, so keep its life
+    /// short.
+    Token(token::TokenCommand),
 
     /// Client management utilities
     #[command(subcommand)]

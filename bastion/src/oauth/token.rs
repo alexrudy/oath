@@ -180,6 +180,13 @@ impl TokenManager {
         TokenClaims::new_at(at, claims, &properties)
     }
 
+    /// Claims which live for `ttl`, whatever the configured lifetimes are.
+    pub fn prepare_claims_with_ttl<C>(&self, claims: C, ttl: Duration) -> TokenClaims<C> {
+        let properties =
+            TokenProperties::new(self.properties.issuer.clone(), MAX_TOKEN_LIFETIME).with_ttl(ttl);
+        TokenClaims::new(claims, &properties)
+    }
+
     pub fn prepare_claims<C>(&self, kind: TokenKind, claims: C) -> TokenClaims<C> {
         let properties = self.properties.get(kind);
         TokenClaims::new(claims, &properties)

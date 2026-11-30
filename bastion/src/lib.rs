@@ -1,6 +1,7 @@
 //! Bastion is a simple OAuth2 Identity provider with Webauthn support
 
 mod auth;
+mod bootstrap;
 mod cli;
 mod config;
 mod csrf;

@@ -31,7 +31,7 @@ Four kinds of caller exist. An endpoint accepts one or more of them.
 | **Session** | Encrypted `bastion-id` cookie, set at login | People using the web UI (and the JSON API from it) |
 | **Bearer: user** | `Authorization: Bearer <access token>`, `sub` is an account id | An OAuth client acting for the person who authorized it |
 | **Bearer: workload** | Same header, `sub` is `workload:{issuer}:{id}` | A trusted publisher's CI job |
-| **Bearer: local** | Same header, `sub` is `local:bootstrap`. Accepted today, but nothing issues one yet (**Proposed**, section 5) | A script on the same machine as Bastion, using the token file |
+| **Bearer: local** | Same header, `sub` is `local:bootstrap`. Written to a file by the server when turned on (section 5) | A script on the same machine as Bastion, using the token file |
 | **Client** | HTTP Basic (`client_secret_basic`) or `client_id`/`client_secret` in the form body | An OAuth client acting as itself |
 
 Rules:
@@ -260,9 +260,12 @@ scripted.
 
 ## 5. Local access (bootstrap)
 
-Not an endpoint: a file. With `local_access.enabled = true`, Bastion writes a short-lived bearer
-token with the admin scopes to `local_access.token_file` (mode `0600`) and rewrites it before it
-expires. A script reads it and calls the administration endpoints above:
+Not an endpoint: a file. With `bootstrap.enabled = true`, the server writes a short-lived bearer
+token with the admin scopes to `bootstrap.token_file` (mode `0600`) and replaces it at half its
+life. The replaced token stays valid for the rest of its life and is then revoked. The lifetime,
+`bootstrap.ttl`, is at most one hour. A script should read the file for each request. On a clean
+shutdown every outstanding token is revoked and the file removed. Anyone who can read the file
+can administer Bastion with the token until it expires or is revoked. A script calls the administration endpoints above:
 
 ```sh
 curl -X PUT "$BASTION/api/clients/ott" \
@@ -273,9 +276,9 @@ curl -X PUT "$BASTION/api/clients/ott" \
 
 | Item | Status | Notes |
 |---|---|---|
-| `[local_access]` config and the token file | Proposed | Off by default |
-| `bastion token --scope ... --ttl ... [--output FILE]` | Proposed | Mints the same kind of token offline, for first boot or containers |
-| `local_access.require_local` | Proposed | Refuse the token unless the request comes from a loopback address. The address is taken from the connection, or from `Forwarded`, `X-Forwarded-For` or a trusted header, in the manner of `oath-redirect`'s origin extractors. Fails closed |
+| `[bootstrap]` config and the token file | Exists | Off by default. `enabled`, `token_file`, `scopes`, `ttl` |
+| `bastion token [--scope ...] [--ttl ...] [--output FILE]` | Exists | Mints the same kind of token offline, for first boot or containers. Scopes and lifetime default to the `[bootstrap]` settings. The server accepts it whether or not local access is on |
+| `bootstrap.require_local` | Proposed | Refuse the token unless the request comes from a loopback address. The address is taken from the connection, or from `Forwarded`, `X-Forwarded-For` or a trusted header, in the manner of `oath-redirect`'s origin extractors. Fails closed |
 
 ---
 

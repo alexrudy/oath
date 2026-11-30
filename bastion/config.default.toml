@@ -74,3 +74,16 @@ backend = "Database"
 # iss = "https://gitlab.example.com"
 # # Claims required of every token from this issuer, if any:
 # [trusted.issuers.my-gitlab.claims]
+
+# A short-lived administrator token written to a file, so that scripts on this
+# machine can drive the API. Anyone who can read the file can administer Bastion,
+# so it is off unless turned on here (or with BASTION_BOOTSTRAP__ENABLED=true).
+# `bastion token` mints one on demand instead, using these scopes and ttl by default.
+#
+#   curl -H "Authorization: Bearer $(cat bastion.token)" http://localhost:3000/api/clients
+#
+# [bootstrap]
+# enabled = false
+# token_file = "bastion.token" # a relative path is beside the database
+# scopes = "bastion:admin:clients bastion:admin:accounts"
+# ttl = "1h"                   # at most 1h; replaced in the file at half this

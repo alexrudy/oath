@@ -39,6 +39,7 @@ async fn main() -> bastion::error::Result<()> {
         Commands::NewAccount(cmd) => cmd.execute(&config, &database).await,
         Commands::Accounts(cmd) => cmd.execute(&config, &database).await,
         Commands::Keys(cmd) => cmd.execute(&database).await,
+        Commands::Token(cmd) => cmd.execute(&config, &database).await,
         Commands::Clients(cmd) => cmd.execute(&config, &database).await,
         Commands::Sessions(cmd) => cmd.execute(&database).await,
         Commands::Mail(cmd) => cmd.execute(&database).await,

@@ -45,7 +45,7 @@ pub struct Config {
     /// Console and file logging
     pub tracing: oath_tracing::TracingConfig,
 
-    /// Bootstrap new accounts locally
+    /// A token for local scripts to administer Bastion with
     pub bootstrap: BootstrapConfig,
 }
 
@@ -475,13 +475,22 @@ pub struct TrustedPublishingConfig {
     pub issuers: HashMap<TrustedIssuer, TrustedIssuerConfig>,
 }
 
-/// Configuration for the bootstrap process, which is used to create the initial
-/// admin client and token file when the database is empty.
+/// The local access token: see [`crate::bootstrap`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BootstrapConfig {
+    /// Whether to write a token for local scripts. Off by default.
     pub enabled: bool,
-    pub token_file: String,
+
+    /// Where to write the token. A relative path is beside the database.
+    pub token_file: PathBuf,
+
+    /// The administrative scopes of the token, separated by spaces.
     pub scopes: ScopeSet,
+
+    /// How long a token lasts, at most an hour. It is replaced in the file at half
+    /// this, and revoked at the end.
+    #[serde(with = "humantime_serde")]
     pub ttl: Duration,
 }
 
@@ -489,7 +498,7 @@ impl Default for BootstrapConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            token_file: String::from("bastion.token"),
+            token_file: PathBuf::from("bastion.token"),
             scopes: "bastion:admin:clients bastion:admin:accounts"
                 .parse()
                 .unwrap(),
@@ -544,6 +553,33 @@ mod tests {
                 .directory,
             std::path::PathBuf::from("/tmp/logs")
         );
+    }
+
+    #[test]
+    fn local_access_can_be_turned_on_by_itself() {
+        let vars = [("BASTION_BOOTSTRAP__ENABLED", "true")];
+        let config: Config = config::Config::builder()
+            .add_source(config::File::from_str(
+                "[bootstrap]\nttl = \"10m\"",
+                config::FileFormat::Toml,
+            ))
+            .add_source(
+                env_source().source(Some(
+                    vars.iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                )),
+            )
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+
+        assert!(config.bootstrap.enabled);
+        assert_eq!(config.bootstrap.ttl, Duration::from_secs(600));
+        assert_eq!(config.bootstrap.token_file, PathBuf::from("bastion.token"));
+        assert!(!config.bootstrap.scopes.is_empty());
+        assert!(!Config::default().bootstrap.enabled);
     }
 
     #[test]

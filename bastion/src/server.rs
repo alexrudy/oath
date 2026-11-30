@@ -22,6 +22,7 @@ use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
     create_auth_web_router,
 };
+use crate::bootstrap::BootstrapManager;
 use crate::config::Config;
 use crate::csrf::CsrfManager;
 use crate::db::Database;
@@ -379,7 +380,7 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
 
     let state = AppState::new(config, db).await?;
     let _key_refresh = state.trusted_publisher_manager.spawn_refresh();
-    let app = create_router(state);
+    let app = create_router(state.clone());
 
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -387,10 +388,51 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
 
     tracing::info!("Server listening on {}", addr);
 
-    axum::serve(listener, app)
+    // Only once the port is ours: a second server which fails to start must not
+    // replace the running one's token.
+    let bootstrap = BootstrapManager::start(&state).await?;
+
+    let served = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
         .await
-        .map_err(|e| crate::error::Error::internal(format!("Server error: {}", e)))?;
-    Ok(())
+        .map_err(|e| crate::error::Error::internal(format!("Server error: {}", e)));
+
+    if let Some(bootstrap) = bootstrap {
+        bootstrap.shutdown().await;
+    }
+    served
+}
+
+/// Resolves when the process is asked to stop, by Ctrl-C or (on unix) `SIGTERM`.
+async fn shutdown_signal() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "Cannot listen for Ctrl-C");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "Cannot listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = interrupt => {}
+        _ = terminate => {}
+    }
+    tracing::info!("Shutting down");
 }
 
 #[cfg(test)]
