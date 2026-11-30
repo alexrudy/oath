@@ -1,11 +1,27 @@
 //! OAuth client management web handlers
 //! HTML page handlers
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use axum::Form;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::response::{Html, Redirect};
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
+use jiff::Timestamp;
+use oath_types::ScopeSet;
+use oath_types::grant::AuthorizationRequest;
+use oath_types::token::OAuthErrorCode;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{Error, Result};
-use crate::models::authorization::OAuthClient;
+use crate::models::OAuthClient;
 use crate::models::{TrustedIssuer, TrustedPublisher};
+use crate::oauth::flows::GrantParameters;
 use crate::scope::BastionScopeSet;
 use crate::server::AppState;
 use crate::views::{
@@ -13,25 +29,6 @@ use crate::views::{
     ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields, RegisterClientView,
     RegisterPublisherView, ScopeInfo,
 };
-use axum::body::Bytes;
-use axum::extract::Query;
-use axum::response::{IntoResponse, Response};
-use axum::{
-    Form, Json,
-    extract::{Path, State},
-    http::StatusCode,
-    response::{Html, Redirect},
-};
-use jiff::Timestamp;
-use oath_types::ScopeSet;
-use oath_types::grant::AuthorizationRequest;
-use oath_types::token::OAuthErrorCode;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::time::Duration;
-use uuid::Uuid;
-
-use crate::oauth::flows::GrantParameters;
 
 /// Page for registering a new OAuth Client
 pub async fn register_client_page(
@@ -88,11 +85,11 @@ pub async fn hx_revoke_client(
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterClientRequest {
-    client_id: String,
-    domain: String,
-    name: String,
+    pub client_id: String,
+    pub domain: String,
+    pub name: String,
     #[serde(default)]
-    confidential: bool,
+    pub confidential: bool,
     #[serde(default)]
     csrf: Option<String>,
 }
@@ -103,40 +100,6 @@ pub struct RegisterClientResponse {
     pub client_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_secret: Option<String>,
-}
-
-/// Register an OAuth client (administrators only).
-///
-/// A client is an identity: users authorize it, publishers mint tokens for it, and
-/// it authenticates with its secret. So only an administrator registers one, and an
-/// id that is taken is refused, never replaced.
-#[tracing::instrument(skip(state, req))]
-pub async fn register_client(
-    State(state): State<AppState>,
-    user: AdminUser,
-    Json(req): Json<RegisterClientRequest>,
-) -> Result<(StatusCode, Json<RegisterClientResponse>)> {
-    tracing::info!(account_id = %user.id(),
-    client_id = %req.client_id,
-    "Registering client {}", req.client_id);
-    let secret = state
-        .oauth_manager
-        .register_client(
-            &state.db,
-            &req.client_id,
-            &req.domain,
-            &req.name,
-            req.confidential,
-        )
-        .await?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(RegisterClientResponse {
-            client_id: req.client_id,
-            client_secret: secret.map(|s| s.as_ref().to_string()),
-        }),
-    ))
 }
 
 pub async fn register_client_form(

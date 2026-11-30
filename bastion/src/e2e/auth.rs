@@ -132,7 +132,9 @@ async fn password_registration_via_link_creates_account() {
 
 #[tokio::test]
 async fn password_forgot_reset_via_link() {
-    let app = TestApp::spawn().await;
+    let builder = crate::testing::TestApp::builder()
+        .configure(|config| config.registration.allow_insecure = false);
+    let app = TestApp::from_builder(builder).await;
 
     app.seed_account("dan@example.com", "a-forgotten-password", false)
         .await;
@@ -184,7 +186,8 @@ async fn password_forgot_reset_via_link() {
         .split('\n')
         .find(|line| line.contains("code:"))
         .and_then(|line| line.split(':').nth(1))
-        .unwrap_or_default();
+        .map(str::trim)
+        .expect("the reset mail has a code");
 
     #[derive(Serialize)]
     #[serde(rename_all = "kebab-case")]

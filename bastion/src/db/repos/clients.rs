@@ -84,6 +84,15 @@ impl<'a> Clients<'a> {
         }
     }
 
+    pub async fn update_secret(&self, client_id: &str, secret: Option<PasswordHash>) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::update_by_client_id(client_id)
+            .client_secret(secret.as_ref().map(|hash| hash.as_phc().to_string()))
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
+    }
+
     /// Store the client, replacing any existing client with the same id. For
     /// setting up tests: see [`Clients::create`] for registering.
     #[cfg(test)]

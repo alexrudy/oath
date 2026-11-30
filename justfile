@@ -22,6 +22,9 @@ features := tls + ",oath/server,oath/json-file-user-store"
 all: fmt check-all deny clippy examples docs test msrv
     @echo "All checks passed 🍻"
 
+lint: fmt clippy
+    @echo "Linting passed 🧹"
+
 alias c := check
 
 # Check compilation

@@ -1,6 +1,7 @@
 //! OAuth2 implementation
 
 pub mod access;
+pub mod api;
 pub mod flows;
 pub mod handlers;
 pub mod jwks;
@@ -13,6 +14,7 @@ pub mod web;
 #[cfg(test)]
 pub(crate) mod testing;
 
+pub use api::*;
 pub use flows::OAuth2Manager;
 pub use handlers::*;
 pub use metadata::openid_configuration;

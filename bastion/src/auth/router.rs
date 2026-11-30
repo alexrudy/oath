@@ -61,9 +61,9 @@ use super::{
     finish_registration, forgot_post, get_account_info, hx_revoke_authorization, hx_revoke_passkey,
     hx_revoke_password, hx_toggle_account_status, hx_toggle_account_status_detail,
     hx_toggle_admin_status, hx_toggle_admin_status_detail, list_authorizations, list_passkeys,
-    login_page, logout, logout_page, new_passkey, post_login, register_page, register_post,
-    registration_link_page, reset_passkey_page, reset_password_page, revoke_authorization,
-    set_password_page,
+    login_page, logout, logout_page, new_passkey, post_login, register, register_page,
+    register_post, registration_link_page, reset_passkey_page, reset_password_page,
+    revoke_authorization, set_password_page,
 };
 
 /// Create the authentication API router
@@ -79,6 +79,7 @@ pub fn create_auth_api_router() -> Router<AppState> {
         // WebAuthn registration ceremony
         .route("/register/begin", post(begin_registration))
         .route("/register/finish", post(finish_registration))
+        .route("/register/{token}", post(register))
         // Account management API
         .route("/account/{account}/info", get(get_account_info))
         .route("/account/authorizations", get(list_authorizations))

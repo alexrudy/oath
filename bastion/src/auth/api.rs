@@ -1,9 +1,13 @@
 //! API endpoint handlers for WebAuthn ceremonies
 
 use crate::auth::middleware::{AuthenticatedUser, cookie};
-use crate::error::Result;
-use crate::passwords::Passcode;
+use crate::auth::registration::load_link;
+use crate::error::{Error, Result};
+use crate::models::account::normalize_email;
+use crate::passwords::{Passcode, Password};
 use crate::server::AppState;
+use axum::extract::Path;
+use axum::response::Response;
 use axum::{Json, extract::State, response::IntoResponse};
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
 
@@ -297,9 +301,70 @@ pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
     (user.logout(), http::StatusCode::NO_CONTENT)
 }
 
+// ============================================================================
+// Register via API
+// ============================================================================
+
+/// Request body for the registration endpoint.
+#[derive(Debug, Deserialize)]
+pub struct RegistrationRequest {
+    pub email: String,
+    /// The emailed code, for a link that needs one.
+    pub code: Option<Passcode>,
+    pub password: Password,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RegistrationResponse {
+    pub account: Uuid,
+    pub email: String,
+}
+
+#[tracing::instrument(skip(state, registration))]
+pub async fn register(
+    State(state): State<AppState>,
+    Path(token): Path<Uuid>,
+    Json(registration): Json<RegistrationRequest>,
+) -> Result<Response> {
+    tracing::info!(%token, "Finish registration");
+    let link = load_link(&state.db, token).await?;
+    if !link
+        .new_account_email()
+        .is_some_and(|email| email == normalize_email(&registration.email))
+    {
+        return Err(Error::invalid_request("Email does not match".to_string()));
+    }
+
+    // Complete the registration ceremony
+    let account = state
+        .registration_manager
+        .finish_password_registration(
+            &state.db,
+            token,
+            registration.code.as_ref(),
+            &registration.password,
+        )
+        .await?;
+
+    tracing::info!(
+        token = %token,
+        account_id = %account.id,
+        "Registration completed successfully"
+    );
+
+    Ok(Json(RegistrationResponse {
+        account: account.id,
+        email: account.email,
+    })
+    .into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::TestApp;
+    use axum_test::TestServer;
+    use serde_json::{Value, json};
 
     #[test]
     fn test_request_serialization() {
@@ -327,5 +392,62 @@ mod tests {
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("success"));
         assert!(json.contains("test@example.com"));
+    }
+
+    #[tokio::test]
+    async fn registration_takes_the_emailed_code_as_code() {
+        let app = TestApp::builder()
+            .configure(|config| config.registration.allow_insecure = false)
+            .build()
+            .await;
+        let server = TestServer::new(app.router.clone()).expect("test server");
+        let email = "carol@example.com";
+        let link = app
+            .state
+            .registration_manager
+            .new_account(&app.state.db, email)
+            .await
+            .expect("create registration link");
+        let path = format!("/api/register/{}", link.token);
+        let code = link.code.expect("a code");
+        let mut body = json!({ "email": email, "password": "a-good-password" });
+
+        let missing = server.post(&path).json(&body).await;
+        assert_eq!(missing.status_code(), http::StatusCode::UNAUTHORIZED);
+
+        body["code"] = serde_json::to_value(&code).expect("serialize code");
+        let response = server.post(&path).json(&body).await;
+        assert_eq!(
+            response.status_code(),
+            http::StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert_eq!(response.json::<Value>()["email"], email);
+    }
+
+    #[tokio::test]
+    async fn registration_is_refused_when_password_accounts_are_disabled() {
+        let app = TestApp::builder()
+            .configure(|config| config.registration.allow_password_accounts = false)
+            .build()
+            .await;
+        let server = TestServer::new(app.router.clone()).expect("test server");
+        let email = "carol@example.com";
+        let link = app
+            .state
+            .registration_manager
+            .new_account(&app.state.db, email)
+            .await
+            .expect("create registration link");
+
+        let response = server
+            .post(&format!("/api/register/{}", link.token))
+            .json(&json!({ "email": email, "password": "a-good-password" }))
+            .await;
+
+        assert_eq!(response.status_code(), http::StatusCode::UNAUTHORIZED);
+        let exists = app.state.db.accounts().email_exists(email).await;
+        assert!(!exists.expect("read accounts"));
     }
 }

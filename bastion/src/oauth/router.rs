@@ -50,10 +50,11 @@ use axum::{
 use crate::server::AppState;
 
 use super::{
-    audience, authorize, authorize_page, authorize_post, client_page, clients_page, edit_publisher,
-    edit_publisher_form, hx_delete_publisher, hx_revoke_client, introspect, jwks,
-    openid_configuration, register_client, register_client_form, register_client_page,
-    register_publisher, register_publisher_form, revoke, token, userinfo,
+    audience, authorize, authorize_page, authorize_post, client_page, clients_page, delete_client,
+    edit_publisher, edit_publisher_form, get_client_details, hx_delete_publisher, hx_revoke_client,
+    introspect, jwks, list_clients, openid_configuration, register_client, register_client_form,
+    register_client_idempotent, register_client_page, register_publisher, register_publisher_form,
+    revoke, rotate_client_secret, token, userinfo,
 };
 
 /// Create the OAuth API router
@@ -73,6 +74,14 @@ pub fn create_oauth_api_router() -> Router<AppState> {
         .route("/trusted-publishing/audience", get(audience))
         // OAuth client registration API
         .route("/client/register", post(register_client))
+        .route("/clients", get(list_clients).post(register_client))
+        .route(
+            "/clients/{id}",
+            get(get_client_details)
+                .put(register_client_idempotent)
+                .delete(delete_client),
+        )
+        .route("/clients/{id}/secret", post(rotate_client_secret))
 }
 
 /// Create the OAuth web router

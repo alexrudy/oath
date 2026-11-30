@@ -236,11 +236,7 @@ impl RegistrationManager {
 
         let email = existing_account(db, account).await?.email;
 
-        let code = if self.config.allow_insecure {
-            Some(Passcode::generate())
-        } else {
-            None
-        };
+        let code = (!self.config.allow_insecure).then(Passcode::generate);
 
         let link = RegistrationLink::reset_password(
             account,
@@ -287,6 +283,16 @@ impl RegistrationManager {
         password: &Password,
     ) -> Result<Account> {
         tracing::info!("Finishing password registration");
+
+        // Checked here so that every way of setting a password is covered, and
+        // first, so that a refusal says nothing about the link.
+        if !self.config.allow_password_accounts {
+            return Err(AuthError::builder(AuthErrorKind::PasswordsDisabled)
+                .ceremony_type(CeremonyType::Registration)
+                .context("passwords are disabled")
+                .build()
+                .into());
+        }
 
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
@@ -369,6 +375,7 @@ mod tests {
     fn insecure_manager() -> RegistrationManager {
         let mut config = Config::default();
         config.registration.allow_insecure = true;
+        config.registration.allow_password_accounts = true;
         RegistrationManager::new(&config)
     }
 
@@ -519,7 +526,9 @@ mod tests {
     #[tokio::test]
     async fn a_wrong_code_neither_creates_an_account_nor_spends_the_link() {
         let db = database().await;
-        let manager = RegistrationManager::new(&Config::default());
+        let mut config = Config::default();
+        config.registration.allow_password_accounts = true;
+        let manager = RegistrationManager::new(&config);
         let link = manager.new_account(&db, "alice@example.com").await.unwrap();
         let code = link.code.clone().expect("a secure link has a code");
 
@@ -629,5 +638,49 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+    }
+
+    #[tokio::test]
+    async fn a_reset_link_needs_a_code_unless_registration_is_insecure() {
+        let db = database().await;
+        let account = Account::new("alice@example.com".into());
+        db.accounts().save(&account).await.unwrap();
+
+        for allow_insecure in [false, true] {
+            let mut config = Config::default();
+            config.registration.allow_insecure = allow_insecure;
+            let manager = RegistrationManager::new(&config);
+
+            let info = manager.reset_password(&db, account.id).await.unwrap();
+            let link = load_link(&db, info.token).await.unwrap();
+
+            assert_eq!(info.code.is_some(), !allow_insecure);
+            assert_eq!(link.requires_code(), !allow_insecure);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_password_is_set_when_password_accounts_are_disabled() {
+        let db = database().await;
+        let mut config = Config::default();
+        config.registration.allow_insecure = true;
+        config.registration.allow_password_accounts = false;
+        let manager = RegistrationManager::new(&config);
+        let email = "alice@example.com";
+        let link = manager.new_account(&db, email).await.unwrap();
+
+        let error = manager
+            .finish_password_registration(
+                &db,
+                link.token,
+                None,
+                &Password::from("a-good-password".to_string()),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(kind(&error), AuthErrorKind::PasswordsDisabled);
+        assert!(!db.accounts().email_exists(email).await.unwrap());
+        assert!(load_link(&db, link.token).await.unwrap().is_valid());
     }
 }

@@ -32,6 +32,16 @@ pub struct GrantParameters {
     pub code_challenge_method: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum UpsertClient {
+    /// The client was registered. A confidential client's secret is returned once.
+    Created(Option<Password>),
+    /// A client with this id, redirect domain and type was already registered.
+    Exists,
+    /// The id belongs to a client with another redirect domain or type.
+    Conflict,
+}
+
 /// Manages OAuth2 authorization flows
 #[derive(Debug, Clone)]
 pub struct OAuth2Manager {
@@ -329,17 +339,13 @@ impl OAuth2Manager {
             })
     }
 
-    /// Register a client. When `confidential` is set, a random secret is generated,
-    /// hashed, and stored; the plaintext secret is returned so it can be shown once.
-    #[tracing::instrument(skip(self, db))]
-    pub async fn register_client(
+    async fn new_client(
         &self,
-        db: &Database,
         client_id: &str,
         redirect_domain: &str,
         name: &str,
         confidential: bool,
-    ) -> Result<Option<Password>> {
+    ) -> Result<(OAuthClient, Option<Password>)> {
         if let Err(error) = redirect_domain.parse::<Authority>() {
             tracing::warn!("invalid redirect domain: {}", error);
             return Err(Error::invalid_request(format!(
@@ -374,6 +380,70 @@ impl OAuth2Manager {
                 None,
             )
         };
+
+        Ok((client, secret))
+    }
+
+    /// Register a client unless it is already registered. An existing client is
+    /// never changed.
+    #[tracing::instrument(skip(self, db))]
+    pub(crate) async fn upsert_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domain: &str,
+        name: &str,
+        confidential: bool,
+    ) -> Result<UpsertClient> {
+        let (client, secret) = self
+            .new_client(client_id, redirect_domain, name, confidential)
+            .await?;
+
+        if db.clients().create(&client).await? {
+            self.clients.invalidate(&client.client_id).await;
+            return Ok(UpsertClient::Created(secret));
+        }
+
+        // Compare with what is stored, not with a cached copy that may be stale.
+        let existing = db.clients().get(client_id).await?.ok_or_else(|| {
+            Error::internal(format!("client {client_id} was removed while registering"))
+        })?;
+        if existing.domain == client.domain && existing.is_confidential() == confidential {
+            Ok(UpsertClient::Exists)
+        } else {
+            Ok(UpsertClient::Conflict)
+        }
+    }
+
+    pub async fn rotate_secret(&self, db: &Database, client_id: &str) -> Result<Option<Password>> {
+        let client = self.client(db, client_id).await?;
+        if client.client_secret.is_some() {
+            let secret = Password::generate();
+            db.clients()
+                .update_secret(&client.client_id, Some(secret.hash()?))
+                .await?;
+            // The old secret must stop working now, not when its cache entry ages out.
+            self.clients.invalidate(&client.client_id).await;
+            Ok(Some(secret))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Register a client. When `confidential` is set, a random secret is generated,
+    /// hashed, and stored; the plaintext secret is returned so it can be shown once.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn register_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domain: &str,
+        name: &str,
+        confidential: bool,
+    ) -> Result<Option<Password>> {
+        let (client, secret) = self
+            .new_client(client_id, redirect_domain, name, confidential)
+            .await?;
 
         if !db.clients().create(&client).await? {
             return Err(Error::invalid_request(format!(
