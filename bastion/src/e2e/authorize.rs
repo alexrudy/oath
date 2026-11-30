@@ -733,3 +733,30 @@ async fn asking_for_more_than_was_approved_asks_the_user_again() {
     consent(&app, &request(Some("openid email bastion:account"))).await;
     assert_not_asked(ask(Some("openid bastion:account")).await);
 }
+
+/// The client gets back the `state` it sent, so the consent form must not make one up.
+#[tokio::test]
+async fn the_consent_form_carries_state_only_if_the_client_sent_one() {
+    let (app, _) = app().await;
+    let page = |state: Option<&'static str>| {
+        let mut request = vec![
+            ("response_type", "code"),
+            ("client_id", "web-app"),
+            ("redirect_uri", REDIRECT),
+        ];
+        request.extend(state.map(|state| ("state", state)));
+        let response = app.server.get("/authorize").add_query_params(request);
+        async move { response.await.text() }
+    };
+
+    let without = page(None).await;
+    assert!(without.contains(r#"name="client_id""#), "not the form");
+    assert!(!without.contains(r#"name="state""#), "{without}");
+
+    // One that was sent is carried even if empty.
+    for state in ["state-xyz", ""] {
+        let with = page(Some(state)).await;
+        let field = format!(r#"name="state" value="{state}""#);
+        assert!(with.contains(&field), "{with}");
+    }
+}
