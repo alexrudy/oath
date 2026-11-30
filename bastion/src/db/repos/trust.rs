@@ -1,7 +1,7 @@
+use crate::models::PublisherId;
 use std::time::Duration;
 
 use oath_types::{Scope, ScopeSet};
-use uuid::Uuid;
 
 use crate::db::Database;
 use crate::db::entities::{TrustedPublisherRow, TrustedTokenRow};
@@ -30,9 +30,9 @@ impl<'a> TrustedPublishers<'a> {
         rows.into_iter().map(publisher_from_row).collect()
     }
 
-    pub async fn get(&self, publisher_id: Uuid) -> Result<Option<TrustedPublisher>> {
+    pub async fn get(&self, publisher_id: PublisherId) -> Result<Option<TrustedPublisher>> {
         let mut db = self.database.handle();
-        let row = TrustedPublisherRow::filter_by_id(publisher_id)
+        let row = TrustedPublisherRow::filter_by_id(publisher_id.uuid())
             .first()
             .exec(&mut db)
             .await?;
@@ -41,7 +41,7 @@ impl<'a> TrustedPublishers<'a> {
 
     pub async fn store(&self, publisher: &TrustedPublisher) -> Result<()> {
         let mut db = self.database.handle();
-        TrustedPublisherRow::upsert_by_id(publisher.id)
+        TrustedPublisherRow::upsert_by_id(publisher.id.uuid())
             .client_id(&publisher.client_id)
             .claims(&publisher.claims)
             .created_at(time::to_db(publisher.created_at))
@@ -54,15 +54,15 @@ impl<'a> TrustedPublishers<'a> {
     }
 
     /// Delete the publisher and the record of every token it has handled.
-    pub async fn delete(&self, publisher_id: Uuid) -> Result<()> {
+    pub async fn delete(&self, publisher_id: PublisherId) -> Result<()> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        TrustedTokenRow::filter_by_publisher_id(publisher_id)
+        TrustedTokenRow::filter_by_publisher_id(publisher_id.uuid())
             .delete()
             .exec(&mut tx)
             .await?;
-        TrustedPublisherRow::filter_by_id(publisher_id)
+        TrustedPublisherRow::filter_by_id(publisher_id.uuid())
             .delete()
             .exec(&mut tx)
             .await?;
@@ -74,7 +74,7 @@ impl<'a> TrustedPublishers<'a> {
 
 fn publisher_from_row(row: TrustedPublisherRow) -> Result<TrustedPublisher> {
     Ok(TrustedPublisher {
-        id: row.id,
+        id: PublisherId::new(row.id),
         issuer: row.issuer.parse().map_err(|e| {
             Error::internal(format!(
                 "Stored issuer for trusted publisher {} is invalid: {e}",
@@ -106,17 +106,17 @@ impl<'a> TrustedTokens<'a> {
         Self { database }
     }
 
-    pub async fn list(&self, publisher_id: Uuid) -> Result<Vec<TrustedToken>> {
+    pub async fn list(&self, publisher_id: PublisherId) -> Result<Vec<TrustedToken>> {
         let mut db = self.database.handle();
-        let rows = TrustedTokenRow::filter_by_publisher_id(publisher_id)
+        let rows = TrustedTokenRow::filter_by_publisher_id(publisher_id.uuid())
             .exec(&mut db)
             .await?;
         rows.into_iter().map(token_from_row).collect()
     }
 
-    pub async fn find(&self, publisher_id: Uuid, jti: &str) -> Result<Option<TrustedToken>> {
+    pub async fn find(&self, publisher_id: PublisherId, jti: &str) -> Result<Option<TrustedToken>> {
         let mut db = self.database.handle();
-        let row = TrustedTokenRow::filter_by_publisher_id_and_jti(publisher_id, jti)
+        let row = TrustedTokenRow::filter_by_publisher_id_and_jti(publisher_id.uuid(), jti)
             .first()
             .exec(&mut db)
             .await?;
@@ -126,7 +126,7 @@ impl<'a> TrustedTokens<'a> {
     pub async fn store(&self, token: TrustedToken) -> Result<()> {
         let mut db = self.database.handle();
         TrustedTokenRow::upsert_by_id(token.id)
-            .publisher_id(token.publisher)
+            .publisher_id(token.publisher.uuid())
             .jti(token.jti)
             .issued_at(time::to_db(token.issued_at))
             .expires_at(time::to_db(token.expires_at))
@@ -152,7 +152,7 @@ impl<'a> TrustedTokens<'a> {
 fn token_from_row(row: TrustedTokenRow) -> Result<TrustedToken> {
     Ok(TrustedToken {
         id: row.id,
-        publisher: row.publisher_id,
+        publisher: PublisherId::new(row.publisher_id),
         jti: row.jti,
         issued_at: time::from_db(row.issued_at)?,
         expires_at: time::from_db(row.expires_at)?,

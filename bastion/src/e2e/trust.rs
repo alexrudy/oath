@@ -1,6 +1,7 @@
 //! End-to-end tests for trusted publishing: exchanging an external OIDC token
 //! for a Bastion token at the token endpoint.
 
+use crate::models::PublisherId;
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -9,7 +10,6 @@ use oath_testing::jwt::KeySet;
 use oath_testing::log::capture_logs;
 use serde::Serialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     models::{TrustedIssuer, TrustedPublisher},
@@ -49,7 +49,7 @@ impl<'a> Exchange<'a> {
 /// A publisher for `client_id` that requires repository `me/repo`.
 fn publisher_with_scopes(client_id: &str, scopes: &str) -> TrustedPublisher {
     TrustedPublisher {
-        id: Uuid::now_v7(),
+        id: PublisherId::generate(),
         issuer: TrustedIssuer::GitHub,
         client_id: client_id.into(),
         claims: [("repository".to_string(), "me/repo".to_string())].into(),

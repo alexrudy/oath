@@ -40,7 +40,7 @@
 // Remove this once they do.
 #![allow(dead_code)]
 
-use crate::models::AccountId;
+use crate::models::{AccountId, TokenId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -53,9 +53,8 @@ use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use http::{HeaderMap, Method, StatusCode};
 use oath_types::{Scope, ScopeSet};
-use uuid::Uuid;
 
-use super::middleware::{ActorKind, AuthenticatedActor, AuthenticatedUser, actor, bearer_token};
+use super::middleware::{AuthenticatedActor, AuthenticatedUser, Principal, actor, bearer_token};
 use crate::error::Error;
 use crate::scope::BastionScope;
 use crate::server::AppState;
@@ -350,7 +349,7 @@ pub enum Caller {
     /// A script holding the local-access token.
     Local {
         /// The token's id.
-        token: Uuid,
+        token: TokenId,
     },
 }
 
@@ -423,8 +422,8 @@ impl<S: AdminScope> FromRequestParts<AppState> for Admin<S> {
 
         let (caller, granted) = match bearer(parts, state).await? {
             Some(actor) => {
-                if actor.kind != ActorKind::Local {
-                    tracing::debug!(kind = ?actor.kind, "Only the local token is an administrator");
+                if actor.principal != Principal::Local {
+                    tracing::debug!(principal = ?actor.principal, "Only the local token is an administrator");
                     return Err(Error::forbidden());
                 }
                 if !S::satisfied_by(&actor.scope) {
@@ -552,10 +551,10 @@ impl<S: AccountScope> FromRequestParts<AppState> for Account<S> {
 
         let (id, admin, via) = match bearer(parts, state).await? {
             Some(actor) => {
-                if actor.kind != ActorKind::User {
-                    tracing::debug!(kind = ?actor.kind, "Only a user's token manages an account");
+                let Principal::User(account) = actor.principal else {
+                    tracing::debug!(principal = ?actor.principal, "Only a user's token manages an account");
                     return Err(Error::forbidden());
-                }
+                };
                 if !S::satisfied_by(&actor.scope) {
                     tracing::debug!(
                         required = %S::describe(),
@@ -564,7 +563,6 @@ impl<S: AccountScope> FromRequestParts<AppState> for Account<S> {
                     );
                     return Err(Error::forbidden());
                 }
-                let account = actor.account.ok_or_else(Error::unauthorized)?;
                 (account, false, Via::Token)
             }
             None => {
@@ -592,7 +590,7 @@ pub struct UserToken<S: ProtocolScope> {
     account: AccountId,
     scope: ScopeSet,
     audience: String,
-    token: Uuid,
+    token: TokenId,
     _scope: PhantomData<fn() -> S>,
 }
 
@@ -623,7 +621,7 @@ impl<S: ProtocolScope> UserToken<S> {
     }
 
     /// The token's id, which revokes it.
-    pub fn token(&self) -> Uuid {
+    pub fn token(&self) -> TokenId {
         self.token
     }
 
@@ -646,10 +644,10 @@ impl<S: ProtocolScope> FromRequestParts<AppState> for UserToken<S> {
         let actor = bearer(parts, state)
             .await?
             .ok_or_else(Error::unauthorized)?;
-        if actor.kind != ActorKind::User {
-            tracing::debug!(kind = ?actor.kind, "Only a user's token is a user's");
+        let Principal::User(account) = actor.principal else {
+            tracing::debug!(principal = ?actor.principal, "Only a user's token is a user's");
             return Err(Error::unauthorized());
-        }
+        };
         if !S::satisfied_by(&actor.scope) {
             tracing::debug!(
                 required = %S::describe(),
@@ -658,7 +656,6 @@ impl<S: ProtocolScope> FromRequestParts<AppState> for UserToken<S> {
             );
             return Err(Error::forbidden());
         }
-        let account = actor.account.ok_or_else(Error::unauthorized)?;
 
         Ok(Self {
             account,
@@ -695,8 +692,8 @@ impl UncheckedActor {
         if let Some(checked) = &self.checked {
             checked.mark();
         }
-        if scope.is_reserved() && self.actor.kind != ActorKind::Local {
-            tracing::debug!(%scope, kind = ?self.actor.kind, "Reserved scope asked of a non-local token");
+        if scope.is_reserved() && self.actor.principal != Principal::Local {
+            tracing::debug!(%scope, principal = ?self.actor.principal, "Reserved scope asked of a non-local token");
             return Err(Error::forbidden());
         }
         self.actor.require_scope(scope)?;
@@ -734,6 +731,7 @@ impl FromRequestParts<AppState> for UncheckedActor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     fn set(scopes: &str) -> ScopeSet {
         scopes.parse().unwrap()
@@ -842,12 +840,10 @@ mod tests {
             Caller::Session { account }.to_string(),
             format!("session:{account}")
         );
+        let token = TokenId::new(Uuid::nil());
         assert_eq!(
-            Caller::Local {
-                token: account.uuid()
-            }
-            .to_string(),
-            format!("local:{account}")
+            Caller::Local { token }.to_string(),
+            format!("local:{token}")
         );
     }
 }

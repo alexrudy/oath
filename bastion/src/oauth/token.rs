@@ -1,4 +1,5 @@
 //! Token generation and validation using JWT
+use crate::models::TokenId;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -246,7 +247,7 @@ impl TokenManager {
         }
 
         // Check if token is revoked
-        if self.is_token_revoked(db, &claims.jti).await? {
+        if self.is_token_revoked(db, TokenId::new(claims.jti)).await? {
             return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("token has been revoked")
                 .build()
@@ -258,13 +259,13 @@ impl TokenManager {
 
     /// Check if a token is revoked
     #[tracing::instrument(skip(self, db))]
-    pub async fn is_token_revoked(&self, db: &Database, jti: &uuid::Uuid) -> Result<bool> {
-        db.revoked_tokens().is_revoked(*jti).await
+    pub async fn is_token_revoked(&self, db: &Database, jti: TokenId) -> Result<bool> {
+        db.revoked_tokens().is_revoked(jti).await
     }
 
     /// Revoke a token by its JTI
     #[tracing::instrument(skip(self, db))]
-    pub async fn revoke_token(&self, db: &Database, jti: uuid::Uuid) -> Result<()> {
+    pub async fn revoke_token(&self, db: &Database, jti: TokenId) -> Result<()> {
         tracing::info!(jti = %jti, "Revoking token");
 
         db.revoked_tokens().revoke(&[jti]).await?;
@@ -275,7 +276,7 @@ impl TokenManager {
 
     /// Revoke several tokens by their JTI
     #[tracing::instrument(skip(self, db))]
-    pub async fn revoke_tokens(&self, db: &Database, jtis: &[uuid::Uuid]) -> Result<()> {
+    pub async fn revoke_tokens(&self, db: &Database, jtis: &[TokenId]) -> Result<()> {
         tracing::info!(?jtis, "Revoking tokens");
         db.revoked_tokens().revoke(jtis).await?;
         tracing::info!(?jtis, "Tokens revoked successfully");
@@ -505,7 +506,10 @@ mod tests {
         assert_eq!(claims.sub, "user-123");
 
         // Revoke the token
-        manager.revoke_token(&database, claims.jti).await.unwrap();
+        manager
+            .revoke_token(&database, TokenId::new(claims.jti))
+            .await
+            .unwrap();
 
         // Token should now be invalid
         let result = manager
@@ -516,7 +520,7 @@ mod tests {
 
         // Check revocation status directly
         let is_revoked = manager
-            .is_token_revoked(&database, &claims.jti)
+            .is_token_revoked(&database, TokenId::new(claims.jti))
             .await
             .unwrap();
         assert!(is_revoked);

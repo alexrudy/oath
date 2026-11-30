@@ -1,8 +1,7 @@
-use uuid::Uuid;
-
 use crate::db::entities::RevokedTokenRow;
 use crate::db::{Database, time};
 use crate::error::Result;
+use crate::models::TokenId;
 
 /// Tokens that have been revoked before they expired, by `jti`.
 #[derive(Debug, Clone, Copy)]
@@ -16,9 +15,9 @@ impl<'a> RevokedTokens<'a> {
     }
 
     /// Whether the token with this `jti` has been revoked.
-    pub async fn is_revoked(&self, jti: Uuid) -> Result<bool> {
+    pub async fn is_revoked(&self, jti: TokenId) -> Result<bool> {
         let mut db = self.database.handle();
-        let found = RevokedTokenRow::filter_by_jti(jti)
+        let found = RevokedTokenRow::filter_by_jti(jti.uuid())
             .select(RevokedTokenRow::fields().jti())
             .first()
             .exec(&mut db)
@@ -28,11 +27,11 @@ impl<'a> RevokedTokens<'a> {
 
     /// Revoke the token with this `jti`. Revoking twice is harmless and keeps
     /// the time of the first revocation.
-    pub async fn revoke(&self, tokens: &[Uuid]) -> Result<()> {
+    pub async fn revoke(&self, tokens: &[TokenId]) -> Result<()> {
         let mut db = self.database.handle();
         let mut tx = db.transaction().await?;
         for jti in tokens {
-            RevokedTokenRow::upsert_by_jti(*jti)
+            RevokedTokenRow::upsert_by_jti(jti.uuid())
                 .revoked_at(time::now())
                 .or_ignore()
                 .exec(&mut tx)
@@ -46,6 +45,7 @@ impl<'a> RevokedTokens<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[tokio::test]
     async fn revocation_is_recorded_and_idempotent() {
@@ -53,12 +53,17 @@ mod tests {
         database.migrate().await.unwrap();
         let revoked = database.revoked_tokens();
 
-        let jti = Uuid::new_v4();
+        let jti = TokenId::new(Uuid::new_v4());
         assert!(!revoked.is_revoked(jti).await.unwrap());
 
         revoked.revoke(&[jti]).await.unwrap();
         revoked.revoke(&[jti]).await.unwrap();
         assert!(revoked.is_revoked(jti).await.unwrap());
-        assert!(!revoked.is_revoked(Uuid::new_v4()).await.unwrap());
+        assert!(
+            !revoked
+                .is_revoked(TokenId::new(Uuid::new_v4()))
+                .await
+                .unwrap()
+        );
     }
 }

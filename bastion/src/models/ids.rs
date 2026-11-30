@@ -60,6 +60,26 @@ impl AccountId {
     }
 }
 
+uuid_id! {
+    /// A [trusted publisher](crate::models::TrustedPublisher)'s identity.
+    PublisherId
+}
+
+impl PublisherId {
+    /// A new id, for a publisher that does not exist yet.
+    pub fn generate() -> Self {
+        Self(Uuid::now_v7())
+    }
+}
+
+uuid_id! {
+    /// The `jti` of a token that Bastion signed, which is what revokes it.
+    ///
+    /// The `jti` of a token from elsewhere, such as the OIDC token a publisher presents, is
+    /// whatever string its issuer chose, and is not one of these.
+    TokenId
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

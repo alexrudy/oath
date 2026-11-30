@@ -17,7 +17,7 @@
 //! request carries no credentials of that kind, but a credential that is
 //! present and bad is still an error, never a silent downgrade to anonymous.
 
-use crate::models::AccountId;
+use crate::models::{AccountId, PublisherId, TokenId};
 use std::convert::Infallible;
 
 use crate::{
@@ -41,7 +41,6 @@ use der::{SecretDocument, Sequence, asn1::OctetStringRef, zeroize::Zeroizing};
 use http::{header::AUTHORIZATION, request::Parts};
 use serde::Serialize;
 use time::Duration;
-use uuid::Uuid;
 
 /// Who made a request: a person with a session, or a bearer token's holder.
 ///
@@ -54,23 +53,35 @@ pub enum Authenticated {
     Actor(AuthenticatedActor),
 }
 
-/// What holds a bearer token.
+/// Who holds a bearer token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ActorKind {
+#[serde(tag = "kind", content = "id", rename_all = "lowercase")]
+pub enum Principal {
     /// A person, through an OAuth client they authorized. The token's subject
     /// is their account.
-    User,
+    User(AccountId),
 
     /// A trusted publisher's workload. The token's subject is the publisher.
     /// It acts for no account: it acts for the client its token is for.
-    Publisher,
+    Publisher(PublisherId),
 
     /// Something on the same machine as Bastion, holding the token Bastion wrote for
     /// local scripts. The token's subject is [`LOCAL_SUBJECT`] and its audience is
-    /// [`LOCAL_AUDIENCE`]. It acts for no account.
+    /// [`LOCAL_AUDIENCE`]. It acts for no account, and has no identity beyond its
+    /// [token](AuthenticatedActor::token).
     ///
     /// This is the only kind that holds the administrative scopes.
     Local,
+}
+
+impl Principal {
+    /// The account acted for: a user's own. Nothing else acts for an account.
+    pub fn account(self) -> Option<AccountId> {
+        match self {
+            Principal::User(account) => Some(account),
+            Principal::Publisher(_) | Principal::Local => None,
+        }
+    }
 }
 
 /// The `sub` of Bastion's local-access token. It is not an account id (which is a UUID), nor a
@@ -89,16 +100,8 @@ pub const LOCAL_AUDIENCE: &str = "bastion:local";
 /// active, and a publisher must still exist.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedActor {
-    /// Who holds the token: an account for a [`ActorKind::User`], the
-    /// trusted publisher for a [`ActorKind::Publisher`], or the token itself
-    /// (its `jti`) for a [`ActorKind::Local`].
-    pub id: Uuid,
-
-    /// The account acted for: a user's own, which is `id`. A publisher acts for
-    /// no account.
-    pub account: Option<AccountId>,
-
-    pub kind: ActorKind,
+    /// Who holds the token.
+    pub principal: Principal,
 
     /// What the token permits. Check it with [`AuthenticatedActor::require_scope`].
     pub scope: ScopeSet,
@@ -108,7 +111,7 @@ pub struct AuthenticatedActor {
     pub audience: String,
 
     /// The token's id, which revokes it.
-    pub token: Uuid,
+    pub token: TokenId,
 }
 
 impl AuthenticatedActor {
@@ -355,17 +358,17 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
         return Err(Error::unauthorized());
     }
 
-    let (id, account, kind) = match claims.account_id().map(AccountId::new) {
-        // Bastion's own local-access token (see `ActorKind::Local`). It is named by its
+    let principal = match claims.account_id().map(AccountId::new) {
+        // Bastion's own local-access token (see `Principal::Local`). It is named by its
         // subject *and* audience, so a token that has only one of them is nobody's.
         None if claims.sub == LOCAL_SUBJECT => {
             if claims.aud != LOCAL_AUDIENCE {
                 tracing::debug!(aud = %claims.aud, "Local token has the wrong audience");
                 return Err(Error::unauthorized());
             }
-            (claims.jti, None, ActorKind::Local)
+            Principal::Local
         }
-        Some(account) => (account.uuid(), Some(account), ActorKind::User),
+        Some(account) => Principal::User(account),
         None => {
             let publisher = match TrustedPublisher::id_from_subject(&claims.sub) {
                 Some(id) => state.db.trusted_publishers().get(id).await?,
@@ -378,12 +381,12 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
                 tracing::debug!(sub = %claims.sub, "Bearer token names no trusted publisher");
                 return Err(Error::unauthorized());
             };
-            (publisher.id, None, ActorKind::Publisher)
+            Principal::Publisher(publisher.id)
         }
     };
 
     // A person's token is only good while their account is.
-    if let Some(account) = account {
+    if let Some(account) = principal.account() {
         let active = state
             .db
             .accounts()
@@ -399,12 +402,10 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
     let claims = claims.into_inner();
 
     Ok(Some(AuthenticatedActor {
-        id,
-        account,
-        kind,
+        principal,
         scope: claims.scope.unwrap_or_default(),
         audience: claims.aud,
-        token: claims.jti,
+        token: TokenId::new(claims.jti),
     }))
 }
 
@@ -539,12 +540,12 @@ pub fn cookie_key_from_pem(key_pem: &str) -> Result<Key, Error> {
 
 #[cfg(test)]
 mod test {
-    use crate::models::AccountId;
+    use crate::models::{AccountId, TokenId};
     use axum_extra::extract::cookie::SameSite;
     use time::Duration;
 
     use super::{
-        ActorKind, AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, bearer_token, cookie,
+        AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, Principal, bearer_token, cookie,
         cookie_key_from_pem, cookie_key_to_pem, session_account_id,
     };
     use axum_extra::extract::PrivateCookieJar;
@@ -705,12 +706,10 @@ mod test {
     fn actor(scope: &str) -> AuthenticatedActor {
         let id = AccountId::generate();
         AuthenticatedActor {
-            id: id.uuid(),
-            account: Some(id),
-            kind: ActorKind::User,
+            principal: Principal::User(id),
             scope: scope.parse().unwrap(),
             audience: "web-app".into(),
-            token: Uuid::now_v7(),
+            token: TokenId::new(Uuid::now_v7()),
         }
     }
 

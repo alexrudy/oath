@@ -1,5 +1,6 @@
 //! OAuth client management web handlers
 //! HTML page handlers
+use crate::models::PublisherId;
 use std::time::Duration;
 
 use axum::Form;
@@ -13,7 +14,6 @@ use oath_types::ScopeSet;
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
@@ -321,7 +321,7 @@ async fn publisher_of_client(
     client_id: &str,
     publisher_id: &str,
 ) -> Result<Option<TrustedPublisher>> {
-    let Ok(id) = publisher_id.parse::<Uuid>() else {
+    let Ok(id) = publisher_id.parse::<PublisherId>() else {
         return Ok(None);
     };
     Ok(state
@@ -403,7 +403,7 @@ pub async fn register_publisher_form(
     };
 
     let publisher = TrustedPublisher {
-        id: Uuid::now_v7(),
+        id: PublisherId::generate(),
         issuer,
         client_id: client.client_id.clone(),
         claims,

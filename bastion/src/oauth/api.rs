@@ -10,11 +10,11 @@ use jiff::Timestamp;
 use oath_types::ScopeSet;
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenClaims};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::models::{
-    OAuthClient, OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken,
+    OAuthClient, OidcTokenInfo, PublisherId, RequestInfo, TrustedIssuer, TrustedPublisher,
+    TrustedToken,
 };
 use crate::oauth::flows::UpsertClient;
 use crate::oauth::trust::PublisherValues;
@@ -48,7 +48,7 @@ pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Res
 
 #[derive(Debug, Serialize)]
 struct PublisherDetail {
-    id: Uuid,
+    id: PublisherId,
     issuer: TrustedIssuer,
     claims: Vec<ClaimRule>,
     scope: String,
@@ -378,7 +378,7 @@ pub async fn create_publisher(
     .map_err(Error::invalid_request)?;
 
     let publisher = TrustedPublisher {
-        id: Uuid::now_v7(),
+        id: PublisherId::generate(),
         client_id,
         issuer,
         claims,
@@ -399,7 +399,7 @@ pub async fn create_publisher(
 pub async fn get_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
-    path: Result<Path<(String, Uuid)>, PathRejection>,
+    path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
@@ -418,7 +418,7 @@ pub async fn get_publisher(
 pub struct PutPublisher {
     /// Optional, but if given it must agree with the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    id: Option<Uuid>,
+    id: Option<PublisherId>,
 
     /// Optional, but if given it must agree with the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -445,7 +445,7 @@ pub struct PutPublisher {
 pub async fn put_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
-    path: Result<Path<(String, Uuid)>, PathRejection>,
+    path: Result<Path<(String, PublisherId)>, PathRejection>,
     body: Result<Json<PutPublisher>, JsonRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -503,7 +503,7 @@ pub async fn put_publisher(
 pub async fn delete_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
-    path: Result<Path<(String, Uuid)>, PathRejection>,
+    path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
@@ -523,7 +523,7 @@ pub async fn delete_publisher(
 #[derive(Debug, Clone, Serialize)]
 pub struct TrustedTokenInfo {
     /// The publisher that issued the token.
-    pub publisher: Uuid,
+    pub publisher: PublisherId,
 
     /// The external token identifier presented.
     pub jti: String,
@@ -564,7 +564,7 @@ impl From<TrustedToken> for TrustedTokenInfo {
 pub async fn publisher_activity(
     State(state): State<AppState>,
     _: ClientsAdmin,
-    path: Result<Path<(String, Uuid)>, PathRejection>,
+    path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
@@ -593,7 +593,7 @@ pub async fn publisher_activity(
 pub async fn get_publisher_activity(
     State(state): State<AppState>,
     _: ClientsAdmin,
-    path: Result<Path<Uuid>, PathRejection>,
+    path: Result<Path<PublisherId>, PathRejection>,
 ) -> Result<Response> {
     let publisher_id = path_params(path)?;
     if state

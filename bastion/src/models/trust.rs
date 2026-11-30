@@ -1,3 +1,4 @@
+use crate::models::PublisherId;
 use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
 
 use jaws::{Token, token::Signed};
@@ -66,7 +67,7 @@ impl fmt::Display for TrustedIssuer {
 /// which scopes to grant would be a guess.
 #[derive(Debug, Clone, Serialize)]
 pub struct TrustedPublisher {
-    pub id: Uuid,
+    pub id: PublisherId,
 
     /// The OIDC service that issued the token.
     pub issuer: TrustedIssuer,
@@ -100,10 +101,10 @@ impl TrustedPublisher {
     }
 
     /// The id of the publisher a minted token's `sub` names, if it names one.
-    pub fn id_from_subject(subject: &str) -> Option<Uuid> {
+    pub fn id_from_subject(subject: &str) -> Option<PublisherId> {
         let (issuer, id) = subject.strip_prefix("workload:")?.split_once(':')?;
         issuer.parse::<TrustedIssuer>().ok()?;
-        Uuid::parse_str(id).ok()
+        id.parse().ok()
     }
 }
 
@@ -113,7 +114,7 @@ pub struct TrustedToken {
     pub id: Uuid,
 
     /// The publisher that issued the token.
-    pub publisher: Uuid,
+    pub publisher: PublisherId,
 
     /// The external token identifier presented.
     pub jti: String,

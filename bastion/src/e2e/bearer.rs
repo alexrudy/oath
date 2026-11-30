@@ -6,6 +6,7 @@
 //! application, so each is tried against every kind of caller.
 
 use crate::models::AccountId;
+use crate::models::TokenId;
 use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
 use axum_test::TestServer;
 use oath_testing::jwt::KeySet;
@@ -36,9 +37,7 @@ async fn whoami(who: Authenticated) -> Json<Value> {
         Authenticated::User(user) => json!({ "kind": "session", "account": user.id }),
         Authenticated::Actor(actor) => json!({
             "kind": "actor",
-            "id": actor.id,
-            "account": actor.account,
-            "actor": actor.kind,
+            "principal": actor.principal,
             "scope": actor.scope.to_string(),
             "audience": actor.audience,
         }),
@@ -46,7 +45,7 @@ async fn whoami(who: Authenticated) -> Json<Value> {
 }
 
 async fn actor_only(actor: AuthenticatedActor) -> Json<Value> {
-    Json(json!({ "account": actor.account }))
+    Json(json!({ "account": actor.principal.account() }))
 }
 
 async fn email(actor: AuthenticatedActor) -> Result<Json<Value>, crate::error::Error> {
@@ -348,9 +347,7 @@ async fn a_user_token_makes_an_actor_for_that_user() {
         response.json::<Value>(),
         json!({
             "kind": "actor",
-            "id": account.id,
-            "account": account.id,
-            "actor": "User",
+            "principal": { "kind": "user", "id": account.id },
             "scope": "openid email",
             "audience": "web-app",
         })
@@ -373,10 +370,8 @@ async fn a_publisher_token_makes_an_actor_for_its_client_and_no_account() {
 
     assert_eq!(response.status_code(), StatusCode::OK);
     let body: Value = response.json();
-    assert_eq!(body["actor"], "Publisher");
     assert_eq!(
-        body["account"],
-        Value::Null,
+        body["principal"]["kind"], "publisher",
         "a workload acts for no account"
     );
     assert_eq!(body["audience"], "pkg");
@@ -1099,7 +1094,7 @@ async fn a_revoked_local_token_is_refused() {
     fx.app
         .state
         .token_manager
-        .revoke_token(&fx.app.state.db, claims.jti)
+        .revoke_token(&fx.app.state.db, TokenId::new(claims.jti))
         .await
         .unwrap();
 

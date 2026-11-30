@@ -1,9 +1,8 @@
 //! OAuth2 endpoint handlers
 
-use crate::auth::middleware::{ActorKind, AuthenticatedUser};
+use crate::auth::middleware::{AuthenticatedUser, Principal};
 use crate::error::{Error, OAuthError, Result};
-use crate::models::AccountId;
-use crate::models::{Account, AuthorizationGrant, OAuthClient, RequestInfo};
+use crate::models::{Account, AccountId, AuthorizationGrant, OAuthClient, RequestInfo, TokenId};
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
@@ -542,7 +541,7 @@ async fn handle_refresh_token_grant(
     // Revoke the old refresh token and access token;
     state
         .token_manager
-        .revoke_tokens(&state.db, &[ati, claims.jti])
+        .revoke_tokens(&state.db, &[TokenId::new(ati), TokenId::new(claims.jti)])
         .await?;
 
     tracing::info!("Refresh token exchanged for new tokens");
@@ -666,12 +665,12 @@ pub async fn revoke(
             if let Some(ati) = claims.access_token_identifier {
                 state
                     .token_manager
-                    .revoke_tokens(&state.db, &[claims.jti, ati])
+                    .revoke_tokens(&state.db, &[TokenId::new(claims.jti), TokenId::new(ati)])
                     .await?;
             } else {
                 state
                     .token_manager
-                    .revoke_token(&state.db, claims.jti)
+                    .revoke_token(&state.db, TokenId::new(claims.jti))
                     .await?;
             }
 
@@ -793,15 +792,15 @@ pub async fn userinfo(
     State(state): State<AppState>,
     AuthenticatedOAuthActor(actor, _): AuthenticatedOAuthActor<()>,
 ) -> Result<Json<UserInfo>> {
-    if actor.kind != ActorKind::User {
+    let Principal::User(account_id) = actor.principal else {
         return Err(Error::unauthorized());
-    }
+    };
     actor.require_scope(&Scope::OPENID)?;
 
     // The extractor has checked that the account is active; load it for its email.
     let account = state
         .account_manager
-        .load_account(&state.db, actor.account.ok_or_else(Error::unauthorized)?)
+        .load_account(&state.db, account_id)
         .await?;
 
     let (email, email_verified) = if actor.scope.has(&Scope::EMAIL) {
