@@ -565,16 +565,16 @@ pub async fn authorize_page(
         return Ok(Redirect::to(&error_url).into_response());
     }
 
-    // Check if already authorized
+    // Check if everything asked for is already approved
     let is_authorized = state
         .oauth_manager
-        .is_client_authorized(&state.db, user.id, &params.client_id)
+        .is_client_authorized(&state.db, user.id, &params.client_id, params.scope.as_ref())
         .await
         .inspect_err(|err| tracing::debug!(error = %err, "Failed to check client authorization"))?;
 
     if is_authorized {
         // Skip consent if already authorized
-        tracing::trace!("Client is already authorized, skipping consent");
+        tracing::trace!("Client is already authorized for these scopes, skipping consent");
 
         let code = state
             .oauth_manager

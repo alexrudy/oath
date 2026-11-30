@@ -684,3 +684,52 @@ async fn a_bearer_token_does_not_sign_anyone_in() {
         .await;
     assert_eq!(login.status_code(), StatusCode::OK);
 }
+
+/// Consent is to the scopes that were shown, not to the client for whatever it asks later.
+#[tokio::test]
+async fn asking_for_more_than_was_approved_asks_the_user_again() {
+    let (app, _) = app().await;
+    let request = |scope: Option<&'static str>| {
+        let mut params = vec![
+            ("response_type", "code"),
+            ("client_id", "web-app"),
+            ("redirect_uri", REDIRECT),
+        ];
+        params.extend(scope.map(|scope| ("scope", scope)));
+        params
+    };
+    let ask = |scope| {
+        app.server
+            .get("/authorize")
+            .add_query_params(request(scope))
+    };
+    let assert_asked = |response: TestResponse| {
+        assert_eq!(response.status_code(), StatusCode::OK, "no consent page");
+        assert!(response.maybe_header(header::LOCATION).is_none());
+    };
+    let assert_not_asked = |response: TestResponse| {
+        let location = response.header(header::LOCATION);
+        assert!(query_param(location.to_str().unwrap(), "code").is_some());
+    };
+
+    consent(&app, &request(Some("openid email"))).await;
+
+    // The same, less, or nothing in particular is already approved.
+    for scope in [
+        Some("openid email"),
+        Some("email openid"),
+        Some("openid"),
+        None,
+    ] {
+        assert_not_asked(ask(scope).await);
+    }
+
+    // Anything else is not, even beside something that is.
+    for scope in ["openid bastion:account", "bastion:account"] {
+        assert_asked(ask(Some(scope)).await);
+    }
+
+    // Until the user approves it.
+    consent(&app, &request(Some("openid email bastion:account"))).await;
+    assert_not_asked(ask(Some("openid bastion:account")).await);
+}

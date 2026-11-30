@@ -301,18 +301,23 @@ impl OAuth2Manager {
             })
     }
 
-    /// Check if a client is authorized for a user
+    /// Whether the user has already approved this client for everything in `scopes`, so that
+    /// there is nothing to ask them. A request that names no scopes asks for nothing new.
     #[tracing::instrument(skip(self, db))]
     pub async fn is_client_authorized(
         &self,
         db: &Database,
         account_id: AccountId,
         client_id: &str,
+        scopes: Option<&ScopeSet>,
     ) -> Result<bool> {
         // Validate the client
         let _ = self.get_client(db, client_id).await?;
 
-        db.authorizations().exists(account_id, client_id).await
+        let authorization = db.authorizations().get(account_id, client_id).await?;
+        Ok(authorization.is_some_and(|authorization| {
+            scopes.is_none_or(|scopes| authorization.scopes.permits_scope_set(scopes))
+        }))
     }
 
     /// Get authorization for a client
@@ -680,7 +685,7 @@ mod tests {
 
         // Initially not authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
             .await
             .unwrap();
         assert!(!is_authorized);
@@ -698,7 +703,7 @@ mod tests {
 
         // Now authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
             .await
             .unwrap();
         assert!(is_authorized);
@@ -716,7 +721,7 @@ mod tests {
 
         // No longer authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
             .await
             .unwrap();
         assert!(!is_authorized);

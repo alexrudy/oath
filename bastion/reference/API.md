@@ -91,7 +91,7 @@ The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page |
+| `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page, unless the user has already approved the client for every scope requested |
 | `POST /authorize` | Exists | Session, CSRF | Consent form: `action=allow` or deny, plus the request's own parameters |
 
 
