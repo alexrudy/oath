@@ -12,6 +12,7 @@ use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenClaims};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{
     OAuthClient, OidcTokenInfo, PublisherId, RequestInfo, TrustedIssuer, TrustedPublisher,
     TrustedToken,
@@ -79,39 +80,12 @@ struct ClientDetails<'a> {
     trusted_publishers: Vec<PublisherDetail>,
 }
 
-#[derive(Debug, Serialize)]
-struct ErrorResponse {
-    error: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error_description: Option<&'static str>,
-}
-
-fn error_response(status: StatusCode, error: &'static str, description: &'static str) -> Response {
-    let body = ErrorResponse {
-        error,
-        error_description: Some(description),
-    };
-    (status, Json(body)).into_response()
-}
-
 fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }
 
 fn publisher_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "publisher not found")
-}
-
-/// The request body, or a `400` in the API's JSON error shape if it can't be read.
-fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T> {
-    body.map(|Json(body)| body)
-        .map_err(|rejection| Error::invalid_request(rejection.body_text()))
-}
-
-/// The path parameters, or a `400` in the API's JSON error shape if they can't be read.
-fn path_params<T>(path: Result<Path<T>, PathRejection>) -> Result<T> {
-    path.map(|Path(params)| params)
-        .map_err(|rejection| Error::invalid_request(rejection.body_text()))
 }
 
 async fn get_client_or_not_found(

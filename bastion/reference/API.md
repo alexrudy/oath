@@ -60,7 +60,7 @@ The description says what *kind* of failure it was, never which internal check f
 | `401` | No credential, or a bad one. Carries `WWW-Authenticate` (`Bearer`, with `error="invalid_token"` if one was presented, or `Basic` for client authentication) |
 | `403` | Authenticated, but not allowed. For a bearer, `WWW-Authenticate: Bearer error="insufficient_scope"` |
 | `404` | No such resource |
-| `409` | The resource already exists. **Proposed** for client and account creation (today a generic error) |
+| `409` | The resource already exists. **Proposed** for `POST` client creation (today a generic error) |
 
 ### Base URL
 
@@ -182,7 +182,7 @@ scripted API.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/register/{token}` | Exists | The link token | The JSON form of `POST /register/{token}` for a **password** account. Body: `{ "email", "password", "code"? }`. Runs the same logic as the form (token lookup, expiry, `allow_password_accounts`, the emailed-code rule, password policy, consuming the link). No CSRF. Does **not** sign anyone in or set a cookie. Returns `{ "account", "email" }` |
+| `POST /api/register/{token}` | Exists | The link token | The JSON form of `POST /register/{token}` for a **password** account. Body: `{ "email", "password", "code"? }`. Runs the same logic as the form (token lookup, expiry, `allow_password_accounts`, the emailed-code rule, password policy, consuming the link). No CSRF. Does **not** sign anyone in or set a cookie. `201` with `{ "account", "email" }` |
 
 ---
 
@@ -237,13 +237,17 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `POST /api/accounts` | Proposed | `bastion:admin:accounts` | Body: `{ "email", "admin"?, "notify"? }`. Creates the account and a **registration link**. Returns `{ "account", "email", "token", "url", "code"? }`. `code` is present only when `allow_insecure` is off. Sends the mail unless `notify` is false. `409` if the email is taken |
-| `GET /api/accounts` | Proposed | `bastion:admin:accounts` | List |
-| `GET /api/accounts/{id}` | Proposed | `bastion:admin:accounts` | Inspect |
-| `POST /api/accounts/{id}/enable`, `.../disable` | Proposed | `bastion:admin:accounts` | Status. A disabled account's tokens stop working |
-| `POST /api/accounts/{id}/promote`, `.../demote` | Proposed | `bastion:admin:accounts` | Administrator flag. An administrator cannot demote the last administrator |
-| `POST /api/accounts/{id}/reset` | Proposed | `bastion:admin:accounts` | Body: `{ "credential": "passkey" or "password" }`. Creates a reset link |
-| `DELETE /api/accounts/{id}` | Proposed | `bastion:admin:accounts` | Deletes the account, its authorizations and its tokens |
+| `POST /api/accounts` | Exists | `bastion:admin:accounts` | Body: `{ "email", "admin"?, "notify"? }`. Creates a **registration link**; the account exists once the link is completed. `201` with `{ "account", "email", "token", "url", "code"? }`. `code` is present for an administrator's link, and otherwise only when `allow_insecure` is off. Sends the mail unless `notify` is false. `409` if an account has the email |
+| `GET /api/accounts` | Exists | `bastion:admin:accounts` | List |
+| `GET /api/accounts/{id}` | Exists | `bastion:admin:accounts` | Inspect |
+| `POST /api/accounts/{id}/enable`, `.../disable` | Exists | `bastion:admin:accounts` | Status. `204`. A disabled account's sessions and tokens stop working, until it is enabled again |
+| `POST /api/accounts/{id}/promote`, `.../demote` | Exists | `bastion:admin:accounts` | Administrator flag. `204` |
+| `POST /api/accounts/{id}/reset` | Exists | `bastion:admin:accounts` | Body: `{ "credential": "passkey" or "password", "notify"? }`. `201` with a reset link, shaped as above. Sends the mail unless `notify` is false. `400` for a password when password accounts are disabled |
+| `DELETE /api/accounts/{id}` | Exists | `bastion:admin:accounts` | Deletes the account, its authorizations and its tokens. `204` |
+
+There is always an active administrator: demoting, disabling or deleting the last one is a `409`.
+A service which verifies access tokens offline, with the JWKS, accepts a disabled or deleted
+account's token until it expires. Introspection reports it inactive.
 
 ### Web equivalents (session only)
 

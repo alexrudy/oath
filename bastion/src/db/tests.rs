@@ -453,6 +453,7 @@ async fn registration_link_mode_round_trips() {
         account: AccountId::generate(),
         email: "alice@example.com".to_string(),
         code_hash: Some(hash),
+        admin: false,
     };
     let token = Uuid::new_v4();
 

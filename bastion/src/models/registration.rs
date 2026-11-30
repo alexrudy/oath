@@ -22,6 +22,9 @@ pub enum RegistrationMode {
         account: AccountId,
         email: String,
         code_hash: Option<PasswordHash>,
+
+        #[serde(default)]
+        admin: bool,
     },
     AddPasskey {
         account: AccountId,
@@ -79,6 +82,7 @@ impl RegistrationLink {
                 account: AccountId::generate(),
                 email: normalize_email(&email),
                 code_hash: Some(password_hash),
+                admin: false,
             },
             ttl,
         )
@@ -90,6 +94,19 @@ impl RegistrationLink {
                 account: AccountId::generate(),
                 email: normalize_email(&email),
                 code_hash: None,
+                admin: false,
+            },
+            ttl,
+        )
+    }
+
+    pub fn new_admin_account(email: String, password_hash: PasswordHash, ttl: Duration) -> Self {
+        Self::with_mode(
+            RegistrationMode::NewAccount {
+                account: AccountId::generate(),
+                email: normalize_email(&email),
+                code_hash: Some(password_hash),
+                admin: true,
             },
             ttl,
         )

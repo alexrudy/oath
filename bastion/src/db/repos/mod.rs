@@ -19,7 +19,7 @@ mod revoked_tokens;
 mod sessions;
 mod trust;
 
-pub use accounts::Accounts;
+pub use accounts::{Accounts, Administered};
 pub use authorizations::Authorizations;
 pub use clients::Clients;
 pub use grants::Grants;

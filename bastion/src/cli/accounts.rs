@@ -42,7 +42,7 @@ impl NewAccountCommand {
         // Output results
         println!("Registration link created successfully!");
         println!();
-        println!("Account: {}", link.account_id);
+        println!("Account: {}", link.account);
         println!("Email: {}", link.email);
         println!(
             "Registration URL: {}/register/{}",

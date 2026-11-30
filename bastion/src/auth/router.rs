@@ -57,12 +57,14 @@ use axum::{
 use crate::server::AppState;
 
 use super::{
-    account_page, accounts_page, begin_authentication, begin_registration, finish_authentication,
-    finish_registration, forgot_post, get_account_info, hx_revoke_authorization, hx_revoke_passkey,
-    hx_revoke_password, hx_toggle_account_status, hx_toggle_account_status_detail,
-    hx_toggle_admin_status, hx_toggle_admin_status_detail, list_authorizations, list_passkeys,
-    login_page, logout, logout_page, new_passkey, post_login, register, register_page,
-    register_post, registration_link_page, reset_passkey_page, reset_password_page,
+    account_page, accounts_page, begin_authentication, begin_registration,
+    create_account_registration, delete_account, demote_account, disable_account, enable_account,
+    finish_authentication, finish_registration, forgot_post, get_account, get_account_info,
+    hx_revoke_authorization, hx_revoke_passkey, hx_revoke_password, hx_toggle_account_status,
+    hx_toggle_account_status_detail, hx_toggle_admin_status, hx_toggle_admin_status_detail,
+    list_accounts, list_authorizations, list_passkeys, login_page, logout, logout_page,
+    new_passkey, post_login, promote_account, register, register_page, register_post,
+    registration_link_page, reset_account_credential, reset_passkey_page, reset_password_page,
     revoke_authorization, set_password_page,
 };
 
@@ -88,6 +90,17 @@ pub fn create_auth_api_router() -> Router<AppState> {
             "/account/{account}/authorizations/revoke",
             post(revoke_authorization),
         )
+        // Account administration API
+        .route(
+            "/accounts",
+            get(list_accounts).post(create_account_registration),
+        )
+        .route("/accounts/{id}", get(get_account).delete(delete_account))
+        .route("/accounts/{id}/enable", post(enable_account))
+        .route("/accounts/{id}/disable", post(disable_account))
+        .route("/accounts/{id}/promote", post(promote_account))
+        .route("/accounts/{id}/demote", post(demote_account))
+        .route("/accounts/{id}/reset", post(reset_account_credential))
 }
 
 /// Create the authentication web router

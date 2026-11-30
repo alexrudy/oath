@@ -101,7 +101,12 @@ fn account_with_password(
     hash: PasswordHash,
 ) -> Result<Account> {
     let mut account = match &link.registration {
-        RegistrationMode::NewAccount { account, email, .. } => {
+        RegistrationMode::NewAccount {
+            account,
+            email,
+            admin,
+            ..
+        } => {
             if existing.is_some() {
                 return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                     .account_id(*account)
@@ -110,7 +115,9 @@ fn account_with_password(
                     .build()
                     .into());
             }
-            Account::with_id(*account, email.clone())
+            let mut new = Account::with_id(*account, email.clone());
+            new.admin = *admin;
+            new
         }
         RegistrationMode::ResetPassword {
             account: account_id,
@@ -175,11 +182,13 @@ impl PasswordInfo {
 #[derive(Debug, Clone, Serialize)]
 pub struct RegistrationLinkInfo {
     /// The account the link is for. For a new account, the id it will have.
-    pub account_id: AccountId,
+    pub account: AccountId,
     /// The address to send the link to: the new account's, or the existing
     /// account's current one.
     pub email: String,
     pub token: Uuid,
+    /// What must be entered along with the link, if anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<Passcode>,
 }
 
@@ -190,11 +199,12 @@ impl RegistrationManager {
         }
     }
 
-    /// Create registration info for a new account
-    #[tracing::instrument(skip(self, db))]
-    pub async fn new_account(&self, db: &Database, email: &str) -> Result<RegistrationLinkInfo> {
-        tracing::info!("Creating new account registration link");
-
+    async fn new_account_impl(
+        &self,
+        db: &Database,
+        email: &str,
+        admin: bool,
+    ) -> Result<RegistrationLinkInfo> {
         // Check if account already exists
         if db.accounts().email_exists(email).await? {
             return Err(crate::error::Error::invalid_request(
@@ -202,7 +212,15 @@ impl RegistrationManager {
             ));
         }
 
-        let (link, password) = if self.config.allow_insecure {
+        let (link, password) = if admin {
+            let password = PasswordInfo::new()?;
+            let link = RegistrationLink::new_admin_account(
+                email.to_owned(),
+                password.hash.clone(),
+                self.config.new_account_ttl,
+            );
+            (link, Some(password))
+        } else if self.config.allow_insecure {
             let link =
                 RegistrationLink::new_insecure(email.to_owned(), self.config.new_account_ttl);
             (link, None)
@@ -221,11 +239,29 @@ impl RegistrationManager {
         db.registration_links().save(&link).await?;
 
         Ok(RegistrationLinkInfo {
-            account_id: link.account_id(),
+            account: link.account_id(),
             email: link.new_account_email().unwrap_or(email).to_owned(),
             token: link.token,
             code: password.map(|p| p.code),
         })
+    }
+
+    /// Create registration info for a new admin account
+    #[tracing::instrument(skip(self, db))]
+    pub async fn new_admin_account(
+        &self,
+        db: &Database,
+        email: &str,
+    ) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating new admin account registration link");
+        self.new_account_impl(db, email, true).await
+    }
+
+    /// Create registration info for a new account
+    #[tracing::instrument(skip(self, db))]
+    pub async fn new_account(&self, db: &Database, email: &str) -> Result<RegistrationLinkInfo> {
+        tracing::info!("Creating new account registration link");
+        self.new_account_impl(db, email, false).await
     }
 
     pub async fn reset_password(
@@ -248,7 +284,7 @@ impl RegistrationManager {
         db.registration_links().save(&link).await?;
 
         Ok(RegistrationLinkInfo {
-            account_id: account,
+            account,
             email,
             token: link.token,
             code,
@@ -269,7 +305,7 @@ impl RegistrationManager {
         db.registration_links().save(&link).await?;
 
         Ok(RegistrationLinkInfo {
-            account_id: account,
+            account,
             email,
             token: link.token,
             code: None,
@@ -345,7 +381,7 @@ impl RegistrationManager {
         db.registration_links().save(&link).await?;
 
         Ok(RegistrationLinkInfo {
-            account_id: account,
+            account,
             email,
             token: link.token,
             code: Some(password.code),
@@ -501,7 +537,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(account.email, "alice@example.com");
-        assert_eq!(account.id, link.account_id);
+        assert_eq!(account.id, link.account);
 
         let stored = db
             .accounts()
@@ -626,7 +662,7 @@ mod tests {
         db.accounts().save(&account).await.unwrap();
 
         let link = manager.reset_password(&db, account.id).await.unwrap();
-        assert_eq!(link.account_id, account.id);
+        assert_eq!(link.account, account.id);
         assert_eq!(link.email, "alice@example.com");
     }
 

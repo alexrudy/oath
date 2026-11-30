@@ -28,7 +28,12 @@ fn account_with_passkey(
     };
 
     let mut account = match &link.registration {
-        RegistrationMode::NewAccount { account, email, .. } => {
+        RegistrationMode::NewAccount {
+            account,
+            email,
+            admin,
+            ..
+        } => {
             if existing.is_some() {
                 return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                     .account_id(*account)
@@ -37,7 +42,9 @@ fn account_with_passkey(
                     .build()
                     .into());
             }
-            Account::with_id(*account, email.clone())
+            let mut new = Account::with_id(*account, email.clone());
+            new.admin = *admin;
+            new
         }
         RegistrationMode::AddPasskey {
             account: account_id,
@@ -386,6 +393,22 @@ mod tests {
         assert_eq!(account.id, link.account_id());
         assert_eq!(account.passkeys.len(), 1);
         assert_eq!(account.passkeys[0].name, "laptop");
+    }
+
+    #[test]
+    fn an_administrators_link_creates_an_administrator() {
+        let hash = Passcode::generate().hash().unwrap();
+        let link = RegistrationLink::new_admin_account("root@example.com".into(), hash, TTL);
+
+        let account = account_with_passkey(
+            &link,
+            None,
+            crate::db::testing::passkey(b"laptop-key"),
+            "laptop".into(),
+        )
+        .unwrap();
+
+        assert!(account.admin);
     }
 
     #[test]

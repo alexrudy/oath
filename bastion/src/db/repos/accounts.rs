@@ -7,6 +7,17 @@ use crate::error::{Error, Result};
 use crate::models::account::{Account, AccountStatus, StoredPasskey, normalize_email};
 use crate::passwords::PasswordHash;
 
+/// The outcome of [`Accounts::administer`] and [`Accounts::remove`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Administered {
+    /// The change was made.
+    Done,
+    /// There is no such account. Nothing was changed.
+    NotFound,
+    /// It would have left no active administrator. Nothing was changed.
+    LastAdmin,
+}
+
 /// Accounts and their passkeys.
 ///
 /// Accounts are identified by their id. The email is unique, and is how a person
@@ -130,6 +141,54 @@ impl<'a> Accounts<'a> {
         Ok(Some(outcome))
     }
 
+    /// [`Accounts::update`], refused if it would leave no active administrator.
+    ///
+    /// The check and the change are one transaction, so that two administrators
+    /// cannot each remove the other.
+    pub async fn administer<F>(&self, id: AccountId, change: F) -> Result<Administered>
+    where
+        F: FnOnce(&mut Account) + Send,
+    {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        let Some(row) = find_by_id(&mut tx, id).await? else {
+            return Ok(Administered::NotFound);
+        };
+
+        let mut account = account_from_row_ref(&row)?;
+        let was_admin = account.admin && account.is_active();
+        change(&mut account);
+        let stays_admin = account.admin && account.is_active();
+        if was_admin && !stays_admin && !another_admin(&mut tx, id).await? {
+            return Ok(Administered::LastAdmin);
+        }
+
+        write(&mut tx, &row, &account).await?;
+        tx.commit().await?;
+        Ok(Administered::Done)
+    }
+
+    /// [`Accounts::delete`], refused if it would leave no active administrator.
+    pub async fn remove(&self, id: AccountId) -> Result<Administered> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        let Some(row) = find_by_id(&mut tx, id).await? else {
+            return Ok(Administered::NotFound);
+        };
+
+        let account = account_from_row_ref(&row)?;
+        if account.admin && account.is_active() && !another_admin(&mut tx, id).await? {
+            return Ok(Administered::LastAdmin);
+        }
+
+        // Toasty cascades this to the account's passkeys and authorizations.
+        row.delete().exec(&mut tx).await?;
+        tx.commit().await?;
+        Ok(Administered::Done)
+    }
+
     /// Delete the account, its passkeys and its authorizations. Returns whether
     /// there was an account to delete.
     pub async fn delete(&self, id: AccountId) -> Result<bool> {
@@ -149,6 +208,16 @@ impl<'a> Accounts<'a> {
         tx.commit().await?;
         Ok(true)
     }
+}
+
+/// Whether there is an active administrator other than `id`.
+async fn another_admin(db: &mut dyn toasty::Executor, id: AccountId) -> Result<bool> {
+    let rows = AccountRow::all().exec(db).await?;
+    Ok(rows.iter().any(|row| {
+        row.id != id.uuid()
+            && row.admin
+            && matches!(status_from_str(&row.status), Ok(AccountStatus::Active))
+    }))
 }
 
 /// Load an account by email inside an existing transaction (or any executor).

@@ -595,6 +595,14 @@ pub async fn introspect(
         Err(_) => return Ok(Json(TokenInformation::inactive())),
     };
 
+    // A person's token is only good while their account is.
+    if let Some(account) = claims.account_id().map(AccountId::new) {
+        let account = state.db.accounts().get_by_id(account).await?;
+        if !account.is_some_and(|account| account.is_active()) {
+            return Ok(Json(TokenInformation::inactive()));
+        }
+    }
+
     let (parts, claims) = claims.into_parts();
 
     Ok(Json(TokenInformation {
