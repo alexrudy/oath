@@ -560,12 +560,9 @@ pub async fn authorize_page(
     }
 
     if let Some(reserved) = params.scope.as_ref().and_then(|s| s.reserved()) {
-        let html = state.templates.view(&ErrorView {
-            error: "Invalid Request".into(),
-            error_description: Some(format!("reserved scope requested: {}", reserved).into()),
-            user: Some(&user),
-        })?;
-        return Ok((StatusCode::BAD_REQUEST, html).into_response());
+        tracing::debug!(reserved = %reserved, "Invalid authorization request scopes");
+        let error_url = params.build_error_url(&OAuthErrorCode::InvalidScope, None);
+        return Ok(Redirect::to(&error_url).into_response());
     }
 
     // Check if already authorized

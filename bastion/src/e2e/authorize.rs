@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use oath_testing::http::query_param;
 
-use super::oidc::{authorization_code, exchange};
+use super::oidc::{authorization_code, consent, exchange};
 use super::support::TestApp;
 
 const REDIRECT: &str = "https://app.example.com/callback";
@@ -51,7 +51,7 @@ struct Consent<'a> {
     csrf: &'a str,
 }
 
-fn consent<'a>(
+fn consent_form<'a>(
     client_id: &'a str,
     redirect_uri: &'a str,
     action: &'a str,
@@ -88,21 +88,15 @@ async fn no_client_is_redirected_to_a_host_it_did_not_register() {
         ] {
             let q = query(client, evil);
 
-            // The consent page, the API endpoint and the consent POST all refuse.
+            // The consent page and the consent POST both refuse.
             assert_refused(&app.server.get("/authorize").add_query_params(q).await);
-            assert_refused(
-                &app.server
-                    .get("/api/oauth/authorize")
-                    .add_query_params(q)
-                    .await,
-            );
 
             let csrf = app.csrf();
             for action in ["allow", "deny"] {
                 let posted = app
                     .server
                     .post("/authorize")
-                    .form(&consent(client, evil, action, &csrf))
+                    .form(&consent_form(client, evil, action, &csrf))
                     .await;
                 assert!(
                     posted.maybe_header(header::LOCATION).is_none(),
@@ -125,12 +119,6 @@ async fn an_unknown_client_is_refused_not_bounced_to_login() {
     let q = query("nobody", REDIRECT);
 
     assert_refused(&app.server.get("/authorize").add_query_params(q).await);
-    assert_refused(
-        &app.server
-            .get("/api/oauth/authorize")
-            .add_query_params(q)
-            .await,
-    );
 }
 
 #[tokio::test]
@@ -149,11 +137,7 @@ async fn a_registered_redirect_keeps_its_own_query() {
     let (app, _) = app().await;
     let redirect = "https://app.example.com/callback?tenant=a";
 
-    let response = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params(query("web-app", redirect))
-        .await;
+    let response = consent(&app, &query("web-app", redirect)).await;
     assert!(
         response.status_code().is_redirection(),
         "{}",
@@ -195,11 +179,7 @@ async fn authorize_rejects_admin_scopes() {
     let mut query = query("web-app", REDIRECT);
     query[3] = ("scope", "openid bastion:admin:clients bastion:account");
 
-    let response = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params(query)
-        .await;
+    let response = app.server.get("/authorize").add_query_params(query).await;
 
     assert_invalid_scope(&response);
 }
@@ -218,7 +198,7 @@ async fn a_users_token_does_not_authorize_a_client() {
 
     let response = app
         .server
-        .get("/api/oauth/authorize")
+        .get("/authorize")
         .authorization_bearer(access_token)
         .add_query_params(query("spa", "https://spa.example.com/callback"))
         .await;
@@ -298,7 +278,7 @@ async fn denying_consent_tells_the_client() {
     let response = app
         .server
         .post("/authorize")
-        .form(&consent("web-app", REDIRECT, "deny", &csrf))
+        .form(&consent_form("web-app", REDIRECT, "deny", &csrf))
         .await;
     assert!(
         response.status_code().is_redirection(),
@@ -335,16 +315,16 @@ async fn authorization_code_with_scope(
     redirect_uri: &str,
     scope: &str,
 ) -> String {
-    let authorize = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params([
+    let authorize = consent(
+        app,
+        &[
             ("response_type", "code"),
             ("client_id", client_id),
             ("redirect_uri", redirect_uri),
             ("scope", scope),
-        ])
-        .await;
+        ],
+    )
+    .await;
     let location = authorize.header(header::LOCATION);
     query_param(location.to_str().unwrap(), "code").expect("authorization code in redirect")
 }
@@ -355,11 +335,7 @@ async fn authorization_code_cant_issue_reserved_scopes() {
     let mut query = query("web-app", REDIRECT);
     query[3] = ("scope", "openid bastion:admin:clients");
 
-    let response = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params(query)
-        .await;
+    let response = app.server.get("/authorize").add_query_params(query).await;
 
     assert_invalid_scope(&response);
 }
@@ -674,7 +650,7 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
 }
 
 /// A bearer token is what a client holds to act for a user. It is not the user: were it taken
-/// for a session, one client's token could get a code for another.
+/// for a session, a client could authorize others in the user's name.
 #[tokio::test]
 async fn a_bearer_token_does_not_sign_anyone_in() {
     let app = TestApp::spawn().await;
@@ -690,24 +666,15 @@ async fn a_bearer_token_does_not_sign_anyone_in() {
         .expect("generate tokens")
         .access_token;
 
-    let response = app
+    let authorize = app
         .server
-        .get("/api/oauth/authorize")
+        .get("/authorize")
         .add_query_params(query("spa", "https://spa.example.com/callback"))
         .authorization_bearer(token.revealed())
         .await;
-
-    let location = response.header(header::LOCATION);
+    let location = authorize.header(header::LOCATION);
     let location = location.to_str().unwrap();
     assert!(location.starts_with("/login?"), "redirected to {location}");
-    assert!(
-        !app.state
-            .db
-            .authorizations()
-            .exists(account.id, "spa")
-            .await
-            .unwrap()
-    );
 
     // Nor is it taken for one by the pages that only behave differently for a signed-in user.
     let login = app

@@ -5,7 +5,6 @@
 //! web routes (which are mounted at the root level).
 //!
 //! ## API Routes (for /api prefix)
-//! - `/oauth/authorize` - OAuth2 authorization endpoint (requires authentication)
 //! - `/oauth/token` - OAuth2 token endpoint
 //! - `/oauth/revoke` - OAuth2 token revocation endpoint
 //! - `/oauth/userinfo` - OAuth2 userinfo endpoint
@@ -13,6 +12,7 @@
 //! - `/trusted-publishing/audience` - Audience endpoint for trusted publishing
 //!
 //! ## Web Routes (root level)
+//! - `/authorize` - OAuth2 authorization endpoint: the consent page and form
 //! - `/clients` - OAuth clients listing page (admin only)
 //! - `/clients/register` - Client registration page and form handler (admin only)
 //! - `/clients/{client_id}/` - View (and, via HTMX, delete) an OAuth client (admin only)
@@ -50,13 +50,12 @@ use axum::{
 use crate::server::AppState;
 
 use super::{
-    audience, authorize, authorize_page, authorize_post, client_page, clients_page,
-    create_publisher, delete_client, delete_publisher, edit_publisher, edit_publisher_form,
-    get_client_details, get_publisher, get_publisher_activity, hx_delete_publisher,
-    hx_revoke_client, introspect, jwks, list_clients, list_publishers, openid_configuration,
-    publisher_activity, put_publisher, register_client, register_client_form,
-    register_client_idempotent, register_client_page, register_publisher, register_publisher_form,
-    revoke, rotate_client_secret, token, userinfo,
+    audience, authorize_page, authorize_post, client_page, clients_page, create_publisher,
+    delete_client, delete_publisher, edit_publisher, edit_publisher_form, get_client_details,
+    get_publisher, get_publisher_activity, hx_delete_publisher, hx_revoke_client, introspect, jwks,
+    list_clients, list_publishers, openid_configuration, publisher_activity, put_publisher,
+    register_client, register_client_form, register_client_idempotent, register_client_page,
+    register_publisher, register_publisher_form, revoke, rotate_client_secret, token, userinfo,
 };
 
 /// Create the OAuth API router
@@ -66,7 +65,6 @@ use super::{
 pub fn create_oauth_api_router() -> Router<AppState> {
     Router::new()
         // OAuth2 protocol endpoints
-        .route("/oauth/authorize", get(authorize))
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke))
         .route("/oauth/introspect", post(introspect))

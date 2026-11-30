@@ -93,7 +93,7 @@ The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 |---|---|---|---|
 | `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page |
 | `POST /authorize` | Exists | Session, CSRF | Consent form: `action=allow` or deny, plus the request's own parameters |
-| `GET /api/oauth/authorize` | Exists | Session | Same flow without the consent page: authorizes and redirects. Redirects to `/login` if there is no session. A bearer token is not a session. Refuses reserved scopes with `invalid_scope` |
+
 
 Request parameters: `response_type=code`, `client_id`, `redirect_uri` (must match the client's
 registered domain), `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`.

@@ -79,7 +79,7 @@ named, without anyone remembering to add it anywhere:
 
 | Entry point | Rule |
 |---|---|
-| Authorization request (`/authorize`, `/api/oauth/authorize`) | A reserved scope is refused with `invalid_scope` |
+| Authorization request (`/authorize`) | A reserved scope is refused with `invalid_scope` |
 | Consent (`POST /authorize`) and stored authorizations | A reserved scope is never stored |
 | Refresh | May narrow the original scope, never widen it. Reserved scopes cannot be in the original |
 | Token exchange (trusted publishing) | A publisher's configured scopes may not include a reserved scope, and a request may not ask for one |

@@ -1,29 +1,24 @@
 //! OAuth2 endpoint handlers
 
-use crate::auth::middleware::{AuthenticatedUser, Principal};
+use crate::auth::middleware::Principal;
 use crate::error::{Error, OAuthError, Result};
 use crate::models::{Account, AccountId, AuthorizationGrant, OAuthClient, RequestInfo, TokenId};
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
-use crate::oauth::flows::GrantParameters;
-use crate::scope::BastionScopeSet as _;
 use crate::server::AppState;
-use axum::extract::OriginalUri;
 use axum::extract::rejection::FormRejection;
 use axum::{
     Form, Json,
-    extract::{Query, State},
+    extract::State,
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
 };
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
-use oath_redirect::encode_redirect;
 use oath_types::grant::{
-    AuthorizationCodeRequest, AuthorizationRequest, ClientCredentials, GrantRequest,
-    RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
+    AuthorizationCodeRequest, ClientCredentials, GrantRequest, RefreshRequest,
+    TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::oidc::UserInfo;
 use oath_types::token::{
@@ -33,125 +28,6 @@ use oath_types::token::{
 use oath_types::{Scope, ScopeSet};
 
 use serde::{Deserialize, Serialize};
-
-// ============================================================================
-// Authorization Endpoint
-// ============================================================================
-
-/// OAuth2 authorization endpoint
-///
-/// Handles the authorization code flow. The user must be authenticated
-/// before accessing this endpoint.
-#[tracing::instrument(skip(state, user, uri))]
-pub async fn authorize(
-    State(state): State<AppState>,
-    user: Option<AuthenticatedUser>,
-    OriginalUri(uri): OriginalUri,
-    Query(req): Query<AuthorizationRequest>,
-) -> Result<Response> {
-    let Some(user) = user else {
-        let return_to = encode_redirect(uri);
-        return Ok(Redirect::to(&format!("/login?return_to={return_to}")).into_response());
-    };
-
-    tracing::info!(
-        account_id = %user.id,
-        client_id = %req.client_id,
-        "Authorization request"
-    );
-
-    // Validate the authorization request
-    if let Err(error_msg) = req.validate() {
-        tracing::warn!(error = %error_msg, "Invalid authorization request");
-        return Ok((StatusCode::BAD_REQUEST, error_msg).into_response());
-    }
-
-    // Never redirect to a URI that isn't the client's, not even with an error.
-    if let Err(error) = state
-        .oauth_manager
-        .validate_redirect(&state.db, &req.client_id, &req.redirect_uri)
-        .await
-    {
-        tracing::warn!(%error, client_id = %req.client_id, "Refused authorization request");
-        return Ok((StatusCode::BAD_REQUEST, error.public_description()).into_response());
-    }
-
-    // Checked once the redirect is known to be the client's, so it can be told.
-    if let Some(reserved) = req.scope.as_ref().and_then(|scopes| scopes.reserved()) {
-        tracing::warn!(%reserved, client_id = %req.client_id, "Reserved scope requested");
-        let error_url = req.build_error_url(&OAuthErrorCode::InvalidScope, Some("invalid scope"));
-        return Ok(Redirect::to(&error_url).into_response());
-    }
-
-    // Check if client is already authorized
-    let is_authorized = match state
-        .oauth_manager
-        .is_client_authorized(&state.db, user.id, &req.client_id)
-        .await
-    {
-        Ok(is_authorized) => is_authorized,
-        Err(error) => {
-            let error_url =
-                req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
-            return Ok(Redirect::to(&error_url).into_response());
-        }
-    };
-
-    if !is_authorized {
-        // Create authorization for this client
-        match state
-            .oauth_manager
-            .authorize_client(
-                &state.db,
-                user.id,
-                req.client_id.clone(),
-                &req.scope.clone().unwrap_or_default(),
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(error) => {
-                let error_url =
-                    req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
-                return Ok(Redirect::to(&error_url).into_response());
-            }
-        }
-    }
-
-    // Generate authorization code
-    let code = match state
-        .oauth_manager
-        .create_authorization_code(
-            &state.db,
-            user.id,
-            req.client_id.clone(),
-            req.redirect_uri
-                .parse()
-                .map_err(|_| Error::invalid_request("redirect uri is not a uri"))?,
-            GrantParameters {
-                scope: req.scope.clone(),
-                nonce: req.nonce.clone(),
-                code_challenge: req.code_challenge.clone(),
-                code_challenge_method: req.code_challenge_method.clone(),
-            },
-        )
-        .await
-    {
-        Ok(code) => code,
-        Err(error) => {
-            let error_url =
-                req.build_error_url(&error.oauth_error_code(), Some(&error.user_description()));
-            return Ok(Redirect::to(&error_url).into_response());
-        }
-    };
-
-    // Build redirect URL with authorization code
-    let redirect_url = req.build_response_url(&code);
-
-    tracing::info!(redirect_uri = %redirect_url, "Authorization granted");
-
-    Ok(Redirect::to(&redirect_url).into_response())
-}
 
 // ============================================================================
 // Token Endpoint

@@ -93,18 +93,18 @@ async fn authorization_code_flow_with_confidential_client() {
     assert!(login.status_code().is_redirection());
 
     // Authorization request -> redirect back to the client with a code.
-    let authorize = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params([
+    let authorize = consent(
+        &app,
+        &[
             ("response_type", "code"),
             ("client_id", "web-app"),
             ("redirect_uri", "https://app.example.com/callback"),
             ("scope", "openid email"),
             ("state", "state-xyz"),
             ("nonce", "nonce-abc"),
-        ])
-        .await;
+        ],
+    )
+    .await;
     assert!(
         authorize.status_code().is_redirection(),
         "authorize should redirect, got {} ({})",
@@ -192,11 +192,7 @@ async fn public_client_must_use_pkce() {
     ];
 
     // A code obtained with a challenge cannot be exchanged WITHOUT a verifier.
-    let authorize = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params(query)
-        .await;
+    let authorize = consent(&app, &query).await;
     let location = authorize.header(header::LOCATION);
     let code = query_param(location.to_str().unwrap(), "code").expect("code");
     let missing = app
@@ -219,11 +215,7 @@ async fn public_client_must_use_pkce() {
     );
 
     // A fresh code (the previous one was consumed) exchanges successfully WITH the verifier.
-    let authorize = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params(query)
-        .await;
+    let authorize = consent(&app, &query).await;
     let location = authorize.header(header::LOCATION);
     let code = query_param(location.to_str().unwrap(), "code").expect("code");
     let ok = app
@@ -248,22 +240,30 @@ async fn public_client_must_use_pkce() {
     assert!(body["id_token"].is_string());
 }
 
-/// Log in, authorize `client_id` and return the redirect's `code`.
+/// Allow an authorization request on the consent form, as the signed-in user.
+pub(super) async fn consent(app: &TestApp, request: &[(&str, &str)]) -> axum_test::TestResponse {
+    let csrf = app.csrf();
+    let mut form = request.to_vec();
+    form.extend([("action", "allow"), ("csrf", csrf.as_str())]);
+    app.server.post("/authorize").form(&form).await
+}
+
+/// As the signed-in user, authorize `client_id` and return the redirect's `code`.
 pub(super) async fn authorization_code(
     app: &TestApp,
     client_id: &str,
     redirect_uri: &str,
 ) -> String {
-    let authorize = app
-        .server
-        .get("/api/oauth/authorize")
-        .add_query_params([
+    let authorize = consent(
+        app,
+        &[
             ("response_type", "code"),
             ("client_id", client_id),
             ("redirect_uri", redirect_uri),
             ("scope", "openid email"),
-        ])
-        .await;
+        ],
+    )
+    .await;
     let location = authorize.header(header::LOCATION);
     query_param(location.to_str().unwrap(), "code").expect("authorization code in redirect")
 }

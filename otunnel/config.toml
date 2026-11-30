@@ -29,7 +29,7 @@ external_origin = "http://127.0.0.1:3030"
 # OIDC providers; ott fetches <issuer>/.well-known/openid-configuration
 # at startup) OR both `auth_uri` and `token_uri` explicitly.
 # issuer = "https://accounts.google.com"
-auth_uri  = "http://localhost:3000/api/oauth/authorize"
+auth_uri  = "http://localhost:3000/authorize"
 token_uri = "http://localhost:3000/api/oauth/token"
 
 # Additional providers. `[provider]` above is mounted at /auth/login and
