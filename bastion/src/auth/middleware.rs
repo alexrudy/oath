@@ -126,30 +126,6 @@ impl AuthenticatedActor {
             Err(Error::forbidden())
         }
     }
-
-    pub async fn into_user(self, state: &AppState) -> Result<Option<AuthenticatedUser>, Error> {
-        if matches!(self.kind, ActorKind::User) {
-            let id = self.account.ok_or_else(Error::unauthorized)?;
-
-            let Some(account) = state.db.accounts().get_by_id(id).await? else {
-                tracing::debug!("Session cookie is for an account that no longer exists");
-                return Ok(None);
-            };
-
-            if !account.status.is_active() {
-                return Err(Error::unauthorized());
-            }
-
-            Ok(Some(AuthenticatedUser {
-                id: account.id,
-                email: account.email,
-                admin: account.admin,
-                jar: None,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
 }
 
 /// Authenticated user information
@@ -224,10 +200,7 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        match bearer_actor(parts, state).await {
-            Ok(Some(actor)) => Ok(actor.into_user(state).await?),
-            _ => Ok(cookie_user(parts, state).await?),
-        }
+        cookie_user(parts, state).await
     }
 }
 

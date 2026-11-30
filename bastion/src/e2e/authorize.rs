@@ -169,30 +169,87 @@ async fn a_registered_redirect_keeps_its_own_query() {
     assert_eq!(query_param(location, "state").as_deref(), Some("state-xyz"));
 }
 
+/// Assert that the client is told `invalid_scope`, and given no code.
+fn assert_invalid_scope(response: &TestResponse) {
+    assert!(
+        response.status_code().is_redirection(),
+        "{}: {}",
+        response.status_code(),
+        response.text()
+    );
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("invalid_scope")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("state-xyz"));
+    assert_eq!(query_param(location, "code"), None);
+}
+
 #[tokio::test]
 async fn authorize_rejects_admin_scopes() {
     let (app, _) = app().await;
-    let redirect = "https://app.example.com/callback?tenant=a";
-
-    let query = [
-        ("response_type", "code"),
-        ("client_id", "web-app"),
-        ("redirect_uri", redirect),
-        ("scope", "openid bastion:admin:clients bastion:account"),
-        ("state", "state-xyz"),
-    ];
+    let mut query = query("web-app", REDIRECT);
+    query[3] = ("scope", "openid bastion:admin:clients bastion:account");
 
     let response = app
         .server
         .get("/api/oauth/authorize")
         .add_query_params(query)
         .await;
-    assert_eq!(
+
+    assert_invalid_scope(&response);
+}
+
+/// Only a session authorizes a client. Were a token enough, a client holding one
+/// could grant itself, or another client, more than the person ever agreed to.
+#[tokio::test]
+async fn a_users_token_does_not_authorize_a_client() {
+    let (mut app, secret) = app().await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let access_token = tokens["access_token"].as_str().unwrap();
+    app.server.clear_cookies();
+
+    let response = app
+        .server
+        .get("/api/oauth/authorize")
+        .authorization_bearer(access_token)
+        .add_query_params(query("spa", "https://spa.example.com/callback"))
+        .await;
+
+    assert!(
+        response.status_code().is_redirection(),
+        "{}: {}",
         response.status_code(),
-        StatusCode::BAD_REQUEST,
-        "{}",
         response.text()
     );
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+    assert!(location.starts_with("/login?return_to="), "{location}");
+
+    let account = app
+        .state
+        .db
+        .accounts()
+        .get_by_email("ivy@example.com")
+        .await
+        .unwrap()
+        .expect("the account");
+    let granted = app
+        .state
+        .db
+        .authorizations()
+        .list(account.id)
+        .await
+        .unwrap();
+    let clients: Vec<&str> = granted.iter().map(|a| a.client_id.as_str()).collect();
+    assert_eq!(clients, ["web-app"]);
 }
 
 #[tokio::test]
@@ -295,17 +352,16 @@ async fn authorization_code_with_scope(
 #[tokio::test]
 async fn authorization_code_cant_issue_reserved_scopes() {
     let (app, _) = app().await;
+    let mut query = query("web-app", REDIRECT);
+    query[3] = ("scope", "openid bastion:admin:clients");
+
     let response = app
         .server
         .get("/api/oauth/authorize")
-        .add_query_params([
-            ("response_type", "code"),
-            ("client_id", "web-app"),
-            ("redirect_uri", REDIRECT),
-            ("scope", "openid bastion:admin:clients"),
-        ])
+        .add_query_params(query)
         .await;
-    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+
+    assert_invalid_scope(&response);
 }
 
 #[derive(Serialize)]

@@ -66,17 +66,6 @@ pub async fn authorize(
         return Ok((StatusCode::BAD_REQUEST, error_msg).into_response());
     }
 
-    if let Some(scopes) = &req.scope
-        && let Some(reserved) = scopes.reserved()
-    {
-        tracing::warn!("reserved scopes: {:?}", reserved);
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            "reserved scopes are not allowed".to_string(),
-        )
-            .into_response());
-    }
-
     // Never redirect to a URI that isn't the client's, not even with an error.
     if let Err(error) = state
         .oauth_manager
@@ -85,6 +74,13 @@ pub async fn authorize(
     {
         tracing::warn!(%error, client_id = %req.client_id, "Refused authorization request");
         return Ok((StatusCode::BAD_REQUEST, error.public_description()).into_response());
+    }
+
+    // Checked once the redirect is known to be the client's, so it can be told.
+    if let Some(reserved) = req.scope.as_ref().and_then(|scopes| scopes.reserved()) {
+        tracing::warn!(%reserved, client_id = %req.client_id, "Reserved scope requested");
+        let error_url = req.build_error_url(&OAuthErrorCode::InvalidScope, Some("invalid scope"));
+        return Ok(Redirect::to(&error_url).into_response());
     }
 
     // Check if client is already authorized

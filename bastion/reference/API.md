@@ -31,7 +31,7 @@ Four kinds of caller exist. An endpoint accepts one or more of them.
 | **Session** | Encrypted `bastion-id` cookie, set at login | People using the web UI (and the JSON API from it) |
 | **Bearer: user** | `Authorization: Bearer <access token>`, `sub` is an account id | An OAuth client acting for the person who authorized it |
 | **Bearer: workload** | Same header, `sub` is `workload:{issuer}:{id}` | A trusted publisher's CI job |
-| **Bearer: local** | Same header, `sub` is `local:bootstrap`. Proposed | A script on the same machine as Bastion, using the token file |
+| **Bearer: local** | Same header, `sub` is `local:bootstrap`. Accepted today, but nothing issues one yet (**Proposed**, section 5) | A script on the same machine as Bastion, using the token file |
 | **Client** | HTTP Basic (`client_secret_basic`) or `client_id`/`client_secret` in the form body | An OAuth client acting as itself |
 
 Rules:
@@ -39,7 +39,6 @@ Rules:
 - A bearer token is always held to a scope (see [SCOPES.md](SCOPES.md)). A session is held to
   the account's own rights (an `admin` flag), not to scopes.
 - A credential that is present and bad is an error, never a silent fallback to another credential.
-  (**Changes**: today a bad bearer falls back to the cookie on some routes.)
 - An endpoint that takes a bearer token never needs a CSRF token. Cookie-authenticated endpoints
   that change state need one, or a JSON `Content-Type`, which a cross-site form cannot send.
 - Everything under `/api` answers errors with JSON (below). Other paths answer with HTML, or a
@@ -94,7 +93,7 @@ The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 |---|---|---|---|
 | `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page |
 | `POST /authorize` | Exists | Session, CSRF | Consent form: `action=allow` or deny, plus the request's own parameters |
-| `GET /api/oauth/authorize` | Exists | Session | Same flow without the consent page: authorizes and redirects. Redirects to `/login` if there is no session. **Changes**: should require a session explicitly, and refuse reserved scopes |
+| `GET /api/oauth/authorize` | Exists | Session | Same flow without the consent page: authorizes and redirects. Redirects to `/login` if there is no session. A bearer token is not a session. Refuses reserved scopes with `invalid_scope` |
 
 Request parameters: `response_type=code`, `client_id`, `redirect_uri` (must match the client's
 registered domain), `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`.
@@ -103,8 +102,9 @@ Success redirects to `redirect_uri?code=...&state=...`. Errors that are safe to 
 `error` and `error_description`. An invalid `client_id` or `redirect_uri` is shown to the user and
 never redirected to.
 
-**Proposed**: a request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused with
-`invalid_scope`.
+A request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused: `GET /api/oauth/authorize`
+redirects with `invalid_scope`, and `GET /authorize` shows an error page. **Proposed**: `GET
+/authorize` redirects with `invalid_scope` too.
 
 ### Token
 
@@ -182,7 +182,7 @@ scripted API.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/register/{token}` | **Proposed** | The link token | The JSON form of `POST /register/{token}` for a **password** account. Body: `{ "email", "password", "code"? }`. Runs the same logic as the form (token lookup, expiry, `allow_password_accounts`, the emailed-code rule, password policy, consuming the link). No CSRF. Does **not** sign anyone in or set a cookie. Returns `{ "account", "email" }` |
+| `POST /api/register/{token}` | Exists | The link token | The JSON form of `POST /register/{token}` for a **password** account. Body: `{ "email", "password", "code"? }`. Runs the same logic as the form (token lookup, expiry, `allow_password_accounts`, the emailed-code rule, password policy, consuming the link). No CSRF. Does **not** sign anyone in or set a cookie. Returns `{ "account", "email" }` |
 
 ---
 
@@ -193,10 +193,10 @@ account id, or `@me` for the caller's own account. An administrator session may 
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `GET /api/account/{account}/info` | Exists | Session. **Changes**: or bearer `bastion:account` | Email, passkey count, admin flag |
-| `GET /api/account/authorizations` | Exists | Session. **Changes**: or bearer `bastion:account` | The OAuth clients this account authorized: id, client, granted, last used, scopes |
-| `GET /api/account/passkeys` | Exists | Session. **Changes**: or bearer `bastion:account` | Registered passkeys |
-| `POST /api/account/{account}/authorizations/revoke` | Exists | Session. **Changes**: or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
+| `GET /api/account/{account}/info` | Exists | Session, or bearer `bastion:account` | Email, passkey count, admin flag |
+| `GET /api/account/authorizations` | Exists | Session, or bearer `bastion:account` | The OAuth clients this account authorized: id, client, granted, last used, scopes |
+| `GET /api/account/passkeys` | Exists | Session, or bearer `bastion:account` | Registered passkeys |
+| `POST /api/account/{account}/authorizations/revoke` | Exists | Session, or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
 
 Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 /account/{account}/authorizations/{id}`, `DELETE /account/{account}/passkeys/{id}`, `DELETE
@@ -214,13 +214,13 @@ admin scopes cannot be granted to one.
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `POST /api/client/register` | Exists | `bastion:admin:clients`. **Changes**: today any admin-account bearer is accepted unchecked | Body: `{ "client_id", "name", "domain", "confidential"? }`. `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. **Proposed**: `409` when the id is taken, and ids starting `bastion:` are refused |
-| `POST /api/clients` | Proposed | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
-| `PUT /api/clients/{id}` | Proposed | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with a different `domain` or type |
-| `GET /api/clients` | Proposed | `bastion:admin:clients` | List |
-| `GET /api/clients/{id}` | Proposed | `bastion:admin:clients` | Inspect, including its trusted publishers |
-| `DELETE /api/clients/{id}` | Proposed | `bastion:admin:clients` | Deletes the client and revokes its authorizations |
-| `POST /api/clients/{id}/secret` | Proposed | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
+| `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domain", "confidential"? }`. `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
+| `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
+| `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with a different `domain` or type |
+| `GET /api/clients` | Exists | `bastion:admin:clients` | List |
+| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect, including its trusted publishers |
+| `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client and revokes its authorizations |
+| `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
 
 ### Trusted publishers
 
@@ -228,10 +228,10 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `GET`, `POST /api/clients/{id}/trusted-publishers` | Proposed | `bastion:admin:clients` | List, create |
-| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Proposed | `bastion:admin:clients` | Inspect, change, remove. The scopes a publisher may mint may not include reserved scopes |
-| `GET /api/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database |
-| `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | The same history, for a publisher of that client |
+| `GET`, `POST /api/clients/{id}/trusted-publishers` | Exists | `bastion:admin:clients` | List, create |
+| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` | Inspect, change, remove. The scopes a publisher may mint may not include reserved scopes |
+| `GET /api/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database. Today the only rejections recorded are those for scope |
+| `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | The same history, for a publisher of that client |
 
 ### Accounts
 
