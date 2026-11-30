@@ -187,6 +187,8 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
     }
 }
 
+/// As above, for a page that serves signed-out visitors too: `None` without a usable
+/// session cookie, whatever bearer token came with the request.
 impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
     type Rejection = Error;
 

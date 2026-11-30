@@ -672,3 +672,48 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
         );
     }
 }
+
+/// A bearer token is what a client holds to act for a user. It is not the user: were it taken
+/// for a session, one client's token could get a code for another.
+#[tokio::test]
+async fn a_bearer_token_does_not_sign_anyone_in() {
+    let app = TestApp::spawn().await;
+    let account = app
+        .seed_account("ivy@example.com", "pw-12345678", false)
+        .await;
+    app.register_client("spa", "spa.example.com", "SPA", false)
+        .await;
+    let token = app
+        .state
+        .token_manager
+        .generate_token_pair(account.id.to_string(), "web-app".into(), None)
+        .expect("generate tokens")
+        .access_token;
+
+    let response = app
+        .server
+        .get("/api/oauth/authorize")
+        .add_query_params(query("spa", "https://spa.example.com/callback"))
+        .authorization_bearer(token.revealed())
+        .await;
+
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+    assert!(location.starts_with("/login?"), "redirected to {location}");
+    assert!(
+        !app.state
+            .db
+            .authorizations()
+            .exists(account.id, "spa")
+            .await
+            .unwrap()
+    );
+
+    // Nor is it taken for one by the pages that only behave differently for a signed-in user.
+    let login = app
+        .server
+        .get("/login")
+        .authorization_bearer(token.revealed())
+        .await;
+    assert_eq!(login.status_code(), StatusCode::OK);
+}
