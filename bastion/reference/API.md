@@ -230,7 +230,8 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 |---|---|---|---|
 | `GET`, `POST /api/clients/{id}/trusted-publishers` | Proposed | `bastion:admin:clients` | List, create |
 | `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Proposed | `bastion:admin:clients` | Inspect, change, remove. The scopes a publisher may mint may not include reserved scopes |
-| `GET /api/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | Exchange history, including rejections |
+| `GET /api/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database |
+| `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | The same history, for a publisher of that client |
 
 ### Accounts
 

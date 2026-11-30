@@ -2,18 +2,20 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::Path;
-use axum::extract::rejection::JsonRejection;
+use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use http::StatusCode;
 use jiff::Timestamp;
 use oath_types::ScopeSet;
-use oath_types::token::OAuthErrorCode;
+use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenClaims};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::models::{OAuthClient, TrustedIssuer, TrustedPublisher};
+use crate::models::{
+    OAuthClient, OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken,
+};
 use crate::oauth::flows::UpsertClient;
 use crate::oauth::trust::PublisherValues;
 use crate::views::ClaimRule;
@@ -96,9 +98,19 @@ fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }
 
+fn publisher_not_found() -> Response {
+    error_response(StatusCode::NOT_FOUND, "not_found", "publisher not found")
+}
+
 /// The request body, or a `400` in the API's JSON error shape if it can't be read.
 fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T> {
     body.map(|Json(body)| body)
+        .map_err(|rejection| Error::invalid_request(rejection.body_text()))
+}
+
+/// The path parameters, or a `400` in the API's JSON error shape if they can't be read.
+fn path_params<T>(path: Result<Path<T>, PathRejection>) -> Result<T> {
+    path.map(|Path(params)| params)
         .map_err(|rejection| Error::invalid_request(rejection.body_text()))
 }
 
@@ -381,6 +393,231 @@ pub async fn create_publisher(
     Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
 }
 
+/// GET /api/clients/{client_id}/trusted-publishers/{publisher_id}
+///
+/// Returns the publisher details for the given client and publisher ID.
+pub async fn get_publisher(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    path: Result<Path<(String, Uuid)>, PathRejection>,
+) -> Result<Response> {
+    let (client_id, publisher_id) = path_params(path)?;
+    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+        return Ok(publisher_not_found());
+    };
+
+    if publisher.client_id != client_id {
+        return Ok(publisher_not_found());
+    }
+
+    Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
+}
+
+/// The body of `PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PutPublisher {
+    /// Optional, but if given it must agree with the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<Uuid>,
+
+    /// Optional, but if given it must agree with the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
+
+    /// The issuer whose tokens the publisher trusts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issuer: Option<String>,
+
+    /// The claims a token must carry to be this publisher's.
+    #[serde(default)]
+    claims: Vec<ClaimRule>,
+
+    /// The scopes of the minted token, separated by spaces.
+    scope: ScopeSet,
+
+    /// The lifetime of the minted token, in seconds.
+    lifetime: u64,
+}
+
+/// PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}
+///
+/// Replaces the publisher's settings. The issuer is kept if the body names none.
+pub async fn put_publisher(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    path: Result<Path<(String, Uuid)>, PathRejection>,
+    body: Result<Json<PutPublisher>, JsonRejection>,
+) -> Result<Response> {
+    let (client_id, publisher_id) = path_params(path)?;
+    let request = json_body(body)?;
+    if request
+        .client_id
+        .as_ref()
+        .is_some_and(|id| *id != client_id)
+    {
+        return Err(Error::invalid_request("client_id does not match the path"));
+    }
+
+    if request.id.as_ref().is_some_and(|id| *id != publisher_id) {
+        return Err(Error::invalid_request("id does not match the path"));
+    }
+
+    let Some(mut publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+        return Ok(publisher_not_found());
+    };
+
+    if publisher.client_id != client_id {
+        return Ok(publisher_not_found());
+    }
+
+    let PublisherValues {
+        issuer,
+        claims,
+        scopes,
+        lifetime,
+    } = PublisherValues::new(
+        &state.config,
+        request
+            .issuer
+            .as_deref()
+            .unwrap_or_else(|| publisher.issuer.as_str()),
+        &request.claims,
+        request.scope,
+        Duration::from_secs(request.lifetime),
+    )
+    .map_err(Error::invalid_request)?;
+
+    publisher.issuer = issuer;
+    publisher.claims = claims;
+    publisher.scopes = scopes;
+    publisher.lifetime = lifetime;
+
+    state.db.trusted_publishers().store(&publisher).await?;
+
+    Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
+}
+
+/// DELETE /api/clients/{client_id}/trusted-publishers/{publisher_id}
+///
+/// Deletes a publisher from the client's trusted publishers.
+pub async fn delete_publisher(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    path: Result<Path<(String, Uuid)>, PathRejection>,
+) -> Result<Response> {
+    let (client_id, publisher_id) = path_params(path)?;
+    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+        return Ok(publisher_not_found());
+    };
+
+    if publisher.client_id != client_id {
+        return Ok(publisher_not_found());
+    }
+
+    state.db.trusted_publishers().delete(publisher_id).await?;
+
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Database record for a trusted token.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrustedTokenInfo {
+    /// The publisher that issued the token.
+    pub publisher: Uuid,
+
+    /// The external token identifier presented.
+    pub jti: String,
+
+    /// The issued at timestamp of the token.
+    pub issued_at: Timestamp,
+
+    /// When this record expires
+    pub expires_at: Timestamp,
+
+    /// Info about the contents of the token minted.
+    pub minted: Option<TokenClaims<OAuthClaims>>,
+
+    /// Info about the OIDC claims presented.
+    pub presented: OidcTokenInfo,
+
+    /// Info about the request that generated this token.
+    pub request: RequestInfo,
+}
+
+impl From<TrustedToken> for TrustedTokenInfo {
+    fn from(token: TrustedToken) -> Self {
+        Self {
+            publisher: token.publisher,
+            jti: token.jti,
+            issued_at: token.issued_at,
+            expires_at: token.expires_at,
+            minted: token.minted,
+            presented: token.presented,
+            request: token.request,
+        }
+    }
+}
+
+/// GET /api/clients/{client_id}/trusted-publishers/{publisher_id}/activity
+///
+/// Returns the activity of a publisher.
+pub async fn publisher_activity(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    path: Result<Path<(String, Uuid)>, PathRejection>,
+) -> Result<Response> {
+    let (client_id, publisher_id) = path_params(path)?;
+    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+        return Ok(publisher_not_found());
+    };
+
+    if publisher.client_id != client_id {
+        return Ok(publisher_not_found());
+    }
+
+    let tokens = state
+        .db
+        .trusted_tokens()
+        .list(publisher_id)
+        .await?
+        .into_iter()
+        .map(TrustedTokenInfo::from)
+        .collect::<Vec<_>>();
+
+    Ok(Json(tokens).into_response())
+}
+
+/// GET /api/trusted-publishers/{publisher_id}/activity
+///
+/// Returns the activity of a publisher, named without its client.
+pub async fn get_publisher_activity(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Result<Response> {
+    let publisher_id = path_params(path)?;
+    if state
+        .db
+        .trusted_publishers()
+        .get(publisher_id)
+        .await?
+        .is_none()
+    {
+        return Ok(publisher_not_found());
+    };
+
+    let tokens = state
+        .db
+        .trusted_tokens()
+        .list(publisher_id)
+        .await?
+        .into_iter()
+        .map(TrustedTokenInfo::from)
+        .collect::<Vec<_>>();
+
+    Ok(Json(tokens).into_response())
+}
+
 /// The client administration endpoints, held to `reference/API.md`.
 ///
 /// Requests go through the whole router, because the document is about what a
@@ -395,6 +632,7 @@ mod tests {
     use oath_testing::jwt::KeySet;
     use oath_types::ScopeSet;
     use serde_json::{Value, json};
+    use uuid::Uuid;
 
     use crate::auth::middleware::{LOCAL_AUDIENCE, LOCAL_SUBJECT};
     use crate::models::{OAuthClient, TrustedIssuer, TrustedPublisher};
@@ -405,6 +643,9 @@ mod tests {
     const SCOPE: &str = "bastion:admin:clients";
     const EMAIL: &str = "someone@example.com";
     const PASSWORD: &str = "pw-12345678";
+
+    /// The id of the publisher the shared endpoint tests act on.
+    const TARGET: &str = "00000000-0000-7000-8000-000000000001";
 
     /// The two paths that register a client.
     const REGISTER: [&str; 2] = ["/api/clients", "/api/client/register"];
@@ -502,6 +743,46 @@ mod tests {
                 .expect("list publishers")
         }
 
+        /// Store a publisher for `client_id` with the id [`TARGET`].
+        async fn store_target(&self, client_id: &str) {
+            let mut target = publisher(client_id);
+            target.id = TARGET.parse().expect("valid id");
+            self.app
+                .state
+                .db
+                .trusted_publishers()
+                .store(&target)
+                .await
+                .expect("store publisher");
+        }
+
+        async fn target(&self) -> Option<TrustedPublisher> {
+            self.app
+                .state
+                .db
+                .trusted_publishers()
+                .get(TARGET.parse().expect("valid id"))
+                .await
+                .expect("read publisher")
+        }
+
+        /// Present a CI token to the token endpoint, for the client `app`.
+        async fn exchange(&self, subject_token: &str, scope: Option<&str>) -> TestResponse {
+            let mut form = vec![
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:token-exchange",
+                ),
+                ("subject_token", subject_token),
+                ("subject_token_type", "urn:ietf:params:oauth:token-type:jwt"),
+                ("resource", "app"),
+            ];
+            if let Some(scope) = scope {
+                form.push(("scope", scope));
+            }
+            self.server.post("/api/oauth/token").form(&form).await
+        }
+
         /// Whether the server accepts this secret, presented as the client would.
         async fn accepts_secret(&self, client_id: &str, secret: &str) -> bool {
             let basic =
@@ -548,6 +829,15 @@ mod tests {
         })
     }
 
+    /// The body of a request to change a trusted publisher.
+    fn publisher_change() -> Value {
+        json!({
+            "claims": [{ "key": "environment", "value": "release" }],
+            "scope": "publish",
+            "lifetime": 300,
+        })
+    }
+
     /// Assert an error in the documented shape: the status, and JSON naming the
     /// failure in `error`.
     #[track_caller]
@@ -570,7 +860,7 @@ mod tests {
 
     /// Every endpoint in this module, with a body if it takes one. Made in this
     /// order against a client named `app`, each succeeds for an administrator.
-    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 9] {
+    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 14] {
         [
             (Method::GET, "/api/clients", None, StatusCode::OK),
             (
@@ -605,6 +895,36 @@ mod tests {
                 StatusCode::CREATED,
             ),
             (
+                Method::GET,
+                "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                Method::PUT,
+                "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001",
+                Some(publisher_change()),
+                StatusCode::OK,
+            ),
+            (
+                Method::GET,
+                "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001/activity",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                Method::GET,
+                "/api/trusted-publishers/00000000-0000-7000-8000-000000000001/activity",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                Method::DELETE,
+                "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001",
+                None,
+                StatusCode::NO_CONTENT,
+            ),
+            (
                 Method::POST,
                 "/api/clients/app/secret",
                 None,
@@ -629,7 +949,8 @@ mod tests {
         credential: impl Fn(TestRequest) -> TestRequest,
     ) {
         let secret = fx.confidential("app").await;
-        let publishers = fx.publishers("app").await.len();
+        fx.store_target("app").await;
+        let publishers = fx.publishers("app").await;
 
         for (method, path, body, _) in endpoints() {
             let request = credential(fx.server.method(method.clone(), path));
@@ -653,7 +974,11 @@ mod tests {
         }
 
         fx.assert_only_app(&secret).await;
-        assert_eq!(fx.publishers("app").await.len(), publishers);
+        // Nothing was added, removed or changed.
+        assert_eq!(
+            format!("{:?}", fx.publishers("app").await),
+            format!("{publishers:?}")
+        );
     }
 
     #[tokio::test]
@@ -732,6 +1057,7 @@ mod tests {
     async fn a_local_token_with_the_scope_may_call_every_endpoint() {
         let fx = Fixture::new().await;
         fx.confidential("app").await;
+        fx.store_target("app").await;
 
         for (method, path, body, status) in endpoints() {
             // A bearer token needs no CSRF token, nor a content type.
@@ -755,6 +1081,7 @@ mod tests {
         let mut fx = Fixture::new().await;
         fx.sign_in(true).await;
         fx.confidential("app").await;
+        fx.store_target("app").await;
 
         for (method, path, body, status) in endpoints() {
             let request = fx.server.method(method.clone(), path);
@@ -778,6 +1105,8 @@ mod tests {
         let mut fx = Fixture::new().await;
         fx.sign_in(true).await;
         let secret = fx.confidential("app").await;
+        fx.store_target("app").await;
+        let publishers = format!("{:?}", fx.publishers("app").await);
 
         for (method, path, ..) in endpoints() {
             if method == Method::GET {
@@ -796,7 +1125,7 @@ mod tests {
         }
 
         fx.assert_only_app(&secret).await;
-        assert!(fx.publishers("app").await.is_empty());
+        assert_eq!(format!("{:?}", fx.publishers("app").await), publishers);
     }
 
     // ------------------------------------------------------------------------
@@ -1496,5 +1825,377 @@ mod tests {
         body["lifetime"] = (24 * 60 * 60 + 1).into();
 
         assert_publisher_refused(body).await;
+    }
+
+    // ------------------------------------------------------------------------
+    // GET, PUT, DELETE /api/clients/{id}/trusted-publishers/{pid}
+    // ------------------------------------------------------------------------
+
+    const TARGET_PATH: &str =
+        "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001";
+
+    /// A server where `app` has the publisher [`TARGET`].
+    async fn target_fixture() -> Fixture {
+        let fx = publisher_fixture().await;
+        fx.store_target("app").await;
+        fx
+    }
+
+    /// Assert that changing the publisher to `body` is a `400` which changes nothing.
+    async fn assert_change_refused(body: Value) {
+        let fx = target_fixture().await;
+        let before = format!("{:?}", fx.target().await);
+
+        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert_eq!(format!("{:?}", fx.target().await), before, "{body}");
+    }
+
+    #[tokio::test]
+    async fn inspecting_a_publisher_shows_its_settings() {
+        let fx = target_fixture().await;
+
+        let response = fx.script(Method::GET, TARGET_PATH).await;
+
+        assert_eq!(response.status_code(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>(),
+            json!({
+                "id": TARGET,
+                "issuer": "github",
+                "claims": [{ "key": "repository", "value": "me/repo" }],
+                "scope": "publish read",
+                "lifetime": 600,
+            })
+        );
+    }
+
+    /// Whether the publisher does not exist, or belongs to another client.
+    #[tokio::test]
+    async fn a_publisher_the_client_does_not_have_is_404_and_untouched() {
+        let fx = publisher_fixture().await;
+        fx.public("other").await;
+        fx.store_target("other").await;
+        let before = format!("{:?}", fx.target().await);
+        let missing = format!("/api/clients/app/trusted-publishers/{}", Uuid::now_v7());
+        let ghost = format!("/api/clients/ghost/trusted-publishers/{TARGET}");
+
+        for path in [TARGET_PATH, &missing, &ghost] {
+            for (method, suffix) in [
+                (Method::GET, ""),
+                (Method::PUT, ""),
+                (Method::DELETE, ""),
+                (Method::GET, "/activity"),
+            ] {
+                let response = fx
+                    .script(method.clone(), &format!("{path}{suffix}"))
+                    .json(&publisher_change())
+                    .await;
+
+                let error = assert_error(&response, StatusCode::NOT_FOUND);
+                assert_eq!(error["error"], "not_found", "{method} {path}{suffix}");
+            }
+        }
+
+        assert_eq!(format!("{:?}", fx.target().await), before);
+    }
+
+    /// API.md, "Errors": everything under `/api` answers errors with JSON.
+    #[tokio::test]
+    async fn a_publisher_id_that_is_not_a_uuid_is_a_json_error() {
+        let fx = publisher_fixture().await;
+        let path = "/api/clients/app/trusted-publishers/nonsense";
+
+        for (method, path) in [
+            (Method::GET, path.to_string()),
+            (Method::PUT, path.to_string()),
+            (Method::DELETE, path.to_string()),
+            (Method::GET, format!("{path}/activity")),
+            (
+                Method::GET,
+                "/api/trusted-publishers/nonsense/activity".to_string(),
+            ),
+        ] {
+            let response = fx
+                .script(method.clone(), &path)
+                .json(&publisher_change())
+                .await;
+
+            let error = assert_error(&response, StatusCode::BAD_REQUEST);
+            assert_eq!(error["error"], "invalid_request", "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_a_publisher_replaces_its_settings() {
+        let fx = target_fixture().await;
+        let created_at = fx.target().await.expect("stored").created_at;
+
+        let response = fx
+            .script(Method::PUT, TARGET_PATH)
+            .json(&publisher_change())
+            .await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        let expected = json!({
+            "id": TARGET,
+            "issuer": "github",
+            "claims": [{ "key": "environment", "value": "release" }],
+            "scope": "publish",
+            "lifetime": 300,
+        });
+        assert_eq!(response.json::<Value>(), expected);
+        let inspect = fx.script(Method::GET, TARGET_PATH).await;
+        assert_eq!(inspect.json::<Value>(), expected);
+        assert_eq!(fx.target().await.expect("stored").created_at, created_at);
+    }
+
+    /// A `PUT` of what is already there succeeds, so provisioning can be re-run.
+    #[tokio::test]
+    async fn putting_back_what_was_inspected_changes_nothing() {
+        let fx = target_fixture().await;
+        let current = fx.script(Method::GET, TARGET_PATH).await.json::<Value>();
+
+        let response = fx.script(Method::PUT, TARGET_PATH).json(&current).await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert_eq!(response.json::<Value>(), current);
+    }
+
+    #[tokio::test]
+    async fn a_claims_value_can_be_changed() {
+        let fx = target_fixture().await;
+        let mut body = publisher_change();
+        body["claims"] = json!([{ "key": "repository", "value": "me/moved" }]);
+
+        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert_eq!(
+            fx.target().await.expect("stored").claims,
+            [("repository".to_string(), "me/moved".to_string())].into()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_may_not_move_the_publisher_to_another_id_or_client() {
+        for (field, value) in [
+            ("id", Uuid::now_v7().to_string()),
+            ("client_id", "other".to_string()),
+        ] {
+            let mut body = publisher_change();
+            body[field] = value.into();
+
+            assert_change_refused(body).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_to_an_unknown_issuer_is_refused() {
+        let mut body = publisher_change();
+        body["issuer"] = "gitlab".into();
+
+        assert_change_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_change_to_an_issuer_this_server_does_not_trust_is_refused() {
+        // The default configuration enables no issuer.
+        let app = TestApp::spawn().await;
+        let server = TestServer::new(app.router.clone()).expect("test server");
+        let fx = Fixture { app, server };
+        fx.confidential("app").await;
+        fx.store_target("app").await;
+        let mut body = publisher_change();
+        body["issuer"] = "github".into();
+
+        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            fx.target().await.expect("stored").scopes.to_string(),
+            "publish read"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_adding_a_reserved_scope_is_refused() {
+        let mut body = publisher_change();
+        body["scope"] = format!("publish {SCOPE}").into();
+
+        assert_change_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_change_to_a_lifetime_over_a_day_is_refused() {
+        let mut body = publisher_change();
+        body["lifetime"] = (24 * 60 * 60 + 1).into();
+
+        assert_change_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_change_with_a_blank_claim_is_refused() {
+        let mut body = publisher_change();
+        body["claims"] = json!([{ "key": "environment", "value": " " }]);
+
+        assert_change_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_change_removing_every_claim_is_refused() {
+        let mut body = publisher_change();
+        body["claims"] = json!([]);
+
+        assert_change_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_change_missing_a_field_is_a_400_with_a_json_error() {
+        assert_change_refused(json!({ "lifetime": 300 })).await;
+    }
+
+    #[tokio::test]
+    async fn deleting_a_publisher_removes_it_alone() {
+        let fx = target_fixture().await;
+        fx.store_publisher("app").await;
+
+        let response = fx.script(Method::DELETE, TARGET_PATH).await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::NO_CONTENT,
+            "{}",
+            response.text()
+        );
+        assert_eq!(response.text(), "");
+        assert!(fx.target().await.is_none());
+        assert_eq!(fx.publishers("app").await.len(), 1);
+        assert!(fx.stored("app").await.is_some());
+        let again = fx.script(Method::DELETE, TARGET_PATH).await;
+        assert_error(&again, StatusCode::NOT_FOUND);
+    }
+
+    // ------------------------------------------------------------------------
+    // GET /api/trusted-publishers/{pid}/activity, and the same under a client
+    // ------------------------------------------------------------------------
+
+    const ACTIVITY: [&str; 2] = [
+        "/api/trusted-publishers/00000000-0000-7000-8000-000000000001/activity",
+        "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001/activity",
+    ];
+
+    /// The publisher's history, which both paths must agree on.
+    async fn activity(fx: &Fixture) -> Vec<Value> {
+        let mut histories = Vec::new();
+        for path in ACTIVITY {
+            let response = fx.script(Method::GET, path).await;
+            assert_eq!(response.status_code(), StatusCode::OK, "{path}");
+            histories.push(response.json::<Vec<Value>>());
+        }
+        assert_eq!(histories[0], histories[1]);
+        histories.remove(0)
+    }
+
+    #[tokio::test]
+    async fn an_unused_publisher_has_no_activity() {
+        let fx = target_fixture().await;
+
+        assert!(activity(&fx).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn activity_of_an_unknown_publisher_is_404() {
+        let fx = publisher_fixture().await;
+        let path = format!("/api/trusted-publishers/{}/activity", Uuid::now_v7());
+
+        let response = fx.script(Method::GET, &path).await;
+
+        assert_error(&response, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn activity_shows_an_exchange_without_either_token() {
+        let fx = target_fixture().await;
+        let subject_token = KeySet::trusted().token("http://localhost", "used");
+        let exchange = fx.exchange(&subject_token, None).await;
+        assert_eq!(
+            exchange.status_code(),
+            StatusCode::OK,
+            "{}",
+            exchange.text()
+        );
+        let access_token = exchange.json::<Value>()["access_token"]
+            .as_str()
+            .expect("an access token")
+            .to_owned();
+
+        let history = activity(&fx).await;
+
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["publisher"], TARGET);
+        assert_eq!(history[0]["jti"], "used");
+        assert_eq!(
+            history[0]["presented"]["subject"],
+            "repo:me/repo:ref:refs/heads/main"
+        );
+        assert_eq!(history[0]["minted"]["scope"], "publish read");
+
+        // Neither token, nor the signature which would let one be rebuilt.
+        let text = Value::from(history).to_string();
+        for token in [subject_token, access_token] {
+            let signature = token.rsplit('.').next().expect("a signature");
+            assert!(!text.contains(signature), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_includes_an_exchange_refused_for_its_scope() {
+        let fx = target_fixture().await;
+        let subject_token = KeySet::trusted().token("http://localhost", "greedy");
+        let exchange = fx.exchange(&subject_token, Some("admin")).await;
+        assert_error(&exchange, StatusCode::BAD_REQUEST);
+
+        let history = activity(&fx).await;
+
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["jti"], "greedy");
+        assert!(history[0]["minted"].is_null(), "{}", history[0]);
+    }
+
+    /// Anyone holding a used token can present it again and again, so recording
+    /// that would let them fill the database.
+    #[tokio::test]
+    async fn replaying_a_token_adds_nothing_to_the_activity() {
+        let fx = target_fixture().await;
+        let subject_token = KeySet::trusted().token("http://localhost", "twice");
+        fx.exchange(&subject_token, None).await;
+        let before = activity(&fx).await;
+        assert_eq!(before.len(), 1);
+
+        for _ in 0..3 {
+            let replay = fx.exchange(&subject_token, None).await;
+            assert_error(&replay, StatusCode::BAD_REQUEST);
+        }
+
+        let after = activity(&fx).await;
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!(after[0]["minted"], before[0]["minted"]);
     }
 }

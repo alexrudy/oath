@@ -51,11 +51,12 @@ use crate::server::AppState;
 
 use super::{
     audience, authorize, authorize_page, authorize_post, client_page, clients_page,
-    create_publisher, delete_client, edit_publisher, edit_publisher_form, get_client_details,
-    hx_delete_publisher, hx_revoke_client, introspect, jwks, list_clients, list_publishers,
-    openid_configuration, register_client, register_client_form, register_client_idempotent,
-    register_client_page, register_publisher, register_publisher_form, revoke,
-    rotate_client_secret, token, userinfo,
+    create_publisher, delete_client, delete_publisher, edit_publisher, edit_publisher_form,
+    get_client_details, get_publisher, get_publisher_activity, hx_delete_publisher,
+    hx_revoke_client, introspect, jwks, list_clients, list_publishers, openid_configuration,
+    publisher_activity, put_publisher, register_client, register_client_form,
+    register_client_idempotent, register_client_page, register_publisher, register_publisher_form,
+    revoke, rotate_client_secret, token, userinfo,
 };
 
 /// Create the OAuth API router
@@ -86,6 +87,20 @@ pub fn create_oauth_api_router() -> Router<AppState> {
         .route(
             "/clients/{id}/trusted-publishers",
             get(list_publishers).post(create_publisher),
+        )
+        .route(
+            "/clients/{client_id}/trusted-publishers/{publisher_id}",
+            get(get_publisher)
+                .put(put_publisher)
+                .delete(delete_publisher),
+        )
+        .route(
+            "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
+            get(publisher_activity),
+        )
+        .route(
+            "/trusted-publishers/{publisher_id}/activity",
+            get(get_publisher_activity),
         )
 }
 
