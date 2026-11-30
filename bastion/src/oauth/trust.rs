@@ -18,6 +18,8 @@ use crate::models::{
     OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet,
 };
 use crate::parameters::{Parameters, ScalarValue};
+use crate::scope::BastionScopeSet;
+use crate::views::{ClaimRule, LIFETIME_PRINTER};
 
 use oath_types::ScopeSet;
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
@@ -46,6 +48,89 @@ pub struct MintedToken {
 
     /// What the token was granted.
     pub scope: ScopeSet,
+}
+
+/// The longest lifetime a trusted publisher's tokens may have.
+const MAX_PUBLISHER_LIFETIME: std::time::Duration = std::time::Duration::from_hours(24);
+
+/// The settings of a trusted publisher, checked and ready to store.
+///
+/// The web form and the JSON API both build a publisher from this, so they hold
+/// it to the same rules.
+#[derive(Debug, Clone)]
+pub struct PublisherValues {
+    /// The OIDC service that issued the token.
+    pub issuer: TrustedIssuer,
+
+    /// The claims that must be found in the OIDC token for it to be this
+    /// publisher's.
+    pub claims: BTreeMap<String, String>,
+
+    /// The scopes of the trusted token that will be minted. Bastion does not
+    /// interpret them: they are the vocabulary of the client that consumes the
+    /// token. See [`crate::db::scope`].
+    pub scopes: ScopeSet,
+
+    /// The lifetime of the trusted token that will be minted.
+    pub lifetime: std::time::Duration,
+}
+
+impl PublisherValues {
+    /// Check the settings against the configured issuers, returning a message
+    /// fit for the user when they are not acceptable.
+    pub fn new(
+        config: &Config,
+        issuer: &str,
+        claim_rules: &[ClaimRule],
+        scopes: ScopeSet,
+        lifetime: std::time::Duration,
+    ) -> Result<Self, String> {
+        let issuer: TrustedIssuer = issuer
+            .parse()
+            .map_err(|_| format!("Unknown issuer {issuer:?}"))?;
+        let issuer_config = config
+            .trusted
+            .issuers
+            .get(&issuer)
+            .ok_or_else(|| format!("The issuer {issuer} is not enabled on this server"))?;
+
+        let mut claims = BTreeMap::new();
+        for claim in claim_rules {
+            let (name, value) = (claim.key.trim(), claim.value.trim());
+            if name.is_empty() || value.is_empty() {
+                return Err(format!("Claim {name}={value} must have a name and a value"));
+            }
+            if claims.insert(name.to_owned(), value.to_owned()).is_some() {
+                return Err(format!("The claim {name} is given more than once"));
+            }
+        }
+
+        if claims.is_empty() && issuer_config.claims.is_empty() {
+            return Err(
+                "At least one claim is required, or any token from the issuer \
+                        would be trusted"
+                    .into(),
+            );
+        }
+
+        if let Some(reserved) = scopes.reserved() {
+            return Err(format!("Reserved scope {reserved} is not allowed"));
+        }
+
+        if lifetime > MAX_PUBLISHER_LIFETIME {
+            return Err(format!(
+                "Lifetime must be less than or equal to {}",
+                LIFETIME_PRINTER.unsigned_duration_to_string(&MAX_PUBLISHER_LIFETIME)
+            ));
+        }
+
+        Ok(Self {
+            issuer,
+            claims,
+            scopes,
+            lifetime,
+        })
+    }
 }
 
 const CLOCK_SKEW_LEEWAY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -479,6 +564,16 @@ impl TrustedPublisherManager {
             None => publisher.scopes.clone(),
         };
 
+        // A publisher may not be configured with a reserved scope, but this does
+        // not rely on every stored publisher having been checked.
+        if let Some(reserved) = scope.reserved() {
+            return Err(reject_scope(
+                client_id,
+                publisher,
+                &format_args!("'{reserved}' is reserved"),
+            ));
+        }
+
         let claims = OAuthClaims::access_token(
             publisher.subject(),
             publisher.client_id.clone(),
@@ -503,6 +598,12 @@ impl TrustedPublisherManager {
             lifetime: publisher.lifetime,
             scope,
         })
+    }
+
+    /// List the publishers associated with a particular client ID.
+    pub async fn list_publishers(&self, client_id: &str) -> Result<Vec<TrustedPublisher>> {
+        let publishers = self.db.trusted_publishers().for_client(client_id).await?;
+        Ok(publishers)
     }
 }
 
@@ -1335,6 +1436,37 @@ mod tests {
         claims["repository"] = "me/other".into();
         let error = fx.mint(&fx.issuer.sign(claims), None).await.unwrap_err();
         assert_bare_invalid_grant(&error);
+    }
+
+    /// SCOPES.md, "What keeps them reserved".
+    #[tokio::test]
+    async fn a_reserved_scope_is_never_minted() {
+        let fx = Fixture::new().await;
+        // Stored directly, as nothing that creates a publisher would allow it.
+        fx.also_trust(
+            "tool",
+            "me/repo",
+            "publish bastion:admin:clients".parse().unwrap(),
+        )
+        .await;
+
+        for (jti, requested) in [("all", None), ("asked", Some("bastion:admin:clients"))] {
+            let requested: Option<ScopeSet> = requested.map(|s| s.parse().unwrap());
+            let error = fx
+                .mint_for("tool", &fx.token(jti), requested.as_ref())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.oauth_error_code(),
+                OAuthErrorCode::InvalidScope,
+                "{jti}"
+            );
+        }
+
+        let narrowed = "publish".parse().unwrap();
+        fx.mint_for("tool", &fx.token("narrowed"), Some(&narrowed))
+            .await
+            .unwrap();
     }
 
     /// A publisher's scopes are a ceiling for its own tokens only.

@@ -82,8 +82,6 @@ impl BastionScope for Scope {
 /// What Bastion makes of a [`ScopeSet`].
 pub trait BastionScopeSet {
     /// The first [reserved](BastionScope::is_reserved) scope in the set, if there is one.
-    // The authorization, refresh and exchange checks that use this are still to come.
-    #[allow(dead_code)]
     fn reserved(&self) -> Option<&Scope>;
 }
 

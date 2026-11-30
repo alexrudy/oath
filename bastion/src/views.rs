@@ -15,7 +15,7 @@
 use std::borrow::Cow;
 
 use oath_types::{Scope, ScopeSet};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
@@ -273,7 +273,7 @@ impl View for ClientSecretView<'_> {
     const TEMPLATE: &'static str = "client-secret.html";
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRule {
     pub key: String,
     pub value: String,

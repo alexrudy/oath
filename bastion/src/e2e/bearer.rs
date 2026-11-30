@@ -1134,19 +1134,25 @@ async fn a_users_token_is_never_an_administrator() {
     }
 }
 
+/// The exchange refuses to mint a reserved scope, so the token is signed here:
+/// the kind of caller is checked even if one carried the scope anyway.
 #[tokio::test]
 async fn a_publishers_token_is_never_an_administrator() {
-    let issuer = KeySet::trusted();
-    let fx = Fixture::trusting(Some(issuer)).await;
-    let token = fx
-        .publisher_token(
-            issuer,
-            "pkg",
-            "publish bastion:admin:clients bastion:admin:accounts"
-                .parse()
-                .unwrap(),
-        )
-        .await;
+    let fx = Fixture::new().await;
+    fx.client("pkg").await;
+    let publisher = publisher("pkg");
+    fx.app
+        .state
+        .db
+        .trusted_publishers()
+        .store(&publisher)
+        .await
+        .unwrap();
+    let token = fx.local_token_for(
+        &publisher.subject(),
+        "pkg",
+        "publish bastion:admin:clients bastion:admin:accounts",
+    );
 
     for path in ["/api/guard/clients", "/api/guard/accounts"] {
         let response = get_with(&fx, path, &token).await;

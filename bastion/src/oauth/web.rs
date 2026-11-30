@@ -1,6 +1,5 @@
 //! OAuth client management web handlers
 //! HTML page handlers
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use axum::Form;
@@ -20,8 +19,9 @@ use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{Error, Result};
 use crate::models::OAuthClient;
-use crate::models::{TrustedIssuer, TrustedPublisher};
+use crate::models::TrustedPublisher;
 use crate::oauth::flows::GrantParameters;
+use crate::oauth::trust::PublisherValues;
 use crate::scope::BastionScopeSet;
 use crate::server::AppState;
 use crate::views::{
@@ -172,9 +172,6 @@ pub async fn client_page(
 // Trusted Publisher Endpoints
 // ============================================================================
 
-/// The longest lifetime, in minutes, a trusted publisher's tokens may have.
-const MAX_PUBLISHER_LIFETIME: Duration = Duration::from_hours(24);
-
 /// The lifetime, in minutes, a new publisher's form starts with.
 const DEFAULT_PUBLISHER_LIFETIME: Duration = Duration::from_mins(15);
 
@@ -249,39 +246,9 @@ impl EditPublisherForm {
         })
     }
 
-    /// Check the form against the configured issuers, returning a message fit
-    /// for the user when it is not acceptable.
+    /// Check the form, returning a message fit for the user when it is not
+    /// acceptable.
     fn process(&self, state: &AppState) -> Result<PublisherValues, String> {
-        let issuer: TrustedIssuer = self
-            .issuer
-            .parse()
-            .map_err(|_| format!("Unknown issuer {:?}", self.issuer))?;
-        let issuer_config = state
-            .config
-            .trusted
-            .issuers
-            .get(&issuer)
-            .ok_or_else(|| format!("The issuer {issuer} is not enabled on this server"))?;
-
-        let mut claims = BTreeMap::new();
-        for claim in &self.claims {
-            let (name, value) = (claim.key.trim(), claim.value.trim());
-            if name.is_empty() || value.is_empty() {
-                return Err(format!("Claim {name}={value} must have a name and a value"));
-            }
-            if claims.insert(name.to_owned(), value.to_owned()).is_some() {
-                return Err(format!("The claim {name} is given more than once"));
-            }
-        }
-
-        if claims.is_empty() && issuer_config.claims.is_empty() {
-            return Err(
-                "At least one claim is required, or any token from the issuer \
-                        would be trusted"
-                    .into(),
-            );
-        }
-
         let mut scopes = ScopeSet::default();
         for scope in &self.scope {
             scopes.push(
@@ -291,47 +258,12 @@ impl EditPublisherForm {
             );
         }
 
-        if let Some(reserved) = scopes.reserved() {
-            return Err(format!("Reserved scope {reserved} is not allowed"));
-        }
-
         let lifetime = LIFETIME_PARSER
             .parse_unsigned_duration(&self.lifetime)
             .map_err(|error| format!("Invalid lifetime: {error}"))?;
 
-        if lifetime > MAX_PUBLISHER_LIFETIME {
-            return Err(format!(
-                "Lifetime must be less than or equal to {}",
-                LIFETIME_PRINTER.unsigned_duration_to_string(&MAX_PUBLISHER_LIFETIME)
-            ));
-        }
-
-        Ok(PublisherValues {
-            issuer,
-            claims,
-            scopes,
-            lifetime,
-        })
+        PublisherValues::new(&state.config, &self.issuer, &self.claims, scopes, lifetime)
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct PublisherValues {
-    /// The OIDC service that issued the token.
-    pub issuer: TrustedIssuer,
-
-    /// The claims that must be found in the OIDC token for it to be this
-    /// publisher's.
-    pub claims: BTreeMap<String, String>,
-
-    /// The scopes of the trusted token that will be minted. Bastion does not
-    /// interpret them: they are the vocabulary of the client that consumes the
-    /// token. See [`crate::db::scope`].
-    pub scopes: ScopeSet,
-
-    /// The lifetime of the trusted token
-    /// that will be minted.
-    pub lifetime: Duration,
 }
 
 /// The issuers a publisher may trust: those this server is configured for.

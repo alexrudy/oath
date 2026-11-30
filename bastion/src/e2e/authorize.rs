@@ -196,7 +196,6 @@ async fn authorize_rejects_admin_scopes() {
 }
 
 #[tokio::test]
-#[test_log::test]
 async fn consent_rejects_admin_scopes() {
     let (app, _) = app().await;
     let redirect = "https://app.example.com/callback?tenant=a";
@@ -294,7 +293,6 @@ async fn authorization_code_with_scope(
 }
 
 #[tokio::test]
-#[test_log::test]
 async fn authorization_code_cant_issue_reserved_scopes() {
     let (app, _) = app().await;
     let response = app
@@ -338,7 +336,6 @@ async fn refresh_with_scope(
 }
 
 #[tokio::test]
-#[test_log::test]
 async fn a_refresh_cant_widen_scopes() {
     let (app, secret) = app().await;
     let code = authorization_code_with_scope(&app, "web-app", REDIRECT, "openid").await;
@@ -353,7 +350,6 @@ async fn a_refresh_cant_widen_scopes() {
 }
 
 #[tokio::test]
-#[test_log::test]
 async fn a_refresh_cant_issue_reserved_scopes() {
     let (app, secret) = app().await;
     let code = authorization_code(&app, "web-app", REDIRECT).await;

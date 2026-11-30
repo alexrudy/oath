@@ -3,7 +3,7 @@
 use std::{
     cell::RefCell,
     io,
-    sync::{Arc, Mutex, Once},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use tokio::runtime::RuntimeFlavor;
@@ -71,23 +71,30 @@ impl Drop for CaptureGuard {
 /// capturing on the thread that logged it. Per-test subscribers do not work
 /// here: `tracing` caches whether each log call site is enabled, and tests
 /// running in parallel race over that cache, so some capture nothing.
+///
+/// # Panics
+///
+/// If another global subscriber is already installed (by `#[test_log::test]`,
+/// say) in the same test binary, since nothing could then be captured.
 pub fn capture_logs() -> (Logs, CaptureGuard) {
     debug_assert_eq!(
         tokio::runtime::Handle::current().runtime_flavor(),
         RuntimeFlavor::CurrentThread,
         "capture_logs requires a current-thread runtime"
     );
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
+    static INSTALLED: OnceLock<bool> = OnceLock::new();
+    let installed = *INSTALLED.get_or_init(|| {
         let subscriber = tracing_subscriber::fmt()
             .with_writer(Router)
             .with_ansi(false)
             .with_max_level(tracing::Level::INFO)
             .finish();
-        // Fails only if something else already installed one; capture then
-        // simply sees nothing and the tests that depend on it will say so.
-        let _ = tracing::subscriber::set_global_default(subscriber);
+        tracing::subscriber::set_global_default(subscriber).is_ok()
     });
+    assert!(
+        installed,
+        "capture_logs cannot capture: another global tracing subscriber is installed"
+    );
 
     let logs = Logs::default();
     CAPTURE.with(|capture| *capture.borrow_mut() = Some(logs.clone()));

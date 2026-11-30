@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::Json;
 use axum::extract::Path;
 use axum::extract::rejection::JsonRejection;
@@ -5,12 +7,15 @@ use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use http::StatusCode;
 use jiff::Timestamp;
+use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::models::{OAuthClient, TrustedIssuer};
+use crate::models::{OAuthClient, TrustedIssuer, TrustedPublisher};
 use crate::oauth::flows::UpsertClient;
+use crate::oauth::trust::PublisherValues;
 use crate::views::ClaimRule;
 use crate::{auth::access::ClientsAdmin, server::AppState};
 
@@ -41,10 +46,27 @@ pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Res
 
 #[derive(Debug, Serialize)]
 struct PublisherDetail {
+    id: Uuid,
     issuer: TrustedIssuer,
     claims: Vec<ClaimRule>,
     scope: String,
     lifetime: u64,
+}
+
+impl From<TrustedPublisher> for PublisherDetail {
+    fn from(publisher: TrustedPublisher) -> Self {
+        PublisherDetail {
+            id: publisher.id,
+            issuer: publisher.issuer,
+            claims: publisher
+                .claims
+                .into_iter()
+                .map(|(key, value)| ClaimRule { key, value })
+                .collect(),
+            scope: publisher.scopes.to_string(),
+            lifetime: publisher.lifetime.as_secs(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -112,16 +134,7 @@ pub async fn get_client_details(
 
     let pubinfo = publishers
         .into_iter()
-        .map(|p| PublisherDetail {
-            issuer: p.issuer,
-            claims: p
-                .claims
-                .into_iter()
-                .map(|(key, value)| ClaimRule { key, value })
-                .collect(),
-            scope: p.scopes.to_string(),
-            lifetime: p.lifetime.as_secs(),
-        })
+        .map(Into::into)
         .collect::<Vec<PublisherDetail>>();
 
     Ok((
@@ -275,21 +288,117 @@ pub async fn register_client_idempotent(
         .into_response())
 }
 
+/// GET /api/clients/{id}/trusted-publishers
+///
+/// Returns a list of trusted publishers for the given client.
+pub async fn list_publishers(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+        return Ok(response);
+    }
+
+    let publishers = state
+        .trusted_publisher_manager
+        .list_publishers(&client_id)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect::<Vec<PublisherDetail>>();
+    Ok(Json(publishers).into_response())
+}
+
+/// The body of `POST /api/clients/{id}/trusted-publishers`, with fields shaped
+/// as they are in the responses.
+#[derive(Debug, Deserialize)]
+pub struct CreatePublisherRequest {
+    /// Optional, but if given it must agree with the path.
+    client_id: Option<String>,
+
+    /// The issuer whose tokens the publisher trusts.
+    issuer: String,
+
+    /// The claims a token must carry to be this publisher's.
+    claims: Vec<ClaimRule>,
+
+    /// The scopes of the minted token, separated by spaces.
+    scope: ScopeSet,
+
+    /// The lifetime of the minted token, in seconds.
+    lifetime: u64,
+}
+
+/// POST /api/clients/{id}/trusted-publishers
+///
+/// Creates a new trusted publisher for the given client.
+pub async fn create_publisher(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    Path(client_id): Path<String>,
+    body: Result<Json<CreatePublisherRequest>, JsonRejection>,
+) -> Result<Response> {
+    let request = json_body(body)?;
+    if request
+        .client_id
+        .as_ref()
+        .is_some_and(|id| *id != client_id)
+    {
+        return Err(Error::invalid_request("client_id does not match the path"));
+    }
+    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+        return Ok(response);
+    }
+
+    let PublisherValues {
+        issuer,
+        claims,
+        scopes,
+        lifetime,
+    } = PublisherValues::new(
+        &state.config,
+        &request.issuer,
+        &request.claims,
+        request.scope,
+        Duration::from_secs(request.lifetime),
+    )
+    .map_err(Error::invalid_request)?;
+
+    let publisher = TrustedPublisher {
+        id: Uuid::now_v7(),
+        client_id,
+        issuer,
+        claims,
+        scopes,
+        lifetime,
+        created_at: Timestamp::now(),
+    };
+    tracing::info!(client_id = %publisher.client_id, publisher = %publisher.id,
+        "Registering trusted publisher");
+    state.db.trusted_publishers().store(&publisher).await?;
+
+    Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
+}
+
 /// The client administration endpoints, held to `reference/API.md`.
 ///
 /// Requests go through the whole router, because the document is about what a
 /// caller sees (who is let in, the status, the JSON) and what changed.
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use axum_test::{TestRequest, TestResponse, TestServer};
     use base64::Engine as _;
     use http::{Method, StatusCode, header};
+    use oath_testing::jwt::KeySet;
     use oath_types::ScopeSet;
     use serde_json::{Value, json};
 
     use crate::auth::middleware::{LOCAL_AUDIENCE, LOCAL_SUBJECT};
-    use crate::models::OAuthClient;
-    use crate::oauth::testing::publisher;
+    use crate::models::{OAuthClient, TrustedIssuer, TrustedPublisher};
+    use crate::oauth::testing::{TrustedKeySet as _, publisher};
     use crate::testing::TestApp;
 
     const DOMAIN: &str = "app.example.com";
@@ -308,8 +417,12 @@ mod tests {
     }
 
     impl Fixture {
+        /// A server which trusts GitHub.
         async fn new() -> Self {
-            let app = TestApp::spawn().await;
+            let app = TestApp::builder()
+                .trust(KeySet::trusted().jwks())
+                .build()
+                .await;
             let mut server = TestServer::new(app.router.clone()).expect("test server");
             server.save_cookies();
             Self { app, server }
@@ -379,6 +492,16 @@ mod tests {
                 .expect("store publisher");
         }
 
+        async fn publishers(&self, client_id: &str) -> Vec<TrustedPublisher> {
+            self.app
+                .state
+                .db
+                .trusted_publishers()
+                .for_client(client_id)
+                .await
+                .expect("list publishers")
+        }
+
         /// Whether the server accepts this secret, presented as the client would.
         async fn accepts_secret(&self, client_id: &str, secret: &str) -> bool {
             let basic =
@@ -415,6 +538,16 @@ mod tests {
         })
     }
 
+    /// The body of a request to create a trusted publisher.
+    fn new_publisher() -> Value {
+        json!({
+            "issuer": "github",
+            "claims": [{ "key": "repository", "value": "me/repo" }],
+            "scope": "publish read",
+            "lifetime": 600,
+        })
+    }
+
     /// Assert an error in the documented shape: the status, and JSON naming the
     /// failure in `error`.
     #[track_caller]
@@ -437,7 +570,7 @@ mod tests {
 
     /// Every endpoint in this module, with a body if it takes one. Made in this
     /// order against a client named `app`, each succeeds for an administrator.
-    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 7] {
+    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 9] {
         [
             (Method::GET, "/api/clients", None, StatusCode::OK),
             (
@@ -459,6 +592,18 @@ mod tests {
                 StatusCode::CREATED,
             ),
             (Method::GET, "/api/clients/app", None, StatusCode::OK),
+            (
+                Method::GET,
+                "/api/clients/app/trusted-publishers",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                Method::POST,
+                "/api/clients/app/trusted-publishers",
+                Some(new_publisher()),
+                StatusCode::CREATED,
+            ),
             (
                 Method::POST,
                 "/api/clients/app/secret",
@@ -484,6 +629,7 @@ mod tests {
         credential: impl Fn(TestRequest) -> TestRequest,
     ) {
         let secret = fx.confidential("app").await;
+        let publishers = fx.publishers("app").await.len();
 
         for (method, path, body, _) in endpoints() {
             let request = credential(fx.server.method(method.clone(), path));
@@ -507,6 +653,7 @@ mod tests {
         }
 
         fx.assert_only_app(&secret).await;
+        assert_eq!(fx.publishers("app").await.len(), publishers);
     }
 
     #[tokio::test]
@@ -649,6 +796,7 @@ mod tests {
         }
 
         fx.assert_only_app(&secret).await;
+        assert!(fx.publishers("app").await.is_empty());
     }
 
     // ------------------------------------------------------------------------
@@ -939,12 +1087,14 @@ mod tests {
 
         fx.store_publisher("app").await;
         fx.store_publisher("other").await;
+        let id = fx.publishers("app").await[0].id;
 
         let response = fx.script(Method::GET, "/api/clients/app").await;
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(
             response.json::<Value>()["trusted_publishers"],
             json!([{
+                "id": id,
                 "issuer": "github",
                 "claims": [{ "key": "repository", "value": "me/repo" }],
                 "scope": "publish read",
@@ -1106,5 +1256,245 @@ mod tests {
         let response = fx.script(Method::POST, "/api/clients/ghost/secret").await;
 
         assert_error(&response, StatusCode::NOT_FOUND);
+    }
+
+    // ------------------------------------------------------------------------
+    // GET /api/clients/{id}/trusted-publishers
+    // ------------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn listing_publishers_shows_only_the_clients_own() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        fx.public("other").await;
+        let path = "/api/clients/app/trusted-publishers";
+
+        let empty = fx.script(Method::GET, path).await;
+        assert_eq!(empty.status_code(), StatusCode::OK);
+        assert_eq!(empty.json::<Value>(), json!([]));
+
+        fx.store_publisher("app").await;
+        fx.store_publisher("other").await;
+        let id = fx.publishers("app").await[0].id;
+
+        let response = fx.script(Method::GET, path).await;
+
+        assert_eq!(response.status_code(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>(),
+            json!([{
+                "id": id,
+                "issuer": "github",
+                "claims": [{ "key": "repository", "value": "me/repo" }],
+                "scope": "publish read",
+                "lifetime": 600,
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn listing_an_unknown_clients_publishers_is_404() {
+        let fx = Fixture::new().await;
+
+        let response = fx
+            .script(Method::GET, "/api/clients/ghost/trusted-publishers")
+            .await;
+
+        let error = assert_error(&response, StatusCode::NOT_FOUND);
+        assert_eq!(error["error"], "not_found");
+    }
+
+    // ------------------------------------------------------------------------
+    // POST /api/clients/{id}/trusted-publishers
+    //
+    // A publisher is held to the same rules as one made with the web form.
+    // ------------------------------------------------------------------------
+
+    /// A server with a client named `app`.
+    async fn publisher_fixture() -> Fixture {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        fx
+    }
+
+    /// Assert that creating a publisher from `body` is a `400` which stores nothing.
+    async fn assert_publisher_refused(body: Value) {
+        let fx = publisher_fixture().await;
+
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .json(&body)
+            .await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert!(fx.publishers("app").await.is_empty(), "{body}");
+    }
+
+    #[tokio::test]
+    async fn creating_a_publisher_is_201_and_stores_it() {
+        let fx = publisher_fixture().await;
+        let path = "/api/clients/app/trusted-publishers";
+
+        let response = fx.script(Method::POST, path).json(&new_publisher()).await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::CREATED,
+            "{}",
+            response.text()
+        );
+        let stored = fx.publishers("app").await;
+        assert_eq!(stored.len(), 1);
+        let publisher = &stored[0];
+        assert_eq!(publisher.client_id, "app");
+        assert_eq!(publisher.issuer, TrustedIssuer::GitHub);
+        assert_eq!(
+            publisher.claims,
+            [("repository".to_string(), "me/repo".to_string())].into()
+        );
+        assert_eq!(publisher.scopes.to_string(), "publish read");
+        assert_eq!(publisher.lifetime, Duration::from_secs(600));
+
+        let created: Value = response.json();
+        assert_eq!(
+            created,
+            json!({
+                "id": publisher.id,
+                "issuer": "github",
+                "claims": [{ "key": "repository", "value": "me/repo" }],
+                "scope": "publish read",
+                "lifetime": 600,
+            })
+        );
+        let listed = fx.script(Method::GET, path).await;
+        assert_eq!(listed.json::<Value>(), json!([created]));
+    }
+
+    #[tokio::test]
+    async fn creating_a_publisher_accepts_a_client_id_matching_the_path() {
+        let fx = publisher_fixture().await;
+        let mut body = new_publisher();
+        body["client_id"] = "app".into();
+
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .json(&body)
+            .await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::CREATED,
+            "{}",
+            response.text()
+        );
+        assert_eq!(fx.publishers("app").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn creating_a_publisher_for_another_client_than_the_paths_is_400() {
+        let fx = publisher_fixture().await;
+        fx.public("other").await;
+        let mut body = new_publisher();
+        body["client_id"] = "other".into();
+
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .json(&body)
+            .await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert!(fx.publishers("app").await.is_empty());
+        assert!(fx.publishers("other").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn creating_a_publisher_for_an_unknown_client_is_404() {
+        let fx = publisher_fixture().await;
+
+        let response = fx
+            .script(Method::POST, "/api/clients/ghost/trusted-publishers")
+            .json(&new_publisher())
+            .await;
+
+        assert!(
+            fx.publishers("ghost").await.is_empty(),
+            "stored a publisher for a client which does not exist"
+        );
+        assert_error(&response, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_publisher_body_missing_a_field_is_a_400_with_a_json_error() {
+        assert_publisher_refused(json!({ "issuer": "github" })).await;
+    }
+
+    #[tokio::test]
+    async fn a_publisher_with_an_unknown_issuer_is_refused() {
+        let mut body = new_publisher();
+        body["issuer"] = "gitlab".into();
+
+        assert_publisher_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_publisher_with_an_issuer_this_server_does_not_trust_is_refused() {
+        // The default configuration enables no issuer.
+        let app = TestApp::spawn().await;
+        let server = TestServer::new(app.router.clone()).expect("test server");
+        let fx = Fixture { app, server };
+        fx.confidential("app").await;
+
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .json(&new_publisher())
+            .await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert!(fx.publishers("app").await.is_empty());
+    }
+
+    /// It would trust every workload its issuer vouches for.
+    #[tokio::test]
+    async fn a_publisher_requiring_no_claims_is_refused() {
+        let mut body = new_publisher();
+        body["claims"] = json!([]);
+
+        assert_publisher_refused(body).await;
+    }
+
+    /// SCOPES.md, "What keeps them reserved".
+    #[tokio::test]
+    async fn a_publisher_with_a_reserved_scope_is_refused() {
+        let mut body = new_publisher();
+        body["scope"] = format!("publish {SCOPE}").into();
+
+        assert_publisher_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_publisher_with_a_blank_claim_is_refused() {
+        let mut body = new_publisher();
+        body["claims"] = json!([{ "key": "repository", "value": " " }]);
+
+        assert_publisher_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_publisher_naming_a_claim_twice_is_refused() {
+        let mut body = new_publisher();
+        body["claims"] = json!([
+            { "key": "repository", "value": "me/repo" },
+            { "key": "repository", "value": "me/other" },
+        ]);
+
+        assert_publisher_refused(body).await;
+    }
+
+    #[tokio::test]
+    async fn a_publisher_with_a_lifetime_over_a_day_is_refused() {
+        let mut body = new_publisher();
+        body["lifetime"] = (24 * 60 * 60 + 1).into();
+
+        assert_publisher_refused(body).await;
     }
 }
