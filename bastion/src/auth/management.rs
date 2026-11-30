@@ -1,5 +1,6 @@
 //! Account management endpoint handlers
 
+use crate::auth::access::ManagedAccount;
 use crate::models::AccountId;
 use axum::response::Html;
 use axum::{
@@ -59,12 +60,12 @@ pub async fn hx_revoke_passkey(
     user: AuthenticatedUser,
     Path((account, passkey)): Path<(String, CredentialID)>,
 ) -> Result<StatusCode> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = user.manage(&account)?;
     tracing::info!(%account_id, "Revoking passkey");
 
     state
         .account_manager
-        .remove_passkey(&state.db, account_id, &passkey)
+        .remove_passkey(&state.db, account_id.id(), &passkey)
         .await?;
 
     Ok(StatusCode::OK)
@@ -166,12 +167,12 @@ pub async fn hx_revoke_authorization(
     user: AuthenticatedUser,
     Path((account, authorization_id)): Path<(String, Uuid)>,
 ) -> Result<StatusCode> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = user.manage(&account)?;
 
     match state
         .db
         .authorizations()
-        .revoke_by_id(account_id, authorization_id)
+        .revoke_by_id(account_id.id(), authorization_id)
         .await?
     {
         Some(auth) => {
@@ -296,12 +297,13 @@ pub async fn get_account_info(
 /// # Arguments
 /// * `state` - Application state containing account manager
 /// * `admin_id` - Id of the admin performing the action
-/// * `target_id` - Id of the account to toggle
+/// * `target` - The account to toggle
 async fn toggle_account_status_impl(
     state: &AppState,
     admin_id: AccountId,
-    target_id: AccountId,
+    target: ManagedAccount,
 ) -> Result<()> {
+    let target_id = target.id();
     if target_id == admin_id {
         return Err(Error::invalid_request("Can't toggle current user"));
     }
@@ -345,14 +347,14 @@ pub async fn hx_toggle_account_status(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
-    let target_id = user.manage_account(&account)?;
+    let target = user.manage(&account)?;
 
-    toggle_account_status_impl(&state, user.id, target_id).await?;
+    toggle_account_status_impl(&state, user.id, target).await?;
 
     // Reload the account to get updated status
     let updated_account = state
         .account_manager
-        .load_account(&state.db, target_id)
+        .load_account(&state.db, target.id())
         .await?;
 
     // Return updated account list item HTML
@@ -375,12 +377,13 @@ pub async fn hx_toggle_account_status(
 /// # Arguments
 /// * `state` - Application state containing account manager
 /// * `admin_id` - Id of the admin performing the action
-/// * `target_id` - Id of the account to toggle
+/// * `target` - The account to toggle
 async fn toggle_admin_status_impl(
     state: &AppState,
     admin_id: AccountId,
-    target_id: AccountId,
+    target: ManagedAccount,
 ) -> Result<()> {
+    let target_id = target.id();
     if target_id == admin_id {
         return Err(Error::invalid_request("Can't toggle current user"));
     }
@@ -423,14 +426,14 @@ pub async fn hx_toggle_admin_status(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
-    let target_id = user.manage_account(&account)?;
+    let target = user.manage(&account)?;
 
-    toggle_admin_status_impl(&state, user.id, target_id).await?;
+    toggle_admin_status_impl(&state, user.id, target).await?;
 
     // Reload the account to get updated admin status
     let updated_account = state
         .account_manager
-        .load_account(&state.db, target_id)
+        .load_account(&state.db, target.id())
         .await?;
 
     // Return updated account list item HTML
@@ -447,14 +450,14 @@ pub async fn hx_toggle_admin_status_detail(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
-    let target_id = user.manage_account(&account)?;
+    let target = user.manage(&account)?;
 
-    toggle_admin_status_impl(&state, user.id, target_id).await?;
+    toggle_admin_status_impl(&state, user.id, target).await?;
 
     // Reload the account to get updated admin status
     let updated_account = state
         .account_manager
-        .load_account(&state.db, target_id)
+        .load_account(&state.db, target.id())
         .await?;
 
     // Return updated account detail section HTML
@@ -471,14 +474,14 @@ pub async fn hx_toggle_account_status_detail(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
-    let target_id = user.manage_account(&account)?;
+    let target = user.manage(&account)?;
 
-    toggle_account_status_impl(&state, user.id, target_id).await?;
+    toggle_account_status_impl(&state, user.id, target).await?;
 
     // Reload the account to get updated status
     let updated_account = state
         .account_manager
-        .load_account(&state.db, target_id)
+        .load_account(&state.db, target.id())
         .await?;
 
     // Return updated account detail section HTML
@@ -493,13 +496,13 @@ pub async fn hx_revoke_password(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<StatusCode> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = user.manage(&account)?;
 
     tracing::info!(%account_id, "Revoking password");
 
     state
         .account_manager
-        .revoke_password(&state.db, account_id)
+        .revoke_password(&state.db, account_id.id())
         .await?;
 
     Ok(StatusCode::OK)

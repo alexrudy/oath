@@ -17,6 +17,7 @@
 //! request carries no credentials of that kind, but a credential that is
 //! present and bad is still an error, never a silent downgrade to anonymous.
 
+use super::access::ManagedAccount;
 use crate::models::{AccountId, PublisherId, TokenId};
 use std::convert::Infallible;
 
@@ -145,23 +146,11 @@ pub struct AuthenticatedUser {
 }
 
 impl AuthenticatedUser {
-    /// The account named by an `/account/{id}/...` path segment, if this user
+    /// The account named by an `/account/{account}/...` path segment, if this user
     /// may manage it: `@me` is the user's own account, and any other account is
     /// for administrators only.
-    pub fn manage_account(&self, account: &str) -> Result<AccountId, Error> {
-        if account == "@me" {
-            return Ok(self.id);
-        }
-
-        let account: AccountId = account
-            .parse()
-            .map_err(|_| Error::invalid_request("an account is identified by its id"))?;
-        if account == self.id || self.admin {
-            Ok(account)
-        } else {
-            // Authenticated, but not allowed to manage this account.
-            Err(Error::forbidden())
-        }
+    pub fn manage(&self, segment: &str) -> Result<ManagedAccount, Error> {
+        ManagedAccount::authorize(segment, self.id, self.admin)
     }
 
     pub fn into_admin(self) -> Result<AdminUser, Error> {
@@ -622,29 +611,29 @@ mod test {
     #[test]
     fn a_user_manages_their_own_account() {
         let user = user(false);
-        assert_eq!(user.manage_account("@me").unwrap(), user.id);
-        assert_eq!(user.manage_account(&user.id.to_string()).unwrap(), user.id);
+        assert_eq!(user.manage("@me").unwrap().id(), user.id);
+        assert_eq!(user.manage(&user.id.to_string()).unwrap().id(), user.id);
     }
 
     #[test]
     fn a_user_cannot_manage_another_account() {
         let user = user(false);
         let other = Uuid::now_v7().to_string();
-        assert!(user.manage_account(&other).is_err());
+        assert!(user.manage(&other).is_err());
     }
 
     #[test]
     fn an_admin_manages_any_account() {
         let admin = user(true);
         let other = AccountId::generate();
-        assert_eq!(admin.manage_account(&other.to_string()).unwrap(), other);
+        assert_eq!(admin.manage(&other.to_string()).unwrap().id(), other);
     }
 
     #[test]
     fn an_account_is_named_by_id_not_email() {
         let admin = user(true);
-        assert!(admin.manage_account("alice@example.com").is_err());
-        assert!(admin.manage_account("").is_err());
+        assert!(admin.manage("alice@example.com").is_err());
+        assert!(admin.manage("").is_err());
     }
 
     fn headers(authorization: Option<&str>) -> http::HeaderMap {

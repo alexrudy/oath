@@ -467,14 +467,35 @@ pub enum Via {
     Token,
 }
 
-/// An account a caller has been shown to be allowed to manage. It is made only by
-/// [`Account::manage`], so a function that takes one cannot be handed an arbitrary path segment.
+/// An account a caller has been shown to be allowed to manage. A handler gets one from
+/// [`Account::manage`] or [`AuthenticatedUser::manage`], so a function that takes one cannot be
+/// handed an arbitrary path segment.
 ///
 /// An [`AccountId`] only says which account. This says the caller may manage it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ManagedAccount(AccountId);
 
 impl ManagedAccount {
+    /// The one rule for who manages which account, for an `/account/{account}/...` path
+    /// segment: anyone manages their own, named `@me` or by its id, and only an administrator
+    /// manages another. `admin` is whether the caller may exercise that right here.
+    pub(super) fn authorize(segment: &str, caller: AccountId, admin: bool) -> Result<Self, Error> {
+        if segment == "@me" {
+            return Ok(Self(caller));
+        }
+
+        let account: AccountId = segment
+            .parse()
+            .map_err(|_| Error::invalid_request("an account is identified by its id"))?;
+        if account == caller || admin {
+            Ok(Self(account))
+        } else {
+            // Authenticated, but not allowed to manage this account.
+            tracing::debug!(%account, %caller, "Not allowed to manage another account");
+            Err(Error::forbidden())
+        }
+    }
+
     /// The account's id.
     pub fn id(self) -> AccountId {
         self.0
@@ -524,19 +545,7 @@ impl<S: AccountScope> Account<S> {
     /// manage it: `@me`, or the caller's own id, for anyone; any other account only for an
     /// administrator's session.
     pub fn manage(&self, segment: &str) -> Result<ManagedAccount, Error> {
-        if segment == "@me" {
-            return Ok(ManagedAccount(self.id));
-        }
-
-        let account: AccountId = segment
-            .parse()
-            .map_err(|_| Error::invalid_request("an account is identified by its id"))?;
-        if account == self.id || self.admin {
-            Ok(ManagedAccount(account))
-        } else {
-            tracing::debug!(%account, caller = %self.id, "Not allowed to manage another account");
-            Err(Error::forbidden())
-        }
+        ManagedAccount::authorize(segment, self.id, self.admin)
     }
 }
 

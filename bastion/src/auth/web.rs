@@ -467,12 +467,12 @@ pub async fn account_page(
     user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = user.manage(&account)?;
 
     // Load account
     let account = state
         .account_manager
-        .load_account(&state.db, account_id)
+        .load_account(&state.db, account_id.id())
         .await?;
 
     // Load authorizations
