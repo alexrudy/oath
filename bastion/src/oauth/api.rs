@@ -1676,7 +1676,7 @@ mod tests {
         assert_eq!(stored.len(), 1);
         let publisher = &stored[0];
         assert_eq!(publisher.client_id, "app");
-        assert_eq!(publisher.issuer, TrustedIssuer::GitHub);
+        assert_eq!(publisher.issuer, TrustedIssuer::GITHUB);
         assert_eq!(
             publisher.claims,
             [("repository".to_string(), "me/repo".to_string())].into()
