@@ -192,9 +192,9 @@ impl OidcTokenInfo {
         A: jaws::algorithms::DynJsonWebAlgorithm,
     {
         let payload = token.payload()?;
-        let jti = payload.get("jti").and_then(|jti| jti.as_str())?.to_owned();
-        let expires_at = payload.get("exp").and_then(|exp| exp.as_timestamp())?;
-        let subject = payload.get("sub").and_then(|sub| sub.as_str())?.to_owned();
+        let jti = payload.string("jti")?.to_owned();
+        let expires_at = payload.timestamp("exp")?;
+        let subject = payload.string("sub")?.to_owned();
         let token_sha256 = {
             let mut digest = sha2::Sha256::new();
             digest.update(token.message().expect("OIDC token re-serializes"));

@@ -500,7 +500,7 @@ impl TrustedPublisherManager {
             return Err(deny("payload", &"token has no payload"));
         };
 
-        let Some(jti) = parameters.get("jti").and_then(|v| v.as_str()) else {
+        let Some(jti) = parameters.string("jti") else {
             return Err(deny("jti", &"token has no jti"));
         };
 
@@ -785,8 +785,7 @@ impl OIDCValidator {
         now: Timestamp,
     ) -> Result<(), OIDCError> {
         let iat = parameters
-            .get("iat")
-            .and_then(|iat| iat.as_timestamp())
+            .timestamp("iat")
             .ok_or_else(|| OIDCError::MissingClaim("iat"))?;
 
         if iat > (now + CLOCK_SKEW_LEEWAY) {
@@ -797,8 +796,7 @@ impl OIDCValidator {
         }
 
         let exp = parameters
-            .get("exp")
-            .and_then(|exp| exp.as_timestamp())
+            .timestamp("exp")
             .ok_or_else(|| OIDCError::MissingClaim("exp"))?;
 
         if (exp + CLOCK_SKEW_LEEWAY) < now {
@@ -809,8 +807,7 @@ impl OIDCValidator {
         }
 
         let nbf = parameters
-            .get("nbf")
-            .and_then(|nbf| nbf.as_timestamp())
+            .timestamp("nbf")
             .ok_or_else(|| OIDCError::MissingClaim("nbf"))?;
 
         if nbf > (now + CLOCK_SKEW_LEEWAY) {
@@ -821,8 +818,7 @@ impl OIDCValidator {
         }
 
         let iss = parameters
-            .get("iss")
-            .and_then(|iss| iss.as_str())
+            .string("iss")
             .ok_or_else(|| OIDCError::MissingClaim("iss"))?;
 
         if iss != issuer {
@@ -865,7 +861,7 @@ pub enum ParameterError {
         expected: ExpectedParameter,
 
         /// The actual value of the parameter.
-        actual: ScalarValue,
+        actual: serde_json::Value,
     },
 }
 
@@ -881,13 +877,16 @@ pub enum ExpectedParameter {
 }
 
 impl ExpectedParameter {
-    /// Returns whether the given value matches this expected parameter.
-    fn matches(&self, value: &ScalarValue) -> bool {
+    /// Returns whether the given value matches this expected parameter. A rule is about a
+    /// scalar: a list or an object satisfies none, even one that holds the expected value.
+    fn matches(&self, value: &serde_json::Value) -> bool {
         match self {
             ExpectedParameter::Contains(substr) => {
                 value.as_str().is_some_and(|s| s.contains(substr))
             }
-            ExpectedParameter::Equals(expected) => expected == value,
+            ExpectedParameter::Equals(expected) => {
+                ScalarValue::try_from(value.clone()).is_ok_and(|value| *expected == value)
+            }
         }
     }
 
@@ -1401,6 +1400,30 @@ mod tests {
                 .mint(&with_audience(aud, why), None)
                 .await
                 .expect_err(why);
+            assert_bare_invalid_grant(&error);
+        }
+    }
+
+    #[tokio::test]
+    async fn claims_of_any_shape_are_allowed_but_satisfy_no_rule() {
+        let fx = Fixture::new().await;
+        let with = |name: &str, value: serde_json::Value, jti: &str| {
+            let mut claims = fx.issuer.claims(&fx.audience, jti);
+            claims[name] = value;
+            fx.issuer.sign(claims)
+        };
+
+        // Nothing requires these, so they are no obstacle.
+        let extra = json!({ "groups": ["a", "b"], "nested": { "a": [1] } });
+        fx.mint(&with("extra", extra, "extra"), None).await.unwrap();
+
+        // The publisher requires `repository`. Holding the value is not being it.
+        for (jti, repository) in [
+            ("list", json!(["me/repo"])),
+            ("object", json!({ "me/repo": "me/repo" })),
+        ] {
+            let token = with("repository", repository, jti);
+            let error = fx.mint(&token, None).await.expect_err(jti);
             assert_bare_invalid_grant(&error);
         }
     }

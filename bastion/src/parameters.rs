@@ -1,10 +1,11 @@
-//! JWT parameters which are scalar-only, but for `aud`, which may also be a list.
+//! The claims of a JWT, and the scalar values that rules about them are written in.
 
 use std::{collections::BTreeMap, fmt};
 
 use jiff::Timestamp;
 use oath_types::token::Audience;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A scalar value that can be serialized as a JSON value.
 #[derive(Debug, Clone, Eq, PartialEq, Deserialize, Serialize)]
@@ -39,13 +40,6 @@ impl ScalarValue {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             ScalarValue::String(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    pub fn as_timestamp(&self) -> Option<Timestamp> {
-        match self {
-            ScalarValue::Number(n) => n.as_i64().and_then(|s| Timestamp::from_second(s).ok()),
             _ => None,
         }
     }
@@ -99,72 +93,30 @@ impl TryFrom<serde_json::Value> for ScalarValue {
     }
 }
 
-/// The claim that may be a list (RFC 7519 section 4.1.3).
-const AUDIENCE: &str = "aud";
-
-/// A map of actual parameters for a token.
+/// The claims of a token, as it has them. A claim may be of any JSON shape: what a rule may
+/// require of one is for whoever matches it to say.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(
-    try_from = "BTreeMap<String, serde_json::Value>",
-    into = "BTreeMap<String, serde_json::Value>"
-)]
-pub struct Parameters {
-    claims: BTreeMap<String, ScalarValue>,
-    audience: Option<Audience>,
-}
+pub struct Parameters(BTreeMap<String, Value>);
 
 impl Parameters {
-    /// Returns the value of the parameter with the given name, if it exists and is a scalar.
-    /// An `aud` which is a list is not: see [`Parameters::audience`].
-    pub fn get(&self, name: &str) -> Option<&ScalarValue> {
-        self.claims.get(name)
+    /// The claim with the given name, if there is one.
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.0.get(name)
     }
 
-    /// The token's `aud`, if it names any.
-    pub fn audience(&self) -> Option<&Audience> {
-        self.audience.as_ref()
+    /// The claim with the given name, if it is a string.
+    pub fn string(&self, name: &str) -> Option<&str> {
+        self.get(name)?.as_str()
     }
-}
 
-/// A claim that is neither scalar nor an `aud` list.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("claim {0:?} has an unsupported value")]
-pub struct UnsupportedClaim(String);
-
-impl TryFrom<BTreeMap<String, serde_json::Value>> for Parameters {
-    type Error = UnsupportedClaim;
-
-    fn try_from(values: BTreeMap<String, serde_json::Value>) -> Result<Self, Self::Error> {
-        let mut claims = BTreeMap::new();
-        let mut audience = None;
-        for (name, value) in values {
-            if name == AUDIENCE && !value.is_null() {
-                let parsed: Audience = serde_json::from_value(value.clone())
-                    .map_err(|_| UnsupportedClaim(name.clone()))?;
-                let is_list = matches!(parsed, Audience::Many(_));
-                audience = Some(parsed);
-                if is_list {
-                    continue;
-                }
-            }
-            let value = ScalarValue::try_from(value).map_err(|_| UnsupportedClaim(name.clone()))?;
-            claims.insert(name, value);
-        }
-        Ok(Self { claims, audience })
+    /// The claim with the given name, if it is a time: whole seconds since the Unix epoch.
+    pub fn timestamp(&self, name: &str) -> Option<Timestamp> {
+        Timestamp::from_second(self.get(name)?.as_i64()?).ok()
     }
-}
 
-impl From<Parameters> for BTreeMap<String, serde_json::Value> {
-    fn from(parameters: Parameters) -> Self {
-        let mut values: Self = parameters
-            .claims
-            .into_iter()
-            .map(|(name, value)| (name, value.into()))
-            .collect();
-        if let Some(Audience::Many(many)) = parameters.audience {
-            values.insert(AUDIENCE.into(), many.into());
-        }
-        values
+    /// The `aud` claim, if there is one and it is a string or a list of strings.
+    pub fn audience(&self) -> Option<Audience> {
+        Audience::deserialize(self.get("aud")?).ok()
     }
 }
 
@@ -179,51 +131,33 @@ mod tests {
     }
 
     #[test]
-    fn parses_an_object_of_scalars() {
-        let params = parameters(json!({
+    fn parses_an_object_of_any_claims() {
+        let original = json!({
             "sub": "repo:me/repo",
-            "exp": 1_700_000_000,
             "fork": false,
             "environment": null,
-        }))
-        .unwrap();
+            "groups": ["a", "b"],
+            "nested": { "a": 1 },
+        });
+        let params = parameters(original.clone()).unwrap();
 
-        assert_eq!(params.get("sub"), Some(&"repo:me/repo".into()));
-        assert_eq!(params.get("fork"), Some(&ScalarValue::Bool(false)));
-        assert_eq!(params.get("environment"), Some(&ScalarValue::Null));
+        assert_eq!(params.string("sub"), Some("repo:me/repo"));
+        assert_eq!(params.get("environment"), Some(&Value::Null));
+        assert_eq!(params.get("groups"), Some(&json!(["a", "b"])));
         assert_eq!(params.get("missing"), None);
-    }
+        assert_eq!(serde_json::to_value(&params).unwrap(), original);
 
-    #[test]
-    fn a_non_scalar_claim_is_refused() {
-        assert!(parameters(json!({ "groups": ["a", "b"] })).is_err());
-        assert!(parameters(json!({ "nested": { "a": 1 } })).is_err());
         assert!(parameters(json!(["not", "an", "object"])).is_err());
     }
 
     #[test]
-    fn only_the_audience_may_be_a_list() {
-        for aud in [json!("one"), json!(["one", "two"])] {
-            let original = json!({ "aud": aud, "sub": "me" });
-            let params = parameters(original.clone()).unwrap();
-            assert!(params.audience().unwrap().contains("one"));
-            assert_eq!(serde_json::to_value(&params).unwrap(), original);
-        }
+    fn an_audience_is_a_string_or_strings() {
+        let audience = |aud: Value| parameters(json!({ "aud": aud })).unwrap().audience();
 
-        // A single audience is still a claim like any other.
-        let one = parameters(json!({ "aud": "one" })).unwrap();
-        assert_eq!(one.get("aud"), Some(&"one".into()));
-        let many = parameters(json!({ "aud": ["one"] })).unwrap();
-        assert_eq!(many.get("aud"), None);
-
-        assert!(
-            parameters(json!({ "aud": null }))
-                .unwrap()
-                .audience()
-                .is_none()
-        );
-        for bad in [json!(1), json!(["one", 2]), json!({ "a": 1 })] {
-            assert!(parameters(json!({ "aud": bad })).is_err(), "{bad}");
+        assert!(audience(json!("one")).unwrap().contains("one"));
+        assert!(audience(json!(["one", "two"])).unwrap().contains("two"));
+        for bad in [json!(null), json!(1), json!(["one", 2]), json!({ "a": 1 })] {
+            assert!(audience(bad.clone()).is_none(), "{bad}");
         }
     }
 
@@ -231,8 +165,8 @@ mod tests {
     fn strings_stay_strings_and_numbers_stay_numbers() {
         let params = parameters(json!({ "string": "1", "number": 1 })).unwrap();
 
-        assert_eq!(params.get("string").unwrap().as_str(), Some("1"));
-        assert_eq!(params.get("number").unwrap().as_str(), None);
+        assert_eq!(params.string("string"), Some("1"));
+        assert_eq!(params.string("number"), None);
         assert_ne!(params.get("string"), params.get("number"));
     }
 
@@ -254,7 +188,7 @@ mod tests {
 
     #[test]
     fn integers_are_timestamps_and_nothing_else_is() {
-        let at = |value: serde_json::Value| ScalarValue::try_from(value).unwrap().as_timestamp();
+        let at = |value: Value| parameters(json!({ "at": value })).unwrap().timestamp("at");
 
         assert_eq!(at(json!(1_700_000_000)).unwrap().as_second(), 1_700_000_000);
         assert_eq!(at(json!(0)).unwrap().as_second(), 0);
@@ -287,12 +221,5 @@ mod tests {
         );
         assert_eq!(ScalarValue::from("a"), ScalarValue::String("a".into()));
         assert_eq!(ScalarValue::from(false), ScalarValue::Bool(false));
-    }
-
-    #[test]
-    fn parameters_round_trip_through_json() {
-        let original = json!({ "a": "x", "b": 2, "c": true, "d": null });
-        let params = parameters(original.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&params).unwrap(), original);
     }
 }
