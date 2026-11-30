@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt;
 
 use crate::auth::middleware::cookie_key_to_pem;
-use crate::config::{Config, TrustedIssuerConfig};
+use crate::config::{Config, GITHUB_ISS, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::models::keys::PEMKey;
@@ -370,7 +370,7 @@ async fn seed_keys(database: &Database, signing_key: &KeySet) {
 pub(crate) async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<PublicWebKey>) {
     let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
     config.trusted.issuers.insert(
-        TrustedIssuer::GitHub,
+        TrustedIssuer::GITHUB,
         TrustedIssuerConfig {
             claims,
             jwks_uri: Some("https://issuer.example/jwks".into()),
@@ -379,7 +379,7 @@ pub(crate) async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<
     );
     db.web_keys()
         .insert(WebKeySet {
-            issuer: TrustedIssuer::GitHub.to_string(),
+            issuer: GITHUB_ISS.into(),
             uri: "https://issuer.example/jwks".parse().unwrap(),
             keys: Arc::new(keys),
             fetched_at: Timestamp::now(),

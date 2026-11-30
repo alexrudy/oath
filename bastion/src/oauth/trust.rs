@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jaws::Compact;
 use jaws::Token;
 use jaws::key::{JWKSetVerifyErrorKind, PublicWebKey, VerifyJWKSet};
@@ -154,6 +156,8 @@ struct IssuerKeys {
 /// An issuer from the configuration, and what is known of its keys.
 #[derive(Debug)]
 struct Issuer {
+    /// The `iss` its tokens carry.
+    iss: String,
     config: TrustedIssuerConfig,
     keys: RwLock<Option<IssuerKeys>>,
     attempted_at: Mutex<Option<Timestamp>>,
@@ -163,13 +167,27 @@ struct Issuer {
 }
 
 impl Issuer {
-    fn new(config: TrustedIssuerConfig) -> Self {
-        Self {
+    fn new(name: &TrustedIssuer, config: TrustedIssuerConfig) -> Result<Self> {
+        let iss = config
+            .iss_for(name)
+            .ok_or_else(|| Error::config(format!("The trusted issuer {name} needs an `iss`")))?
+            .to_owned();
+        let is_url = iss.parse::<http::Uri>().is_ok_and(|uri| {
+            matches!(uri.scheme_str(), Some("https" | "http")) && uri.authority().is_some()
+        });
+        if !is_url {
+            return Err(Error::config(format!(
+                "The `iss` of the trusted issuer {name} is not a URL: {iss:?}"
+            )));
+        }
+
+        Ok(Self {
+            iss,
             config,
             keys: RwLock::new(None),
             attempted_at: Mutex::new(None),
             fetching: tokio::sync::Mutex::new(()),
-        }
+        })
     }
 
     fn install(&self, set: &WebKeySet) {
@@ -219,10 +237,16 @@ impl TrustedPublisherManager {
     /// still starts (the issuer's exchanges are refused until its keys arrive),
     /// since an issuer's outage must not keep Bastion from serving everyone else.
     pub async fn new(config: &Config, db: &Database) -> Result<Self> {
-        let mut issuers = HashMap::new();
+        let mut issuers: HashMap<TrustedIssuer, Issuer> = HashMap::new();
         for (issuer, issuer_config) in config.trusted.issuers.iter() {
-            let entry = Issuer::new(issuer_config.clone());
-            if let Some(set) = db.web_keys().get(issuer).await? {
+            let entry = Issuer::new(issuer, issuer_config.clone())?;
+            // A token says only its `iss`, which must lead to one set of requirements.
+            if let Some((other, _)) = issuers.iter().find(|(_, other)| other.iss == entry.iss) {
+                return Err(Error::config(format!(
+                    "The trusted issuers {other} and {issuer} have the same `iss`"
+                )));
+            }
+            if let Some(set) = db.web_keys().get(&entry.iss).await? {
                 entry.install(&set);
             }
             issuers.insert(issuer.clone(), entry);
@@ -283,7 +307,7 @@ impl TrustedPublisherManager {
 
         let set = self
             .fetcher
-            .fetch_keys(issuer, issuer.iss(), entry.config.jwks_uri.as_deref())
+            .fetch_keys(&entry.iss, entry.config.jwks_uri.as_deref())
             .await?;
         self.db.web_keys().insert(set.clone()).await?;
         entry.install(&set);
@@ -418,66 +442,58 @@ impl TrustedPublisherManager {
             return Err(deny("client", &"the client has no trusted publishers"));
         }
 
-        // Whose word is the token? Try each issuer the client's publishers trust.
-        let mut issuers = Vec::new();
-        for publisher in &publishers {
-            if !issuers.contains(&publisher.issuer) {
-                issuers.push(publisher.issuer.clone());
-            }
-        }
-
-        let mut verified = None;
-        let mut failure = String::from("no issuer is configured");
         let parsed: Token<Parameters, Unverified<()>, Compact> = token
             .parse()
             .map_err(|error: TokenParseError| deny("parse", &error))?;
 
-        for issuer in issuers {
-            if !self.issuers.contains_key(&issuer) {
-                tracing::error!(
+        // Whose word is the token? Its `iss` is not yet to be believed, but picks the one
+        // issuer, of those the client's publishers trust, whose keys could vouch for it. Other
+        // issuers' keys are not tried, so their tokens cause no key fetches.
+        let claimed = unverified_issuer(token);
+        let mut found = None;
+        for publisher in &publishers {
+            match self.issuers.get(&publisher.issuer) {
+                Some(entry) if Some(&entry.iss) == claimed.as_ref() => {
+                    found = Some((publisher.issuer.clone(), entry.iss.as_str()));
+                }
+                Some(_) => {}
+                None => tracing::error!(
                     client = %client_id,
-                    issuer = %issuer,
+                    issuer = %publisher.issuer,
                     "Trusted publisher uses an issuer that is not configured"
-                );
-                continue;
+                ),
             }
+        }
+        let Some((issuer, iss)) = found else {
+            return Err(deny(
+                "issuer",
+                &format_args!("no publisher trusts the token's iss {claimed:?}"),
+            ));
+        };
 
-            // A key the issuer has rotated in since the last fetch fails to
-            // verify once; fetch again (rate limited) and give it one more try.
-            let mut refreshed = false;
-            loop {
-                let Some(validator) = self.validator(&issuer) else {
-                    failure = "the issuer's keys are not known".into();
-                    if !refreshed && self.refresh_for_unknown_key(&issuer).await {
+        // A key the issuer has rotated in since the last fetch fails to
+        // verify once; fetch again (rate limited) and give it one more try.
+        let mut refreshed = false;
+        let (validator, token) = loop {
+            let Some(validator) = self.validator(&issuer) else {
+                if !refreshed && self.refresh_for_unknown_key(&issuer).await {
+                    refreshed = true;
+                    continue;
+                }
+                return Err(deny("signature", &"the issuer's keys are not known"));
+            };
+
+            match validator.validate_token(parsed.clone()) {
+                Ok(token) => break (validator, token),
+                Err(error) => {
+                    let unknown_key = matches!(error, OIDCError::InvalidToken(_));
+                    if unknown_key && !refreshed && self.refresh_for_unknown_key(&issuer).await {
                         refreshed = true;
                         continue;
                     }
-                    break;
-                };
-
-                match validator.validate_token(parsed.clone()) {
-                    Ok(token) => {
-                        verified = Some((issuer.clone(), validator, token));
-                        break;
-                    }
-                    Err(error) => {
-                        let unknown_key = matches!(error, OIDCError::InvalidToken(_));
-                        failure = error.to_string();
-                        if unknown_key && !refreshed && self.refresh_for_unknown_key(&issuer).await
-                        {
-                            refreshed = true;
-                            continue;
-                        }
-                        break;
-                    }
+                    return Err(deny("signature", &error));
                 }
             }
-            if verified.is_some() {
-                break;
-            }
-        }
-        let Some((issuer, validator, token)) = verified else {
-            return Err(deny("signature", &failure));
         };
 
         let Some(parameters) = token.payload() else {
@@ -489,7 +505,7 @@ impl TrustedPublisherManager {
         };
 
         validator
-            .validate_required(parameters, &issuer, &self.audience, now)
+            .validate_required(parameters, iss, &self.audience, now)
             .map_err(|error| deny("required claims", &error))?;
 
         validator
@@ -659,6 +675,21 @@ pub(crate) fn reject_exchange(
     exchange_failed()
 }
 
+/// The `iss` a compact JWT claims, read **without verifying anything**. Only good for choosing
+/// whose keys to verify the token with.
+fn unverified_issuer(token: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Claimed {
+        iss: String,
+    }
+
+    let payload = token.split('.').nth(1)?;
+    let payload = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    serde_json::from_slice::<Claimed>(&payload)
+        .ok()
+        .map(|claimed| claimed.iss)
+}
+
 /// Refuse a token exchange because it asks for scopes the publisher does not
 /// allow: `invalid_scope`, logged like any other refusal. Only call this once the
 /// subject token has been fully validated.
@@ -749,7 +780,7 @@ impl OIDCValidator {
     pub fn validate_required(
         &self,
         parameters: &Parameters,
-        issuer: &TrustedIssuer,
+        issuer: &str,
         audience: &str,
         now: Timestamp,
     ) -> Result<(), OIDCError> {
@@ -794,10 +825,10 @@ impl OIDCValidator {
             .and_then(|iss| iss.as_str())
             .ok_or_else(|| OIDCError::MissingClaim("iss"))?;
 
-        if iss != issuer.iss() {
+        if iss != issuer {
             return Err(OIDCError::InvalidClaim(
                 "iss",
-                format!("recieved {} does not match {}", iss, issuer.iss()),
+                format!("recieved {} does not match {}", iss, issuer),
             ));
         }
 
@@ -908,6 +939,7 @@ impl ExpectedParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::GITHUB_ISS;
 
     use crate::{
         models::keys::PEMKey,
@@ -1056,7 +1088,7 @@ mod tests {
 
         let mut config = Config::default();
         config.trusted.issuers.insert(
-            TrustedIssuer::GitHub,
+            TrustedIssuer::GITHUB,
             TrustedIssuerConfig {
                 jwks_uri: Some(format!("http://{addr}/jwks")),
                 ..Default::default()
@@ -1065,7 +1097,7 @@ mod tests {
         fx.db
             .web_keys()
             .insert(WebKeySet {
-                issuer: TrustedIssuer::GitHub.to_string(),
+                issuer: GITHUB_ISS.into(),
                 uri: format!("http://{addr}/jwks").parse().unwrap(),
                 keys: Arc::new(stored.jwks()),
                 fetched_at,
@@ -1090,7 +1122,7 @@ mod tests {
         // The new keys were kept, so the next token needs no fetch.
         fx.mint(&fx.token("after"), None).await.unwrap();
         assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let stored = fx.db.web_keys().get(&TrustedIssuer::GitHub).await.unwrap();
+        let stored = fx.db.web_keys().get(GITHUB_ISS).await.unwrap();
         assert!(stored.unwrap().fetched_at > stale);
     }
 
@@ -1107,6 +1139,140 @@ mod tests {
             assert!(fx.mint(&forged, None).await.is_err());
         }
         assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    const OTHER_ISS: &str = "https://ci.example.com";
+
+    /// A configuration trusting GitHub and a second issuer, `ci`, whose keys are stored.
+    async fn config_with_two_issuers(fx: &Fixture) -> (Config, TrustedIssuer) {
+        let mut config = Config::default();
+        trust_keys(&mut config, &fx.db, fx.issuer.jwks()).await;
+
+        let ci: TrustedIssuer = "ci".parse().unwrap();
+        config.trusted.issuers.insert(
+            ci.clone(),
+            TrustedIssuerConfig {
+                iss: Some(OTHER_ISS.into()),
+                jwks_uri: Some("http://127.0.0.1:1/jwks".into()),
+                ..Default::default()
+            },
+        );
+        fx.db
+            .web_keys()
+            .insert(WebKeySet {
+                issuer: OTHER_ISS.into(),
+                uri: "http://127.0.0.1:1/jwks".parse().unwrap(),
+                keys: Arc::new(KeySet::untrusted().jwks()),
+                fetched_at: Timestamp::now(),
+            })
+            .await
+            .unwrap();
+        (config, ci)
+    }
+
+    #[tokio::test]
+    async fn a_configured_issuer_vouches_only_for_its_own_publishers_and_tokens() {
+        let mut fx = Fixture::new().await;
+        let (config, ci) = config_with_two_issuers(&fx).await;
+        fx.manager = TrustedPublisherManager::new(&config, &fx.db).await.unwrap();
+
+        let mut other = publisher("tool");
+        other.issuer = ci;
+        fx.db.trusted_publishers().store(&other).await.unwrap();
+
+        let signed = |keys: &KeySet, iss: &str, jti: &str| {
+            let mut claims = keys.claims(&fx.audience, jti);
+            claims["iss"] = iss.into();
+            keys.sign(claims)
+        };
+        let theirs = KeySet::untrusted();
+
+        let token = signed(theirs, OTHER_ISS, "theirs");
+        fx.mint_for("tool", &token, None).await.unwrap();
+
+        for (why, client, token) in [
+            (
+                "the other issuer's keys under GitHub's name",
+                "pkg",
+                signed(theirs, GITHUB_ISS, "a"),
+            ),
+            (
+                "GitHub's keys under the other's name",
+                "tool",
+                signed(&fx.issuer, OTHER_ISS, "b"),
+            ),
+            (
+                "a publisher of the other issuer",
+                "pkg",
+                signed(theirs, OTHER_ISS, "c"),
+            ),
+        ] {
+            let error = fx.mint_for(client, &token, None).await.expect_err(why);
+            assert_bare_invalid_grant(&error);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_from_another_issuer_causes_no_key_fetch() {
+        let mut fx = Fixture::new().await;
+        // Stale enough that a signature that failed would fetch.
+        let stale = Timestamp::now() - std::time::Duration::from_secs(3600);
+        let (manager, fetches) = manager_with_stored_keys(&fx, KeySet::trusted(), stale).await;
+        fx.manager = manager;
+
+        let mut claims = KeySet::untrusted().claims(&fx.audience, "elsewhere");
+        claims["iss"] = OTHER_ISS.into();
+        let token = KeySet::untrusted().sign(claims);
+
+        assert!(fx.mint(&token, None).await.is_err());
+        assert_eq!(fetches.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_issuer_given_a_new_url_does_not_keep_the_old_keys() {
+        let fx = Fixture::new().await;
+        let (mut config, ci) = config_with_two_issuers(&fx).await;
+        let manager = TrustedPublisherManager::new(&config, &fx.db).await.unwrap();
+        assert!(manager.validator(&ci).is_some());
+
+        config.trusted.issuers.get_mut(&ci).unwrap().iss = Some("https://new.example.com".into());
+        let manager = TrustedPublisherManager::new(&config, &fx.db).await.unwrap();
+        assert!(manager.validator(&ci).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_misconfigured_issuer_stops_startup() {
+        let db = Database::in_memory().await.unwrap();
+        db.migrate().await.unwrap();
+        let ci: TrustedIssuer = "ci".parse().unwrap();
+
+        for (iss, why) in [
+            (None, "needs an `iss`"),
+            (Some("ci.example.com"), "is not a URL"),
+            (Some(GITHUB_ISS), "the same `iss`"),
+        ] {
+            let mut config = Config::default();
+            let nowhere = TrustedIssuerConfig {
+                jwks_uri: Some("http://127.0.0.1:1/jwks".into()),
+                ..Default::default()
+            };
+            config
+                .trusted
+                .issuers
+                .insert(TrustedIssuer::GITHUB, nowhere.clone());
+            config.trusted.issuers.insert(
+                ci.clone(),
+                TrustedIssuerConfig {
+                    iss: iss.map(Into::into),
+                    ..nowhere
+                },
+            );
+
+            let error = TrustedPublisherManager::new(&config, &db)
+                .await
+                .expect_err(why);
+            assert!(error.to_string().contains(why), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -1128,7 +1294,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let mut config = Config::default();
         config.trusted.issuers.insert(
-            TrustedIssuer::GitHub,
+            TrustedIssuer::GITHUB,
             TrustedIssuerConfig {
                 jwks_uri: Some(format!("http://{addr}/jwks")),
                 ..Default::default()
@@ -1136,26 +1302,20 @@ mod tests {
         );
 
         let manager = TrustedPublisherManager::new(&config, &db).await.unwrap();
-        assert!(manager.validator(&TrustedIssuer::GitHub).is_some());
-        assert!(
-            db.web_keys()
-                .get(&TrustedIssuer::GitHub)
-                .await
-                .unwrap()
-                .is_some()
-        );
+        assert!(manager.validator(&TrustedIssuer::GITHUB).is_some());
+        assert!(db.web_keys().get(GITHUB_ISS).await.unwrap().is_some());
 
         // An unreachable issuer does not keep Bastion from starting.
         config
             .trusted
             .issuers
-            .get_mut(&TrustedIssuer::GitHub)
+            .get_mut(&TrustedIssuer::GITHUB)
             .unwrap()
             .jwks_uri = Some("http://127.0.0.1:1/jwks".into());
         let empty = Database::in_memory().await.unwrap();
         empty.migrate().await.unwrap();
         let manager = TrustedPublisherManager::new(&config, &empty).await.unwrap();
-        assert!(manager.validator(&TrustedIssuer::GitHub).is_none());
+        assert!(manager.validator(&TrustedIssuer::GITHUB).is_none());
     }
 
     #[tokio::test]

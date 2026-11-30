@@ -55,8 +55,21 @@ backend = "Database"
 # and refetches them when they are older than `refresh` or a token needs a key
 # it has not seen.
 #
+# GitHub Actions is well known, so needs no `iss`:
+#
 # [trusted.issuers.github]
 # refresh = "1h"
 # # Only for an issuer without a discovery document:
 # # jwks_uri = "https://token.actions.githubusercontent.com/.well-known/jwks"
 # [trusted.issuers.github.claims]
+#
+# Any other OIDC issuer is added under a name of your choosing (lower-case
+# letters, digits, `-` and `_`). Publishers refer to it by that name, so don't
+# give an existing name to a different issuer. `iss` must be exactly what the
+# issuer's tokens carry. Its tokens must have `jti`, `sub`, `iat`, `nbf`, `exp`
+# and a single string `aud`.
+#
+# [trusted.issuers.my-gitlab]
+# iss = "https://gitlab.example.com"
+# # Claims required of every token from this issuer, if any:
+# [trusted.issuers.my-gitlab.claims]

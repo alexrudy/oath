@@ -416,12 +416,15 @@ impl Default for MailConfig {
 
 /// How Bastion trusts one external OIDC issuer.
 ///
-/// The issuer itself (its `iss` URL) is known to Bastion by [`TrustedIssuer`]. Its
-/// signing keys are found by OIDC discovery (`{iss}/.well-known/openid-configuration`),
+/// The section is named by the [`TrustedIssuer`]. The issuer's signing keys are found by OIDC discovery (`{iss}/.well-known/openid-configuration`),
 /// so nothing more need be configured; `jwks_uri` overrides that for an issuer
 /// which does not publish a discovery document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrustedIssuerConfig {
+    /// The issuer's URL: exactly the `iss` its tokens carry. Required, except for `github`.
+    #[serde(default)]
+    pub iss: Option<String>,
+
     /// Expected claims for the trusted issuer.
     #[serde(default)]
     pub claims: ExpectedParameters,
@@ -445,10 +448,24 @@ fn default_jwks_refresh() -> Duration {
 impl Default for TrustedIssuerConfig {
     fn default() -> Self {
         Self {
+            iss: None,
             claims: ExpectedParameters::default(),
             jwks_uri: None,
             refresh: default_jwks_refresh(),
         }
+    }
+}
+
+/// The `iss` of GitHub Actions tokens.
+pub(crate) const GITHUB_ISS: &str = "https://token.actions.githubusercontent.com";
+
+impl TrustedIssuerConfig {
+    /// The `iss` URL of `issuer`, whose configuration this is: as configured, or the
+    /// well-known one.
+    pub fn iss_for(&self, issuer: &TrustedIssuer) -> Option<&str> {
+        self.iss
+            .as_deref()
+            .or_else(|| (*issuer == TrustedIssuer::GITHUB).then_some(GITHUB_ISS))
     }
 }
 
@@ -527,6 +544,36 @@ mod tests {
                 .directory,
             std::path::PathBuf::from("/tmp/logs")
         );
+    }
+
+    #[test]
+    fn issuers_are_added_by_naming_them() {
+        let load = |toml: &str| -> std::result::Result<Config, config::ConfigError> {
+            let server =
+                "[server]\nhost = \"127.0.0.1\"\nport = 3000\norigin = \"http://localhost:3000\"\n";
+            config::Config::builder()
+                .add_source(config::File::from_str(
+                    &format!("{server}{toml}"),
+                    config::FileFormat::Toml,
+                ))
+                .build()?
+                .try_deserialize()
+        };
+
+        let config = load(
+            "[trusted.issuers.github]\n\
+             [trusted.issuers.my-gitlab]\niss = \"https://gitlab.example.com\"\n",
+        )
+        .unwrap();
+        let iss = |name: &str| {
+            let name: TrustedIssuer = name.parse().unwrap();
+            config.trusted.issuers[&name].iss_for(&name)
+        };
+        assert_eq!(iss("github"), Some(GITHUB_ISS));
+        assert_eq!(iss("my-gitlab"), Some("https://gitlab.example.com"));
+
+        let error = load("[trusted.issuers.\"not:a:name\"]\n").unwrap_err();
+        assert!(error.to_string().contains("not:a:name"), "{error}");
     }
 
     #[test]

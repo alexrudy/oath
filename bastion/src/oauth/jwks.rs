@@ -10,7 +10,6 @@
 use hyperdriver::client::Client;
 
 use crate::error::{Error, Result};
-use crate::models::TrustedIssuer;
 
 use oath_jwks::WebKeySet;
 
@@ -35,18 +34,14 @@ impl JwksFetcher {
         }
     }
 
-    /// Fetch the current keys of `issuer`, whose `iss` URL is `iss_url`.
+    /// Fetch the current keys of the issuer whose `iss` URL is `iss_url`. The set is
+    /// named by that URL.
     ///
     /// The keys are found at `jwks_uri` when given, and otherwise at the URI
     /// named by the issuer's discovery document.
-    pub async fn fetch_keys(
-        &self,
-        issuer: &TrustedIssuer,
-        iss_url: &str,
-        jwks_uri: Option<&str>,
-    ) -> Result<WebKeySet> {
+    pub async fn fetch_keys(&self, iss_url: &str, jwks_uri: Option<&str>) -> Result<WebKeySet> {
         let mut client = self.client.clone();
-        oath_jwks::resolve_keys(&mut client, issuer.as_str(), iss_url, jwks_uri)
+        oath_jwks::resolve_keys(&mut client, iss_url, iss_url, jwks_uri)
             .await
             .map_err(|error| Error::internal(error.to_string()))
     }

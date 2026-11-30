@@ -58,7 +58,7 @@ impl TrustedKeySet for KeySet {
 pub fn publisher(client_id: &str) -> TrustedPublisher {
     TrustedPublisher {
         id: PublisherId::generate(),
-        issuer: TrustedIssuer::GitHub,
+        issuer: TrustedIssuer::GITHUB,
         client_id: client_id.into(),
         claims: [("repository".to_string(), "me/repo".to_string())].into(),
         scopes: "publish read".parse().unwrap(),

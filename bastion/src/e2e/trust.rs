@@ -50,7 +50,7 @@ impl<'a> Exchange<'a> {
 fn publisher_with_scopes(client_id: &str, scopes: &str) -> TrustedPublisher {
     TrustedPublisher {
         id: PublisherId::generate(),
-        issuer: TrustedIssuer::GitHub,
+        issuer: TrustedIssuer::GITHUB,
         client_id: client_id.into(),
         claims: [("repository".to_string(), "me/repo".to_string())].into(),
         scopes: scopes.parse().unwrap(),

@@ -1,5 +1,5 @@
 use crate::models::PublisherId;
-use std::{collections::BTreeMap, fmt, str::FromStr, time::Duration};
+use std::{borrow::Cow, collections::BTreeMap, fmt, str::FromStr, time::Duration};
 
 use jaws::{Token, token::Signed};
 use jiff::Timestamp;
@@ -12,42 +12,58 @@ use crate::parameters::Parameters;
 
 use oath_types::token::{OAuthClaims, TokenClaims};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TrustedIssuer {
-    #[serde(rename = "github")]
-    GitHub,
-}
+/// The name of an external OIDC issuer that Bastion may be configured to trust: the `<name>`
+/// of a `[trusted.issuers.<name>]` section, which says where the issuer is.
+///
+/// A publisher records this name, and it is part of the `sub` of the publisher's tokens, so it
+/// is kept to lower-case letters, digits, `-` and `_`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct TrustedIssuer(Cow<'static, str>);
 
 impl TrustedIssuer {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::GitHub => "github",
-        }
-    }
+    /// GitHub Actions, whose `iss` URL need not be configured.
+    pub const GITHUB: Self = Self(Cow::Borrowed("github"));
 
-    pub fn iss(&self) -> &str {
-        match self {
-            Self::GitHub => "https://token.actions.githubusercontent.com",
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A string that cannot name a [`TrustedIssuer`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid issuer name {0:?}: use lower-case letters, digits, `-` and `_`")]
+pub struct InvalidIssuerName(String);
+
+impl TryFrom<String> for TrustedIssuer {
+    type Error = InvalidIssuerName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
+        if name.is_empty() || !name.chars().all(allowed) {
+            return Err(InvalidIssuerName(name));
         }
+        Ok(Self(Cow::Owned(name)))
+    }
+}
+
+impl From<TrustedIssuer> for String {
+    fn from(issuer: TrustedIssuer) -> Self {
+        issuer.0.into_owned()
     }
 }
 
 impl FromStr for TrustedIssuer {
-    type Err = String;
+    type Err = InvalidIssuerName;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "github" => Ok(Self::GitHub),
-            _ => Err("unknown issuer".to_string()),
-        }
+        Self::try_from(s.to_owned())
     }
 }
 
 impl fmt::Display for TrustedIssuer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::GitHub => write!(f, "github"),
-        }
+        f.write_str(&self.0)
     }
 }
 
@@ -222,37 +238,33 @@ mod tests {
     }
 
     #[test]
-    fn issuers_have_a_name_and_a_url() {
-        assert_eq!(TrustedIssuer::GitHub.as_str(), "github");
-        assert_eq!(TrustedIssuer::GitHub.to_string(), "github");
-        assert_eq!(
-            TrustedIssuer::GitHub.iss(),
-            "https://token.actions.githubusercontent.com"
-        );
-    }
-
-    #[test]
-    fn issuers_parse_from_their_names() {
+    fn issuers_parse_from_any_safe_name() {
         assert_eq!(
             "github".parse::<TrustedIssuer>().unwrap(),
-            TrustedIssuer::GitHub
+            TrustedIssuer::GITHUB
         );
-        for unknown in ["", "GitHub", "gitlab", "github "] {
-            assert!(unknown.parse::<TrustedIssuer>().is_err(), "{unknown:?}");
+        for name in ["gitlab", "my-ci_2"] {
+            assert_eq!(name.parse::<TrustedIssuer>().unwrap().as_str(), name);
+        }
+        // A `:` would be read as the end of the name in a token's `sub`.
+        for bad in ["", "GitHub", "github ", "a:b", "a.b", "a/b"] {
+            assert!(bad.parse::<TrustedIssuer>().is_err(), "{bad:?}");
         }
     }
 
     #[test]
     fn issuers_serialize_by_name() {
         assert_eq!(
-            serde_json::to_string(&TrustedIssuer::GitHub).unwrap(),
+            serde_json::to_string(&TrustedIssuer::GITHUB).unwrap(),
             r#""github""#
         );
         assert_eq!(
-            serde_json::from_str::<TrustedIssuer>(r#""github""#).unwrap(),
-            TrustedIssuer::GitHub
+            serde_json::from_str::<TrustedIssuer>(r#""other""#)
+                .unwrap()
+                .as_str(),
+            "other"
         );
-        assert!(serde_json::from_str::<TrustedIssuer>(r#""other""#).is_err());
+        assert!(serde_json::from_str::<TrustedIssuer>(r#""not a name""#).is_err());
     }
 
     #[test]
@@ -371,7 +383,7 @@ mod tests {
             "".to_string(),
             id.to_string(),
             format!("workload:{id}"),
-            format!("workload:gitlab:{id}"),
+            format!("workload:Git Hub:{id}"),
             format!("workload::{id}"),
             format!("Workload:github:{id}"),
             "workload:github:not-a-uuid".to_string(),

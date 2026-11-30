@@ -12,7 +12,6 @@ use crate::db::entities::WebKeyRow;
 use crate::db::{Database, time};
 use crate::error::Error;
 use crate::error::Result;
-use crate::models::TrustedIssuer;
 use crate::models::WebKeySet;
 use crate::models::keys::PEMKey;
 
@@ -105,11 +104,12 @@ impl<'a> WebKeys<'a> {
         Self { db }
     }
 
-    pub async fn get(&self, issuer: &TrustedIssuer) -> Result<Option<WebKeySet>> {
+    /// The keys of the issuer whose `iss` URL is `iss`. Keys are kept by URL, not by the
+    /// issuer's configured name, so that a name given a new URL does not keep the old keys.
+    pub async fn get(&self, iss: &str) -> Result<Option<WebKeySet>> {
         let mut db = self.db.handle();
-        let issuer = issuer.as_str();
 
-        WebKeyRow::filter_by_issuer(issuer)
+        WebKeyRow::filter_by_issuer(iss)
             .first()
             .exec(&mut db)
             .await?
