@@ -6,6 +6,7 @@ use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{Error, Result};
 use crate::models::authorization::OAuthClient;
 use crate::models::{TrustedIssuer, TrustedPublisher};
+use crate::scope::BastionScopeSet;
 use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClaimRule, ClientSecretView, ClientView, ClientsView, EditPublisherView,
@@ -325,6 +326,10 @@ impl EditPublisherForm {
                     .parse()
                     .map_err(|error| format!("Invalid scope: {error}"))?,
             );
+        }
+
+        if let Some(reserved) = scopes.reserved() {
+            return Err(format!("Reserved scope {reserved} is not allowed").into());
         }
 
         let lifetime = LIFETIME_PARSER
@@ -654,6 +659,15 @@ pub async fn authorize_page(
         let html = state.templates.view(&ErrorView {
             error: "Invalid Request".into(),
             error_description: Some(error.public_description()),
+            user: Some(&user),
+        })?;
+        return Ok((StatusCode::BAD_REQUEST, html).into_response());
+    }
+
+    if let Some(reserved) = params.scope.as_ref().and_then(|s| s.reserved()) {
+        let html = state.templates.view(&ErrorView {
+            error: "Invalid Request".into(),
+            error_description: Some(format!("reserved scope requested: {}", reserved).into()),
             user: Some(&user),
         })?;
         return Ok((StatusCode::BAD_REQUEST, html).into_response());

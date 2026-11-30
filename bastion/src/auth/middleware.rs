@@ -63,7 +63,22 @@ pub enum ActorKind {
     /// A trusted publisher's workload. The token's subject is the publisher.
     /// It acts for no account: it acts for the client its token is for.
     Publisher,
+
+    /// Something on the same machine as Bastion, holding the token Bastion wrote for
+    /// local scripts. The token's subject is [`LOCAL_SUBJECT`] and its audience is
+    /// [`LOCAL_AUDIENCE`]. It acts for no account.
+    ///
+    /// This is the only kind that holds the administrative scopes.
+    Local,
 }
+
+/// The `sub` of Bastion's local-access token. It is not an account id (which is a UUID), nor a
+/// `workload:` subject, so it is never mistaken for a person or a publisher.
+pub const LOCAL_SUBJECT: &str = "local:bootstrap";
+
+/// The `aud` of Bastion's local-access token. Client ids in the `bastion:` namespace are
+/// reserved so that no client can have it.
+pub const LOCAL_AUDIENCE: &str = "bastion:local";
 
 /// Authenticated actor information
 ///
@@ -73,8 +88,9 @@ pub enum ActorKind {
 /// active, and a publisher must still exist.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedActor {
-    /// Who holds the token: an account for a [`ActorKind::User`], or the
-    /// trusted publisher for a [`ActorKind::Publisher`].
+    /// Who holds the token: an account for a [`ActorKind::User`], the
+    /// trusted publisher for a [`ActorKind::Publisher`], or the token itself
+    /// (its `jti`) for a [`ActorKind::Local`].
     pub id: Uuid,
 
     /// The account acted for: a user's own, which is `id`. A publisher acts for
@@ -195,16 +211,9 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         tracing::trace!("Attempting to extract authenticated user from request");
-
-        match bearer_actor(parts, state).await {
-            Ok(Some(actor)) => actor
-                .into_user(state)
-                .await?
-                .ok_or_else(Error::unauthorized),
-            _ => cookie_user(parts, state)
-                .await?
-                .ok_or_else(Error::unauthorized),
-        }
+        cookie_user(parts, state)
+            .await?
+            .ok_or_else(Error::unauthorized)
     }
 }
 
@@ -219,35 +228,6 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
             Ok(Some(actor)) => Ok(actor.into_user(state).await?),
             _ => Ok(cookie_user(parts, state).await?),
         }
-    }
-}
-
-/// Extracts a [`SessionUser`] from the request, ignoring Bearer tokens.
-#[derive(Debug, Clone)]
-pub struct SessionUser(pub AuthenticatedUser);
-
-impl FromRequestParts<AppState> for SessionUser {
-    type Rejection = Error;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        cookie_user(parts, state)
-            .await?
-            .ok_or_else(Error::unauthorized)
-            .map(SessionUser)
-    }
-}
-
-impl OptionalFromRequestParts<AppState> for SessionUser {
-    type Rejection = Error;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(cookie_user(parts, state).await?.map(SessionUser))
     }
 }
 
@@ -319,7 +299,7 @@ async fn authenticate(parts: &mut Parts, state: &AppState) -> Result<Option<Auth
 /// exists (that is just an expired login; even if the same email is registered
 /// again, that is a different account with a different id). A session for an
 /// account that is no longer active is an error.
-async fn cookie_user(
+pub(super) async fn cookie_user(
     parts: &mut Parts,
     state: &AppState,
 ) -> Result<Option<AuthenticatedUser>, Error> {
@@ -401,6 +381,15 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
     }
 
     let (id, account, kind) = match claims.account_id() {
+        // Bastion's own local-access token (see `ActorKind::Local`). It is named by its
+        // subject *and* audience, so a token that has only one of them is nobody's.
+        None if claims.sub == LOCAL_SUBJECT => {
+            if claims.aud != LOCAL_AUDIENCE {
+                tracing::debug!(aud = %claims.aud, "Local token has the wrong audience");
+                return Err(Error::unauthorized());
+            }
+            (claims.jti, None, ActorKind::Local)
+        }
         Some(account) => (account, Some(account), ActorKind::User),
         None => {
             let publisher = match TrustedPublisher::id_from_subject(&claims.sub) {

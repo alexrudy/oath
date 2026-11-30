@@ -23,6 +23,7 @@ use crate::auth::registration::RegistrationLinkInfo;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::{AuthorizationInfo, OAuthClient};
 use crate::models::{Account, TrustedPublisher};
+use crate::scope::BastionScope as _;
 use crate::templates::View;
 
 /// Generic error page (`error.html`).
@@ -197,7 +198,7 @@ impl ScopeInfo {
     pub fn new(scope: &Scope) -> Self {
         Self {
             name: scope.to_string(),
-            description: scope.description(),
+            description: scope.consent_description(),
         }
     }
 }

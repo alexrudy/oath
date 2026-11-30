@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::OnceLock;
 
 use jaws::crypto::rsa;
 use jaws::crypto::rsa::PrivateKey;
@@ -16,8 +15,6 @@ use crate::error::Result;
 use crate::models::TrustedIssuer;
 use crate::models::WebKeySet;
 use crate::models::keys::PEMKey;
-
-pub type SigningKey = Arc<rsa::pkcs1v15::SigningKey<sha2::Sha256>>;
 
 /// Secret keys, stored as PEM text under the well-known names in
 /// [`entities`](crate::db::entities) (`JWT_PRIVATE_KEY`, `COOKIE_KEY`).

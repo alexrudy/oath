@@ -1,10 +1,5 @@
 //! Account management endpoint handlers
 
-use crate::error::{Error, Result};
-use crate::models::Authorization;
-use crate::server::AppState;
-use crate::views::{AccountDetailView, AccountListItemView};
-use crate::{auth::middleware::AuthenticatedUser, models::account::PasskeyInfo};
 use axum::response::Html;
 use axum::{
     Json,
@@ -16,7 +11,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::CredentialID;
 
-use super::middleware::SessionUser;
+use crate::error::{Error, Result};
+use crate::models::Authorization;
+use crate::models::account::PasskeyInfo;
+use crate::server::AppState;
+use crate::views::{AccountDetailView, AccountListItemView};
+
+use super::access::SelfService;
+use super::middleware::AuthenticatedUser;
 
 // ===============
 // Manage Passkeys
@@ -33,13 +35,13 @@ pub struct ListPasskeysResponse {
 #[tracing::instrument(skip(state, user))]
 pub async fn list_passkeys(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: SelfService,
 ) -> Result<Json<ListPasskeysResponse>> {
-    tracing::info!(account_id = %user.id, "Listing passkeys");
+    tracing::info!(account_id = %user.id(), "Listing passkeys");
 
     let account = state
         .account_manager
-        .load_account(&state.db, user.id)
+        .load_account(&state.db, user.id())
         .await?;
 
     let passkeys = account.passkeys.iter().map(|pk| pk.info()).collect();
@@ -53,7 +55,7 @@ pub async fn list_passkeys(
 /// route's parameters, so two separate `Path`s cannot work.
 pub async fn hx_revoke_passkey(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path((account, passkey)): Path<(String, CredentialID)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;
@@ -111,14 +113,14 @@ impl From<Authorization> for AuthorizationInfo {
 #[tracing::instrument(skip(state, user))]
 pub async fn list_authorizations(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: SelfService,
 ) -> Result<Json<ListAuthorizationsResponse>> {
-    tracing::info!(account_id = %user.id, "Listing authorizations");
+    tracing::info!(account_id = %user.id(), "Listing authorizations");
 
     let mut authorizations: Vec<AuthorizationInfo> = state
         .db
         .authorizations()
-        .list(user.id)
+        .list(user.id())
         .await?
         .into_iter()
         .map(Into::into)
@@ -129,7 +131,7 @@ pub async fn list_authorizations(
         .sort_by(|a: &AuthorizationInfo, b: &AuthorizationInfo| b.last_used.cmp(&a.last_used));
 
     tracing::info!(
-        account_id = %user.id,
+        account_id = %user.id(),
         count = authorizations.len(),
         "Authorizations listed"
     );
@@ -160,7 +162,7 @@ pub struct RevokeAuthorizationResponse {
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_revoke_authorization(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path((account, authorization_id)): Path<(String, Uuid)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;
@@ -190,11 +192,11 @@ pub async fn hx_revoke_authorization(
 #[tracing::instrument(skip(state, user))]
 pub async fn revoke_authorization(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: SelfService,
     Path(account): Path<String>,
     Json(req): Json<RevokeAuthorizationRequest>,
 ) -> Result<Json<RevokeAuthorizationResponse>> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = user.manage(&account)?;
 
     tracing::info!(
         %account_id,
@@ -205,7 +207,7 @@ pub async fn revoke_authorization(
     let revoked = state
         .db
         .authorizations()
-        .revoke_by_id(account_id, req.authorization_id)
+        .revoke_by_id(account_id.get(), req.authorization_id)
         .await?;
 
     if let Some(auth) = &revoked {
@@ -250,23 +252,23 @@ pub struct AccountInfoResponse {
 /// Get account information for the authenticated user
 ///
 /// Requires authentication via session cookie.
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip(state, auth))]
 pub async fn get_account_info(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    auth: SelfService,
     Path(account): Path<String>,
 ) -> Result<Json<AccountInfoResponse>> {
-    let account_id = user.manage_account(&account)?;
+    let account_id = auth.manage(&account)?;
     tracing::info!(%account_id, "Getting account info");
 
     // Load account to get passkey count
     let account = state
         .account_manager
-        .load_account(&state.db, account_id)
+        .load_account(&state.db, account_id.get())
         .await?;
 
     // Count authorizations
-    let authorization_count = state.db.authorizations().count(account_id).await?;
+    let authorization_count = state.db.authorizations().count(account_id.get()).await?;
 
     Ok(Json(AccountInfoResponse {
         id: account.id,
@@ -339,7 +341,7 @@ async fn toggle_account_status_impl(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_account_status(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -413,7 +415,7 @@ async fn toggle_admin_status_impl(state: &AppState, admin_id: Uuid, target_id: U
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_admin_status(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -437,7 +439,7 @@ pub async fn hx_toggle_admin_status(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_admin_status_detail(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -461,7 +463,7 @@ pub async fn hx_toggle_admin_status_detail(
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_toggle_account_status_detail(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let target_id = user.manage_account(&account)?;
@@ -483,7 +485,7 @@ pub async fn hx_toggle_account_status_detail(
 
 pub async fn hx_revoke_password(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<StatusCode> {
     let account_id = user.manage_account(&account)?;

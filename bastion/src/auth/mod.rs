@@ -1,5 +1,6 @@
 //! Authentication module for WebAuthn passkey authentication
 
+pub mod access;
 pub mod account;
 pub mod api;
 pub mod management;

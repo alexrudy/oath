@@ -5,7 +5,7 @@
 //! The extractors are exercised on probe routes mounted beside the real
 //! application, so each is tried against every kind of caller.
 
-use axum::{Json, Router, http::StatusCode, routing::get};
+use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
 use axum_test::TestServer;
 use oath_testing::jwt::KeySet;
 use oath_types::token::{AccessToken, TokenSet};
@@ -14,9 +14,16 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::auth::middleware::{Authenticated, AuthenticatedActor, AuthenticatedUser, SessionUser};
+use crate::auth::access::{
+    Account, AccountSelf, Accounts, Admin, All, Clients, Openid, UncheckedActor, UserToken, audit,
+    public,
+};
+use crate::auth::middleware::{
+    Authenticated, AuthenticatedActor, AuthenticatedUser, LOCAL_AUDIENCE, LOCAL_SUBJECT,
+};
 use crate::models::AccountStatus;
 use crate::oauth::testing::{TrustedKeySet as _, publisher};
+use crate::scope::BastionScope as _;
 use crate::server::{AppState, create_router, render_errors};
 
 use super::support::TestApp;
@@ -58,19 +65,102 @@ async fn maybe_actor(actor: Option<AuthenticatedActor>) -> Json<Value> {
     Json(json!({ "known": actor.is_some() }))
 }
 
-async fn session_only(SessionUser(user): SessionUser) -> Json<Value> {
-    Json(json!({ "account": user.id }))
-}
-
 fn probes(state: AppState) -> Router {
     Router::new()
         .route("/api/probe/whoami", get(whoami))
         .route("/api/probe/actor", get(actor_only))
         .route("/api/probe/email", get(email))
         .route("/api/probe/user", get(user_only))
-        .route("/api/probe/session", get(session_only))
         .route("/api/probe/maybe", get(maybe))
         .route("/api/probe/maybe-actor", get(maybe_actor))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            render_errors,
+        ))
+        .with_state(state)
+}
+
+// Probes for the scope-checking extractors, all behind the `audit` layer, so that a handler
+// that makes no access decision is caught as well.
+
+async fn clients_admin(admin: Admin<Clients>) -> Json<Value> {
+    Json(json!({ "caller": admin.caller().to_string() }))
+}
+
+async fn accounts_admin(admin: Admin<Accounts>) -> Json<Value> {
+    Json(json!({ "caller": admin.caller().to_string() }))
+}
+
+async fn both_admin(admin: Admin<All<(Clients, Accounts)>>) -> Json<Value> {
+    Json(json!({ "caller": admin.caller().to_string() }))
+}
+
+async fn clients_admin_post(admin: Admin<Clients>) -> Json<Value> {
+    Json(json!({ "caller": admin.caller().to_string() }))
+}
+
+async fn holds_email(admin: Admin<Clients>) -> Json<Value> {
+    Json(json!({ "holds_email": admin.holds(&Scope::EMAIL) }))
+}
+
+async fn manage(
+    caller: Account<AccountSelf>,
+    Path(account): Path<String>,
+) -> Result<Json<Value>, crate::error::Error> {
+    let account = caller.manage(&account)?;
+    Ok(Json(
+        json!({ "account": account.get(), "via": format!("{:?}", caller.via()) }),
+    ))
+}
+
+async fn userinfo_like(user: UserToken<Openid>) -> Json<Value> {
+    Json(json!({ "account": user.account(), "email": user.holds(&Scope::EMAIL) }))
+}
+
+async fn unchecked_email(actor: UncheckedActor) -> Result<Json<Value>, crate::error::Error> {
+    actor.require(&Scope::EMAIL)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn unchecked_clients(actor: UncheckedActor) -> Result<Json<Value>, crate::error::Error> {
+    actor.require(&Scope::BASTION_CLIENTS)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Authenticates, and then forgets to check anything.
+async fn unchecked_forgotten(_actor: UncheckedActor) -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+/// No extractor at all.
+async fn unguarded() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+async fn open() -> Json<Value> {
+    Json(json!({ "ok": true }))
+}
+
+fn guarded(state: AppState) -> Router {
+    Router::new()
+        .route(
+            "/api/guard/clients",
+            get(clients_admin).post(clients_admin_post),
+        )
+        .route("/api/guard/accounts", get(accounts_admin))
+        .route("/api/guard/both", get(both_admin))
+        .route("/api/guard/holds", get(holds_email))
+        .route("/api/guard/account/{account}", get(manage))
+        .route("/api/guard/userinfo", get(userinfo_like))
+        .route("/api/guard/unchecked/email", get(unchecked_email))
+        .route("/api/guard/unchecked/clients", get(unchecked_clients))
+        .route("/api/guard/unchecked/forgotten", get(unchecked_forgotten))
+        .route("/api/guard/unguarded", get(unguarded))
+        .route(
+            "/api/guard/open",
+            get(open).layer(axum::middleware::from_fn(public)),
+        )
+        .route_layer(axum::middleware::from_fn(audit))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             render_errors,
@@ -91,7 +181,9 @@ impl Fixture {
 
     async fn trusting(issuer: Option<&KeySet>) -> Self {
         let app = TestApp::spawn_trusting(issuer).await;
-        let router = create_router(app.state.clone()).merge(probes(app.state.clone()));
+        let router = create_router(app.state.clone())
+            .merge(probes(app.state.clone()))
+            .merge(guarded(app.state.clone()));
         let mut server = TestServer::new(router).expect("build test server");
         server.save_cookies();
         Self { app, server }
@@ -112,6 +204,26 @@ impl Fixture {
                 scope.map(|s| s.parse().unwrap()),
             )
             .expect("generate tokens")
+    }
+
+    /// A token like the one Bastion writes for local scripts, holding `scope`.
+    fn local_token(&self, scope: &str) -> String {
+        self.local_token_for(LOCAL_SUBJECT, LOCAL_AUDIENCE, scope)
+    }
+
+    fn local_token_for(&self, subject: &str, audience: &str, scope: &str) -> String {
+        self.app
+            .state
+            .token_manager
+            .generate_token_pair(
+                subject.into(),
+                audience.into(),
+                Some(scope.parse().unwrap()),
+            )
+            .expect("generate tokens")
+            .access_token
+            .revealed()
+            .to_owned()
     }
 
     async fn login(&self, email: &str) {
@@ -496,13 +608,13 @@ async fn a_user_is_a_session_and_never_a_bearer_token() {
 
     let response = fx
         .server
-        .get("/api/probe/session")
+        .get("/api/probe/user")
         .authorization_bearer(token.revealed())
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
     fx.login("a@example.com").await;
-    let response = fx.server.get("/api/probe/session").await;
+    let response = fx.server.get("/api/probe/user").await;
     assert_eq!(response.status_code(), StatusCode::OK);
     assert_eq!(response.json::<Value>(), json!({ "account": account.id }));
 }
@@ -782,4 +894,538 @@ async fn introspection_reports_bad_tokens_as_inactive() {
             "{token}"
         );
     }
+}
+
+// ----------------------------------------------------------------------------
+// Scope-checking extractors (`auth::access`)
+// ----------------------------------------------------------------------------
+
+async fn get_with(fx: &Fixture, path: &str, token: &str) -> axum_test::TestResponse {
+    fx.server.get(path).authorization_bearer(token).await
+}
+
+fn caller(response: &axum_test::TestResponse) -> String {
+    response.json::<Value>()["caller"]
+        .as_str()
+        .expect("a caller")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn an_administrator_route_needs_a_credential() {
+    let fx = Fixture::new().await;
+
+    let response = fx.server.get("/api/guard/clients").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+    assert_eq!(challenge(&response), "Bearer");
+}
+
+#[tokio::test]
+async fn an_administrators_session_is_an_administrator() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    fx.login("root@example.com").await;
+
+    let response = fx.server.get("/api/guard/clients").await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(caller(&response).starts_with("session:"));
+
+    // Any administrative scope: a session is held to the account's rights, not to scopes.
+    for path in ["/api/guard/accounts", "/api/guard/both"] {
+        let response = fx.server.get(path).await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_is_not_an_administrators_is_refused() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    fx.login("user@example.com").await;
+
+    let response = fx.server.get("/api/guard/clients").await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_session_that_changes_state_must_be_json() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    fx.login("root@example.com").await;
+
+    let json = fx.server.post("/api/guard/clients").json(&json!({})).await;
+    assert_eq!(json.status_code(), StatusCode::OK);
+
+    // What a cross-site form can send.
+    let form = fx.server.post("/api/guard/clients").form(&json!({})).await;
+    assert_eq!(form.status_code(), StatusCode::BAD_REQUEST);
+
+    let bare = fx.server.post("/api/guard/clients").await;
+    assert_eq!(bare.status_code(), StatusCode::BAD_REQUEST);
+
+    // A bearer token is not sent by a browser on its own, so it needs no such guard.
+    let token = fx.local_token("bastion:admin:clients");
+    let response = fx
+        .server
+        .post("/api/guard/clients")
+        .authorization_bearer(&token)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_bad_bearer_token_is_not_rescued_by_a_valid_session() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    fx.login("root@example.com").await;
+
+    let response = get_with(&fx, "/api/guard/clients", "garbage").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+    assert_eq!(challenge(&response), r#"Bearer error="invalid_token""#);
+
+    // Nor is a good token for the wrong thing: it is the only credential considered.
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    let token = fx.access_token(user.id, Some("openid"));
+    let response = get_with(&fx, "/api/guard/clients", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_local_token_is_an_administrator_for_the_scopes_it_holds() {
+    let fx = Fixture::new().await;
+
+    let token = fx.local_token("bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/clients", &token).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(caller(&response).starts_with("local:"));
+
+    // Not another administrative scope.
+    let response = get_with(&fx, "/api/guard/accounts", &token).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        challenge(&response),
+        r#"Bearer error="insufficient_scope""#,
+        "and the response does not say which scope would do"
+    );
+
+    for scope in [
+        "openid email",
+        "bastion:account",
+        "bastion",
+        "bastion:admin:clients:read",
+    ] {
+        let token = fx.local_token(scope);
+        let response = get_with(&fx, "/api/guard/clients", &token).await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN, "{scope}");
+    }
+}
+
+#[tokio::test]
+async fn all_of_several_scopes_means_all_of_them() {
+    let fx = Fixture::new().await;
+
+    let one = fx.local_token("bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/both", &one).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+    let both = fx.local_token("bastion:admin:clients bastion:admin:accounts");
+    let response = get_with(&fx, "/api/guard/both", &both).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_local_token_must_be_for_bastions_own_audience() {
+    let fx = Fixture::new().await;
+
+    let wrong = fx.local_token_for(LOCAL_SUBJECT, "web-app", "bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/clients", &wrong).await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+
+    // The audience alone makes no one local.
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, true)
+        .await;
+    let not_local = fx.local_token_for(
+        &user.id.to_string(),
+        LOCAL_AUDIENCE,
+        "bastion:admin:clients",
+    );
+    let response = get_with(&fx, "/api/guard/clients", &not_local).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_revoked_local_token_is_refused() {
+    let fx = Fixture::new().await;
+    let pair = fx
+        .app
+        .state
+        .token_manager
+        .generate_token_pair(
+            LOCAL_SUBJECT.into(),
+            LOCAL_AUDIENCE.into(),
+            Some("bastion:admin:clients".parse().unwrap()),
+        )
+        .unwrap();
+    let token = pair.access_token.revealed().to_owned();
+
+    assert_eq!(
+        get_with(&fx, "/api/guard/clients", &token)
+            .await
+            .status_code(),
+        StatusCode::OK
+    );
+
+    let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = fx
+        .app
+        .state
+        .token_manager
+        .verify_token(&token, &fx.app.state.db)
+        .await
+        .unwrap();
+    fx.app
+        .state
+        .token_manager
+        .revoke_token(&fx.app.state.db, claims.jti)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        get_with(&fx, "/api/guard/clients", &token)
+            .await
+            .status_code(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+/// The kind of the caller is checked before its scope, so no scope a user's token is
+/// somehow given makes it an administrator.
+#[tokio::test]
+async fn a_users_token_is_never_an_administrator() {
+    let fx = Fixture::new().await;
+    let admin = fx
+        .app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    let token = fx.access_token(
+        admin.id,
+        Some("openid email bastion:account bastion:admin:clients bastion:admin:accounts"),
+    );
+
+    for path in [
+        "/api/guard/clients",
+        "/api/guard/accounts",
+        "/api/guard/both",
+    ] {
+        let response = get_with(&fx, path, token.revealed()).await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_publishers_token_is_never_an_administrator() {
+    let issuer = KeySet::trusted();
+    let fx = Fixture::trusting(Some(issuer)).await;
+    let token = fx
+        .publisher_token(
+            issuer,
+            "pkg",
+            "publish bastion:admin:clients bastion:admin:accounts"
+                .parse()
+                .unwrap(),
+        )
+        .await;
+
+    for path in ["/api/guard/clients", "/api/guard/accounts"] {
+        let response = get_with(&fx, path, &token).await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn an_administrator_holds_what_its_credential_holds() {
+    let fx = Fixture::new().await;
+
+    let without = fx.local_token("bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/holds", &without).await;
+    assert_eq!(response.json::<Value>()["holds_email"], false);
+
+    let with = fx.local_token("bastion:admin:clients email");
+    let response = get_with(&fx, "/api/guard/holds", &with).await;
+    assert_eq!(response.json::<Value>()["holds_email"], true);
+
+    // A session is not limited by scopes.
+    fx.app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    fx.login("root@example.com").await;
+    let response = fx.server.get("/api/guard/holds").await;
+    assert_eq!(response.json::<Value>()["holds_email"], true);
+}
+
+#[tokio::test]
+async fn a_person_manages_their_own_account_by_session() {
+    let fx = Fixture::new().await;
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    let other = fx
+        .app
+        .seed_account("other@example.com", PASSWORD, false)
+        .await;
+
+    let response = fx.server.get("/api/guard/account/@me").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+
+    fx.login("user@example.com").await;
+    for segment in ["@me".to_owned(), user.id.to_string()] {
+        let response = fx
+            .server
+            .get(&format!("/api/guard/account/{segment}"))
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{segment}");
+        let body: Value = response.json();
+        assert_eq!(body["account"], json!(user.id));
+        assert_eq!(body["via"], "Session");
+    }
+
+    let response = fx
+        .server
+        .get(&format!("/api/guard/account/{}", other.id))
+        .await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+    let response = fx.server.get("/api/guard/account/not-an-id").await;
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_administrators_session_manages_any_account() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    let other = fx
+        .app
+        .seed_account("other@example.com", PASSWORD, false)
+        .await;
+    fx.login("root@example.com").await;
+
+    let response = fx
+        .server
+        .get(&format!("/api/guard/account/{}", other.id))
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert_eq!(response.json::<Value>()["account"], json!(other.id));
+}
+
+#[tokio::test]
+async fn a_token_manages_its_own_account_when_it_holds_the_scope() {
+    let fx = Fixture::new().await;
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    let token = fx.access_token(user.id, Some("openid bastion:account"));
+
+    for segment in ["@me".to_owned(), user.id.to_string()] {
+        let response = get_with(
+            &fx,
+            &format!("/api/guard/account/{segment}"),
+            token.revealed(),
+        )
+        .await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{segment}");
+        let body: Value = response.json();
+        assert_eq!(body["account"], json!(user.id));
+        assert_eq!(body["via"], "Token");
+    }
+
+    let openid_only = fx.access_token(user.id, Some("openid email"));
+    let response = get_with(&fx, "/api/guard/account/@me", openid_only.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+    assert_eq!(challenge(&response), r#"Bearer error="insufficient_scope""#);
+
+    let none = fx.access_token(user.id, None);
+    let response = get_with(&fx, "/api/guard/account/@me", none.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_token_does_not_reach_another_account_even_an_administrators() {
+    let fx = Fixture::new().await;
+    let admin = fx
+        .app
+        .seed_account("root@example.com", PASSWORD, true)
+        .await;
+    let other = fx
+        .app
+        .seed_account("other@example.com", PASSWORD, false)
+        .await;
+    let token = fx.access_token(admin.id, Some("bastion:account"));
+
+    let response = get_with(&fx, "/api/guard/account/@me", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+
+    // The administrator's right to manage any account is the session's, not the token's.
+    let response = get_with(
+        &fx,
+        &format!("/api/guard/account/{}", other.id),
+        token.revealed(),
+    )
+    .await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn only_a_users_token_manages_an_account() {
+    let fx = Fixture::new().await;
+    let local = fx.local_token("bastion:account bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/account/@me", &local).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+    let stranger = fx.access_token(Uuid::now_v7(), Some("bastion:account"));
+    let response = get_with(&fx, "/api/guard/account/@me", stranger.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_user_token_route_wants_the_scope_and_a_token() {
+    let fx = Fixture::new().await;
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+
+    let token = fx.access_token(user.id, Some("openid"));
+    let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let body: Value = response.json();
+    assert_eq!(body["account"], json!(user.id));
+    assert_eq!(body["email"], false);
+
+    let token = fx.access_token(user.id, Some("openid email"));
+    let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
+    assert_eq!(response.json::<Value>()["email"], true);
+
+    let token = fx.access_token(user.id, Some("email"));
+    let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+    let local = fx.local_token("openid");
+    let response = get_with(&fx, "/api/guard/userinfo", &local).await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_session_is_not_a_token() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    fx.login("user@example.com").await;
+
+    let response = fx.server.get("/api/guard/userinfo").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_unchecked_actor_is_held_to_the_scope_it_is_asked_for() {
+    let fx = Fixture::new().await;
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+
+    let response = fx.server.get("/api/guard/unchecked/email").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+
+    let token = fx.access_token(user.id, Some("email"));
+    let response = get_with(&fx, "/api/guard/unchecked/email", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+
+    let token = fx.access_token(user.id, Some("openid"));
+    let response = get_with(&fx, "/api/guard/unchecked/email", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_unchecked_actor_cannot_be_given_a_reserved_scope_by_anyone_but_the_local_token() {
+    let fx = Fixture::new().await;
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, true)
+        .await;
+
+    let forced = fx.access_token(user.id, Some("bastion:admin:clients"));
+    let response = get_with(&fx, "/api/guard/unchecked/clients", forced.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+    let local = fx.local_token("bastion:admin:clients");
+    let response = get_with(&fx, "/api/guard/unchecked/clients", &local).await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+
+    let local = fx.local_token("openid");
+    let response = get_with(&fx, "/api/guard/unchecked/clients", &local).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+// ---- the audit layer ----
+
+#[tokio::test]
+async fn a_route_with_no_access_decision_is_a_server_fault() {
+    let fx = Fixture::new().await;
+
+    let response = fx.server.get("/api/guard/unguarded").await;
+    assert_eq!(response.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    // A handler that authenticated but never checked is no better.
+    let user = fx
+        .app
+        .seed_account("user@example.com", PASSWORD, false)
+        .await;
+    let token = fx.access_token(user.id, Some("openid"));
+    let response = get_with(&fx, "/api/guard/unchecked/forgotten", token.revealed()).await;
+    assert_eq!(response.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn a_public_route_is_marked_and_passes_the_audit() {
+    let fx = Fixture::new().await;
+
+    let response = fx.server.get("/api/guard/open").await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_refusal_is_an_access_decision_and_is_not_mistaken_for_an_unprotected_route() {
+    let fx = Fixture::new().await;
+
+    // 401 and 403, not 500: the extractor decided.
+    let response = fx.server.get("/api/guard/clients").await;
+    assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
+    let token = fx.local_token("openid");
+    let response = get_with(&fx, "/api/guard/clients", &token).await;
+    assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_unknown_path_is_not_audited() {
+    let fx = Fixture::new().await;
+
+    let response = fx.server.get("/api/guard/nothing-here").await;
+    assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
 }

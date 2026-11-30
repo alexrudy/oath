@@ -20,6 +20,8 @@ use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use uuid::Uuid;
 
+pub const BASTION_CLIENT_PREFIX: &str = "bastion:";
+
 /// Client-supplied parameters captured at authorization time and persisted into the
 /// authorization grant, so the token endpoint can honour them (OIDC scope/nonce, PKCE).
 #[derive(Debug, Default, Clone)]
@@ -343,6 +345,17 @@ impl OAuth2Manager {
             return Err(Error::invalid_request(format!(
                 "invalid redirect domain: {}",
                 redirect_domain
+            )));
+        }
+
+        if client_id.starts_with(BASTION_CLIENT_PREFIX) {
+            tracing::warn!(
+                "client id starts with '{}', refusing to register",
+                BASTION_CLIENT_PREFIX
+            );
+            return Err(Error::invalid_request(format!(
+                "client id starts with '{}', refusing to register",
+                BASTION_CLIENT_PREFIX
             )));
         }
 

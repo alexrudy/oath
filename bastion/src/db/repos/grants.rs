@@ -1,7 +1,5 @@
-use oath_types::ScopeSet;
-
 use crate::db::entities::AuthorizationGrantRow;
-use crate::db::{Database, scope, time};
+use crate::db::{Database, time};
 use crate::error::{Error, Result};
 use crate::models::AuthorizationGrant;
 

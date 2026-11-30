@@ -28,7 +28,7 @@ jaws.workspace = true
 jiff.workspace = true
 otool.workspace = true
 serde_json.workspace = true
-test-log = { version = "0.2", default-features = false, features = ["trace"] }
+test-log.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

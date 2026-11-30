@@ -2,18 +2,6 @@
 
 use std::borrow::Cow;
 
-use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
-use crate::auth::registration::load_link;
-use crate::csrf::CsrfToken;
-use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
-use crate::models::registration::RegistrationMode;
-use crate::models::{Account, RegistrationLink};
-use crate::passwords::{Passcode, Password, PasswordError};
-use crate::server::AppState;
-use crate::views::{
-    AccountView, AccountsView, ErrorView, ForgotView, LoginView, RegisterView, RegistrationLinkView,
-};
-
 use axum::Form;
 use axum::response::Response;
 use axum::{
@@ -28,7 +16,17 @@ use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::middleware::SessionUser;
+use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
+use crate::auth::registration::load_link;
+use crate::csrf::CsrfToken;
+use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::models::registration::RegistrationMode;
+use crate::models::{Account, RegistrationLink};
+use crate::passwords::{Passcode, Password, PasswordError};
+use crate::server::AppState;
+use crate::views::{
+    AccountView, AccountsView, ErrorView, ForgotView, LoginView, RegisterView, RegistrationLinkView,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
@@ -211,12 +209,12 @@ pub async fn post_login(
 }
 
 pub async fn logout_page(
-    user: Option<SessionUser>,
+    user: Option<AuthenticatedUser>,
     Query(logout): Query<LoginQuery>,
 ) -> impl IntoResponse {
     let uri = relative_redirect(logout.return_to.as_deref(), "/");
     match user {
-        Some(SessionUser(user)) => (user.logout(), Redirect::to(&uri)).into_response(),
+        Some(user) => (user.logout(), Redirect::to(&uri)).into_response(),
         None => {
             tracing::debug!("User was not logged in");
             Redirect::to(&uri).into_response()
@@ -465,7 +463,7 @@ fn register_error_page(
 pub async fn account_page(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     Path(account): Path<String>,
 ) -> Result<Html<String>> {
     let account_id = user.manage_account(&account)?;
@@ -510,7 +508,7 @@ pub async fn accounts_page(
 pub async fn new_passkey(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
 ) -> Result<Response> {
     let link = state
         .registration_manager
@@ -628,7 +626,7 @@ pub async fn reset_password_page(
 
 pub async fn set_password_page(
     State(state): State<AppState>,
-    SessionUser(user): SessionUser,
+    user: AuthenticatedUser,
     csrf: CsrfToken,
 ) -> Result<Html<String>> {
     let link = state

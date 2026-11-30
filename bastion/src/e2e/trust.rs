@@ -1,13 +1,20 @@
 //! End-to-end tests for trusted publishing: exchanging an external OIDC token
 //! for a Bastion token at the token endpoint.
 
+use std::time::Duration;
+
 use axum::http::StatusCode;
+use jiff::Timestamp;
 use oath_testing::jwt::KeySet;
 use oath_testing::log::capture_logs;
 use serde::Serialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use crate::oauth::testing::{TrustedKeySet as _, publisher};
+use crate::{
+    models::{TrustedIssuer, TrustedPublisher},
+    oauth::testing::{TrustedKeySet as _, publisher},
+};
 
 use super::support::TestApp;
 
@@ -36,6 +43,19 @@ impl<'a> Exchange<'a> {
             audience: None,
             scope: None,
         }
+    }
+}
+
+/// A publisher for `client_id` that requires repository `me/repo`.
+fn publisher_with_scopes(client_id: &str, scopes: &str) -> TrustedPublisher {
+    TrustedPublisher {
+        id: Uuid::now_v7(),
+        issuer: TrustedIssuer::GitHub,
+        client_id: client_id.into(),
+        claims: [("repository".to_string(), "me/repo".to_string())].into(),
+        scopes: scopes.parse().unwrap(),
+        lifetime: Duration::from_secs(600),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -162,6 +182,34 @@ async fn excessive_scope_is_invalid_scope() {
     request.scope = Some("publish admin");
     let (status, body) = exchange(&app, &request).await;
     assert_invalid_grant(status, &body);
+
+    // Excess admin scopes are denied
+    app.register_client(
+        "pkg-admin",
+        "pkg.example.com",
+        "Package registry (admin)",
+        true,
+    )
+    .await;
+
+    app.state
+        .db
+        .trusted_publishers()
+        .store(&publisher_with_scopes(
+            "pkg-bad",
+            "publish bastion:admin:clients",
+        ))
+        .await
+        .unwrap();
+    let token = issuer.token(AUDIENCE, "scope-admin");
+    let mut request = Exchange::new(&token);
+    request.scope = Some("publish bastion:admin:clients");
+    let (status, body) = exchange(&app, &request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({ "error": "invalid_scope", "error_description": "invalid scope" })
+    );
 }
 
 /// Whatever is wrong, a refused caller sees the same status and the same body, so

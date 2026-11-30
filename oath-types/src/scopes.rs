@@ -41,8 +41,7 @@ impl Scope {
     /// # Safety
     ///
     /// "openid" is a valid scope token.
-    #[allow(unsafe_code)]
-    pub const OPENID: Self = unsafe { Self::unchecked_new("openid") };
+    pub const OPENID: Self = Self::from_static("openid");
 
     /// `email`: the ID token and `userinfo` also carry the user's email address.
     ///
@@ -52,18 +51,7 @@ impl Scope {
     /// # Safety
     ///
     /// "email" is a valid scope token.
-    #[allow(unsafe_code)]
-    pub const EMAIL: Self = unsafe { Self::unchecked_new("email") };
-
-    /// Create a [`Scope`] from a string without validating it against the RFC 6749 §3.3 charset.
-    ///
-    /// # Safety
-    ///
-    /// Panics if `value` contains characters outside the RFC 6749 §3.3 charset.
-    #[allow(unsafe_code)]
-    pub const unsafe fn unchecked_new(value: &'static str) -> Self {
-        Self(Cow::Borrowed(value))
-    }
+    pub const EMAIL: Self = Self::from_static("email");
 
     /// What the scope lets a client do, as the consent page tells the user.
     pub fn description(&self) -> Option<&'static str> {
@@ -88,20 +76,48 @@ impl Scope {
     /// input. Intended for compile-time-known literals where the input is
     /// trusted.
     ///
+    /// This is a `const fn`, so a scope defined as a `const` is checked when the crate is
+    /// compiled: an invalid literal is a compile error, not a panic at run time.
+    ///
+    /// ```
+    /// # use oath_types::Scope;
+    /// const PUBLISH: Scope = Scope::from_static("publish:library");
+    /// assert_eq!(PUBLISH.as_str(), "publish:library");
+    /// ```
+    ///
     /// # Panics
     ///
-    /// Panics if `value` contains characters outside the RFC 6749 §3.3 charset.
-    pub fn from_static(value: &'static str) -> Self {
-        match Self::new(Cow::Borrowed(value)) {
-            Ok(scope) => scope,
-            Err(err) => panic!("invalid scope {value:?}: {err}"),
+    /// Panics if `value` is empty, or contains characters outside the RFC 6749 §3.3 charset.
+    pub const fn from_static(value: &'static str) -> Self {
+        if !is_valid_token(value) {
+            panic!(
+                "invalid scope token: it must not be empty, and must be printable ASCII \
+                 without space, quote or backslash (RFC 6749 section 3.3)"
+            );
         }
+        Self(Cow::Borrowed(value))
     }
 
     /// The underlying scope-token text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `s` is a valid scope token, in a form usable at compile time.
+const fn is_valid_token(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        if !matches!(bytes[i], 0x21 | 0x23..=0x5B | 0x5D..=0x7E) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn validate(s: &str) -> Result<(), ScopeError> {
@@ -311,6 +327,20 @@ mod tests {
     fn from_static_panics_on_invalid() {
         let result = std::panic::catch_unwind(|| Scope::from_static("has space"));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn from_static_is_usable_in_a_const_and_agrees_with_new() {
+        const OK: Scope = Scope::from_static("bastion:account");
+        assert_eq!(Scope::new("bastion:account").unwrap(), OK);
+
+        for bad in ["", " ", "a b", "with\"quote", "back\\slash", "caf\u{e9}"] {
+            assert!(Scope::new(bad.to_owned()).is_err(), "{bad:?}");
+            assert!(
+                std::panic::catch_unwind(|| Scope::from_static(bad)).is_err(),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

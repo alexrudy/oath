@@ -7,6 +7,7 @@ use crate::{
     models::TrustedIssuer,
     oauth::trust::ExpectedParameters,
 };
+use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -43,6 +44,9 @@ pub struct Config {
 
     /// Console and file logging
     pub tracing: oath_tracing::TracingConfig,
+
+    /// Bootstrap new accounts locally
+    pub bootstrap: BootstrapConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that
@@ -452,6 +456,29 @@ impl Default for TrustedIssuerConfig {
 pub struct TrustedPublishingConfig {
     /// Map of trusted issuers to their configuration.
     pub issuers: HashMap<TrustedIssuer, TrustedIssuerConfig>,
+}
+
+/// Configuration for the bootstrap process, which is used to create the initial
+/// admin client and token file when the database is empty.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootstrapConfig {
+    pub enabled: bool,
+    pub token_file: String,
+    pub scopes: ScopeSet,
+    pub ttl: Duration,
+}
+
+impl Default for BootstrapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            token_file: String::from("bastion.token"),
+            scopes: "bastion:admin:clients bastion:admin:accounts"
+                .parse()
+                .unwrap(),
+            ttl: Duration::from_hours(1),
+        }
+    }
 }
 
 #[cfg(test)]

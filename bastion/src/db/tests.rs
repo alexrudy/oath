@@ -1,8 +1,6 @@
 //! Tests for the database foundation: migrations, the entity schema, and the
 //! Toasty behaviors the repositories will rely on.
 
-use serde_json::json;
-use toasty::Json;
 use toasty_core::driver::operation::TransactionMode;
 use uuid::Uuid;
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PasskeyRegistration};
@@ -19,6 +17,7 @@ async fn migrated() -> Database {
     database
 }
 
+#[allow(dead_code)]
 fn account(email: &str) -> AccountRow {
     AccountRow {
         id: Uuid::now_v7(),

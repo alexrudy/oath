@@ -24,7 +24,7 @@ pub use authorizations::Authorizations;
 pub use clients::Clients;
 pub use grants::Grants;
 pub use keys::{Keys, WebKeys};
-pub use outbox::{Outbox, SentMessage};
+pub use outbox::Outbox;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use revoked_tokens::RevokedTokens;
 pub use sessions::Sessions;

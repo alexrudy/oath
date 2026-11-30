@@ -538,6 +538,7 @@ dependencies = [
  "storage",
  "storage-driver",
  "tempfile",
+ "test-log",
  "thiserror 2.0.21",
  "time",
  "toasty",

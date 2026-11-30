@@ -88,6 +88,10 @@ test-crate crate *args:
 test-interop *args:
     cargo +{{ rust }} nextest run -p oath-interop {{ args }}
 
+[env("RUST_LOG", "axum=trace,oath_redirect=trace,toasty=info,oath=trace,bastion=trace,debug")]
+test-bastion *args:
+    cargo +{{ rust }} nextest run -p bastion --features tls-ring,testing {{ args }}
+
 # Run coverage tests (single TLS backend, see `tls`)
 coverage:
     cargo +{{ rust }} tarpaulin -o html --workspace --features {{ features }}

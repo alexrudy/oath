@@ -574,7 +574,9 @@ async fn refresh() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let provider = idp.provider(Idp::CONFIDENTIAL.client_id).await;
     idp.browser_login().await;
-    let (tokens, _) = idp.authorize(&provider, "openid email").await;
+    let (tokens, _) = idp
+        .authorize(&provider, "openid email bastion:account")
+        .await;
 
     let client_for = |tokens: &oath_types::token::TokenSet| {
         let (auth, strategy) = RefreshStrategy::from_token_set(tokens.clone()).unwrap();

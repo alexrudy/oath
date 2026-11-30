@@ -3,6 +3,7 @@
 //! token endpoint answers with the error codes RFC 6749 names.
 
 use axum::http::{StatusCode, header};
+use axum_test::TestResponse;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
@@ -169,6 +170,71 @@ async fn a_registered_redirect_keeps_its_own_query() {
 }
 
 #[tokio::test]
+async fn authorize_rejects_admin_scopes() {
+    let (app, _) = app().await;
+    let redirect = "https://app.example.com/callback?tenant=a";
+
+    let query = [
+        ("response_type", "code"),
+        ("client_id", "web-app"),
+        ("redirect_uri", redirect),
+        ("scope", "openid bastion:admin:clients bastion:account"),
+        ("state", "state-xyz"),
+    ];
+
+    let response = app
+        .server
+        .get("/api/oauth/authorize")
+        .add_query_params(&query)
+        .await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn consent_rejects_admin_scopes() {
+    let (app, _) = app().await;
+    let redirect = "https://app.example.com/callback?tenant=a";
+    let csrf = app.csrf();
+
+    let response = app
+        .server
+        .post("/authorize")
+        .form(&Consent {
+            client_id: "web-app",
+            redirect_uri: redirect,
+            scope: "openid bastion:admin:clients bastion:account",
+            state: "state-xyz",
+            action: "allow",
+            csrf: &csrf,
+        })
+        .await;
+
+    // Error URL should be redirected to client
+    assert!(
+        response.status_code().is_redirection(),
+        "{}",
+        response.text()
+    );
+
+    let location = response.header(header::LOCATION);
+    let location = location.to_str().unwrap();
+
+    assert!(location.starts_with(REDIRECT), "{location}");
+    assert_eq!(
+        query_param(location, "error").as_deref(),
+        Some("access_denied")
+    );
+    assert_eq!(query_param(location, "state").as_deref(), Some("state-xyz"));
+    assert_eq!(query_param(location, "code"), None);
+}
+
+#[tokio::test]
 async fn denying_consent_tells_the_client() {
     let (app, _) = app().await;
     let csrf = app.csrf();
@@ -207,12 +273,104 @@ async fn denying_consent_tells_the_client() {
     );
 }
 
+async fn authorization_code_with_scope(
+    app: &TestApp,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: &str,
+) -> String {
+    let authorize = app
+        .server
+        .get("/api/oauth/authorize")
+        .add_query_params([
+            ("response_type", "code"),
+            ("client_id", client_id),
+            ("redirect_uri", redirect_uri),
+            ("scope", scope),
+        ])
+        .await;
+    let location = authorize.header(header::LOCATION);
+    query_param(location.to_str().unwrap(), "code").expect("authorization code in redirect")
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn authorization_code_cant_issue_reserved_scopes() {
+    let (app, _) = app().await;
+    let response = app
+        .server
+        .get("/api/oauth/authorize")
+        .add_query_params([
+            ("response_type", "code"),
+            ("client_id", "web-app"),
+            ("redirect_uri", REDIRECT),
+            ("scope", "openid bastion:admin:clients"),
+        ])
+        .await;
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+}
+
 #[derive(Serialize)]
 struct RefreshBody<'a> {
     grant_type: &'a str,
     refresh_token: &'a str,
     client_id: &'a str,
     client_secret: &'a str,
+    scope: &'a str,
+}
+
+async fn refresh_with_scope(
+    app: &TestApp,
+    secret: &str,
+    refresh_token: &str,
+    scope: &str,
+) -> TestResponse {
+    app.server
+        .post("/api/oauth/token")
+        .form(&RefreshBody {
+            grant_type: "refresh_token",
+            refresh_token,
+            client_id: "web-app",
+            client_secret: &secret,
+            scope,
+        })
+        .await
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn a_refresh_cant_widen_scopes() {
+    let (app, secret) = app().await;
+    let code = authorization_code_with_scope(&app, "web-app", REDIRECT, "openid").await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+
+    let refresh_token = tokens["refresh_token"].as_str().unwrap();
+
+    let response = refresh_with_scope(&app, &secret, refresh_token, "openid another-scope").await;
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+#[test_log::test]
+async fn a_refresh_cant_issue_reserved_scopes() {
+    let (app, secret) = app().await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+
+    let refresh_token = tokens["refresh_token"].as_str().unwrap();
+
+    let response = refresh_with_scope(
+        &app,
+        &secret,
+        refresh_token,
+        "openid bastion:admin:accounts",
+    )
+    .await;
+    assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -232,6 +390,7 @@ async fn a_spent_refresh_token_is_an_invalid_grant() {
                 refresh_token,
                 client_id: "web-app",
                 client_secret: &secret,
+                scope: "openid",
             })
             .await
     };
@@ -252,6 +411,7 @@ async fn a_spent_refresh_token_is_an_invalid_grant() {
             refresh_token: "not.a.token",
             client_id: "web-app",
             client_secret: &secret,
+            scope: "openid",
         })
         .await;
     let body: Value = garbage.json();

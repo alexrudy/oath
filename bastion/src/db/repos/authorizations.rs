@@ -4,7 +4,8 @@ use crate::db::entities::{AccountRow, AuthorizationRow};
 use crate::db::{Database, scope, time};
 use crate::error::{Error, Result};
 use crate::models::Authorization;
-use oath_types::{Scope, ScopeSet};
+use crate::scope::BastionScopeSet as _;
+use oath_types::ScopeSet;
 
 /// The applications each account has authorized.
 ///
@@ -81,6 +82,11 @@ impl<'a> Authorizations<'a> {
         } else {
             scopes.clone()
         };
+        if let Some(reserved) = &created_scopes.reserved() {
+            tracing::warn!("Attempted to grant reserved scope: {}", reserved);
+            return Err(Error::forbidden());
+        }
+
         let last_used = time::to_db(new.last_used);
 
         let row = AuthorizationRow::upsert_by_account_id_and_client_id(account_id, client_id)
@@ -168,7 +174,6 @@ fn authorization_from_row(row: &AuthorizationRow) -> Result<Authorization> {
 
 #[cfg(test)]
 mod tests {
-    use oath_types::scopes::ScopeError;
 
     use super::*;
     use crate::models::Account;

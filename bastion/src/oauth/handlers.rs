@@ -7,6 +7,7 @@ use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
 use crate::oauth::flows::GrantParameters;
+use crate::scope::BastionScopeSet as _;
 use crate::server::AppState;
 use axum::extract::OriginalUri;
 use axum::extract::rejection::FormRejection;
@@ -41,7 +42,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Handles the authorization code flow. The user must be authenticated
 /// before accessing this endpoint.
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip(state, user, uri))]
 pub async fn authorize(
     State(state): State<AppState>,
     user: Option<AuthenticatedUser>,
@@ -63,6 +64,17 @@ pub async fn authorize(
     if let Err(error_msg) = req.validate() {
         tracing::warn!(error = %error_msg, "Invalid authorization request");
         return Ok((StatusCode::BAD_REQUEST, error_msg).into_response());
+    }
+
+    if let Some(scopes) = &req.scope {
+        if let Some(reserved) = scopes.reserved() {
+            tracing::warn!("reserved scopes: {:?}", reserved);
+            return Ok((
+                StatusCode::BAD_REQUEST,
+                "reserved scopes are not allowed".to_string(),
+            )
+                .into_response());
+        }
     }
 
     // Never redirect to a URI that isn't the client's, not even with an error.
@@ -500,12 +512,25 @@ async fn handle_refresh_token_grant(
     }
     let sub = account.id.to_string();
 
+    let scope = match (claims.scope.as_ref(), req.scope.as_ref()) {
+        (Some(claimed), Some(requested)) => {
+            if !claimed.permits_scope_set(requested) {
+                return Err(OAuthError::builder(OAuthErrorCode::InvalidScope)
+                    .client_id(&claims.aud)
+                    .context("scope not permitted")
+                    .build()
+                    .into());
+            }
+            Some(requested)
+        }
+        _ => claims.scope.as_ref(),
+    };
+
     // Generate new token pair
-    let token_pair = state.token_manager.generate_token_pair(
-        sub.clone(),
-        claims.aud.clone(),
-        claims.scope.clone(),
-    )?;
+    let token_pair =
+        state
+            .token_manager
+            .generate_token_pair(sub.clone(), claims.aud.clone(), scope.cloned())?;
 
     // Re-issue an ID token when openid scope is present (no nonce on refresh)
     let id_token = build_id_token(

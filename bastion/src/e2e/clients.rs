@@ -106,6 +106,24 @@ async fn a_registered_client_is_never_replaced() {
     );
 }
 
+/// Registering a client with administrator scopes would allow those tokens to be minted.
+#[tokio::test]
+async fn client_with_admin_scopes_is_rejected() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+
+    let mut registration = registration("app");
+    registration["scope"] = "openid bastion:admin:clients".into();
+
+    let client = app
+        .server
+        .post("/api/client/register")
+        .json(&registration)
+        .await;
+    assert_eq!(client.status_code(), StatusCode::CREATED);
+}
+
 /// The page tells the user what each scope Bastion interprets lets the client do,
 /// and can only name the rest, which are the client's own.
 #[tokio::test]
