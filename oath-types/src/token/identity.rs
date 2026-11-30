@@ -12,6 +12,14 @@ pub enum Audience {
 }
 
 impl Audience {
+    /// Whether `audience` is the audience, or one of them.
+    pub fn contains(&self, audience: &str) -> bool {
+        match self {
+            Audience::One(one) => one == audience,
+            Audience::Many(many) => many.iter().any(|one| one == audience),
+        }
+    }
+
     /// Converts the audience to a vector of strings.
     pub fn into_vec(self) -> Vec<String> {
         match self {

@@ -1,8 +1,9 @@
-//! JWT parameters which are scalar-only.
+//! JWT parameters which are scalar-only, but for `aud`, which may also be a list.
 
 use std::{collections::BTreeMap, fmt};
 
 use jiff::Timestamp;
+use oath_types::token::Audience;
 use serde::{Deserialize, Serialize};
 
 /// A scalar value that can be serialized as a JSON value.
@@ -98,14 +99,72 @@ impl TryFrom<serde_json::Value> for ScalarValue {
     }
 }
 
+/// The claim that may be a list (RFC 7519 section 4.1.3).
+const AUDIENCE: &str = "aud";
+
 /// A map of actual parameters for a token.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Parameters(BTreeMap<String, ScalarValue>);
+#[serde(
+    try_from = "BTreeMap<String, serde_json::Value>",
+    into = "BTreeMap<String, serde_json::Value>"
+)]
+pub struct Parameters {
+    claims: BTreeMap<String, ScalarValue>,
+    audience: Option<Audience>,
+}
 
 impl Parameters {
-    /// Returns the value of the parameter with the given name, if it exists.
+    /// Returns the value of the parameter with the given name, if it exists and is a scalar.
+    /// An `aud` which is a list is not: see [`Parameters::audience`].
     pub fn get(&self, name: &str) -> Option<&ScalarValue> {
-        self.0.get(name)
+        self.claims.get(name)
+    }
+
+    /// The token's `aud`, if it names any.
+    pub fn audience(&self) -> Option<&Audience> {
+        self.audience.as_ref()
+    }
+}
+
+/// A claim that is neither scalar nor an `aud` list.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("claim {0:?} has an unsupported value")]
+pub struct UnsupportedClaim(String);
+
+impl TryFrom<BTreeMap<String, serde_json::Value>> for Parameters {
+    type Error = UnsupportedClaim;
+
+    fn try_from(values: BTreeMap<String, serde_json::Value>) -> Result<Self, Self::Error> {
+        let mut claims = BTreeMap::new();
+        let mut audience = None;
+        for (name, value) in values {
+            if name == AUDIENCE && !value.is_null() {
+                let parsed: Audience = serde_json::from_value(value.clone())
+                    .map_err(|_| UnsupportedClaim(name.clone()))?;
+                let is_list = matches!(parsed, Audience::Many(_));
+                audience = Some(parsed);
+                if is_list {
+                    continue;
+                }
+            }
+            let value = ScalarValue::try_from(value).map_err(|_| UnsupportedClaim(name.clone()))?;
+            claims.insert(name, value);
+        }
+        Ok(Self { claims, audience })
+    }
+}
+
+impl From<Parameters> for BTreeMap<String, serde_json::Value> {
+    fn from(parameters: Parameters) -> Self {
+        let mut values: Self = parameters
+            .claims
+            .into_iter()
+            .map(|(name, value)| (name, value.into()))
+            .collect();
+        if let Some(Audience::Many(many)) = parameters.audience {
+            values.insert(AUDIENCE.into(), many.into());
+        }
+        values
     }
 }
 
@@ -140,6 +199,32 @@ mod tests {
         assert!(parameters(json!({ "groups": ["a", "b"] })).is_err());
         assert!(parameters(json!({ "nested": { "a": 1 } })).is_err());
         assert!(parameters(json!(["not", "an", "object"])).is_err());
+    }
+
+    #[test]
+    fn only_the_audience_may_be_a_list() {
+        for aud in [json!("one"), json!(["one", "two"])] {
+            let original = json!({ "aud": aud, "sub": "me" });
+            let params = parameters(original.clone()).unwrap();
+            assert!(params.audience().unwrap().contains("one"));
+            assert_eq!(serde_json::to_value(&params).unwrap(), original);
+        }
+
+        // A single audience is still a claim like any other.
+        let one = parameters(json!({ "aud": "one" })).unwrap();
+        assert_eq!(one.get("aud"), Some(&"one".into()));
+        let many = parameters(json!({ "aud": ["one"] })).unwrap();
+        assert_eq!(many.get("aud"), None);
+
+        assert!(
+            parameters(json!({ "aud": null }))
+                .unwrap()
+                .audience()
+                .is_none()
+        );
+        for bad in [json!(1), json!(["one", 2]), json!({ "a": 1 })] {
+            assert!(parameters(json!({ "aud": bad })).is_err(), "{bad}");
+        }
     }
 
     #[test]

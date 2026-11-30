@@ -67,7 +67,8 @@ backend = "Database"
 # letters, digits, `-` and `_`). Publishers refer to it by that name, so don't
 # give an existing name to a different issuer. `iss` must be exactly what the
 # issuer's tokens carry. Its tokens must have `jti`, `sub`, `iat`, `nbf`, `exp`
-# and a single string `aud`.
+# and `aud` (a string, or a list that includes this server). Every other claim
+# must be a string, number, boolean or null.
 #
 # [trusted.issuers.my-gitlab]
 # iss = "https://gitlab.example.com"

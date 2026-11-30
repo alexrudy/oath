@@ -832,15 +832,15 @@ impl OIDCValidator {
             ));
         }
 
+        // A list need only include us (RFC 7519 section 4.1.3).
         let aud = parameters
-            .get("aud")
-            .and_then(|aud| aud.as_str())
+            .audience()
             .ok_or_else(|| OIDCError::MissingClaim("aud"))?;
 
-        if aud != audience {
+        if !aud.contains(audience) {
             return Err(OIDCError::InvalidClaim(
                 "aud",
-                format!("recieved {} does not match {}", aud, audience),
+                format!("recieved {:?} does not include {}", aud, audience),
             ));
         }
 
@@ -940,6 +940,7 @@ impl ExpectedParameters {
 mod tests {
     use super::*;
     use crate::config::GITHUB_ISS;
+    use serde_json::json;
 
     use crate::{
         models::keys::PEMKey,
@@ -1371,6 +1372,35 @@ mod tests {
 
         for (name, token) in cases {
             let error = fx.mint(&token, None).await.expect_err(name);
+            assert_bare_invalid_grant(&error);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_audience_list_must_include_bastion() {
+        let fx = Fixture::new().await;
+        let with_audience = |aud: serde_json::Value, jti: &str| {
+            let mut claims = fx.issuer.claims(&fx.audience, jti);
+            claims["aud"] = aud;
+            fx.issuer.sign(claims)
+        };
+        let ours = fx.audience.as_str();
+        let theirs = "https://someone-else";
+
+        for (jti, aud) in [("only", json!([ours])), ("among", json!([theirs, ours]))] {
+            fx.mint(&with_audience(aud, jti), None).await.expect(jti);
+        }
+
+        for (why, aud) in [
+            ("not among them", json!([theirs, "https://another"])),
+            ("empty", json!([])),
+            ("not all strings", json!([ours, 1])),
+            ("not a string", json!(1)),
+        ] {
+            let error = fx
+                .mint(&with_audience(aud, why), None)
+                .await
+                .expect_err(why);
             assert_bare_invalid_grant(&error);
         }
     }
