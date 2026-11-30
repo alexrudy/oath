@@ -329,7 +329,7 @@ impl EditPublisherForm {
         }
 
         if let Some(reserved) = scopes.reserved() {
-            return Err(format!("Reserved scope {reserved} is not allowed").into());
+            return Err(format!("Reserved scope {reserved} is not allowed"));
         }
 
         let lifetime = LIFETIME_PARSER

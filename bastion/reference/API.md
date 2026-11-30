@@ -1,0 +1,294 @@
+# Bastion API
+
+An overview of every HTTP endpoint Bastion serves or is planned to serve. Each endpoint is marked:
+
+- **Exists**: implemented today.
+- **Proposed**: planned, and not yet implemented. Names and shapes may still change. See
+  `reference/Bastion API Bootstrap and Local Token.md` for the reasoning.
+- **Changes**: exists, but its authentication or behaviour is planned to change.
+
+Scopes named below are defined in [SCOPES.md](SCOPES.md).
+
+## Conventions
+
+### Surfaces
+
+| Surface | Paths | Clients | Format |
+|---|---|---|---|
+| **OAuth / OIDC protocol** | `/authorize`, `/api/oauth/*`, `/.well-known/*` | Relying parties, resource servers, CI jobs | RFC 6749 forms and JSON |
+| **JSON API** | `/api/*` | Scripts, tools, and the Bastion web UI | JSON |
+| **Web UI** | everything else (`/login`, `/account/...`, `/clients/...`) | Browsers | HTML, HTMX fragments, forms |
+
+The web UI is not a stable API. The OAuth protocol endpoints are standards-defined. The JSON API
+is the supported way to automate Bastion.
+
+### Authentication
+
+Four kinds of caller exist. An endpoint accepts one or more of them.
+
+| Caller | Credential | Used for |
+|---|---|---|
+| **Session** | Encrypted `bastion-id` cookie, set at login | People using the web UI (and the JSON API from it) |
+| **Bearer: user** | `Authorization: Bearer <access token>`, `sub` is an account id | An OAuth client acting for the person who authorized it |
+| **Bearer: workload** | Same header, `sub` is `workload:{issuer}:{id}` | A trusted publisher's CI job |
+| **Bearer: local** | Same header, `sub` is `local:bootstrap`. Proposed | A script on the same machine as Bastion, using the token file |
+| **Client** | HTTP Basic (`client_secret_basic`) or `client_id`/`client_secret` in the form body | An OAuth client acting as itself |
+
+Rules:
+
+- A bearer token is always held to a scope (see [SCOPES.md](SCOPES.md)). A session is held to
+  the account's own rights (an `admin` flag), not to scopes.
+- A credential that is present and bad is an error, never a silent fallback to another credential.
+  (**Changes**: today a bad bearer falls back to the cookie on some routes.)
+- An endpoint that takes a bearer token never needs a CSRF token. Cookie-authenticated endpoints
+  that change state need one, or a JSON `Content-Type`, which a cross-site form cannot send.
+- Everything under `/api` answers errors with JSON (below). Other paths answer with HTML, or a
+  redirect to `/login?return_to=...` when unauthenticated.
+
+### Errors
+
+`/api` errors are JSON, in the OAuth error shape:
+
+```json
+{ "error": "invalid_scope", "error_description": "invalid scope" }
+```
+
+The description says what *kind* of failure it was, never which internal check failed. Statuses:
+
+| Status | Meaning |
+|---|---|
+| `400` | Malformed request, or an OAuth error such as `invalid_grant` or `invalid_scope` |
+| `401` | No credential, or a bad one. Carries `WWW-Authenticate` (`Bearer`, with `error="invalid_token"` if one was presented, or `Basic` for client authentication) |
+| `403` | Authenticated, but not allowed. For a bearer, `WWW-Authenticate: Bearer error="insufficient_scope"` |
+| `404` | No such resource |
+| `409` | The resource already exists. **Proposed** for client and account creation (today a generic error) |
+
+### Base URL
+
+The issuer (`oauth.issuer`) is the public origin, for example `https://idp.example.com`. All paths
+below are relative to it. The web UI and the API share an origin.
+
+---
+
+## 1. OAuth 2.0 and OpenID Connect
+
+Discovery lists these endpoints, so clients should use discovery and not hard-code paths.
+
+### Discovery
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /.well-known/openid-configuration` | Exists | none | OIDC discovery document |
+| `GET /.well-known/oauth-authorization-server` | Exists | none | RFC 8414 metadata, the same document |
+| `GET /.well-known/jwks.json` | Exists | none | The signing key as a JWK Set (RS256) |
+
+Advertised today: `code` response type; `authorization_code` and `refresh_token` grants;
+`client_secret_basic`, `client_secret_post` and `none` token endpoint auth; PKCE `S256` and
+`plain`; scopes `openid` and `email`. **Proposed** additions: the token-exchange grant (already
+handled by the token endpoint, not yet advertised), and `bastion:account` in `scopes_supported`.
+The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
+
+### Authorization
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page |
+| `POST /authorize` | Exists | Session, CSRF | Consent form: `action=allow` or deny, plus the request's own parameters |
+| `GET /api/oauth/authorize` | Exists | Session | Same flow without the consent page: authorizes and redirects. Redirects to `/login` if there is no session. **Changes**: should require a session explicitly, and refuse reserved scopes |
+
+Request parameters: `response_type=code`, `client_id`, `redirect_uri` (must match the client's
+registered domain), `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`.
+
+Success redirects to `redirect_uri?code=...&state=...`. Errors that are safe to redirect carry
+`error` and `error_description`. An invalid `client_id` or `redirect_uri` is shown to the user and
+never redirected to.
+
+**Proposed**: a request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused with
+`invalid_scope`.
+
+### Token
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/oauth/token` | Exists | Client (confidential), or none (public) | Form-encoded, per RFC 6749 §4 |
+
+Grants:
+
+| `grant_type` | Status | Result |
+|---|---|---|
+| `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified |
+| `refresh_token` | Exists | New access token. A request may narrow the scope, never widen it |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
+| `client_credentials` | Not supported | Answers `unsupported_grant_type` |
+| `urn:ietf:params:oauth:grant-type:device_code` | Not supported | |
+
+Response (`200`):
+
+```json
+{
+  "access_token": "eyJ...",
+  "token_type": "Bearer",
+  "expires_in": 43200,
+  "refresh_token": "eyJ...",
+  "id_token": "eyJ...",
+  "scope": "openid email"
+}
+```
+
+### Token management and user info
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/oauth/revoke` | Exists | Client (public clients allowed) | RFC 7009. Body: `token`, optional `token_type_hint`. Answers `200` |
+| `POST /api/oauth/introspect` | Exists | Client (confidential only) | RFC 7662. Body: `token`. Returns `active` and claims |
+| `GET`, `POST /api/oauth/userinfo` | Exists | Bearer: user, scope `openid` | `sub`, and `email` and `email_verified` when `email` was granted. Also accepts `access_token` in a form body |
+
+### Trusted publishing (machine to machine)
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /api/trusted-publishing/audience` | Exists | none | The audience string a CI job must request in its external OIDC token |
+| `POST /api/oauth/token` (token-exchange grant) | Exists | none (the external token is the credential) | See above |
+
+---
+
+## 2. Registration and login
+
+### Browser flows (HTML)
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /login`, `POST /login` | Exists | none, CSRF | Password or passkey sign-in. Sets the session cookie |
+| `GET /logout` | Exists | Session | Clears the cookie, then redirects |
+| `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset |
+| `GET /set-password`, `POST /set-password` | Exists | Session | Set a password on the signed-in account |
+| `GET /new-passkey` | Exists | Session | Starts adding a passkey |
+| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |
+
+### WebAuthn ceremonies (JSON, browser only)
+
+These need an authenticator in a browser, so they are **cookie-only** and are not part of the
+scripted API.
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/auth/begin` | Exists | none | Starts passkey authentication. Body: `email`, optional `returnTo` |
+| `POST /api/auth/finish` | Exists | none | Completes it, sets the session cookie |
+| `POST /api/register/begin` | Exists | The link token and code | Starts passkey registration |
+| `POST /api/register/finish` | Exists | The link token | Completes it |
+| `POST /api/logout` | Exists | Session | Clears the cookie. `204` |
+
+### Scripted registration (JSON)
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/register/{token}` | **Proposed** | The link token | The JSON form of `POST /register/{token}` for a **password** account. Body: `{ "email", "password", "code"? }`. Runs the same logic as the form (token lookup, expiry, `allow_password_accounts`, the emailed-code rule, password policy, consuming the link). No CSRF. Does **not** sign anyone in or set a cookie. Returns `{ "account", "email" }` |
+
+---
+
+## 3. Account self-service
+
+For the signed-in person, or a user's bearer token holding `bastion:account`. `{account}` is an
+account id, or `@me` for the caller's own account. An administrator session may name any account.
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /api/account/{account}/info` | Exists | Session. **Changes**: or bearer `bastion:account` | Email, passkey count, admin flag |
+| `GET /api/account/authorizations` | Exists | Session. **Changes**: or bearer `bastion:account` | The OAuth clients this account authorized: id, client, granted, last used, scopes |
+| `GET /api/account/passkeys` | Exists | Session. **Changes**: or bearer `bastion:account` | Registered passkeys |
+| `POST /api/account/{account}/authorizations/revoke` | Exists | Session. **Changes**: or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
+
+Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
+/account/{account}/authorizations/{id}`, `DELETE /account/{account}/passkeys/{id}`, `DELETE
+/account/{account}/password`) are session-only and not part of the API.
+
+---
+
+## 4. Administration
+
+Callers: an **administrator session**, or a **local** bearer token ([SCOPES.md](SCOPES.md))
+holding the scope in the table. A user bearer token, whatever its scope, is never accepted: the
+admin scopes cannot be granted to one.
+
+### Clients
+
+| Method and path | Status | Scope | Notes |
+|---|---|---|---|
+| `POST /api/client/register` | Exists | `bastion:admin:clients`. **Changes**: today any admin-account bearer is accepted unchecked | Body: `{ "client_id", "name", "domain", "confidential"? }`. `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. **Proposed**: `409` when the id is taken, and ids starting `bastion:` are refused |
+| `POST /api/clients` | Proposed | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
+| `PUT /api/clients/{id}` | Proposed | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with a different `domain` or type |
+| `GET /api/clients` | Proposed | `bastion:admin:clients` | List |
+| `GET /api/clients/{id}` | Proposed | `bastion:admin:clients` | Inspect, including its trusted publishers |
+| `DELETE /api/clients/{id}` | Proposed | `bastion:admin:clients` | Deletes the client and revokes its authorizations |
+| `POST /api/clients/{id}/secret` | Proposed | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
+
+### Trusted publishers
+
+Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs to a client.
+
+| Method and path | Status | Scope | Notes |
+|---|---|---|---|
+| `GET`, `POST /api/clients/{id}/trusted-publishers` | Proposed | `bastion:admin:clients` | List, create |
+| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Proposed | `bastion:admin:clients` | Inspect, change, remove. The scopes a publisher may mint may not include reserved scopes |
+| `GET /api/trusted-publishers/{pid}/activity` | Proposed | `bastion:admin:clients` | Exchange history, including rejections |
+
+### Accounts
+
+| Method and path | Status | Scope | Notes |
+|---|---|---|---|
+| `POST /api/accounts` | Proposed | `bastion:admin:accounts` | Body: `{ "email", "admin"?, "notify"? }`. Creates the account and a **registration link**. Returns `{ "account", "email", "token", "url", "code"? }`. `code` is present only when `allow_insecure` is off. Sends the mail unless `notify` is false. `409` if the email is taken |
+| `GET /api/accounts` | Proposed | `bastion:admin:accounts` | List |
+| `GET /api/accounts/{id}` | Proposed | `bastion:admin:accounts` | Inspect |
+| `POST /api/accounts/{id}/enable`, `.../disable` | Proposed | `bastion:admin:accounts` | Status. A disabled account's tokens stop working |
+| `POST /api/accounts/{id}/promote`, `.../demote` | Proposed | `bastion:admin:accounts` | Administrator flag. An administrator cannot demote the last administrator |
+| `POST /api/accounts/{id}/reset` | Proposed | `bastion:admin:accounts` | Body: `{ "credential": "passkey" or "password" }`. Creates a reset link |
+| `DELETE /api/accounts/{id}` | Proposed | `bastion:admin:accounts` | Deletes the account, its authorizations and its tokens |
+
+### Web equivalents (session only)
+
+`/clients`, `/clients/register`, `/clients/{id}/`, `/clients/{id}/publishers/...`, `/accounts`,
+`/new-registration`, `/reset/passkey`, `/reset/password`, and the HTMX toggles under
+`/account/{id}/...`. These serve the admin UI, render HTML, and carry CSRF tokens. They are not
+scripted.
+
+---
+
+## 5. Local access (bootstrap)
+
+Not an endpoint: a file. With `local_access.enabled = true`, Bastion writes a short-lived bearer
+token with the admin scopes to `local_access.token_file` (mode `0600`) and rewrites it before it
+expires. A script reads it and calls the administration endpoints above:
+
+```sh
+curl -X PUT "$BASTION/api/clients/ott" \
+  -H "Authorization: Bearer $(cat bastion.token)" \
+  -H "Content-Type: application/json" \
+  -d '{ "name": "ott", "domain": "127.0.0.1", "confidential": true }'
+```
+
+| Item | Status | Notes |
+|---|---|---|
+| `[local_access]` config and the token file | Proposed | Off by default |
+| `bastion token --scope ... --ttl ... [--output FILE]` | Proposed | Mints the same kind of token offline, for first boot or containers |
+| `local_access.require_local` | Proposed | Refuse the token unless the request comes from a loopback address. The address is taken from the connection, or from `Forwarded`, `X-Forwarded-For` or a trusted header, in the manner of `oath-redirect`'s origin extractors. Fails closed |
+
+---
+
+## 6. Other
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `GET /health` | Exists | none | Liveness. `200` |
+| `GET /` | Exists | none | Landing page |
+| `GET /static/{*path}` | Exists | none | Embedded assets |
+
+## Summary by caller
+
+| Caller | May use |
+|---|---|
+| Anyone | Discovery, JWKS, `/health`, `GET /api/trusted-publishing/audience`, `/login`, registration pages, the token-exchange grant |
+| Browser session | The web UI, WebAuthn ceremonies, `/authorize`, self-service and (as an administrator) administration |
+| OAuth client (confidential) | `/api/oauth/token`, `introspect`, `revoke` |
+| OAuth client's user bearer | `userinfo` (`openid`), and self-service with `bastion:account` |
+| Local script | Administration, with `bastion:admin:clients` and `bastion:admin:accounts` |
+| CI job | `GET /api/trusted-publishing/audience`, the token-exchange grant, `revoke` |

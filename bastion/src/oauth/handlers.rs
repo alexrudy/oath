@@ -66,15 +66,15 @@ pub async fn authorize(
         return Ok((StatusCode::BAD_REQUEST, error_msg).into_response());
     }
 
-    if let Some(scopes) = &req.scope {
-        if let Some(reserved) = scopes.reserved() {
-            tracing::warn!("reserved scopes: {:?}", reserved);
-            return Ok((
-                StatusCode::BAD_REQUEST,
-                "reserved scopes are not allowed".to_string(),
-            )
-                .into_response());
-        }
+    if let Some(scopes) = &req.scope
+        && let Some(reserved) = scopes.reserved()
+    {
+        tracing::warn!("reserved scopes: {:?}", reserved);
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            "reserved scopes are not allowed".to_string(),
+        )
+            .into_response());
     }
 
     // Never redirect to a URI that isn't the client's, not even with an error.

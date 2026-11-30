@@ -185,7 +185,7 @@ async fn authorize_rejects_admin_scopes() {
     let response = app
         .server
         .get("/api/oauth/authorize")
-        .add_query_params(&query)
+        .add_query_params(query)
         .await;
     assert_eq!(
         response.status_code(),
@@ -331,7 +331,7 @@ async fn refresh_with_scope(
             grant_type: "refresh_token",
             refresh_token,
             client_id: "web-app",
-            client_secret: &secret,
+            client_secret: secret,
             scope,
         })
         .await
