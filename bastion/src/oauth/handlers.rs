@@ -437,14 +437,7 @@ async fn handle_refresh_token_grant(
         .await?;
 
     // Re-issue an ID token when openid scope is present (no nonce on refresh)
-    let id_token = build_id_token(
-        state,
-        claims.scope.as_ref(),
-        &sub,
-        &claims.aud,
-        &account,
-        None,
-    )?;
+    let id_token = build_id_token(state, scope, &sub, &claims.aud, &account, None)?;
 
     tracing::info!("Refresh token exchanged for new tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
@@ -454,7 +447,7 @@ async fn handle_refresh_token_grant(
         expires_in,
         refresh_token: token_pair.refresh_token.map(|t| t.into_inner()),
         id_token,
-        scope: claims.scope.clone(),
+        scope: scope.cloned(),
         issued_token_type: None,
     }))
 }
