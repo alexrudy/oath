@@ -27,6 +27,7 @@ mod mail;
 mod passkey;
 mod registration;
 mod session;
+mod tailscale;
 mod token;
 mod trust;
 
@@ -40,5 +41,6 @@ pub use mail::MailOutboxRow;
 pub use passkey::PasskeyRow;
 pub use registration::RegistrationLinkRow;
 pub use session::{AuthSessionRow, RegistrationSessionRow};
+pub use tailscale::TailscaleIdentityRow;
 pub use token::TokenRow;
 pub use trust::{TrustedPublisherRow, TrustedTokenRow};

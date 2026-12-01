@@ -1,13 +1,13 @@
 use toasty::Deferred;
 use uuid::Uuid;
 
-use super::{AuthorizationRow, PasskeyRow};
+use super::{AuthorizationRow, PasskeyRow, TailscaleIdentityRow};
 
 /// A user account.
 ///
 /// Passkeys and authorizations live in their own tables and are attached to the
 /// domain [`Account`](crate::models::Account) when it is loaded. Deleting an
-/// account cascades to both (Toasty deletes `has_many` children).
+/// account cascades to all of them (Toasty deletes `has_many` children).
 ///
 /// Load the relations with `.include(AccountRow::fields().passkeys())`; reading
 /// an un-included relation with `.get()` panics.
@@ -37,4 +37,7 @@ pub struct AccountRow {
 
     #[has_many(pair = account)]
     pub authorizations: Deferred<Vec<AuthorizationRow>>,
+
+    #[has_many(pair = account)]
+    pub tailscale_identities: Deferred<Vec<TailscaleIdentityRow>>,
 }

@@ -14,3 +14,8 @@ snapshot_name = "0001_snapshot.toml"
 id = 4616993997390068197
 name = "0002_client_service_scopes.sql"
 snapshot_name = "0002_snapshot.toml"
+
+[[migrations]]
+id = 3151967329540191403
+name = "0003_tailscale_identities.sql"
+snapshot_name = "0003_snapshot.toml"

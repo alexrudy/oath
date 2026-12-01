@@ -30,6 +30,7 @@ fn account(email: &str) -> AccountRow {
         created_at: time::now(),
         passkeys: Default::default(),
         authorizations: Default::default(),
+        tailscale_identities: Default::default(),
     }
 }
 

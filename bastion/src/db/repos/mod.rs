@@ -17,6 +17,7 @@ mod keys;
 mod outbox;
 mod registration_links;
 mod sessions;
+mod tailscale;
 mod tokens;
 mod trust;
 
@@ -29,6 +30,9 @@ pub use keys::{Keys, WebKeys};
 pub use outbox::Outbox;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;
+// Used by the routes that link identities, which come later in this series.
+#[allow(unused_imports)]
+pub use tailscale::{LinkResult, TailscaleIdentities};
 pub use tokens::{Rotation, Tokens};
 pub use trust::{TrustedPublishers, TrustedTokens};
 
@@ -56,6 +60,11 @@ impl Database {
     /// Administrators' API tokens.
     pub fn api_tokens(&self) -> ApiTokens<'_> {
         ApiTokens::new(self)
+    }
+
+    /// The Tailscale identities that sign in to accounts.
+    pub fn tailscale(&self) -> TailscaleIdentities<'_> {
+        TailscaleIdentities::new(self)
     }
 
     /// The applications each account has authorized.
