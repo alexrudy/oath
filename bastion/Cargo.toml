@@ -84,6 +84,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 axum-test.workspace = true
+bastion-api = { workspace = true, features = ["client"] }
 oath-testing.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

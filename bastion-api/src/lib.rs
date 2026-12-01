@@ -4,8 +4,11 @@
 //! wire. `bastion/reference/API.md` describes the API itself.
 //!
 //! Requests can be serialized and responses deserialized, so that either end can use them.
+//! With the `client` feature, [`client`] sends them.
 
 mod accounts;
+#[cfg(feature = "client")]
+pub mod client;
 mod clients;
 mod ids;
 mod passwords;

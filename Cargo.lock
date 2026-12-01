@@ -568,12 +568,18 @@ name = "bastion-api"
 version = "0.11.0"
 dependencies = [
  "base64urlsafedata",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyperdriver",
  "jiff 1.0.3",
  "oath-types",
+ "percent-encoding",
  "secret",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tower",
  "utoipa",
  "uuid",
  "zeroize",

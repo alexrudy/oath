@@ -8,16 +8,35 @@ publish.workspace = true
 description = "The request and response types of Bastion's JSON API"
 
 [features]
+# A typed client for the API. It sends requests through a service given to it.
+client = [
+    "dep:http",
+    "dep:http-body",
+    "dep:http-body-util",
+    "dep:hyperdriver",
+    "dep:percent-encoding",
+    "dep:serde_json",
+    "dep:tower",
+]
 # `utoipa::ToSchema` for the types, for the server's OpenAPI document.
 utoipa = ["dep:utoipa", "oath-types/utoipa"]
 
 [dependencies]
 base64urlsafedata.workspace = true
+http = { workspace = true, optional = true }
+http-body = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+# Only for its `Body` type. Not the workspace's entry, whose features would make this
+# crate choose a TLS backend for a transport it does not have.
+hyperdriver = { version = "~0.12.3", default-features = false, optional = true }
 jiff = { workspace = true, features = ["serde", "alloc"] }
 oath-types.workspace = true
+percent-encoding = { workspace = true, optional = true }
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
+tower = { workspace = true, optional = true }
 utoipa = { workspace = true, features = ["uuid"], optional = true }
 uuid = { workspace = true, features = ["v7", "serde"] }
 zeroize.workspace = true
