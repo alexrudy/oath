@@ -2,6 +2,7 @@
 //! Toasty behaviors the repositories will rely on.
 
 use crate::models::AccountId;
+use crate::passwords::{GenerateSecret as _, HashSecret as _};
 use toasty_core::driver::operation::TransactionMode;
 use uuid::Uuid;
 use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PasskeyRegistration};

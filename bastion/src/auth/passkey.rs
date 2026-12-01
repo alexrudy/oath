@@ -361,6 +361,7 @@ impl PasskeyManager {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::passwords::{GenerateSecret as _, HashSecret as _};
 
     #[test]
     fn test_passkey_manager_creation() {

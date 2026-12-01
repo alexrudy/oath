@@ -1,6 +1,7 @@
 //! OAuth2 authorization code flow implementation
 
 use crate::models::AccountId;
+use crate::passwords::{GenerateSecret as _, HashSecret as _};
 use std::time::Duration;
 
 use crate::config::Config;

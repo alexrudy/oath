@@ -22,14 +22,20 @@ and you land on ott's profile page.
 ## What it does
 
 1. Copies the static configuration, `config/bastion.toml` and `config/ott.toml`, into the work
-   dir, and seeds Bastion through its own CLI: a confidential client for ott, and a
-   registration link for the user.
-2. Starts Bastion, then completes the registration (over HTTP, as the page would).
-3. Starts ott, with the client secret that was just issued, and lets it discover Bastion's
+   dir.
+2. Starts Bastion, which writes a short-lived administrative token to `bastion.token` in the
+   work dir (`[bootstrap]` in its configuration).
+3. Sets Bastion up over its API with that token, using `bastion-api`'s client: a confidential
+   client for ott, and the user's account, whose password registration it completes.
+4. Starts ott, with the client secret that was just issued, and lets it discover Bastion's
    endpoints and keys.
-4. For `up`, prints the banner and waits. For `smoke`, walks the login:
+5. For `up`, prints the banner and waits. For `smoke`, walks the login:
    sign in to Bastion, start at ott, consent, follow the callback, and check ott's profile
-   page shows the user. A replayed callback must be refused.
+   page shows the user. A replayed callback must be refused. So must registering a client
+   with no token (`401`) or with a token that only has `openid` (`403`).
+
+Bastion is killed when the tool stops, so it does not remove or revoke its token. The token
+expires within an hour, and the next run clears the work dir.
 
 ## Configuration
 
@@ -46,9 +52,9 @@ on a run is passed as an environment variable, which both servers apply over the
 | `OTT_PROVIDER__EXTERNAL_ORIGIN`, `OTT_PROVIDER__ENDPOINTS__ISSUER`, `OTT_SERVER__BIND_ADDR`, `OTT_TRACING__FILE__DIRECTORY` | the ports in use, the work dir |
 
 Variables you set yourself reach the servers too, and win over the file, but not over the
-ones above. For example, `BASTION_SITE__NAME="My IdP"` or `OTT_OATH__SCOPES="openid"`. (The
-demo settings in the files are load-bearing: the tool completes the registration itself, so
-turning off `allow_insecure`, which would require an emailed code, makes startup fail.)
+ones above. For example, `BASTION_SITE__NAME="My IdP"` or `OTT_OATH__SCOPES="openid"`.
+Some settings in the files are load-bearing: the tool needs the `[bootstrap]` token, in its
+default place, and a password account.
 
 ## Logging
 

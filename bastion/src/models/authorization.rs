@@ -1,6 +1,7 @@
 //! Authorization model for OAuth2 grants
 
 use crate::models::AccountId;
+use crate::passwords::HashSecret as _;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -199,6 +200,7 @@ impl OAuthClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::passwords::GenerateSecret as _;
 
     #[test]
     fn test_new_authorization() {

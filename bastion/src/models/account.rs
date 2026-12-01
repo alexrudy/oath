@@ -1,12 +1,13 @@
 //! Account model for Bastion OAuth2 provider
 
+pub use bastion_api::{AccountInfo, AccountStatus, PasskeyInfo};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use webauthn_rs::prelude::{AuthenticationResult, CredentialID, Passkey};
+use webauthn_rs::prelude::{AuthenticationResult, Passkey};
 
 use crate::error::{AuthError, AuthErrorKind, Result};
 use crate::models::AccountId;
-use crate::passwords::{Password, PasswordError, PasswordHash};
+use crate::passwords::{HashSecret as _, Password, PasswordError, PasswordHash};
 
 /// The canonical form of an email address.
 ///
@@ -140,23 +141,6 @@ impl Account {
     }
 }
 
-/// Status of an account
-#[derive(utoipa::ToSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AccountStatus {
-    /// Account is active and can be used
-    Active,
-
-    /// Account is disabled and cannot be used
-    Disabled,
-}
-
-impl AccountStatus {
-    pub fn is_active(&self) -> bool {
-        matches!(self, AccountStatus::Active)
-    }
-}
-
 /// A stored passkey with metadata
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredPasskey {
@@ -178,43 +162,6 @@ impl StoredPasskey {
             created_at: self.created_at,
         }
     }
-}
-
-/// Information we might show to the user
-#[derive(utoipa::ToSchema, Debug, Clone, Serialize, Deserialize)]
-pub struct PasskeyInfo {
-    /// Passkey credential ID
-    #[schema(value_type = String)]
-    pub id: CredentialID,
-
-    /// User-friendly name for this passkey
-    pub name: String,
-
-    /// When this passkey was registered
-    #[schema(value_type = String, format = DateTime)]
-    pub created_at: Timestamp,
-}
-
-/// An account, as the account administration API returns it
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct AccountInfo {
-    /// The account's id
-    pub id: AccountId,
-
-    /// Email address of the account
-    pub email: String,
-
-    /// Is this user an admin
-    pub admin: bool,
-
-    /// Account Status
-    pub status: AccountStatus,
-
-    /// Passkey Information
-    pub passkeys: Vec<PasskeyInfo>,
-
-    /// Password Information
-    pub password: bool,
 }
 
 #[cfg(test)]

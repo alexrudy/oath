@@ -23,6 +23,11 @@ origin = "http://localhost:3100"
 [oauth]
 issuer = "http://localhost:3100"
 
+# The server keeps a short-lived administrative token in `bastion.token`, beside the database.
+# oath-e2e reads it to set Bastion up over its API.
+[bootstrap]
+enabled = true
+
 # Password accounts, and registration links that need no emailed code: demo settings.
 [registration]
 allow_insecure = true

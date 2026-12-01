@@ -1,5 +1,6 @@
 //! HTML page and HTMX handlers for the consent page and OAuth client management
 use crate::models::PublisherId;
+use bastion_api::{ClaimRule, RegisterClientRequest};
 use std::time::Duration;
 
 use axum::Form;
@@ -24,9 +25,9 @@ use crate::oauth::trust::PublisherValues;
 use crate::scope::BastionScopeSet;
 use crate::server::AppState;
 use crate::views::{
-    AuthorizeView, ClaimRule, ClientSecretView, ClientView, ClientsView, EditPublisherView,
-    ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields, RegisterClientView,
-    RegisterPublisherView, ScopeInfo,
+    AuthorizeView, ClientSecretView, ClientView, ClientsView, EditPublisherView, ErrorView,
+    LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields, RegisterClientView, RegisterPublisherView,
+    ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -82,35 +83,42 @@ pub async fn hx_revoke_client(
 // Register Client Endpoints
 // ============================================================================
 
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct RegisterClientRequest {
-    pub client_id: String,
-    pub domain: String,
-    pub name: String,
+/// The client registration form: a [`RegisterClientRequest`] and the CSRF token.
+///
+/// The fields are repeated because `#[serde(flatten)]` breaks reading a `bool`
+/// from a urlencoded form.
+#[derive(Debug, Deserialize)]
+pub struct RegisterClientForm {
+    client_id: String,
+    domain: String,
+    name: String,
     #[serde(default)]
-    pub confidential: bool,
+    confidential: bool,
     #[serde(default)]
-    #[schema(ignore)]
     csrf: Option<String>,
 }
 
-/// Response returned after registering a client (the secret is shown only once).
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct RegisterClientResponse {
-    pub client_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_secret: Option<String>,
+impl From<RegisterClientForm> for RegisterClientRequest {
+    fn from(form: RegisterClientForm) -> Self {
+        Self {
+            client_id: form.client_id,
+            domain: form.domain,
+            name: form.name,
+            confidential: form.confidential,
+        }
+    }
 }
 
 pub async fn register_client_form(
     State(state): State<AppState>,
     user: AdminUser,
     csrf: CsrfToken,
-    Form(req): Form<RegisterClientRequest>,
+    Form(form): Form<RegisterClientForm>,
 ) -> Result<Response> {
-    if let Some(token) = &req.csrf {
+    if let Some(token) = &form.csrf {
         csrf.verify(token)?;
     }
+    let req = RegisterClientRequest::from(form);
 
     tracing::info!(account_id = %user.id(),
     client_id = %req.client_id,

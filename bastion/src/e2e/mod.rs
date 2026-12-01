@@ -9,6 +9,7 @@
 mod support;
 
 mod account;
+mod api_client;
 mod auth;
 mod authorize;
 mod bearer;

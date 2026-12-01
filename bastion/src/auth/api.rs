@@ -3,19 +3,23 @@
 
 use crate::auth::access::AccountsAdmin;
 use crate::auth::middleware::{AuthenticatedUser, cookie};
-use crate::auth::registration::{RegistrationLinkInfo, load_link};
+use crate::auth::registration::load_link;
 use crate::db::repos::Administered;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::account::{AccountInfo, normalize_email};
 use crate::models::{Account, AccountId, AccountStatus};
-use crate::passwords::{Passcode, Password};
+use crate::passwords::Passcode;
 use crate::server::AppState;
 use axum::extract::Path;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::Response;
 use axum::{Json, extract::State, response::IntoResponse};
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
+use bastion_api::{
+    CreateAccountRequest, Credential, LinkResponse, RegistrationLinkInfo, RegistrationRequest,
+    RegistrationResponse, ResetAccountRequest,
+};
 use oath_types::token::OAuthErrorResponse;
 
 use http::StatusCode;
@@ -372,23 +376,6 @@ pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
 // Register via API
 // ============================================================================
 
-/// Request body for the registration endpoint.
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct RegistrationRequest {
-    pub email: String,
-    /// The emailed code, for a link that needs one.
-    #[schema(value_type = Option<String>)]
-    pub code: Option<Passcode>,
-    #[schema(value_type = String, format = Password)]
-    pub password: Password,
-}
-
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct RegistrationResponse {
-    pub account: AccountId,
-    pub email: String,
-}
-
 /// Register a password account
 ///
 /// The JSON form of the registration page, for a link which creates a password
@@ -453,58 +440,10 @@ pub async fn register(
 // Account Administration
 // ============================================================================
 
-/// Mail is sent unless the request says not to.
-fn notify_by_default() -> bool {
-    true
-}
-
-/// The body of `POST /api/accounts`.
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct CreateAccountRequest {
-    pub email: String,
-
-    /// Whether the new account is an administrator's.
-    #[serde(default)]
-    pub admin: bool,
-
-    /// Whether to mail the link to the address.
-    #[serde(default = "notify_by_default")]
-    pub notify: bool,
-}
-
-/// A credential which a reset link replaces.
-#[derive(utoipa::ToSchema, Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Credential {
-    Passkey,
-    Password,
-}
-
-/// The body of `POST /api/accounts/{id}/reset`.
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct ResetAccountRequest {
-    pub credential: Credential,
-
-    /// Whether to mail the link to the account's address.
-    #[serde(default = "notify_by_default")]
-    pub notify: bool,
-}
-
-/// A registration link, as the API returns it.
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-struct LinkResponse {
-    #[serde(flatten)]
-    link: RegistrationLinkInfo,
-
-    /// Where to complete the registration.
-    url: String,
-}
-
-impl LinkResponse {
-    fn new(state: &AppState, link: RegistrationLinkInfo) -> Self {
-        let url = format!("{}/register/{}", state.config.server.origin, link.token);
-        Self { link, url }
-    }
+/// A registration link, with the address where it is completed.
+fn link_response(state: &AppState, link: RegistrationLinkInfo) -> LinkResponse {
+    let url = format!("{}/register/{}", state.config.server.origin, link.token);
+    LinkResponse { link, url }
 }
 
 fn account_not_found() -> Response {
@@ -569,7 +508,7 @@ pub async fn create_account_registration(
             .await?;
     }
 
-    Ok((StatusCode::CREATED, Json(LinkResponse::new(&state, link))).into_response())
+    Ok((StatusCode::CREATED, Json(link_response(&state, link))).into_response())
 }
 
 /// List accounts
@@ -831,7 +770,7 @@ pub async fn reset_account_credential(
         }
     };
 
-    Ok((StatusCode::CREATED, Json(LinkResponse::new(&state, link))).into_response())
+    Ok((StatusCode::CREATED, Json(link_response(&state, link))).into_response())
 }
 
 #[cfg(test)]
@@ -839,6 +778,8 @@ mod tests {
     use super::*;
     use crate::auth::middleware::{LOCAL_AUDIENCE, LOCAL_SUBJECT};
     use crate::config::Config;
+    use crate::passwords::GenerateSecret as _;
+    use crate::passwords::Password;
     use crate::testing::TestApp;
     use axum_test::{TestRequest, TestResponse, TestServer};
     use http::Method;

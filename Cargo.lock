@@ -503,6 +503,7 @@ dependencies = [
  "axum-extra",
  "axum-test",
  "base64 0.23.1",
+ "bastion-api",
  "camino",
  "clap",
  "config",
@@ -559,6 +560,28 @@ dependencies = [
  "uuid",
  "webauthn-rs",
  "webauthn-rs-proto",
+ "zeroize",
+]
+
+[[package]]
+name = "bastion-api"
+version = "0.11.0"
+dependencies = [
+ "base64urlsafedata",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyperdriver",
+ "jiff 1.0.3",
+ "oath-types",
+ "percent-encoding",
+ "secret",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tower",
+ "utoipa",
+ "uuid",
  "zeroize",
 ]
 
@@ -2647,12 +2670,16 @@ dependencies = [
 name = "oath-e2e"
 version = "0.11.0"
 dependencies = [
+ "bastion-api",
  "clap",
  "eyre",
  "form_urlencoded",
  "http",
  "hyperdriver",
+ "oath-pkce",
  "oath-testing",
+ "secret",
+ "serde_json",
  "tokio",
 ]
 

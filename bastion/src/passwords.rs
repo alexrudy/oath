@@ -1,7 +1,7 @@
 use std::{fmt, sync::LazyLock};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
-use der::zeroize::ZeroizeOnDrop;
+pub use bastion_api::{Passcode, Password};
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -98,125 +98,50 @@ impl From<String> for PasswordHash {
     }
 }
 
-#[derive(Serialize, Deserialize, ZeroizeOnDrop, Clone)]
-pub struct Password(String);
+/// What the server does with a secret which a person types.
+pub trait HashSecret {
+    /// Hash it, for storage.
+    fn hash(&self) -> Result<PasswordHash, crate::error::Error>;
+}
 
-impl AsRef<str> for Password {
-    fn as_ref(&self) -> &str {
-        &self.0
+impl HashSecret for Password {
+    fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
+        PasswordHash::new(self.as_ref().as_bytes())
     }
 }
 
-impl fmt::Debug for Password {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Password(****)")
+impl HashSecret for Passcode {
+    fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
+        PasswordHash::new(self.as_bytes())
     }
 }
 
-impl Password {
-    /// Generate a high-entropy random secret, suitable for an OAuth client secret.
-    pub fn generate() -> Self {
+/// Making a new secret.
+pub trait GenerateSecret {
+    /// A new random secret.
+    fn generate() -> Self;
+}
+
+/// `len` characters, each chosen uniformly from `charset`.
+fn random_string(charset: &[u8], len: usize) -> String {
+    let mut rng = UnwrapErr(SysRng);
+    (0..len)
+        .map(|_| charset[rng.random_range(0..charset.len())] as char)
+        .collect()
+}
+
+impl GenerateSecret for Password {
+    /// A high-entropy secret, suitable for an OAuth client secret.
+    fn generate() -> Self {
         const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         const LEN: usize = 48;
-        let mut rng = UnwrapErr(SysRng);
-        let secret: String = (0..LEN)
-            .map(|_| CHARSET[rng.random_range(0..CHARSET.len())] as char)
-            .collect();
-        Password(secret)
-    }
-
-    pub fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
-        PasswordHash::new(self.as_bytes())
-    }
-
-    fn as_bytes(&self) -> &[u8] {
-        self.0.as_bytes()
-    }
-
-    pub fn matches(&self, other: &Password) -> bool {
-        self.0 == other.0
+        Password::from(random_string(CHARSET, LEN))
     }
 }
 
-#[derive(Serialize, Deserialize, ZeroizeOnDrop, Clone)]
-#[serde(into = "String", from = "Password")]
-pub struct Passcode([u8; 8]);
-
-impl Passcode {
-    const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    const PASSWORD_LEN: usize = 8;
-
-    /// Generate a random password
-    pub fn generate() -> Self {
-        let mut rng = UnwrapErr(SysRng);
-        Passcode(
-            (0..Self::PASSWORD_LEN)
-                .map(|_| {
-                    let idx = rng.random_range(0..Self::CHARSET.len());
-                    Self::CHARSET[idx]
-                })
-                .collect::<Vec<_>>()
-                .try_into()
-                .unwrap(),
-        )
-    }
-
-    pub fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
-        PasswordHash::new(self.as_bytes())
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Passcode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Passcode(****)")
-    }
-}
-
-impl fmt::Display for Passcode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let start = String::from_utf8_lossy(&self.0[..4]);
-        let end = String::from_utf8_lossy(&self.0[4..]);
-        write!(f, "{}-{}", start, end)
-    }
-}
-
-impl From<Passcode> for String {
-    fn from(value: Passcode) -> Self {
-        value.to_string()
-    }
-}
-
-impl From<Password> for Passcode {
-    fn from(value: Password) -> Self {
-        let mut bytes = [0u8; 8];
-        let value = value.as_bytes();
-        for (i, c) in value
-            .iter()
-            .map(|b| b.to_ascii_uppercase())
-            .filter(|b| Self::CHARSET.contains(b))
-            .enumerate()
-            .take(8)
-        {
-            bytes[i] = c;
-        }
-        Passcode(bytes)
-    }
-}
-
-impl From<Passcode> for Password {
-    fn from(value: Passcode) -> Self {
-        Password(String::from_utf8_lossy(&value.0).to_string())
-    }
-}
-
-#[cfg(any(test, feature = "testing"))]
-impl From<String> for Password {
-    fn from(value: String) -> Self {
-        Password(value)
+impl GenerateSecret for Passcode {
+    fn generate() -> Self {
+        Password::from(random_string(Passcode::CHARSET, Passcode::LEN)).into()
     }
 }
 

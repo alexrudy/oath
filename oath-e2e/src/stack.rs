@@ -6,15 +6,26 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use bastion_api::client::{Client, PutClient, TokenSource};
+use bastion_api::{CreateAccountRequest, Password, PutClientRequest, RegistrationRequest};
 use eyre::{Context as _, Result, bail, ensure, eyre};
+use hyperdriver::Body;
+use hyperdriver::client::SharedClientService;
 use oath_testing::browser::TestBrowser;
+use secret::Secret;
 use tokio::process::{Child, Command};
 
 /// The demo user, whose registration the tool completes so that the browser starts signed out.
 pub(crate) const EMAIL: &str = "alice@example.com";
 pub(crate) const PASSWORD: &str = "correct-horse-battery-staple";
 
-const CLIENT_ID: &str = "ott";
+pub(crate) const CLIENT_ID: &str = "ott";
+
+/// Where Bastion writes its local access token: its default, beside the database.
+const TOKEN_FILE: &str = "bastion.token";
+
+/// A client of Bastion's API, over real sockets.
+pub(crate) type Api = Client<SharedClientService<Body, Body>>;
 
 #[derive(Debug)]
 pub(crate) struct Options {
@@ -75,6 +86,8 @@ pub(crate) struct Stack {
     pub(crate) idp: Site,
     pub(crate) app: Site,
     daemons: Vec<Daemon>,
+    /// The secret of ott's client, once Bastion has issued it.
+    client_secret: Option<Secret>,
 }
 
 impl Stack {
@@ -84,6 +97,7 @@ impl Stack {
             app: Site::new("127.0.0.1", options.ott_port),
             options,
             daemons: Vec::new(),
+            client_secret: None,
         })
     }
 
@@ -110,7 +124,7 @@ impl Stack {
         Ok(path)
     }
 
-    /// Seed Bastion, start both servers, and sign the demo user up.
+    /// Start both servers, seeding Bastion and signing the demo user up in between.
     pub(crate) async fn start(&mut self) -> Result<()> {
         self.binary("bastion")?;
         self.binary("ott")?;
@@ -131,26 +145,6 @@ impl Stack {
         std::fs::write(self.work("bastion.toml"), BASTION_TOML)?;
         std::fs::write(self.work("ott.toml"), OTT_TOML)?;
 
-        // Seed through the CLI before the server starts, so nothing else has the database open.
-        step("Registering the ott client and a registration link");
-        // The client's domain is the host its redirect URIs must have.
-        let out = self
-            .bastion(&[
-                "clients",
-                "register",
-                CLIENT_ID,
-                "ott (e2e demo)",
-                "127.0.0.1",
-                "--confidential",
-            ])
-            .await?;
-        let secret = find_after(&out, "Client secret (shown once): ")
-            .ok_or_else(|| eyre!("no client secret in:\n{out}"))?;
-
-        let out = self.bastion(&["new-account", EMAIL]).await?;
-        let register_url = find_after(&out, "Registration URL: ")
-            .ok_or_else(|| eyre!("no registration URL in:\n{out}"))?;
-
         step(&format!("Starting Bastion on {}", self.idp.origin()));
         let config = self.work("bastion.toml").display().to_string();
         self.spawn(
@@ -159,9 +153,9 @@ impl Stack {
             self.bastion_env(),
         )?;
         self.wait_ready(self.idp.url("/health")).await?;
+        self.wait_for_file(TOKEN_FILE).await?;
 
-        step(&format!("Setting {EMAIL}'s password"));
-        self.register(&register_url).await?;
+        let secret = self.seed().await?;
         sign_in(&mut self.browser(), &self.idp)
             .await
             .wrap_err("the new account can't sign in")?;
@@ -169,7 +163,71 @@ impl Stack {
         step(&format!("Starting ott on {}", self.app.origin()));
         let config = self.work("ott.toml").display().to_string();
         self.spawn("ott", &["--config", &config], self.ott_env(&secret))?;
+        self.client_secret = Some(secret);
         self.wait_ready(self.app.url("/healthz")).await
+    }
+
+    /// A client of Bastion's API which authenticates with `token`.
+    pub(crate) fn api(&self, token: TokenSource) -> Result<Api> {
+        // Bastion calls itself `localhost`, but listens on this address only.
+        let base = format!("http://{}", self.idp.addr)
+            .parse()
+            .wrap_err("Bastion's address as a URL")?;
+        let transport = hyperdriver::Client::build_tcp_http().build_service();
+        Ok(Client::new(transport, base, token))
+    }
+
+    /// The secret of ott's client.
+    pub(crate) fn client_secret(&self) -> Result<&Secret> {
+        self.client_secret
+            .as_ref()
+            .ok_or_else(|| eyre!("the stack has not been started"))
+    }
+
+    /// Register ott's client and the demo user, and return the client's secret.
+    async fn seed(&self) -> Result<Secret> {
+        let api = self.api(TokenSource::file(self.work(TOKEN_FILE)))?;
+
+        step("Registering the ott client");
+        let client = PutClientRequest {
+            client_id: None,
+            // The client's domain is the host its redirect URIs must have.
+            domain: "127.0.0.1".into(),
+            name: "ott (e2e demo)".into(),
+            confidential: true,
+        };
+        let registered = api
+            .put_client(CLIENT_ID, &client)
+            .await
+            .wrap_err("registering the client")?;
+        let PutClient::Created {
+            secret: Some(secret),
+        } = registered
+        else {
+            bail!("expected a new client with a secret, got {registered:?}");
+        };
+
+        step(&format!("Creating {EMAIL}'s account"));
+        let link = api
+            .create_account(&CreateAccountRequest {
+                email: EMAIL.into(),
+                admin: false,
+                notify: false,
+            })
+            .await
+            .wrap_err("creating the account")?;
+        api.complete_registration(
+            link.link.token,
+            &RegistrationRequest {
+                email: EMAIL.into(),
+                code: link.link.code,
+                password: Password::from(PASSWORD.to_owned()),
+            },
+        )
+        .await
+        .wrap_err("setting the password")?;
+
+        Ok(secret)
     }
 
     /// What differs from `config/bastion.toml` on this run, as `BASTION_*` variables.
@@ -202,11 +260,11 @@ impl Stack {
     }
 
     /// What differs from `config/ott.toml` on this run, as `OTT_*` variables.
-    fn ott_env(&self, client_secret: &str) -> Env {
+    fn ott_env(&self, client_secret: &Secret) -> Env {
         let mut env = vec![
             (
                 "OTT_PROVIDER__CLIENT_SECRET".into(),
-                client_secret.to_owned(),
+                client_secret.revealed().to_owned(),
             ),
             ("OTT_PROVIDER__EXTERNAL_ORIGIN".into(), self.app.origin()),
             ("OTT_PROVIDER__ENDPOINTS__ISSUER".into(), self.idp.origin()),
@@ -222,25 +280,6 @@ impl Stack {
         env
     }
 
-    /// Run a `bastion` subcommand against this stack's configuration.
-    async fn bastion(&self, args: &[&str]) -> Result<String> {
-        let output = Command::new(self.binary("bastion")?)
-            .arg("--config")
-            .arg(self.work("bastion.toml"))
-            .args(args)
-            .envs(self.bastion_env())
-            .output()
-            .await
-            .wrap_err("running bastion")?;
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        ensure!(output.status.success(), "bastion {args:?} failed:\n{text}");
-        Ok(text)
-    }
-
     /// Start a server. Its logs go to `{name}.log` through its own tracing configuration; what
     /// it writes to stderr outside tracing (a panic, a config error) goes to `{name}.stderr`.
     fn spawn(&mut self, name: &'static str, args: &[impl AsRef<str>], env: Env) -> Result<()> {
@@ -254,6 +293,21 @@ impl Stack {
             .spawn()
             .wrap_err_with(|| format!("starting {name}"))?;
         self.daemons.push(Daemon { name, child });
+        Ok(())
+    }
+
+    /// Wait for a server to have written `file` in the work dir.
+    async fn wait_for_file(&self, file: &str) -> Result<()> {
+        let path = self.work(file);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !path.is_file() {
+            ensure!(
+                Instant::now() < deadline,
+                "{} was not written in time",
+                path.display()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         Ok(())
     }
 
@@ -278,41 +332,6 @@ impl Stack {
             );
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-    }
-
-    /// Complete the registration the way its page does. (Open the URL by hand instead to see
-    /// that flow in a browser.)
-    async fn register(&self, url: &str) -> Result<()> {
-        let mut browser = self.browser();
-        let page = browser.get(url).await?;
-        ensure!(
-            page.response.status.is_success(),
-            "registration page: {}",
-            page.response.status
-        );
-        let csrf = form_value(page.response.body_as_str(), "csrf")
-            .ok_or_else(|| eyre!("no csrf token on the registration page"))?;
-        let token = url.rsplit('/').next().unwrap_or_default();
-
-        let visit = browser
-            .post_form(
-                url,
-                &[
-                    ("email", EMAIL),
-                    ("password", PASSWORD),
-                    ("password-confirm", PASSWORD),
-                    ("token", token),
-                    ("via", "password"),
-                    ("csrf", &csrf),
-                ],
-            )
-            .await?;
-        ensure!(
-            visit.response.status.is_success(),
-            "registration was refused: {}",
-            visit.response.status
-        );
-        Ok(())
     }
 
     pub(crate) fn print_banner(&self) {
@@ -404,13 +423,6 @@ pub(crate) fn form_value(html: &str, name: &str) -> Option<String> {
     let start = html.find(&marker)? + marker.len();
     let len = html[start..].find('"')?;
     Some(html[start..start + len].to_owned())
-}
-
-/// The rest of the first line of `text` that starts with `prefix`.
-fn find_after(text: &str, prefix: &str) -> Option<String> {
-    text.lines()
-        .find_map(|line| line.strip_prefix(prefix))
-        .map(|rest| rest.trim().to_owned())
 }
 
 fn tail(name: &str, log: &Path) {
