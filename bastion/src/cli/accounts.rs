@@ -7,6 +7,7 @@ use crate::error::{OAuthError, Result};
 use crate::models::AccountId;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::Passcode;
+use crate::passwords::{GenerateSecret as _, HashSecret as _};
 
 use clap::{Args, Subcommand};
 use oath_types::token::OAuthErrorCode;

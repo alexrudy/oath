@@ -133,6 +133,7 @@ fn link_from_row(row: &RegistrationLinkRow) -> Result<RegistrationLink> {
 #[cfg(test)]
 mod tests {
     use crate::models::AccountId;
+    use crate::passwords::{GenerateSecret as _, HashSecret as _};
     use std::time::Duration;
 
     use super::*;

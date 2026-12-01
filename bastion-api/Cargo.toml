@@ -1,0 +1,29 @@
+[package]
+name = "bastion-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The request and response types of Bastion's JSON API"
+
+[features]
+# `utoipa::ToSchema` for the types, for the server's OpenAPI document.
+utoipa = ["dep:utoipa", "oath-types/utoipa"]
+
+[dependencies]
+base64urlsafedata.workspace = true
+jiff = { workspace = true, features = ["serde", "alloc"] }
+oath-types.workspace = true
+secret.workspace = true
+serde = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+utoipa = { workspace = true, features = ["uuid"], optional = true }
+uuid = { workspace = true, features = ["v7", "serde"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

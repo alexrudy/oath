@@ -3,8 +3,9 @@ use std::{fmt, sync::Arc, vec};
 use minijinja::context;
 use serde::{Deserialize, Serialize};
 
+use bastion_api::RegistrationLinkInfo;
+
 use crate::{
-    auth::registration::RegistrationLinkInfo,
     config::{Config, MailConfig, SiteConfig},
     error::Error,
     templates::Render,

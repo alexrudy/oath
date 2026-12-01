@@ -15,11 +15,12 @@
 use std::borrow::Cow;
 
 use oath_types::{Scope, ScopeSet};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
+use bastion_api::{ClaimRule, RegistrationLinkInfo};
+
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
-use crate::auth::registration::RegistrationLinkInfo;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::{AuthorizationInfo, OAuthClient};
 use crate::models::{Account, TrustedPublisher};
@@ -271,18 +272,6 @@ pub struct ClientSecretView<'a> {
 
 impl View for ClientSecretView<'_> {
     const TEMPLATE: &'static str = "client-secret.html";
-}
-
-#[derive(utoipa::ToSchema, Debug, Clone, Serialize, Deserialize)]
-pub struct ClaimRule {
-    pub key: String,
-    pub value: String,
-}
-
-impl ClaimRule {
-    pub fn new(key: String, value: String) -> Self {
-        Self { key, value }
-    }
 }
 
 pub const LIFETIME_PRINTER: jiff::fmt::friendly::SpanPrinter =

@@ -1,3 +1,4 @@
+use crate::models::trust::oidc_token_info;
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::{collections::BTreeMap, fmt, sync::Arc};
@@ -16,12 +17,11 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::error::{Error, OAuthError, Result};
-use crate::models::{
-    OidcTokenInfo, RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet,
-};
+use crate::models::{RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet};
 use crate::parameters::{Parameters, ScalarValue};
 use crate::scope::BastionScopeSet;
-use crate::views::{ClaimRule, LIFETIME_PRINTER};
+use crate::views::LIFETIME_PRINTER;
+use bastion_api::ClaimRule;
 
 use oath_types::ScopeSet;
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
@@ -560,7 +560,7 @@ impl TrustedPublisherManager {
             return Err(deny("replay", &format_args!("jti {jti} was already used")));
         }
 
-        let oidc = OidcTokenInfo::new(&token)
+        let oidc = oidc_token_info(&token)
             .ok_or_else(|| deny("payload", &"token lacks a usable jti, exp or sub"))?;
         let record = TrustedToken::new(publisher, oidc, request, now);
         record_use(db, publisher, &record).await?;
@@ -939,6 +939,7 @@ impl ExpectedParameters {
 mod tests {
     use super::*;
     use crate::config::GITHUB_ISS;
+    use crate::models::OidcTokenInfo;
     use serde_json::json;
 
     use crate::{

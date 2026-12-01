@@ -180,6 +180,7 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
 mod tests {
     use super::*;
     use crate::models::Account;
+    use crate::passwords::GenerateSecret as _;
     use crate::passwords::Password;
     use oath_types::ScopeSet;
 

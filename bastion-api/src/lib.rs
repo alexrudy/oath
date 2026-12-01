@@ -1,0 +1,33 @@
+//! The request and response types of Bastion's JSON API (`/api`).
+//!
+//! The server and its clients both use these, so they cannot disagree about what is on the
+//! wire. `bastion/reference/API.md` describes the API itself.
+//!
+//! Requests can be serialized and responses deserialized, so that either end can use them.
+
+mod accounts;
+mod clients;
+mod ids;
+mod passwords;
+mod publishers;
+mod self_service;
+mod trust;
+
+pub use self::accounts::{
+    AccountInfo, AccountStatus, CreateAccountRequest, Credential, LinkResponse, PasskeyInfo,
+    RegistrationLinkInfo, RegistrationRequest, RegistrationResponse, ResetAccountRequest,
+};
+pub use self::clients::{
+    ClientDetails, ClientInfo, PutClientRequest, RegisterClientRequest, RegisterClientResponse,
+};
+pub use self::ids::{AccountId, PublisherId, TokenId};
+pub use self::passwords::{Passcode, Password};
+pub use self::publishers::{
+    ClaimRule, CreatePublisherRequest, OidcTokenInfo, PublisherDetail, PutPublisher, RequestInfo,
+    TrustedTokenInfo,
+};
+pub use self::self_service::{
+    AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
+    RevokeAuthorizationRequest, RevokeAuthorizationResponse,
+};
+pub use self::trust::{InvalidIssuerName, TrustedIssuer};

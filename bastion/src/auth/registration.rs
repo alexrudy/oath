@@ -1,7 +1,7 @@
 //! Registration token manager
 
 use crate::models::AccountId;
-use serde::Serialize;
+use bastion_api::RegistrationLinkInfo;
 use uuid::Uuid;
 
 use crate::auth::account::account_not_found;
@@ -11,7 +11,9 @@ use crate::db::repos::Completion;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
-use crate::passwords::{Passcode, Password, PasswordError, PasswordHash};
+use crate::passwords::{
+    GenerateSecret as _, HashSecret as _, Passcode, Password, PasswordError, PasswordHash,
+};
 
 /// The error for a link that does not exist.
 pub(crate) fn link_not_found() -> Error {
@@ -177,20 +179,6 @@ impl PasswordInfo {
 
         Ok(Self { code, hash })
     }
-}
-
-#[derive(utoipa::ToSchema, Debug, Clone, Serialize)]
-pub struct RegistrationLinkInfo {
-    /// The account the link is for. For a new account, the id it will have.
-    pub account: AccountId,
-    /// The address to send the link to: the new account's, or the existing
-    /// account's current one.
-    pub email: String,
-    pub token: Uuid,
-    /// What must be entered along with the link, if anything.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<String>)]
-    pub code: Option<Passcode>,
 }
 
 impl RegistrationManager {

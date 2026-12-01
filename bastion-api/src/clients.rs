@@ -1,0 +1,115 @@
+//! Client administration: `/api/clients`.
+
+use jiff::Timestamp;
+use secret::Secret;
+use serde::{Deserialize, Serialize};
+
+use crate::publishers::PublisherDetail;
+
+/// The body of `POST /api/clients`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct RegisterClientRequest {
+    /// The id the client will have.
+    pub client_id: String,
+
+    /// The host its redirect URIs must have.
+    pub domain: String,
+
+    /// The name shown to people.
+    pub name: String,
+
+    /// Whether the client has a secret.
+    #[serde(default)]
+    pub confidential: bool,
+}
+
+/// Response returned after registering a client (the secret is shown only once).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct RegisterClientResponse {
+    /// The client's id.
+    pub client_id: String,
+
+    /// The new secret, if one was just made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub client_secret: Option<Secret>,
+}
+
+/// The body of `PUT /api/clients/{id}`: the client is named by the path.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct PutClientRequest {
+    /// Optional, but if given it must agree with the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+
+    /// The host its redirect URIs must have.
+    pub domain: String,
+
+    /// The name shown to people.
+    pub name: String,
+
+    /// Whether the client has a secret.
+    #[serde(default)]
+    pub confidential: bool,
+}
+
+/// A client, as listed
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ClientInfo {
+    /// The client's id.
+    pub client_id: String,
+
+    /// The name shown to people.
+    pub name: String,
+
+    /// When the client was registered.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
+    pub created_at: Timestamp,
+}
+
+/// A client and its trusted publishers
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ClientDetails {
+    /// The client's id.
+    pub client_id: String,
+
+    /// The name shown to people.
+    pub name: String,
+
+    /// When the client was registered.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
+    pub created_at: Timestamp,
+
+    /// The publishers whose tokens are for this client.
+    pub trusted_publishers: Vec<PublisherDetail>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_secret_is_on_the_wire_but_not_in_debug_output() {
+        let wire = json!({"client_id": "app", "client_secret": "hunter2"});
+        let response: RegisterClientResponse = serde_json::from_value(wire.clone()).unwrap();
+
+        assert!(!format!("{response:?}").contains("hunter2"));
+        assert_eq!(serde_json::to_value(&response).unwrap(), wire);
+    }
+
+    #[test]
+    fn a_response_need_not_have_a_secret() {
+        let wire = json!({"client_id": "app"});
+        let response: RegisterClientResponse = serde_json::from_value(wire.clone()).unwrap();
+
+        assert!(response.client_secret.is_none());
+        assert_eq!(serde_json::to_value(&response).unwrap(), wire);
+    }
+}

@@ -778,6 +778,7 @@ pub async fn userinfo(
 
 #[cfg(test)]
 mod tests {
+    use crate::passwords::GenerateSecret as _;
     use std::time::Duration;
 
     use super::*;

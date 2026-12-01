@@ -8,15 +8,16 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use oath_types::ScopeSet;
+use bastion_api::{
+    AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
+    RevokeAuthorizationRequest, RevokeAuthorizationResponse,
+};
 use oath_types::token::OAuthErrorResponse;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::CredentialID;
 
 use crate::error::{Error, Result};
 use crate::models::Authorization;
-use crate::models::account::PasskeyInfo;
 use crate::server::AppState;
 use crate::views::{AccountDetailView, AccountListItemView};
 
@@ -26,13 +27,6 @@ use super::middleware::AuthenticatedUser;
 // ===============
 // Manage Passkeys
 // ===============
-/// The registered passkeys
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct ListPasskeysResponse {
-    /// Every passkey of the account
-    pub passkeys: Vec<PasskeyInfo>,
-}
-
 /// List your passkeys
 #[utoipa::path(
     get,
@@ -84,31 +78,6 @@ pub async fn hx_revoke_passkey(
 // ============================================================================
 // List Authorizations
 // ============================================================================
-
-/// Response containing list of authorized applications
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct ListAuthorizationsResponse {
-    /// List of authorized applications
-    pub authorizations: Vec<AuthorizationInfo>,
-}
-
-/// Information about an authorized application
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct AuthorizationInfo {
-    /// Unique ID for this authorization
-    pub id: Uuid,
-    /// Client ID of the application
-    pub client_id: String,
-    /// When authorization was granted
-    #[schema(value_type = String, format = DateTime)]
-    pub granted_at: String,
-    /// When authorization was last used
-    #[schema(value_type = String, format = DateTime)]
-    pub last_used: String,
-    /// Scopes granted
-    #[schema(value_type = String)]
-    pub scopes: ScopeSet,
-}
 
 impl From<Authorization> for AuthorizationInfo {
     fn from(auth: Authorization) -> Self {
@@ -167,22 +136,6 @@ pub async fn list_authorizations(
 // ============================================================================
 // Revoke Authorization
 // ============================================================================
-
-/// Request to revoke an authorization
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct RevokeAuthorizationRequest {
-    /// ID of the authorization to revoke
-    pub authorization_id: Uuid,
-}
-
-/// Response after revoking authorization
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct RevokeAuthorizationResponse {
-    /// Whether revocation was successful
-    pub success: bool,
-    /// Message describing the result
-    pub message: String,
-}
 
 #[tracing::instrument(skip(state, user))]
 pub async fn hx_revoke_authorization(
@@ -274,19 +227,6 @@ pub async fn revoke_authorization(
 // ============================================================================
 // Account Information
 // ============================================================================
-
-/// A summary of an account
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct AccountInfoResponse {
-    /// The account's id
-    pub id: AccountId,
-    /// Email address of the account
-    pub email: String,
-    /// Number of registered passkeys
-    pub passkey_count: usize,
-    /// Number of authorized applications
-    pub authorization_count: usize,
-}
 
 /// Summarize an account
 ///
@@ -557,6 +497,7 @@ pub async fn hx_revoke_password(
 #[cfg(test)]
 mod tests {
     use oath_types::Scope;
+    use oath_types::ScopeSet;
 
     use super::*;
     use crate::models::Authorization;

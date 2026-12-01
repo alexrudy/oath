@@ -3,7 +3,7 @@
 //!
 //! An id is made from a [`Uuid`] only where one enters Bastion: a database row, a token's
 //! claims, a cookie, a request or the command line. Everywhere else it is passed along as
-//! itself. Rows hold the bare `Uuid`, and the repositories convert (see [`crate::db`]).
+//! itself. Bastion's database rows hold the bare `Uuid`, and its repositories convert.
 //!
 //! Each serializes exactly as its `Uuid` does.
 
@@ -27,8 +27,8 @@ macro_rules! uuid_id {
             Ord,
             Serialize,
             Deserialize,
-            utoipa::ToSchema,
         )]
+        #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
         #[serde(transparent)]
         pub struct $name(Uuid);
 

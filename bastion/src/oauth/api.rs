@@ -5,34 +5,23 @@ use axum::extract::Path;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
+use bastion_api::{
+    ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PublisherDetail,
+    PutClientRequest, PutPublisher, RegisterClientRequest, RegisterClientResponse,
+    TrustedTokenInfo,
+};
 use http::StatusCode;
 use jiff::Timestamp;
-use oath_types::ScopeSet;
+use oath_types::token::OAuthErrorCode;
 use oath_types::token::OAuthErrorResponse;
-use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenClaims};
-use serde::{Deserialize, Serialize};
+use secret::Secret;
 
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
-use crate::models::{
-    OAuthClient, OidcTokenInfo, PublisherId, RequestInfo, TrustedIssuer, TrustedPublisher,
-    TrustedToken,
-};
+use crate::models::{OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
 use crate::oauth::flows::UpsertClient;
 use crate::oauth::trust::PublisherValues;
-use crate::views::ClaimRule;
 use crate::{auth::access::ClientsAdmin, server::AppState};
-
-use super::{RegisterClientRequest, RegisterClientResponse};
-
-/// A client, as listed
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-struct ClientInfo<'a> {
-    client_id: &'a str,
-    name: &'a str,
-    #[schema(value_type = String, format = DateTime)]
-    created_at: Timestamp,
-}
 
 /// List clients
 #[utoipa::path(
@@ -49,26 +38,15 @@ pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Res
     let clients = state.db.clients().list().await?;
 
     let client_infos: Vec<ClientInfo> = clients
-        .iter()
+        .into_iter()
         .map(|c| ClientInfo {
-            client_id: &c.client_id,
-            name: &c.name,
+            client_id: c.client_id,
+            name: c.name,
             created_at: c.created_at,
         })
         .collect();
 
     Ok(Json(client_infos).into_response())
-}
-
-/// A trusted publisher. `scope` is separated by spaces and `lifetime` is in seconds.
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-struct PublisherDetail {
-    id: PublisherId,
-    #[schema(value_type = String)]
-    issuer: TrustedIssuer,
-    claims: Vec<ClaimRule>,
-    scope: String,
-    lifetime: u64,
 }
 
 impl From<TrustedPublisher> for PublisherDetail {
@@ -85,16 +63,6 @@ impl From<TrustedPublisher> for PublisherDetail {
             lifetime: publisher.lifetime.as_secs(),
         }
     }
-}
-
-/// A client and its trusted publishers
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-struct ClientDetails<'a> {
-    client_id: &'a str,
-    name: &'a str,
-    #[schema(value_type = String, format = DateTime)]
-    created_at: Timestamp,
-    trusted_publishers: Vec<PublisherDetail>,
 }
 
 fn client_not_found() -> Response {
@@ -158,8 +126,8 @@ pub async fn get_client_details(
     Ok((
         StatusCode::OK,
         Json(ClientDetails {
-            client_id: &client.client_id,
-            name: &client.name,
+            client_id: client.client_id,
+            name: client.name,
             created_at: client.created_at,
             trusted_publishers: pubinfo,
         }),
@@ -232,7 +200,7 @@ pub async fn rotate_client_secret(
             StatusCode::OK,
             Json(RegisterClientResponse {
                 client_id,
-                client_secret: Some(secret.as_ref().to_string()),
+                client_secret: Some(Secret::from(secret.as_ref().to_string())),
             }),
         )
             .into_response()),
@@ -283,20 +251,9 @@ pub async fn register_client(
         StatusCode::CREATED,
         Json(RegisterClientResponse {
             client_id: req.client_id,
-            client_secret: secret.map(|s| s.as_ref().to_string()),
+            client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
         }),
     ))
-}
-
-/// The body of `PUT /api/clients/{id}`: the client is named by the path.
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct PutClientRequest {
-    /// Optional, but if given it must agree with the path.
-    client_id: Option<String>,
-    domain: String,
-    name: String,
-    #[serde(default)]
-    confidential: bool,
 }
 
 /// Register a client, if it is not registered
@@ -357,7 +314,7 @@ pub async fn register_client_idempotent(
         status,
         Json(RegisterClientResponse {
             client_id,
-            client_secret: secret.map(|s| s.as_ref().to_string()),
+            client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
         }),
     )
         .into_response())
@@ -393,27 +350,6 @@ pub async fn list_publishers(
         .map(Into::into)
         .collect::<Vec<PublisherDetail>>();
     Ok(Json(publishers).into_response())
-}
-
-/// The body of `POST /api/clients/{id}/trusted-publishers`, with fields shaped
-/// as they are in the responses.
-#[derive(utoipa::ToSchema, Debug, Deserialize)]
-pub struct CreatePublisherRequest {
-    /// Optional, but if given it must agree with the path.
-    client_id: Option<String>,
-
-    /// The issuer whose tokens the publisher trusts.
-    issuer: String,
-
-    /// The claims a token must carry to be this publisher's.
-    claims: Vec<ClaimRule>,
-
-    /// The scopes of the minted token, separated by spaces.
-    #[schema(value_type = String)]
-    scope: ScopeSet,
-
-    /// The lifetime of the minted token, in seconds.
-    lifetime: u64,
 }
 
 /// Create a trusted publisher
@@ -508,33 +444,6 @@ pub async fn get_publisher(
     }
 
     Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
-}
-
-/// The body of `PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}`.
-#[derive(utoipa::ToSchema, Debug, Clone, Deserialize)]
-pub struct PutPublisher {
-    /// Optional, but if given it must agree with the path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    id: Option<PublisherId>,
-
-    /// Optional, but if given it must agree with the path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    client_id: Option<String>,
-
-    /// The issuer whose tokens the publisher trusts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    issuer: Option<String>,
-
-    /// The claims a token must carry to be this publisher's.
-    #[serde(default)]
-    claims: Vec<ClaimRule>,
-
-    /// The scopes of the minted token, separated by spaces.
-    #[schema(value_type = String)]
-    scope: ScopeSet,
-
-    /// The lifetime of the minted token, in seconds.
-    lifetime: u64,
 }
 
 /// Replace a trusted publisher's settings
@@ -640,33 +549,6 @@ pub async fn delete_publisher(
     state.db.trusted_publishers().delete(publisher_id).await?;
 
     Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-/// One recorded exchange of an external token
-#[derive(utoipa::ToSchema, Debug, Clone, Serialize)]
-pub struct TrustedTokenInfo {
-    /// The publisher that issued the token.
-    pub publisher: PublisherId,
-
-    /// The external token identifier presented.
-    pub jti: String,
-
-    /// The issued at timestamp of the token.
-    #[schema(value_type = String, format = DateTime)]
-    pub issued_at: Timestamp,
-
-    /// When this record expires
-    #[schema(value_type = String, format = DateTime)]
-    pub expires_at: Timestamp,
-
-    /// Info about the contents of the token minted.
-    pub minted: Option<TokenClaims<OAuthClaims>>,
-
-    /// Info about the OIDC claims presented.
-    pub presented: OidcTokenInfo,
-
-    /// Info about the request that generated this token.
-    pub request: RequestInfo,
 }
 
 impl From<TrustedToken> for TrustedTokenInfo {
