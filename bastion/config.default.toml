@@ -127,6 +127,11 @@ transport = "socket"
 socket = "/var/run/tailscale/tailscaled.sock"
 # Required when enabled: the tailnets whose people may sign in.
 allowed_tailnets = []
+# For trying it on one machine, browsing Bastion at localhost: take a request from this
+# machine's loopback address for this machine's node, so for the person who owns it. NOT for
+# production: behind a reverse proxy on this machine, every request is from loopback and this
+# would sign everyone in as that person.
+# loopback_is_this_node = false
 
 # Where `whois` is asked about. The same choices as [bootstrap.client_addr]: use a header
 # only when Bastion is reachable only through a proxy which sets it.

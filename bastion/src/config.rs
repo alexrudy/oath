@@ -550,6 +550,14 @@ pub struct TailscaleConfig {
     /// tailnet must not be taken for one of ours.
     pub allowed_tailnets: Vec<String>,
 
+    /// Treat a request that comes from this machine's own loopback address as coming from
+    /// this machine's node, and so from the person who owns it. For trying Tailscale on one
+    /// machine, browsing Bastion at `localhost`. **Off by default, and not for production**:
+    /// behind a reverse proxy on this machine every request is from loopback, and this would
+    /// sign everyone in as that person. It applies only to a direct connection with
+    /// `client_addr.kind = "connection"` and no forwarding headers.
+    pub loopback_is_this_node: bool,
+
     /// Where to read a client's address from, which is what `tailscaled` is asked about.
     ///
     /// All but `connection` trust a header, so only use them when Bastion is reachable
@@ -564,6 +572,7 @@ impl Default for TailscaleConfig {
             transport: TailscaleTransport::default(),
             socket: PathBuf::from("/var/run/tailscale/tailscaled.sock"),
             allowed_tailnets: Vec::new(),
+            loopback_is_this_node: false,
             client_addr: ClientAddrConfig::default(),
         }
     }

@@ -26,6 +26,7 @@ pub struct Tailscale {
     api: LocalApi,
     client: ClientAddrSource,
     allowed_tailnets: BTreeSet<String>,
+    loopback_is_this_node: bool,
 }
 
 impl Tailscale {
@@ -35,7 +36,15 @@ impl Tailscale {
         if !config.enabled {
             return Ok(None);
         }
+        if config.loopback_is_this_node {
+            tracing::warn!(
+                "tailscale.loopback_is_this_node is on: a request from this machine's loopback \
+                 address signs in as the person who owns this node. This is for trying Tailscale \
+                 on one machine, and must not be used behind a reverse proxy"
+            );
+        }
         Ok(Some(Self {
+            loopback_is_this_node: config.loopback_is_this_node,
             api: LocalApi::new(config),
             client: ClientAddrSource::new(&config.client_addr, "tailscale.client_addr")?,
             allowed_tailnets: config
@@ -64,6 +73,22 @@ impl Tailscale {
                 tracing::info!(%reason, "Tailscale sign-in refused: no client address");
                 return Err(Error::unauthorized());
             }
+        };
+
+        // Something on this machine is on the tailnet, as this machine's node: ask about that.
+        let address = if self.loopback_is_this_node && address.is_loopback() {
+            match self.api.self_address().await {
+                Ok(this_node) => {
+                    tracing::debug!(%this_node, "Treating a loopback request as this node's");
+                    this_node
+                }
+                Err(reason) => {
+                    tracing::error!(%reason, "Tailscale could not say which node this is");
+                    return Err(Error::internal("Tailscale is not available"));
+                }
+            }
+        } else {
+            address
         };
 
         let identity = match self.api.who_is(address).await {

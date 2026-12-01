@@ -79,17 +79,25 @@ fn whois(ip: &str) -> Option<Value> {
 
 async fn serve_tailscaled(socket: &Path) {
     let listener = UnixListener::bind(socket).unwrap();
-    let app = axum::Router::new().route(
-        "/localapi/v0/whois",
-        get(
-            |Query(query): Query<std::collections::HashMap<String, String>>| async move {
-                match query.get("addr").and_then(|addr| whois(addr)) {
-                    Some(body) => axum::Json(body).into_response(),
-                    None => (StatusCode::NOT_FOUND, "no match for IP:port").into_response(),
-                }
-            },
-        ),
-    );
+    let app = axum::Router::new()
+        // This machine is Alice's laptop.
+        .route(
+            "/localapi/v0/status",
+            get(|| async {
+                axum::Json(json!({ "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"] }))
+            }),
+        )
+        .route(
+            "/localapi/v0/whois",
+            get(
+                |Query(query): Query<std::collections::HashMap<String, String>>| async move {
+                    match query.get("addr").and_then(|addr| whois(addr)) {
+                        Some(body) => axum::Json(body).into_response(),
+                        None => (StatusCode::NOT_FOUND, "no match for IP:port").into_response(),
+                    }
+                },
+            ),
+        );
     tokio::spawn(async move { axum::serve(listener, app).await });
 }
 
@@ -129,6 +137,10 @@ impl Fixture {
     }
 
     async fn with(enabled: bool) -> Self {
+        Self::configured(enabled, false).await
+    }
+
+    async fn configured(enabled: bool, loopback_is_this_node: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("tailscaled.sock");
         serve_tailscaled(&socket).await;
@@ -138,6 +150,7 @@ impl Fixture {
                 config.tailscale.enabled = enabled;
                 config.tailscale.socket = socket.clone();
                 config.tailscale.allowed_tailnets = vec!["example.ts.net".into()];
+                config.tailscale.loopback_is_this_node = loopback_is_this_node;
             })
             .build()
             .await;
@@ -560,4 +573,69 @@ async fn the_account_page_says_nothing_of_tailscale_while_it_is_off_and_unused()
 
     assert_status(&page, StatusCode::OK);
     assert!(!page.body.contains("Tailscale"));
+}
+
+const LOOPBACK: &str = "127.0.0.1:5000";
+
+#[tokio::test]
+async fn a_request_from_this_machine_is_this_node_only_when_asked() {
+    for (asked, signs_in) in [(true, StatusCode::OK), (false, StatusCode::UNAUTHORIZED)] {
+        let fx = Fixture::configured(true, asked).await;
+        // Linking from a device on the tailnet: the laptop is Alice's.
+        assert_status(&fx.link(&fx.alice, ALICE).await, StatusCode::CREATED);
+
+        let reply = fx.sign_in(Some(LOOPBACK)).await;
+
+        assert_status(&reply, signs_in);
+        if asked {
+            assert_eq!(reply.json()["accountId"], fx.alice.id.to_string());
+        }
+    }
+}
+
+#[tokio::test]
+async fn this_node_can_link_from_this_machine_too() {
+    let fx = Fixture::configured(true, true).await;
+
+    let linked = fx.link(&fx.alice, LOOPBACK).await;
+
+    assert_status(&linked, StatusCode::CREATED);
+    assert_eq!(linked.json()["loginName"], "alice@example.com");
+    assert_status(&fx.sign_in(Some(ALICE)).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_proxied_request_is_not_this_node_even_from_loopback() {
+    let fx = Fixture::configured(true, true).await;
+    assert_status(&fx.link(&fx.alice, ALICE).await, StatusCode::CREATED);
+
+    // A proxy on this machine, passing on a client that is not on the tailnet.
+    for (header, value) in [
+        ("x-forwarded-for", "203.0.113.5"),
+        ("x-real-ip", "203.0.113.5"),
+        ("forwarded", "for=203.0.113.5"),
+    ] {
+        let mut request = http::Request::post("/api/auth/tailscale")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header, value)
+            .body(Body::from("{}"))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(Peer::Tcp(LOOPBACK.parse().unwrap())));
+
+        let response = fx.app.router.clone().oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{header}");
+    }
+}
+
+#[tokio::test]
+async fn other_devices_are_unaffected_by_it() {
+    let fx = Fixture::configured(true, true).await;
+    assert_status(&fx.link(&fx.alice, ALICE).await, StatusCode::CREATED);
+
+    for peer in [BOB, SERVER, STRANGER, INTERNET] {
+        assert_status(&fx.sign_in(Some(peer)).await, StatusCode::UNAUTHORIZED);
+    }
 }

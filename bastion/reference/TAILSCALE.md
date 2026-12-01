@@ -37,8 +37,25 @@ client address we give it, and Bastion already has a rule for that: `bootstrap.c
 (`ClientAddrConfig`) and `LocalPolicy` in `auth/local.rs`. We lift that into a shared resolver
 and reuse it, with its existing property that forwarding headers are refused unless configured.
 
-A loopback or unix-socket peer is never a tailnet identity. So `tailscale serve` in front of
+A loopback or unix-socket peer is not a tailnet identity. So `tailscale serve` in front of
 Bastion works only if the proxy also forwards the real address through a configured source.
+
+### Trying it on one machine
+
+Browsing Bastion at `localhost` makes every request a loopback one, which `whois` knows nothing of.
+There are two ways to try Tailscale on the machine you are on.
+
+* **Browse at the machine's tailnet address**, its `100.x.y.z` or MagicDNS name, with Bastion
+  listening on it. The peer address is then the machine's own tailnet address, and `tailscaled`
+  answers `whois` for its own node like any other. This needs no setting, and is the way to
+  check a real setup. Passkeys need a secure context, so sign in with a password (or use
+  `tailscale serve` for HTTPS) to link.
+* **`tailscale.loopback_is_this_node = true`** takes a direct request from loopback for this
+  machine's node. Bastion asks `tailscaled` for the machine's own address (`/localapi/v0/status`)
+  and runs `whois` on that. It is off by default and **not for production**: behind a reverse
+  proxy on the same machine every request is from loopback, and this signs everyone in as the
+  person who owns the node. It does not apply to a request with forwarding headers, and Bastion
+  logs a warning at startup when it is on.
 
 ### It makes a limited session cookie, and nothing else
 
@@ -88,6 +105,7 @@ transport = "socket"                             # or "macos"; see macOS below
 socket = "/var/run/tailscale/tailscaled.sock"    # for transport = "socket"
 allowed_tailnets = ["example.ts.net"]            # required when enabled; no default
 client_addr = { kind = "connection" }            # as bootstrap.client_addr
+# loopback_is_this_node = false                  # trying it on one machine only; see below
 ```
 
 ## Work
