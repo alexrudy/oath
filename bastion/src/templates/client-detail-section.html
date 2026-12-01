@@ -1,7 +1,7 @@
 <div class="mb-4">
     <h5>{{ client.name }}</h5>
     <p class="mb-1">ID: <kbd>{{ client.client_id }}</kbd></p>
-    <p class="mb-1">Domain: {{ client.domain }}
+    <p class="mb-1">Domains: {{ client.domains|join(", ") }}
         {% if client.client_secret %}
         <span class="badge text-bg-secondary">confidential</span>
         {% else %}

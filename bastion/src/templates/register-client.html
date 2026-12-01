@@ -26,10 +26,17 @@
                         <input type="text" class="form-control" id="client_id" name="client_id" required autofocus>
                         <div class="form-text">This will be provided by OAuth clients</div>
                     </div>
-                    <div class="mb-2">
-                        <label for="domain" class="form-label">Redirect Domain</label>
-                        <input type="text" class="form-control" id="domain" name="domain" required autofocus>
-                        <div class="form-text">Only redirects hosted at this domain will be allowed</div>
+                    <div class="mb-3">
+                        <label class="form-label">Redirect Domains</label>
+                        <div class="form-text mb-2">Only redirects hosted at these domains will be allowed. The first is where a redirect with no host goes.</div>
+                        <div id="domains" data-rows data-min="1"></div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-add="domains">+ Add domain</button>
+                        <template id="domains-template">
+                            <div class="input-group mb-2" data-row>
+                                <input type="text" class="form-control font-monospace" name="domain" placeholder="app.example.com" aria-label="Redirect domain">
+                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain">&times;</button>
+                            </div>
+                        </template>
                     </div>
                     <div class="form-check mb-3">
                         <input type="checkbox" class="form-check-input" id="confidential" name="confidential" value="true">
@@ -38,6 +45,7 @@
                     </div>
 
                     <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
+                    {% include "row-editor.html" %}
 
                     <div class="d-grid">
                         <button type="submit" class="btn btn-primary">Register Client</button>

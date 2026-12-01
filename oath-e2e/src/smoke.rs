@@ -120,7 +120,7 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
 fn refused_client() -> PutClientRequest {
     PutClientRequest {
         client_id: None,
-        domain: "127.0.0.1".into(),
+        domains: vec!["127.0.0.1".into()],
         name: "should not be registered".into(),
         confidential: false,
         service_scopes: Default::default(),

@@ -85,24 +85,57 @@ pub async fn hx_revoke_client(
 
 /// The client registration form: a [`RegisterClientRequest`] and the CSRF token.
 ///
-/// The fields are repeated because `#[serde(flatten)]` breaks reading a `bool`
-/// from a urlencoded form.
-#[derive(Debug, Deserialize)]
+/// It is read from the raw body, as the publisher form is, because `domain` repeats: one
+/// input for each redirect domain.
+#[derive(Debug)]
 pub struct RegisterClientForm {
     client_id: String,
-    domain: String,
+    domains: Vec<String>,
     name: String,
-    #[serde(default)]
     confidential: bool,
-    #[serde(default)]
     csrf: Option<String>,
+}
+
+impl RegisterClientForm {
+    fn parse(source: &[u8]) -> Result<Self> {
+        let mut client_id = None;
+        let mut domains = Vec::new();
+        let mut name = None;
+        let mut confidential = false;
+        let mut csrf = None;
+
+        for (key, value) in form_urlencoded::parse(source).into_owned() {
+            match key.as_str() {
+                "client_id" => client_id = Some(value),
+                "domain" => domains.push(value.trim().to_string()),
+                "name" => name = Some(value),
+                "confidential" => {
+                    confidential = value.parse().map_err(|_| {
+                        Error::invalid_request("confidential must be true or false")
+                    })?;
+                }
+                "csrf" => csrf = Some(value),
+                _ => {}
+            }
+        }
+        // A row left blank is dropped, not refused.
+        domains.retain(|domain| !domain.is_empty());
+
+        Ok(Self {
+            client_id: client_id.ok_or_else(|| missing_value("client_id"))?,
+            domains,
+            name: name.ok_or_else(|| missing_value("name"))?,
+            confidential,
+            csrf,
+        })
+    }
 }
 
 impl From<RegisterClientForm> for RegisterClientRequest {
     fn from(form: RegisterClientForm) -> Self {
         Self {
             client_id: form.client_id,
-            domain: form.domain,
+            domains: form.domains,
             name: form.name,
             confidential: form.confidential,
             service_scopes: Default::default(),
@@ -114,8 +147,9 @@ pub async fn register_client_form(
     State(state): State<AppState>,
     user: AdminUser,
     csrf: CsrfToken,
-    Form(form): Form<RegisterClientForm>,
+    form: Bytes,
 ) -> Result<Response> {
+    let form = RegisterClientForm::parse(&form)?;
     if let Some(token) = &form.csrf {
         csrf.verify(token)?;
     }
@@ -126,12 +160,13 @@ pub async fn register_client_form(
     "Registering client {}", req.client_id);
     let secret = state
         .oauth_manager
-        .register_client(
+        .register_service_client(
             &state.db,
             &req.client_id,
-            &req.domain,
+            &req.domains,
             &req.name,
             req.confidential,
+            req.service_scopes,
         )
         .await?;
 
@@ -729,5 +764,27 @@ pub async fn authorize_post(
             Some("The user denied the request"),
         );
         Ok(Redirect::to(&error_url).into_response())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_form_reads_one_domain_per_input_and_skips_blank_rows() {
+        let form = RegisterClientForm::parse(
+            b"name=App&client_id=app&domain=a.example.com&domain=&domain=+b.example.com+&confidential=true&csrf=t",
+        )
+        .unwrap();
+        let request = RegisterClientRequest::from(form);
+
+        assert_eq!(request.domains, ["a.example.com", "b.example.com"]);
+        assert!(request.confidential);
+    }
+
+    #[test]
+    fn the_client_form_needs_its_fields() {
+        RegisterClientForm::parse(b"name=App&domain=a.example.com").unwrap_err();
     }
 }

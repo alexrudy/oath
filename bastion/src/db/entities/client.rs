@@ -5,7 +5,8 @@ pub struct OAuthClientRow {
     #[key]
     pub client_id: String,
 
-    /// Approved hostname for OAuth redirects.
+    /// Approved hostnames for OAuth redirects, separated by spaces. A hostname has no
+    /// spaces, and a column that held one hostname still reads as a list of one.
     pub domain: String,
 
     /// User-facing name.

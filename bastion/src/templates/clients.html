@@ -17,7 +17,7 @@
                             <div>
                                 <h6>{{ client.name }}</h6>
                                 <p>ID: <kbd>{{ client.client_id }}</kbd></p>
-                                <p>Domain: {{ client.domain }}</p>
+                                <p>Domains: {{ client.domains|join(", ") }}</p>
                                 <p><small class="text-muted">Registered {{ client.created_at }}</small></p>
                             </div>
                             <div>
