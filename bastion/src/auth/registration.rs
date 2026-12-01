@@ -179,7 +179,7 @@ impl PasswordInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Serialize)]
 pub struct RegistrationLinkInfo {
     /// The account the link is for. For a new account, the id it will have.
     pub account: AccountId,
@@ -189,6 +189,7 @@ pub struct RegistrationLinkInfo {
     pub token: Uuid,
     /// What must be entered along with the link, if anything.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
     pub code: Option<Passcode>,
 }
 
@@ -314,7 +315,8 @@ impl RegistrationManager {
 
     /// Finish password registration
     ///
-    /// Verifies the credential from the browser and creates the account.
+    /// Checks the link and its code, then creates the account with this password, or
+    /// replaces the password of the existing one.
     #[tracing::instrument(skip(self, db, code, password))]
     pub async fn finish_password_registration(
         &self,

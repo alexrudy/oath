@@ -1,106 +1,56 @@
 //! Authentication module router
 //!
-//! This module provides router construction functions for all authentication-related routes.
-//! The routes are organized into API routes (which should be nested under `/api`) and
-//! web routes (which are mounted at the root level).
+//! [`create_auth_api_router`] holds the JSON API routes, which are nested under `/api`.
+//! Each is described by the OpenAPI document (see [`crate::openapi`]), which is
+//! collected from this router, so add a route with `routes!` and annotate its handler.
 //!
-//! ## API Routes (for /api prefix)
-//! - `/auth/begin` - Begin WebAuthn authentication
-//! - `/auth/finish` - Finish WebAuthn authentication
-//! - `/logout` - Logout (clear session)
-//! - `/register/begin` - Begin WebAuthn registration
-//! - `/register/finish` - Finish WebAuthn registration
-//! - `/account/{account}/info` - Get account information
-//! - `/account/authorizations` - List user's OAuth authorizations
-//! - `/account/passkeys` - List user's passkeys
-//! - `/account/{account}/authorizations/revoke` - Revoke OAuth authorization
-//! - `/client/register` - Register OAuth client
-//!
-//! ## Web Routes (root level)
-//! - `/login` - Login page
-//! - `/logout` - Logout page (GET)
-//! - `/register/{token}` - Registration page
-//! - `/reset/passkey` - Reset passkey page
-//! - `/reset/password` - Reset password page
-//! - `/new-registration` - Create registration link page
-//! - `/authorize` - OAuth2 consent page
-//! - `/account/{account}` - Account management page
-//! - `/accounts` - Admin accounts listing page
-//! - `/new-passkey` - Add new passkey page
-//! - `/set-password` - Set password page
-//!
-//! ## HTMX Routes (root level)
-//! - `/account/{account}/authorizations/{authorization_id}` - Delete authorization
-//! - `/account/{account}/passkeys/{passkey_id}` - Delete passkey
-//!
-//! ## Usage
-//!
-//! ```rust,ignore
-//! use crate::auth::{create_auth_api_router, create_auth_web_router};
-//! use crate::server::AppState;
-//! use axum::Router;
-//!
-//! let api_router = create_auth_api_router();
-//! let web_router = create_auth_web_router();
-//!
-//! let app = Router::new()
-//!     .nest("/api", api_router)  // API routes under /api
-//!     .merge(web_router)         // Web routes at root level
-//!     .with_state(app_state);
-//! ```
+//! [`create_auth_web_router`] holds the HTML pages and HTMX actions, which are
+//! mounted at the root and are not described.
 
-use axum::{
-    Router,
-    routing::{delete, get, post},
-};
+use axum::Router;
+use axum::routing::{delete, get, post};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::server::AppState;
 
 use super::{
-    account_page, accounts_page, begin_authentication, begin_registration,
-    create_account_registration, delete_account, demote_account, disable_account, enable_account,
-    finish_authentication, finish_registration, forgot_post, get_account, get_account_info,
-    hx_revoke_authorization, hx_revoke_passkey, hx_revoke_password, hx_toggle_account_status,
-    hx_toggle_account_status_detail, hx_toggle_admin_status, hx_toggle_admin_status_detail,
-    list_accounts, list_authorizations, list_passkeys, login_page, logout, logout_page,
-    new_passkey, post_login, promote_account, register, register_page, register_post,
-    registration_link_page, reset_account_credential, reset_passkey_page, reset_password_page,
-    revoke_authorization, set_password_page,
+    account_page, accounts_page, api, forgot_post, hx_revoke_authorization, hx_revoke_passkey,
+    hx_revoke_password, hx_toggle_account_status, hx_toggle_account_status_detail,
+    hx_toggle_admin_status, hx_toggle_admin_status_detail, login_page, logout_page, management,
+    new_passkey, post_login, register_page, register_post, registration_link_page,
+    reset_passkey_page, reset_password_page, set_password_page,
 };
 
 /// Create the authentication API router
 ///
-/// This router contains all API endpoints that should be nested under `/api`.
-/// These are typically JSON/REST endpoints for WebAuthn ceremonies and account management.
-pub fn create_auth_api_router() -> Router<AppState> {
-    Router::new()
-        // WebAuthn authentication ceremony
-        .route("/auth/begin", post(begin_authentication))
-        .route("/auth/finish", post(finish_authentication))
-        .route("/logout", post(logout))
-        // WebAuthn registration ceremony
-        .route("/register/begin", post(begin_registration))
-        .route("/register/finish", post(finish_registration))
-        .route("/register/{token}", post(register))
-        // Account management API
-        .route("/account/{account}/info", get(get_account_info))
-        .route("/account/authorizations", get(list_authorizations))
-        .route("/account/passkeys", get(list_passkeys))
-        .route(
-            "/account/{account}/authorizations/revoke",
-            post(revoke_authorization),
-        )
-        // Account administration API
-        .route(
-            "/accounts",
-            get(list_accounts).post(create_account_registration),
-        )
-        .route("/accounts/{id}", get(get_account).delete(delete_account))
-        .route("/accounts/{id}/enable", post(enable_account))
-        .route("/accounts/{id}/disable", post(disable_account))
-        .route("/accounts/{id}/promote", post(promote_account))
-        .route("/accounts/{id}/demote", post(demote_account))
-        .route("/accounts/{id}/reset", post(reset_account_credential))
+/// Passkey ceremonies, registration, account self-service and account
+/// administration. Nest it under `/api`.
+pub fn create_auth_api_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        // Passkey ceremonies
+        .routes(routes!(api::begin_authentication))
+        .routes(routes!(api::finish_authentication))
+        .routes(routes!(api::logout))
+        .routes(routes!(api::begin_registration))
+        .routes(routes!(api::finish_registration))
+        // Password registration
+        .routes(routes!(api::register))
+        // Account self-service
+        .routes(routes!(management::get_account_info))
+        .routes(routes!(management::list_authorizations))
+        .routes(routes!(management::list_passkeys))
+        .routes(routes!(management::revoke_authorization))
+        // Account administration
+        .routes(routes!(
+            api::list_accounts,
+            api::create_account_registration
+        ))
+        .routes(routes!(api::get_account, api::delete_account))
+        .routes(routes!(api::enable_account))
+        .routes(routes!(api::disable_account))
+        .routes(routes!(api::promote_account))
+        .routes(routes!(api::demote_account))
+        .routes(routes!(api::reset_account_credential))
 }
 
 /// Create the authentication web router
@@ -164,7 +114,7 @@ mod tests {
     fn test_auth_api_router_creation() {
         let router = create_auth_api_router();
         // Router should be created successfully
-        let _typed_router: Router<AppState> = router;
+        let _typed_router: OpenApiRouter<AppState> = router;
     }
 
     #[test]

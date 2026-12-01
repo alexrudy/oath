@@ -1,4 +1,5 @@
-//! API endpoint handlers for WebAuthn ceremonies and account management endpoints
+//! JSON API handlers for passkey ceremonies, password registration and account
+//! administration
 
 use crate::auth::access::AccountsAdmin;
 use crate::auth::middleware::{AuthenticatedUser, cookie};
@@ -6,7 +7,7 @@ use crate::auth::registration::{RegistrationLinkInfo, load_link};
 use crate::db::repos::Administered;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
-use crate::models::account::normalize_email;
+use crate::models::account::{AccountInfo, normalize_email};
 use crate::models::{Account, AccountId, AccountStatus};
 use crate::passwords::{Passcode, Password};
 use crate::server::AppState;
@@ -15,6 +16,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::Response;
 use axum::{Json, extract::State, response::IntoResponse};
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
+use oath_types::token::OAuthErrorResponse;
 
 use http::StatusCode;
 use oath_redirect::{self, relative_redirect};
@@ -27,12 +29,13 @@ use webauthn_rs::prelude::*;
 // ============================================================================
 
 /// Request to begin passkey registration
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginRegistrationRequest {
     /// Registration token from the invitation link
     pub token: Uuid,
     /// Temporary password from the invitation
+    #[schema(value_type = String)]
     pub code: Passcode,
     /// Name for the passkey
     pub passkey: String,
@@ -42,17 +45,28 @@ pub struct BeginRegistrationRequest {
 }
 
 /// Response containing the WebAuthn challenge
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct BeginRegistrationResponse {
     /// WebAuthn creation challenge options
+    #[schema(value_type = Object)]
     pub options: CreationChallengeResponse,
 }
 
-/// Begin passkey registration ceremony
+/// Begin passkey registration
 ///
-/// This endpoint validates the registration token and temporary password,
-/// then returns a WebAuthn challenge for the user to complete with their
-/// authenticator.
+/// Checks the registration link and its code, and returns the WebAuthn challenge for
+/// the authenticator. Needs a browser with an authenticator to complete.
+#[utoipa::path(
+    post,
+    path = "/register/begin",
+    tag = "passkey ceremonies",
+    request_body = BeginRegistrationRequest,
+    responses(
+        (status = 200, description = "The challenge", body = BeginRegistrationResponse),
+        (status = 401, description = "The link or code is not accepted", body = OAuthErrorResponse),
+        (status = 422, description = "The body could not be read. This answer is plain text"),
+    ),
+)]
 #[tracing::instrument(skip(state, req))]
 pub async fn begin_registration(
     State(state): State<AppState>,
@@ -90,16 +104,17 @@ pub async fn begin_registration(
 }
 
 /// Request to finish passkey registration
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct FinishRegistrationRequest {
     /// Registration token
     pub token: Uuid,
     /// WebAuthn registration credential from the authenticator
+    #[schema(value_type = Object)]
     pub credential: RegisterPublicKeyCredential,
 }
 
 /// Response after successful registration
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishRegistrationResponse {
     /// Whether registration was successful
@@ -112,10 +127,22 @@ pub struct FinishRegistrationResponse {
     pub return_to: String,
 }
 
-/// Finish passkey registration ceremony
+/// Finish passkey registration
 ///
-/// This endpoint verifies the credential returned by the authenticator
-/// and creates the account if valid.
+/// Verifies the authenticator's credential, then creates the account or adds the
+/// passkey to it. Does not sign anyone in.
+#[utoipa::path(
+    post,
+    path = "/register/finish",
+    tag = "passkey ceremonies",
+    request_body = FinishRegistrationRequest,
+    responses(
+        (status = 200, description = "The passkey was registered", body = FinishRegistrationResponse),
+        (status = 401, description = "The link is not accepted", body = OAuthErrorResponse),
+        (status = 404, description = "No registration is in progress for this token", body = OAuthErrorResponse),
+        (status = 422, description = "The body could not be read. This answer is plain text"),
+    ),
+)]
 #[tracing::instrument(skip(state, req))]
 pub async fn finish_registration(
     State(state): State<AppState>,
@@ -166,7 +193,7 @@ pub async fn finish_registration(
 // ============================================================================
 
 /// Request to begin passkey authentication
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginAuthenticationRequest {
     /// Email address of the account
@@ -178,19 +205,31 @@ pub struct BeginAuthenticationRequest {
 }
 
 /// Response containing the WebAuthn challenge
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginAuthenticationResponse {
     /// WebAuthn authentication challenge options
+    #[schema(value_type = Object)]
     pub options: RequestChallengeResponse,
     /// Session ID for the finish step
     pub session_id: Uuid,
 }
 
-/// Begin passkey authentication ceremony
+/// Begin passkey authentication
 ///
-/// This endpoint returns a WebAuthn challenge for the user to complete
-/// with their authenticator.
+/// Returns the WebAuthn challenge for the authenticator of the account with this email.
+#[utoipa::path(
+    post,
+    path = "/auth/begin",
+    tag = "passkey ceremonies",
+    request_body = BeginAuthenticationRequest,
+    responses(
+        (status = 200, description = "The challenge", body = BeginAuthenticationResponse),
+        (status = 401, description = "The account cannot sign in with a passkey", body = OAuthErrorResponse),
+        (status = 404, description = "No account has this email", body = OAuthErrorResponse),
+        (status = 422, description = "The body could not be read. This answer is plain text"),
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn begin_authentication(
     State(state): State<AppState>,
@@ -223,17 +262,18 @@ pub async fn begin_authentication(
 }
 
 /// Request to finish passkey authentication
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishAuthenticationRequest {
     /// Session ID from the begin step
     pub session_id: Uuid,
     /// WebAuthn authentication credential from the authenticator
+    #[schema(value_type = Object)]
     pub credential: PublicKeyCredential,
 }
 
 /// Response after successful authentication
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishAuthenticationResponse {
     /// Whether authentication was successful
@@ -246,10 +286,21 @@ pub struct FinishAuthenticationResponse {
     pub return_to: String,
 }
 
-/// Finish passkey authentication ceremony
+/// Finish passkey authentication
 ///
-/// This endpoint verifies the credential returned by the authenticator
-/// and creates a session if valid.
+/// Verifies the authenticator's credential and sets the session cookie.
+#[utoipa::path(
+    post,
+    path = "/auth/finish",
+    tag = "passkey ceremonies",
+    request_body = FinishAuthenticationRequest,
+    responses(
+        (status = 200, description = "Signed in. Sets the session cookie", body = FinishAuthenticationResponse),
+        (status = 401, description = "The credential is not accepted", body = OAuthErrorResponse),
+        (status = 404, description = "The ceremony expired or does not exist", body = OAuthErrorResponse),
+        (status = 422, description = "The body could not be read. This answer is plain text"),
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn finish_authentication(
     State(state): State<AppState>,
@@ -276,7 +327,7 @@ pub async fn finish_authentication(
         .delete_authentication_state(&state.db, req.session_id)
         .await?;
 
-    // Create session cookie (use refresh token TTL for session duration)
+    // Create the session cookie (see `cookie` for how long it lasts)
     let jar = jar.add(cookie(account.id));
 
     tracing::info!(
@@ -299,9 +350,19 @@ pub async fn finish_authentication(
 // Logout
 // ============================================================================
 
-/// Logout endpoint
+/// Sign out
 ///
 /// Clears the session cookie.
+#[utoipa::path(
+    post,
+    path = "/logout",
+    tag = "passkey ceremonies",
+    security(("session" = [])),
+    responses(
+        (status = 204, description = "Signed out"),
+        (status = 401, description = "Not signed in", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
     (user.logout(), http::StatusCode::NO_CONTENT)
@@ -312,21 +373,38 @@ pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
 // ============================================================================
 
 /// Request body for the registration endpoint.
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct RegistrationRequest {
     pub email: String,
     /// The emailed code, for a link that needs one.
+    #[schema(value_type = Option<String>)]
     pub code: Option<Passcode>,
+    #[schema(value_type = String, format = Password)]
     pub password: Password,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct RegistrationResponse {
     pub account: AccountId,
     pub email: String,
 }
 
-/// POST `/api/register/{token}`: create a password account from a registration link.
+/// Register a password account
+///
+/// The JSON form of the registration page, for a link which creates a password
+/// account. Does not sign anyone in.
+#[utoipa::path(
+    post,
+    path = "/register/{token}",
+    tag = "registration",
+    params(("token" = Uuid, Path, description = "Registration link token")),
+    request_body = RegistrationRequest,
+    responses(
+        (status = 201, description = "The account was created", body = RegistrationResponse),
+        (status = 400, description = "The request is not valid, or the email does not match the link", body = OAuthErrorResponse),
+        (status = 401, description = "The link or code is not accepted, or passwords are disabled", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn register(
     State(state): State<AppState>,
@@ -381,7 +459,7 @@ fn notify_by_default() -> bool {
 }
 
 /// The body of `POST /api/accounts`.
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct CreateAccountRequest {
     pub email: String,
 
@@ -395,7 +473,7 @@ pub struct CreateAccountRequest {
 }
 
 /// A credential which a reset link replaces.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Credential {
     Passkey,
@@ -403,7 +481,7 @@ pub enum Credential {
 }
 
 /// The body of `POST /api/accounts/{id}/reset`.
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct ResetAccountRequest {
     pub credential: Credential,
 
@@ -413,7 +491,7 @@ pub struct ResetAccountRequest {
 }
 
 /// A registration link, as the API returns it.
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 struct LinkResponse {
     #[serde(flatten)]
     link: RegistrationLinkInfo,
@@ -441,9 +519,23 @@ fn is_email(email: &str) -> bool {
             .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty())
 }
 
-/// POST `/api/accounts`: create a registration link for a new account.
+/// Create an account
 ///
-/// `201` with the link, or `409` if an account has the email.
+/// Creates a registration link for a new account. The account exists once the link
+/// is completed. The link is mailed to the address unless `notify` is false.
+#[utoipa::path(
+    post,
+    path = "/accounts",
+    tag = "accounts",
+    request_body = CreateAccountRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 201, description = "The registration link", body = LinkResponse),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 409, description = "An account has this email", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn create_account_registration(
     State(state): State<AppState>,
@@ -480,7 +572,17 @@ pub async fn create_account_registration(
     Ok((StatusCode::CREATED, Json(LinkResponse::new(&state, link))).into_response())
 }
 
-/// GET `/api/accounts`: list accounts.
+/// List accounts
+#[utoipa::path(
+    get,
+    path = "/accounts",
+    tag = "accounts",
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 200, description = "Every account", body = Vec<AccountInfo>),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> Result<Response> {
     let accounts = state
         .account_manager
@@ -492,7 +594,20 @@ pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> R
     Ok(Json(accounts).into_response())
 }
 
-/// GET `/api/accounts/{id}`: inspect an account.
+/// Get an account
+#[utoipa::path(
+    get,
+    path = "/accounts/{id}",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 200, description = "The account", body = AccountInfo),
+        (status = 400, description = "Not an account id", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn get_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -530,7 +645,20 @@ async fn change_account(
     Ok(administered(outcome))
 }
 
-/// POST `/api/accounts/{id}/enable`
+/// Enable an account
+#[utoipa::path(
+    post,
+    path = "/accounts/{id}/enable",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn enable_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -542,7 +670,23 @@ pub async fn enable_account(
     .await
 }
 
-/// POST `/api/accounts/{id}/disable`
+/// Disable an account
+///
+/// Its sessions and tokens stop working until it is enabled again.
+#[utoipa::path(
+    post,
+    path = "/accounts/{id}/disable",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        (status = 409, description = "It would leave no active administrator", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn disable_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -554,7 +698,20 @@ pub async fn disable_account(
     .await
 }
 
-/// POST `/api/accounts/{id}/promote`
+/// Make an account an administrator
+#[utoipa::path(
+    post,
+    path = "/accounts/{id}/promote",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn promote_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -563,7 +720,21 @@ pub async fn promote_account(
     change_account(&state, path, |account| account.admin = true).await
 }
 
-/// POST `/api/accounts/{id}/demote`
+/// Remove an account's administrator rights
+#[utoipa::path(
+    post,
+    path = "/accounts/{id}/demote",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        (status = 409, description = "It would leave no active administrator", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn demote_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -572,7 +743,23 @@ pub async fn demote_account(
     change_account(&state, path, |account| account.admin = false).await
 }
 
-/// DELETE `/api/accounts/{id}`
+/// Delete an account
+///
+/// Deletes its passkeys and authorizations with it.
+#[utoipa::path(
+    delete,
+    path = "/accounts/{id}",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        (status = 409, description = "It would leave no active administrator", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn delete_account(
     State(state): State<AppState>,
     _: AccountsAdmin,
@@ -584,7 +771,24 @@ pub async fn delete_account(
     Ok(administered(outcome))
 }
 
-/// POST `/api/accounts/{id}/reset`: create a link which resets a credential.
+/// Reset a credential
+///
+/// Creates a link which replaces the account's passkey or password. The link is
+/// mailed to the account unless `notify` is false.
+#[utoipa::path(
+    post,
+    path = "/accounts/{id}/reset",
+    tag = "accounts",
+    params(("id" = Uuid, Path, description = "Account id")),
+    request_body = ResetAccountRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    responses(
+        (status = 201, description = "The reset link", body = LinkResponse),
+        (status = 400, description = "The request is not valid, or passwords are disabled", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn reset_account_credential(
     State(state): State<AppState>,

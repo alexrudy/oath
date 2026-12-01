@@ -25,7 +25,7 @@ impl<'a> RevokedTokens<'a> {
         Ok(found.is_some())
     }
 
-    /// Revoke the token with this `jti`. Revoking twice is harmless and keeps
+    /// Revoke the tokens with these `jti`s. Revoking twice is harmless and keeps
     /// the time of the first revocation.
     pub async fn revoke(&self, tokens: &[TokenId]) -> Result<()> {
         let mut db = self.database.handle();

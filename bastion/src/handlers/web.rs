@@ -17,7 +17,15 @@ pub async fn index_page(
     })
 }
 
-/// Health check endpoint
+/// Liveness check
+#[utoipa::path(
+    get,
+    path = "/health",
+    tag = "health",
+    responses(
+        (status = 200, description = "The server is up", body = str),
+    ),
+)]
 pub async fn health_check() -> &'static str {
     "OK"
 }

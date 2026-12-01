@@ -273,7 +273,7 @@ impl View for ClientSecretView<'_> {
     const TEMPLATE: &'static str = "client-secret.html";
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRule {
     pub key: String,
     pub value: String,

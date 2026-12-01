@@ -13,7 +13,6 @@ pub mod session;
 pub mod web;
 
 pub use account::AccountManager;
-pub use api::*;
 pub use management::*;
 pub use passkey::PasskeyManager;
 pub use registration::RegistrationManager;

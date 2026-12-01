@@ -53,6 +53,7 @@ macro_rules! provider_endpoints {
     // position, so the fields are accumulated as raw tokens.
     (@fields { $($acc:tt)* }) => {
         /// OIDC provider endpoints, in raw form as returned by the provider.
+        #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
         #[derive(Debug, Clone, Serialize, Deserialize)]
         pub struct ProviderEndpoints {
             $($acc)*
@@ -171,7 +172,8 @@ provider_endpoints! {
 ///
 /// Fields the spec marks REQUIRED — `issuer` and `token_endpoint` —
 /// fail deserialization when absent. Everything else is `Option`-typed
-/// or defaults empty. Provider-specific extras land in [`extra`](Self::extra).
+/// or defaults empty. Unknown fields are ignored.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderMetadata {
     /// The issuer identifier the provider asserts. Required by OIDC.

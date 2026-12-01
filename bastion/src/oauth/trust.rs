@@ -61,7 +61,7 @@ const MAX_PUBLISHER_LIFETIME: std::time::Duration = std::time::Duration::from_ho
 /// it to the same rules.
 #[derive(Debug, Clone)]
 pub struct PublisherValues {
-    /// The OIDC service that issued the token.
+    /// The OIDC service whose tokens the publisher trusts.
     pub issuer: TrustedIssuer,
 
     /// The claims that must be found in the OIDC token for it to be this

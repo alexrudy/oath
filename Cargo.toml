@@ -85,6 +85,9 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-error = "0.2"
 url = "2"
+utoipa = "6"
+utoipa-axum = "0.3"
+utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 webauthn-rs-proto = "0.5"

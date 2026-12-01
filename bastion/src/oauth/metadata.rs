@@ -73,7 +73,17 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
     }
 }
 
-/// OpenID Connect discovery document (`/.well-known/openid-configuration`).
+/// Provider metadata
+///
+/// OpenID Connect Discovery 1.0 and RFC 8414 metadata.
+#[utoipa::path(
+    get,
+    path = "/.well-known/openid-configuration",
+    tag = "discovery",
+    responses(
+        (status = 200, description = "The metadata", body = ProviderMetadata),
+    ),
+)]
 #[tracing::instrument(skip(state))]
 pub async fn openid_configuration(State(state): State<AppState>) -> Json<ProviderMetadata> {
     Json(build_provider_metadata(&state.config.oauth.issuer))

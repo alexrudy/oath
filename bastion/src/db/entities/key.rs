@@ -25,11 +25,11 @@ pub struct SigningKeyRow {
     pub created_at: i64,
 }
 
-/// A public web key set, stored as JSON under the URI of the OIDC publisher
+/// A public web key set, stored as JSON under the issuer's `iss` URL
 #[derive(Debug, toasty::Model)]
 #[table = "web_keys"]
 pub struct WebKeyRow {
-    /// The issuer of this key set.
+    /// The `iss` URL of the issuer of this key set.
     #[key]
     pub issuer: String,
 

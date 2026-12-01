@@ -9,6 +9,7 @@ use axum::{
     http::StatusCode,
 };
 use oath_types::ScopeSet;
+use oath_types::token::OAuthErrorResponse;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::CredentialID;
@@ -25,15 +26,24 @@ use super::middleware::AuthenticatedUser;
 // ===============
 // Manage Passkeys
 // ===============
-/// Response containing list of passkeys
-#[derive(Debug, Serialize)]
+/// The registered passkeys
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct ListPasskeysResponse {
+    /// Every passkey of the account
     pub passkeys: Vec<PasskeyInfo>,
 }
 
-/// List all registered passkeys for the authenticated user
-///
-/// Requires authentication via session cookie.
+/// List your passkeys
+#[utoipa::path(
+    get,
+    path = "/account/passkeys",
+    tag = "account self-service",
+    security(("session" = []), ("access_token" = ["bastion:account"])),
+    responses(
+        (status = 200, description = "The passkeys", body = ListPasskeysResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip(state, user))]
 pub async fn list_passkeys(
     State(state): State<AppState>,
@@ -76,24 +86,27 @@ pub async fn hx_revoke_passkey(
 // ============================================================================
 
 /// Response containing list of authorized applications
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct ListAuthorizationsResponse {
     /// List of authorized applications
     pub authorizations: Vec<AuthorizationInfo>,
 }
 
 /// Information about an authorized application
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct AuthorizationInfo {
     /// Unique ID for this authorization
     pub id: Uuid,
     /// Client ID of the application
     pub client_id: String,
     /// When authorization was granted
+    #[schema(value_type = String, format = DateTime)]
     pub granted_at: String,
     /// When authorization was last used
+    #[schema(value_type = String, format = DateTime)]
     pub last_used: String,
     /// Scopes granted
+    #[schema(value_type = String)]
     pub scopes: ScopeSet,
 }
 
@@ -109,9 +122,19 @@ impl From<Authorization> for AuthorizationInfo {
     }
 }
 
-/// List all authorized applications for the authenticated user
+/// List the applications you have authorized
 ///
-/// Requires authentication via session cookie.
+/// Most recently used first.
+#[utoipa::path(
+    get,
+    path = "/account/authorizations",
+    tag = "account self-service",
+    security(("session" = []), ("access_token" = ["bastion:account"])),
+    responses(
+        (status = 200, description = "The authorizations", body = ListAuthorizationsResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip(state, user))]
 pub async fn list_authorizations(
     State(state): State<AppState>,
@@ -146,14 +169,14 @@ pub async fn list_authorizations(
 // ============================================================================
 
 /// Request to revoke an authorization
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct RevokeAuthorizationRequest {
     /// ID of the authorization to revoke
     pub authorization_id: Uuid,
 }
 
 /// Response after revoking authorization
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct RevokeAuthorizationResponse {
     /// Whether revocation was successful
     pub success: bool,
@@ -188,9 +211,23 @@ pub async fn hx_revoke_authorization(
     }
 }
 
-/// Revoke authorization for a specific application
+/// Revoke an application's authorization
 ///
-/// Requires authentication via session cookie.
+/// Answers `200` with `success: false` if the account has no such authorization.
+#[utoipa::path(
+    post,
+    path = "/account/{account}/authorizations/revoke",
+    tag = "account self-service",
+    params(("account" = String, Path, description = "Account id, or `@me` for the caller's own")),
+    request_body = RevokeAuthorizationRequest,
+    security(("session" = []), ("access_token" = ["bastion:account"])),
+    responses(
+        (status = 200, description = "Whether it was revoked", body = RevokeAuthorizationResponse),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+        (status = 422, description = "The body could not be read. This answer is plain text"),
+    ),
+)]
 #[tracing::instrument(skip(state, user))]
 pub async fn revoke_authorization(
     State(state): State<AppState>,
@@ -238,8 +275,8 @@ pub async fn revoke_authorization(
 // Account Information
 // ============================================================================
 
-/// Response containing account information
-#[derive(Debug, Serialize)]
+/// A summary of an account
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct AccountInfoResponse {
     /// The account's id
     pub id: AccountId,
@@ -251,9 +288,22 @@ pub struct AccountInfoResponse {
     pub authorization_count: usize,
 }
 
-/// Get account information for the authenticated user
+/// Summarize an account
 ///
-/// Requires authentication via session cookie.
+/// An administrator's session may name any account. Anyone else may only name their own.
+#[utoipa::path(
+    get,
+    path = "/account/{account}/info",
+    tag = "account self-service",
+    params(("account" = String, Path, description = "Account id, or `@me` for the caller's own")),
+    security(("session" = []), ("access_token" = ["bastion:account"])),
+    responses(
+        (status = 200, description = "The summary", body = AccountInfoResponse),
+        (status = 400, description = "Not an account id", body = OAuthErrorResponse),
+        (status = 404, description = "No such account", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip(state, auth))]
 pub async fn get_account_info(
     State(state): State<AppState>,
@@ -279,10 +329,6 @@ pub async fn get_account_info(
         authorization_count,
     }))
 }
-
-// ============================================================================
-// Register client Endpoint
-// ============================================================================
 
 // ============================================================================
 // Account Status Management

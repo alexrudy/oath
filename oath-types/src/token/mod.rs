@@ -95,6 +95,7 @@ pub struct Parts {
 /// These claims are common to all JWTs supported
 /// by oath and bastion, and hence are separated
 /// into this wrapper type for consistency.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenClaims<C> {
     /// Issuer
@@ -102,14 +103,17 @@ pub struct TokenClaims<C> {
 
     /// Expiration time (Unix timestamp)
     #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = i64))]
     pub exp: Timestamp,
 
     /// Issued at (Unix timestamp)
     #[serde(with = "jaws::claims::jiff_jwt_serde")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = i64))]
     pub iat: Timestamp,
 
     /// Not-before time (Unix timestamp)
     #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<i64>))]
     pub nbf: Option<Timestamp>,
 
     /// Custom claims
@@ -204,6 +208,7 @@ impl Serialize for TokenType {
 }
 
 /// The kind of token returned by the token endpoint.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub enum TokenKind {
     /// An access token used to make authenticated requests.
@@ -256,14 +261,17 @@ impl FromStr for TokenKind {
 
 /// A token endpoint response (RFC 6749 §5.1).
 ///
-/// Unknown fields are captured in `PreserveFields` so
-/// provider-specific extensions remain inspectable.
+/// Unknown fields are ignored. To keep a provider's extensions, deserialize into
+/// `PreserveFields<TokenResponse>`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct TokenResponse {
     /// The access token issued by the server.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub access_token: Secret,
 
     /// The type of the token (`Bearer` by convention).
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub token_type: TokenType,
 
     /// Lifetime of the access token in seconds.
@@ -272,10 +280,12 @@ pub struct TokenResponse {
 
     /// A refresh token that can be used to obtain new access tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub refresh_token: Option<Secret>,
 
     /// The scopes actually granted, as a space-separated string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub scope: Option<ScopeSet>,
 
     /// An OIDC ID token, if returned. Not validated by this crate.
@@ -292,9 +302,11 @@ pub struct TokenResponse {
 /// The `error` field carries one of the well-known codes, with a free-form
 /// `Other` variant for forward compatibility with provider-specific codes.
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct OAuthErrorResponse {
     /// The error code returned by the server.
     #[serde(rename = "error")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub code: OAuthErrorCode,
 
     /// Optional human-readable description.

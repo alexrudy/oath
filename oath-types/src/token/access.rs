@@ -6,6 +6,7 @@ use crate::scopes::{Scope, ScopeSet};
 use super::TokenKind;
 
 /// JWT token claims
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OAuthClaims {
     /// Subject (stable account identifier — the account UUID)
@@ -23,6 +24,7 @@ pub struct OAuthClaims {
 
     /// Granted scope (space-delimited)
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub scope: Option<ScopeSet>,
 
     /// Token type

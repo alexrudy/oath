@@ -124,12 +124,14 @@ pub fn create_router(state: AppState) -> Router {
     let oauth_metadata_router = create_oauth_metadata_router();
     let general_router = create_general_router();
 
-    Router::new()
+    let documented = crate::openapi::router()
         .nest("/api", auth_api_router.merge(oauth_api_router))
+        .merge(oauth_metadata_router)
+        .merge(general_router);
+
+    crate::openapi::serve(documented, &state)
         .merge(auth_web_router)
         .merge(oauth_web_router)
-        .merge(oauth_metadata_router)
-        .merge(general_router)
         // Render any `Error` returned by a handler or extractor according to the
         // request (JSON for `/api`, login redirect, HTMX fragment, or HTML page).
         .layer(axum::middleware::from_fn_with_state(
@@ -444,7 +446,8 @@ mod tests {
         let _combined_api = auth_api.merge(oauth_api);
 
         // Test that web routers can be merged
-        let _combined_web = auth_web.merge(oauth_web).merge(oauth_metadata);
+        let _combined_web = auth_web.merge(oauth_web);
+        let _metadata = oauth_metadata;
 
         // If we get here without panicking, there are no duplicate routes
         assert!(

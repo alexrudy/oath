@@ -1,5 +1,4 @@
-//! OAuth client management web handlers
-//! HTML page handlers
+//! HTML page and HTMX handlers for the consent page and OAuth client management
 use crate::models::PublisherId;
 use std::time::Duration;
 
@@ -83,7 +82,7 @@ pub async fn hx_revoke_client(
 // Register Client Endpoints
 // ============================================================================
 
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct RegisterClientRequest {
     pub client_id: String,
     pub domain: String,
@@ -91,11 +90,12 @@ pub struct RegisterClientRequest {
     #[serde(default)]
     pub confidential: bool,
     #[serde(default)]
+    #[schema(ignore)]
     csrf: Option<String>,
 }
 
 /// Response returned after registering a client (the secret is shown only once).
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct RegisterClientResponse {
     pub client_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

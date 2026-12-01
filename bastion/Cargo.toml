@@ -47,7 +47,7 @@ oath-pkce.workspace = true
 oath-redirect.workspace = true
 oath-testing = { workspace = true, optional = true }
 oath-tracing.workspace = true
-oath-types.workspace = true
+oath-types = { workspace = true, features = ["utoipa"] }
 percent-encoding.workspace = true
 rand.workspace = true
 rust-embed.workspace = true
@@ -73,6 +73,9 @@ tower-http = { workspace = true, features = ["cors", "trace"] }
 tracing.workspace = true
 tracing-error.workspace = true
 tracing-subscriber.workspace = true
+utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
+utoipa-axum.workspace = true
+utoipa-swagger-ui.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
 webauthn-rs-proto.workspace = true

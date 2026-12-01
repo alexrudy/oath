@@ -102,9 +102,8 @@ Success redirects to `redirect_uri?code=...&state=...`. Errors that are safe to 
 `error` and `error_description`. An invalid `client_id` or `redirect_uri` is shown to the user and
 never redirected to.
 
-A request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused: `GET /api/oauth/authorize`
-redirects with `invalid_scope`, and `GET /authorize` shows an error page. **Proposed**: `GET
-/authorize` redirects with `invalid_scope` too.
+A request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused: `GET /authorize` shows an
+error page. **Proposed**: it redirects with `invalid_scope` instead.
 
 ### Token
 
@@ -193,7 +192,7 @@ account id, or `@me` for the caller's own account. An administrator session may 
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `GET /api/account/{account}/info` | Exists | Session, or bearer `bastion:account` | Email, passkey count, admin flag |
+| `GET /api/account/{account}/info` | Exists | Session, or bearer `bastion:account` | Id, email, passkey count, authorization count |
 | `GET /api/account/authorizations` | Exists | Session, or bearer `bastion:account` | The OAuth clients this account authorized: id, client, granted, last used, scopes |
 | `GET /api/account/passkeys` | Exists | Session, or bearer `bastion:account` | Registered passkeys |
 | `POST /api/account/{account}/authorizations/revoke` | Exists | Session, or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
@@ -294,16 +293,22 @@ sure it adds one before relying on `require_local`.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
+| `GET /docs/` | Exists | Session, of any account | Swagger UI for the API |
+| `GET /api/openapi.json` | Exists | Session, of any account | The OpenAPI description of the OAuth protocol and JSON API endpoints, and of `/health` |
 | `GET /health` | Exists | none | Liveness. `200` |
 | `GET /` | Exists | none | Landing page |
 | `GET /static/{*path}` | Exists | none | Embedded assets |
+
+The two documentation endpoints need no session when `[docs] require_login = false`. The
+description is generated from the routes and their annotations. Where it and this document
+disagree, one of them is wrong.
 
 ## Summary by caller
 
 | Caller | May use |
 |---|---|
 | Anyone | Discovery, JWKS, `/health`, `GET /api/trusted-publishing/audience`, `/login`, registration pages, the token-exchange grant |
-| Browser session | The web UI, WebAuthn ceremonies, `/authorize`, self-service and (as an administrator) administration |
+| Browser session | The web UI, the API documentation, WebAuthn ceremonies, `/authorize`, self-service and (as an administrator) administration |
 | OAuth client (confidential) | `/api/oauth/token`, `introspect`, `revoke` |
 | OAuth client's user bearer | `userinfo` (`openid`), and self-service with `bastion:account` |
 | Local script | Administration, with `bastion:admin:clients` and `bastion:admin:accounts` |

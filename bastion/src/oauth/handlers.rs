@@ -21,6 +21,7 @@ use oath_types::grant::{
     TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::oidc::UserInfo;
+use oath_types::token::OAuthErrorResponse;
 use oath_types::token::{
     ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
     TokenType,
@@ -33,9 +34,32 @@ use serde::{Deserialize, Serialize};
 // Token Endpoint
 // ============================================================================
 
-/// OAuth2 token endpoint
+/// Token endpoint
 ///
-/// Exchanges authorization code or refresh token for access tokens.
+/// The grant types are `authorization_code`, `refresh_token` and
+/// `urn:ietf:params:oauth:grant-type:token-exchange` (trusted publishing). Which
+/// fields are needed depends on the grant type:
+///
+/// * `authorization_code`: `code`, `redirect_uri`, `client_id`, and `code_verifier`
+///   if the authorization request used PKCE.
+/// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`.
+/// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
+///   client the token is for), and optionally `audience` and `scope`.
+///
+/// A confidential client authenticates with HTTP Basic or with `client_id` and
+/// `client_secret` in the form. Token exchange needs no client authentication.
+#[utoipa::path(
+    post,
+    path = "/oauth/token",
+    tag = "oauth",
+    request_body(content = TokenRequest, content_type = "application/x-www-form-urlencoded"),
+    security((), ("client_basic" = [])),
+    responses(
+        (status = 200, description = "The tokens", body = TokenResponse),
+        (status = 400, description = "The request or grant is not valid", body = OAuthErrorResponse),
+        (status = 401, description = "The client did not authenticate, or the form could not be read", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip_all, fields(grant_type = tracing::field::Empty, client_id = tracing::field::Empty))]
 pub async fn token(
     State(state): State<AppState>,
@@ -497,7 +521,7 @@ async fn handle_token_exchange_grant(
 // ============================================================================
 
 /// Token revocation request
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct RevokeRequest {
     /// Token to revoke
     pub token: String,
@@ -507,9 +531,23 @@ pub struct RevokeRequest {
     pub token_type_hint: Option<String>,
 }
 
-/// OAuth2 token revocation endpoint
+/// Revoke a token
 ///
-/// Revokes an access or refresh token.
+/// RFC 7009. A confidential client authenticates with HTTP Basic or in the form; a
+/// public client sends its `client_id` in the form. A token which is already
+/// invalid is answered with `200`.
+#[utoipa::path(
+    post,
+    path = "/oauth/revoke",
+    tag = "oauth",
+    request_body(content = RevokeRequest, content_type = "application/x-www-form-urlencoded"),
+    security(("client_basic" = [])),
+    responses(
+        (status = 200, description = "The token is not usable"),
+        (status = 400, description = "The token was issued to another client", body = OAuthErrorResponse),
+        (status = 401, description = "The client is not accepted", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip(state, req))]
 pub async fn revoke(
     State(state): State<AppState>,
@@ -565,14 +603,23 @@ pub async fn revoke(
 // Introspect Endpoint
 // ============================================================================
 
-/// OAuth 2.0 Token Introspection (RFC 7662).
+/// Introspect a token
 ///
-/// The caller is a client, authenticated with its secret (RFC 7662 §2.1): a
-/// resource server asking about a token it was sent. A client may only learn about
-/// tokens issued *to it*, that is, whose audience is its own `client_id`. Any
-/// other token, whatever its state, is reported as inactive, as is a token that
-/// is invalid, expired or revoked, so the answer reveals nothing about tokens the
-/// client has no business with.
+/// RFC 7662. Only for confidential clients, which authenticate with HTTP Basic or in
+/// the form. A client learns only about tokens issued to it: any other token is
+/// reported as inactive.
+#[utoipa::path(
+    post,
+    path = "/oauth/introspect",
+    tag = "oauth",
+    request_body(content = TokenQuery, content_type = "application/x-www-form-urlencoded"),
+    security(("client_basic" = [])),
+    responses(
+        (status = 200, description = "What is known of the token", body = TokenInformation),
+        (status = 400, description = "The form could not be read", body = OAuthErrorResponse),
+        (status = 401, description = "The client did not authenticate", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip_all, fields(client_id = client.client_id))]
 pub async fn introspect(
     State(state): State<AppState>,
@@ -627,11 +674,22 @@ pub async fn introspect(
 // Audience Endpoint
 // ============================================================================
 
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct AudienceResponse {
     audience: String,
 }
 
+/// Trusted publishing audience
+///
+/// The `aud` an external OIDC token must carry to be exchanged here.
+#[utoipa::path(
+    get,
+    path = "/trusted-publishing/audience",
+    tag = "trusted publishers",
+    responses(
+        (status = 200, description = "The audience", body = AudienceResponse),
+    ),
+)]
 #[tracing::instrument(skip_all)]
 pub async fn audience(State(state): State<AppState>) -> Result<Json<AudienceResponse>> {
     Ok(Json(AudienceResponse {
@@ -644,15 +702,24 @@ pub async fn audience(State(state): State<AppState>) -> Result<Json<AudienceResp
 // ============================================================================
 
 /// JWK (JSON Web Key) response
-#[derive(Debug, Serialize)]
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct JwksResponse {
     /// Array of JWKs
+    #[schema(value_type = Vec<Object>)]
     pub keys: Vec<Identified<PublicWebKey>>,
 }
 
-/// JWKS (JSON Web Key Set) endpoint
+/// JSON Web Key Set
 ///
-/// Returns the public keys used to verify JWT signatures.
+/// The public keys which verify the tokens Bastion signs.
+#[utoipa::path(
+    get,
+    path = "/.well-known/jwks.json",
+    tag = "discovery",
+    responses(
+        (status = 200, description = "The keys", body = JwksResponse),
+    ),
+)]
 #[tracing::instrument(skip(state))]
 pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
     let jwk = state.token_manager.get_jwk();
@@ -664,13 +731,22 @@ pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
 // UserInfo Endpoint
 // ============================================================================
 
-/// OIDC UserInfo endpoint
+/// OpenID Connect UserInfo
 ///
-/// Returns claims about the authenticated end-user. Requires a Bearer access token
-/// that was granted the `openid` scope, held by a person: a workload's token has
-/// no user to describe. Per RFC 6750, authentication failures return `401` and
-/// insufficient scope returns `403`, each with a `WWW-Authenticate` header (added
-/// by [`crate::server::render_errors`]).
+/// Claims about the person the access token is for. The token needs the `openid`
+/// scope, and `email` to include the address. A POST may carry the token as
+/// `access_token` in a form instead of the `Authorization` header.
+#[utoipa::path(
+    method(get, post),
+    path = "/oauth/userinfo",
+    tag = "oauth",
+    security(("access_token" = ["openid"])),
+    responses(
+        (status = 200, description = "The claims", body = UserInfo),
+        (status = 401, description = "No access token for a person", body = OAuthErrorResponse),
+        (status = 403, description = "The token lacks the `openid` scope", body = OAuthErrorResponse),
+    ),
+)]
 #[tracing::instrument(skip(state, actor))]
 pub async fn userinfo(
     State(state): State<AppState>,

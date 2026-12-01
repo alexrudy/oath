@@ -180,7 +180,7 @@ pub async fn post_login(
 
     match password.verify(&login.password) {
         Ok(()) => {
-            // Create session cookie (use refresh token TTL for session duration)
+            // Create the session cookie (see `cookie` for how long it lasts)
             let jar = jar.add(cookie(account.id)).remove(RETURN_TO_COOKIE);
 
             tracing::info!(

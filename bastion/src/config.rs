@@ -47,6 +47,9 @@ pub struct Config {
 
     /// A token for local scripts to administer Bastion with
     pub bootstrap: BootstrapConfig,
+
+    /// The API documentation
+    pub docs: DocsConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that
@@ -330,27 +333,27 @@ pub struct OAuthConfig {
     /// Issuer URL
     pub issuer: String,
 
-    /// Access token TTL in seconds (default: 12 hours)
+    /// Access token lifetime (default: 12 hours)
     #[serde(default = "default_access_token_ttl", with = "humantime_serde")]
     pub access_token_ttl: Duration,
 
-    /// Refresh token TTL in seconds (default: 14 days)
+    /// Refresh token lifetime (default: 14 days)
     #[serde(default = "default_refresh_token_ttl", with = "humantime_serde")]
     pub refresh_token_ttl: Duration,
 
-    /// Authorization code TTL in seconds (default: 10 minutes)
+    /// Authorization code lifetime (default: 10 minutes)
     #[serde(default = "default_authorization_code_ttl", with = "humantime_serde")]
     pub authorization_code_ttl: Duration,
 
-    /// ID token TTL in seconds (default: 1 hour)
+    /// ID token lifetime (default: 1 hour)
     #[serde(default = "default_id_token_ttl", with = "humantime_serde")]
     pub id_token_ttl: Duration,
 
-    /// ID token TTL in seconds (default: 1 hour)
+    /// Not used (default: 1 hour)
     #[serde(default = "default_grant_token_ttl", with = "humantime_serde")]
     pub grant_token_ttl: Duration,
 
-    /// Registration link TTL in days (default: 7 days)
+    /// Not used: see [`RegistrationConfig`] for how long links last (default: 7 days)
     #[serde(default = "default_registration_link_ttl", with = "humantime_serde")]
     pub registration_link_ttl: Duration,
 }
@@ -483,6 +486,23 @@ impl TrustedIssuerConfig {
 pub struct TrustedPublishingConfig {
     /// Map of trusted issuers to their configuration.
     pub issuers: HashMap<TrustedIssuer, TrustedIssuerConfig>,
+}
+
+/// The API documentation: a Swagger UI at `/docs`, and the OpenAPI document at
+/// `/api/openapi.json`. Both are always served.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DocsConfig {
+    /// Whether reading them needs a signed-in session, of any account. On by default.
+    pub require_login: bool,
+}
+
+impl Default for DocsConfig {
+    fn default() -> Self {
+        Self {
+            require_login: true,
+        }
+    }
 }
 
 /// The local access token: see [`crate::bootstrap`].

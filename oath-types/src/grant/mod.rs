@@ -33,11 +33,13 @@ pub trait IntoFields {
 /// one of the supported grant types.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct TokenRequest {
     /// Authorization code for the authorization code grant type.
     pub code: Option<String>,
 
     /// Code verifier for the PKCE flow.
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub code_verifier: Option<PkceVerifier>,
 
     /// Redirect URI for the authorization code grant type.
@@ -56,6 +58,7 @@ pub struct TokenRequest {
     pub audience: Option<String>,
 
     /// Scope for the token request.
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub scope: Option<ScopeSet>,
 
     /// Subject token for the token request.

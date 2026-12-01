@@ -8,6 +8,7 @@ use axum::{extract::State, response::Response};
 use http::StatusCode;
 use jiff::Timestamp;
 use oath_types::ScopeSet;
+use oath_types::token::OAuthErrorResponse;
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenClaims};
 use serde::{Deserialize, Serialize};
 
@@ -24,14 +25,26 @@ use crate::{auth::access::ClientsAdmin, server::AppState};
 
 use super::{RegisterClientRequest, RegisterClientResponse};
 
-#[derive(Debug, Serialize)]
+/// A client, as listed
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 struct ClientInfo<'a> {
     client_id: &'a str,
     name: &'a str,
+    #[schema(value_type = String, format = DateTime)]
     created_at: Timestamp,
 }
 
 /// List clients
+#[utoipa::path(
+    get,
+    path = "/clients",
+    tag = "clients",
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "Every client", body = Vec<ClientInfo>),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Result<Response> {
     let clients = state.db.clients().list().await?;
 
@@ -47,9 +60,11 @@ pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Res
     Ok(Json(client_infos).into_response())
 }
 
-#[derive(Debug, Serialize)]
+/// A trusted publisher. `scope` is separated by spaces and `lifetime` is in seconds.
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 struct PublisherDetail {
     id: PublisherId,
+    #[schema(value_type = String)]
     issuer: TrustedIssuer,
     claims: Vec<ClaimRule>,
     scope: String,
@@ -72,10 +87,12 @@ impl From<TrustedPublisher> for PublisherDetail {
     }
 }
 
-#[derive(Debug, Serialize)]
+/// A client and its trusted publishers
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 struct ClientDetails<'a> {
     client_id: &'a str,
     name: &'a str,
+    #[schema(value_type = String, format = DateTime)]
     created_at: Timestamp,
     trusted_publishers: Vec<PublisherDetail>,
 }
@@ -102,6 +119,21 @@ async fn get_client_or_not_found(
     }
 }
 
+/// Get a client
+///
+/// Includes its trusted publishers.
+#[utoipa::path(
+    get,
+    path = "/clients/{id}",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The client", body = ClientDetails),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn get_client_details(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -135,6 +167,22 @@ pub async fn get_client_details(
         .into_response())
 }
 
+/// Delete a client
+///
+/// Revokes its authorizations and deletes its trusted publishers.
+#[utoipa::path(
+    delete,
+    path = "/clients/{id}",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 400, description = "A session request which is not JSON", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn delete_client(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -151,6 +199,22 @@ pub async fn delete_client(
     }
 }
 
+/// Rotate a client's secret
+///
+/// The new secret is returned once.
+#[utoipa::path(
+    post,
+    path = "/clients/{id}/secret",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The new secret", body = RegisterClientResponse),
+        (status = 400, description = "A public client has no secret", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn rotate_client_secret(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -180,11 +244,22 @@ pub async fn rotate_client_secret(
     }
 }
 
-/// Register an OAuth client (administrators only).
+/// Register a client
 ///
-/// A client is an identity: users authorize it, publishers mint tokens for it, and
-/// it authenticates with its secret. So only an administrator registers one, and an
-/// id that is taken is refused, never replaced.
+/// A confidential client's secret is returned once. An id which is taken is
+/// refused, never replaced.
+#[utoipa::path(
+    post,
+    path = "/clients",
+    tag = "clients",
+    request_body = RegisterClientRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 201, description = "Registered", body = RegisterClientResponse),
+        (status = 400, description = "The request is not valid, or the id is taken", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip(state, body))]
 pub async fn register_client(
     State(state): State<AppState>,
@@ -214,7 +289,7 @@ pub async fn register_client(
 }
 
 /// The body of `PUT /api/clients/{id}`: the client is named by the path.
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct PutClientRequest {
     /// Optional, but if given it must agree with the path.
     client_id: Option<String>,
@@ -224,11 +299,25 @@ pub struct PutClientRequest {
     confidential: bool,
 }
 
-/// Register the client named by the path, unless it is already registered
-/// (administrators only).
+/// Register a client, if it is not registered
 ///
 /// Safe to repeat, so provisioning can be re-run. An existing client is never
 /// changed: `200` if its redirect domain and type match, `409` if they don't.
+#[utoipa::path(
+    put,
+    path = "/clients/{id}",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id")),
+    request_body = PutClientRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 201, description = "Registered", body = RegisterClientResponse),
+        (status = 200, description = "Already registered. No secret is returned", body = RegisterClientResponse),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 409, description = "The client exists with a different domain or type", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 #[tracing::instrument(skip(state, body))]
 pub async fn register_client_idempotent(
     State(state): State<AppState>,
@@ -274,9 +363,19 @@ pub async fn register_client_idempotent(
         .into_response())
 }
 
-/// GET /api/clients/{id}/trusted-publishers
-///
-/// Returns a list of trusted publishers for the given client.
+/// List a client's trusted publishers
+#[utoipa::path(
+    get,
+    path = "/clients/{id}/trusted-publishers",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The publishers", body = Vec<PublisherDetail>),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn list_publishers(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -298,7 +397,7 @@ pub async fn list_publishers(
 
 /// The body of `POST /api/clients/{id}/trusted-publishers`, with fields shaped
 /// as they are in the responses.
-#[derive(Debug, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct CreatePublisherRequest {
     /// Optional, but if given it must agree with the path.
     client_id: Option<String>,
@@ -310,15 +409,28 @@ pub struct CreatePublisherRequest {
     claims: Vec<ClaimRule>,
 
     /// The scopes of the minted token, separated by spaces.
+    #[schema(value_type = String)]
     scope: ScopeSet,
 
     /// The lifetime of the minted token, in seconds.
     lifetime: u64,
 }
 
-/// POST /api/clients/{id}/trusted-publishers
-///
-/// Creates a new trusted publisher for the given client.
+/// Create a trusted publisher
+#[utoipa::path(
+    post,
+    path = "/clients/{id}/trusted-publishers",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    request_body = CreatePublisherRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 201, description = "Created", body = PublisherDetail),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn create_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -367,9 +479,20 @@ pub async fn create_publisher(
     Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
 }
 
-/// GET /api/clients/{client_id}/trusted-publishers/{publisher_id}
-///
-/// Returns the publisher details for the given client and publisher ID.
+/// Get a trusted publisher
+#[utoipa::path(
+    get,
+    path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
+    tag = "trusted publishers",
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The publisher", body = PublisherDetail),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn get_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -388,7 +511,7 @@ pub async fn get_publisher(
 }
 
 /// The body of `PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Deserialize)]
 pub struct PutPublisher {
     /// Optional, but if given it must agree with the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -407,15 +530,30 @@ pub struct PutPublisher {
     claims: Vec<ClaimRule>,
 
     /// The scopes of the minted token, separated by spaces.
+    #[schema(value_type = String)]
     scope: ScopeSet,
 
     /// The lifetime of the minted token, in seconds.
     lifetime: u64,
 }
 
-/// PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}
+/// Replace a trusted publisher's settings
 ///
-/// Replaces the publisher's settings. The issuer is kept if the body names none.
+/// The issuer is kept if the body names none.
+#[utoipa::path(
+    put,
+    path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
+    tag = "trusted publishers",
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    request_body = PutPublisher,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The publisher as changed", body = PublisherDetail),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn put_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -471,9 +609,20 @@ pub async fn put_publisher(
     Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
 }
 
-/// DELETE /api/clients/{client_id}/trusted-publishers/{publisher_id}
-///
-/// Deletes a publisher from the client's trusted publishers.
+/// Delete a trusted publisher
+#[utoipa::path(
+    delete,
+    path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
+    tag = "trusted publishers",
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn delete_publisher(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -493,8 +642,8 @@ pub async fn delete_publisher(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Database record for a trusted token.
-#[derive(Debug, Clone, Serialize)]
+/// One recorded exchange of an external token
+#[derive(utoipa::ToSchema, Debug, Clone, Serialize)]
 pub struct TrustedTokenInfo {
     /// The publisher that issued the token.
     pub publisher: PublisherId,
@@ -503,9 +652,11 @@ pub struct TrustedTokenInfo {
     pub jti: String,
 
     /// The issued at timestamp of the token.
+    #[schema(value_type = String, format = DateTime)]
     pub issued_at: Timestamp,
 
     /// When this record expires
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
 
     /// Info about the contents of the token minted.
@@ -532,9 +683,20 @@ impl From<TrustedToken> for TrustedTokenInfo {
     }
 }
 
-/// GET /api/clients/{client_id}/trusted-publishers/{publisher_id}/activity
-///
-/// Returns the activity of a publisher.
+/// Exchange history of a client's publisher
+#[utoipa::path(
+    get,
+    path = "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
+    tag = "trusted publishers",
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn publisher_activity(
     State(state): State<AppState>,
     _: ClientsAdmin,
@@ -561,9 +723,22 @@ pub async fn publisher_activity(
     Ok(Json(tokens).into_response())
 }
 
-/// GET /api/trusted-publishers/{publisher_id}/activity
+/// Exchange history of a publisher
 ///
-/// Returns the activity of a publisher, named without its client.
+/// Names the publisher without its client.
+#[utoipa::path(
+    get,
+    path = "/trusted-publishers/{publisher_id}/activity",
+    tag = "trusted publishers",
+    params(("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
 pub async fn get_publisher_activity(
     State(state): State<AppState>,
     _: ClientsAdmin,

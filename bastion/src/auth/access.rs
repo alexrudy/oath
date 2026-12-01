@@ -10,7 +10,7 @@
 //! | [`Account<S>`] | any active **session**, or a **user's** token holding `S` | [`AccountScope`] |
 //! | [`UserToken<S>`] | a **user's** token holding `S`; never a session | [`ProtocolScope`] |
 //!
-//! The scope is a zero-sized marker type (see [`scopes!`]), because the stable alternative,
+//! The scope is a zero-sized marker type (see `scopes!`), because the stable alternative,
 //! a const generic `&'static str`, does not exist yet. The markers are Bastion's own, closed
 //! set of scopes (`SCOPES.md`): scopes that belong to other services pass through Bastion
 //! unchecked.
@@ -36,8 +36,8 @@
 //! `500` and logs an error. It *detects* an unprotected route (the handler has run by then)
 //! rather than preventing one; the point is that it is loud, and fails in tests.
 
-// No route takes these yet: they are exercised by tests, and routes move over one at a time.
-// Remove this once they do.
+// Not every extractor and accessor here is used by a route yet; some are only exercised
+// by tests.
 #![allow(dead_code)]
 
 use crate::models::{AccountId, TokenId};
@@ -63,7 +63,7 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// What a route needs a token to hold. Implemented by the markers made by [`scopes!`] and by
+/// What a route needs a token to hold. Implemented by the markers made by `scopes!` and by
 /// [`All`] and [`Any`]; nothing else can implement it.
 pub trait ScopeRequirement: sealed::Sealed + 'static {
     /// Whether `granted` satisfies the requirement.

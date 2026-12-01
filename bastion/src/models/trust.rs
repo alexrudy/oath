@@ -85,7 +85,7 @@ impl fmt::Display for TrustedIssuer {
 pub struct TrustedPublisher {
     pub id: PublisherId,
 
-    /// The OIDC service that issued the token.
+    /// The OIDC service whose tokens this publisher trusts.
     pub issuer: TrustedIssuer,
 
     /// The client the minted tokens are for: their audience.
@@ -178,11 +178,14 @@ impl TrustedToken {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Serialize, Deserialize)]
 pub struct OidcTokenInfo {
     pub jti: String,
     pub subject: String,
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
+    /// The SHA-256, in hex, of the presented token's signed content. The token
+    /// itself is not kept.
     pub token: String,
 }
 
@@ -214,7 +217,7 @@ impl OidcTokenInfo {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestInfo {
     pub remote_ip: Option<String>,
 }

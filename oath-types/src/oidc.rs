@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// OIDC UserInfo response
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserInfo {
     /// Subject — the stable account identifier (UUID), matching the ID token `sub`

@@ -102,3 +102,8 @@ backend = "Database"
 # [bootstrap.client_addr]
 # kind = "connection"          # or "forwarded", "x-forwarded-for", "trusted-header"
 # header = "x-real-ip"         # for "trusted-header"
+
+# A Swagger UI at /docs and the OpenAPI document at /api/openapi.json. Reading
+# them needs a signed-in session unless require_login is false.
+[docs]
+require_login = true

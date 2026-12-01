@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The audience of the token, either a single string or a list of strings.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Audience {

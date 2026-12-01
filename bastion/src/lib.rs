@@ -13,6 +13,7 @@ mod listen;
 mod mail;
 mod models;
 mod oauth;
+mod openapi;
 mod parameters;
 mod passwords;
 mod scope;

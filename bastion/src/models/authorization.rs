@@ -28,7 +28,7 @@ pub struct Authorization {
     /// When authorization was last used
     pub last_used: Timestamp,
 
-    /// Scopes granted (for future expansion)
+    /// Scopes granted
     pub scopes: ScopeSet,
 }
 

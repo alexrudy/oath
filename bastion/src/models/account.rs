@@ -141,7 +141,7 @@ impl Account {
 }
 
 /// Status of an account
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AccountStatus {
     /// Account is active and can be used
@@ -181,20 +181,22 @@ impl StoredPasskey {
 }
 
 /// Information we might show to the user
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(utoipa::ToSchema, Debug, Clone, Serialize, Deserialize)]
 pub struct PasskeyInfo {
     /// Passkey credential ID
+    #[schema(value_type = String)]
     pub id: CredentialID,
 
     /// User-friendly name for this passkey
     pub name: String,
 
     /// When this passkey was registered
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
 }
 
-/// Response containing account information
-#[derive(Debug, Serialize)]
+/// An account, as the account administration API returns it
+#[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct AccountInfo {
     /// The account's id
     pub id: AccountId,

@@ -1,17 +1,18 @@
 //! General application router
 
-use super::web::{health_check, index_page};
+use super::web::index_page;
 use crate::server::AppState;
 use crate::r#static::Static;
-use axum::{Router, routing::get};
+use axum::routing::get;
 use tower_embed::EmbedServer;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Create general application routes
-pub fn create_general_router() -> Router<AppState> {
-    Router::new()
+pub fn create_general_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         // General web routes
         .route("/", get(index_page))
-        .route("/health", get(health_check))
+        .routes(routes!(crate::handlers::web::health_check))
         // Static file serving
         .route_service(
             "/static/{*path}",

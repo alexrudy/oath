@@ -519,7 +519,6 @@ impl OAuth2Manager {
     }
 }
 
-/// Generate a random authorization code
 /// Every client, confidential or not, may only be sent to its registered redirect host.
 fn check_redirect(client: &OAuthClient, redirect_uri: &Uri) -> Result<()> {
     match redirect_uri.host() {

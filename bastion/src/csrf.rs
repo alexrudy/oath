@@ -71,7 +71,7 @@ pub struct CsrfManager {
 }
 
 impl CsrfManager {
-    /// Create a new token manager
+    /// Create a new CSRF token manager
     pub async fn new(config: &Config, database: &Database) -> Result<Self> {
         // Load private key
         let private_pem = database.keys().get(JWT_PRIVATE_KEY).await?.ok_or_else(|| {

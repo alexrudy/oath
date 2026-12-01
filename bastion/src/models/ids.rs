@@ -16,7 +16,19 @@ use uuid::Uuid;
 macro_rules! uuid_id {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            Serialize,
+            Deserialize,
+            utoipa::ToSchema,
+        )]
         #[serde(transparent)]
         pub struct $name(Uuid);
 
@@ -61,7 +73,7 @@ impl AccountId {
 }
 
 uuid_id! {
-    /// A [trusted publisher](crate::models::TrustedPublisher)'s identity.
+    /// A trusted publisher's identity.
     PublisherId
 }
 

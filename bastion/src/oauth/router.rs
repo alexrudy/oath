@@ -1,105 +1,59 @@
 //! OAuth module router
 //!
-//! This module provides router construction functions for all OAuth-related routes.
-//! The routes are organized into API routes (which should be nested under `/api`) and
-//! web routes (which are mounted at the root level).
+//! [`create_oauth_api_router`] holds the protocol and client administration routes,
+//! which are nested under `/api`. [`create_oauth_metadata_router`] holds the
+//! discovery documents, which are mounted at the root. Both are described by the
+//! OpenAPI document (see [`crate::openapi`]), which is collected from them, so add a
+//! route with `routes!` and annotate its handler.
 //!
-//! ## API Routes (for /api prefix)
-//! - `/oauth/token` - OAuth2 token endpoint
-//! - `/oauth/revoke` - OAuth2 token revocation endpoint
-//! - `/oauth/userinfo` - OAuth2 userinfo endpoint
-//! - `/oauth/introspect` - OAuth2 token introspection endpoint
-//! - `/trusted-publishing/audience` - Audience endpoint for trusted publishing
-//!
-//! ## Web Routes (root level)
-//! - `/authorize` - OAuth2 authorization endpoint: the consent page and form
-//! - `/clients` - OAuth clients listing page (admin only)
-//! - `/clients/register` - Client registration page and form handler (admin only)
-//! - `/clients/{client_id}/` - View (and, via HTMX, delete) an OAuth client (admin only)
-//! - `/clients/{client_id}/publishers/new` - Register a trusted publisher (admin only)
-//! - `/clients/{client_id}/publishers/{publisher_id}` - Edit (and, via HTMX, delete) a
-//!   trusted publisher (admin only)
-//! - `/.well-known/jwks.json` - JSON Web Key Set endpoint
-//!
-//! ## Metadata Routes (root level)
-//! - `/.well-known/oauth-authorization-server` - RFC 8414 metadata document
-//! - `/.well-known/openid-configuration` - OpenID Connect Discovery document
-//! - `/.well-known/jwks.json` - JSON Web Key Set
-//!
-//! ## Usage
-//!
-//! ```rust,ignore
-//! use crate::oauth::{create_oauth_api_router, create_oauth_web_router};
-//! use crate::server::AppState;
-//! use axum::Router;
-//!
-//! let api_router = create_oauth_api_router();
-//! let web_router = create_oauth_web_router();
-//!
-//! let app = Router::new()
-//!     .nest("/api", api_router)  // API routes under /api
-//!     .merge(web_router)         // Web routes at root level
-//!     .with_state(app_state);
-//! ```
+//! [`create_oauth_web_router`] holds the consent page and the client management
+//! pages, which are mounted at the root and are not described.
 
-use axum::{
-    Router,
-    routing::{get, post},
-};
+use axum::Router;
+use axum::routing::{get, post};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::server::AppState;
 
 use super::{
-    audience, authorize_page, authorize_post, client_page, clients_page, create_publisher,
-    delete_client, delete_publisher, edit_publisher, edit_publisher_form, get_client_details,
-    get_publisher, get_publisher_activity, hx_delete_publisher, hx_revoke_client, introspect, jwks,
-    list_clients, list_publishers, openid_configuration, publisher_activity, put_publisher,
-    register_client, register_client_form, register_client_idempotent, register_client_page,
-    register_publisher, register_publisher_form, revoke, rotate_client_secret, token, userinfo,
+    api, authorize_page, authorize_post, client_page, clients_page, edit_publisher,
+    edit_publisher_form, handlers, hx_delete_publisher, hx_revoke_client, metadata,
+    register_client_form, register_client_page, register_publisher, register_publisher_form,
 };
 
 /// Create the OAuth API router
 ///
-/// This router contains all OAuth protocol endpoints that should be nested under `/api`.
-/// These include the core OAuth2 endpoints and the JWKS endpoint.
-pub fn create_oauth_api_router() -> Router<AppState> {
-    Router::new()
+/// The token, revocation, introspection and UserInfo endpoints, the trusted
+/// publishing audience, and client administration. Nest it under `/api`.
+pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
         // OAuth2 protocol endpoints
-        .route("/oauth/token", post(token))
-        .route("/oauth/revoke", post(revoke))
-        .route("/oauth/introspect", post(introspect))
+        .routes(routes!(handlers::token))
+        .routes(routes!(handlers::revoke))
+        .routes(routes!(handlers::introspect))
         // OIDC UserInfo endpoint
-        .route("/oauth/userinfo", get(userinfo).post(userinfo))
+        .routes(routes!(handlers::userinfo))
         // Trusted publishing audience endpoint
-        .route("/trusted-publishing/audience", get(audience))
-        // OAuth client registration API
-        .route("/client/register", post(register_client))
-        .route("/clients", get(list_clients).post(register_client))
-        .route(
-            "/clients/{id}",
-            get(get_client_details)
-                .put(register_client_idempotent)
-                .delete(delete_client),
-        )
-        .route("/clients/{id}/secret", post(rotate_client_secret))
-        .route(
-            "/clients/{id}/trusted-publishers",
-            get(list_publishers).post(create_publisher),
-        )
-        .route(
-            "/clients/{client_id}/trusted-publishers/{publisher_id}",
-            get(get_publisher)
-                .put(put_publisher)
-                .delete(delete_publisher),
-        )
-        .route(
-            "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
-            get(publisher_activity),
-        )
-        .route(
-            "/trusted-publishers/{publisher_id}/activity",
-            get(get_publisher_activity),
-        )
+        .routes(routes!(handlers::audience))
+        // Client administration
+        .routes(routes!(api::list_clients, api::register_client))
+        .routes(routes!(
+            api::get_client_details,
+            api::register_client_idempotent,
+            api::delete_client
+        ))
+        .routes(routes!(api::rotate_client_secret))
+        // The registration endpoint named in discovery: an alias of `POST /clients`,
+        // described by `crate::openapi`.
+        .route("/client/register", post(api::register_client))
+        .routes(routes!(api::list_publishers, api::create_publisher))
+        .routes(routes!(
+            api::get_publisher,
+            api::put_publisher,
+            api::delete_publisher
+        ))
+        .routes(routes!(api::publisher_activity))
+        .routes(routes!(api::get_publisher_activity))
 }
 
 /// Create the OAuth web router
@@ -134,20 +88,20 @@ pub fn create_oauth_web_router() -> Router<AppState> {
 
 /// Create the OAuth discovery metadata router
 ///
+/// The provider metadata and the JSON Web Key Set.
+///
 /// These endpoints must be served at the root of the issuer (not under `/api`)
 /// so that clients can locate them at well-known paths derived from the issuer
 /// URL per RFC 8414 and OpenID Connect Discovery 1.0.
-pub fn create_oauth_metadata_router() -> Router<AppState> {
-    Router::new()
+pub fn create_oauth_metadata_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(metadata::openid_configuration))
+        // RFC 8414's name for the same document, described by `crate::openapi`.
         .route(
             "/.well-known/oauth-authorization-server",
-            get(openid_configuration),
+            get(metadata::openid_configuration),
         )
-        .route(
-            "/.well-known/openid-configuration",
-            get(openid_configuration),
-        )
-        .route("/.well-known/jwks.json", get(jwks))
+        .routes(routes!(handlers::jwks))
 }
 
 #[cfg(test)]
@@ -158,7 +112,7 @@ mod tests {
     fn test_oauth_api_router_creation() {
         let router = create_oauth_api_router();
         // Router should be created successfully
-        let _typed_router: Router<AppState> = router;
+        let _typed_router: OpenApiRouter<AppState> = router;
     }
 
     #[test]
@@ -171,7 +125,7 @@ mod tests {
     #[test]
     fn test_oauth_metadata_router_creation() {
         let router = create_oauth_metadata_router();
-        let _typed_router: Router<AppState> = router;
+        let _typed_router: OpenApiRouter<AppState> = router;
     }
 
     #[test]
