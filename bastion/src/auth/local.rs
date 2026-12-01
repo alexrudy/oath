@@ -1,68 +1,41 @@
 //! Whether a request comes from this machine, for `bootstrap.require_local`.
 //!
 //! A request is local if it arrives over a unix domain socket or from a loopback
-//! address. Neither means anything behind a reverse proxy on the same machine,
-//! where every request arrives that way, so:
-//!
-//! * A request over a unix socket with no forwarding headers is local.
-//! * With `client_addr.kind = "connection"` (the default), a request with
-//!   forwarding headers is not local, however it arrived.
-//! * With another `client_addr`, the proxy's header says where the client is.
+//! address. Where the client is comes from [`ClientAddrSource`]; see it for how a reverse
+//! proxy is handled. Everything fails closed: if the address cannot be found, the
+//! request is not local.
 //!
 //! A proxy which adds no forwarding headers at all cannot be told apart from a
-//! local script. Everything fails closed: if the address cannot be found, the
-//! request is not local.
+//! local script.
 
 use std::net::IpAddr;
-use std::str::FromStr as _;
 
-use axum::extract::ConnectInfo;
-use http::{Extensions, HeaderMap, HeaderName, header};
-use oath_redirect::extract::{
-    ClientAddrError, ExtractClientAddr, ForwardedHeader, TrustedHeader, XForwardedHeaders,
-};
+use http::{Extensions, HeaderMap};
 
-use crate::config::{BootstrapConfig, ClientAddrConfig};
-use crate::error::{Error, Result};
-use crate::listen::Peer;
+use super::client_addr::{Client, ClientAddrSource, ResolveError};
+use crate::config::BootstrapConfig;
+use crate::error::Result;
 
 /// Why a request is not local. For logs: the caller is only told it is unauthorized.
 #[derive(Debug, thiserror::Error)]
 pub enum NotLocal {
-    /// The server was not told who is connected.
-    #[error("the connection's address is unknown")]
-    UnknownPeer,
-
-    /// Forwarding headers, where the connection's own address is what counts.
-    #[error("the request came through a proxy")]
-    Proxied,
+    /// The client could not be found.
+    #[error(transparent)]
+    Unknown(#[from] ResolveError),
 
     /// The client is somewhere else.
     #[error("{0} is not a loopback address")]
     Remote(IpAddr),
-
-    /// The proxy's header did not say where the client is.
-    #[error(transparent)]
-    ClientAddr(#[from] ClientAddrError),
 }
 
 /// Whether a request may use the local-access token.
 pub type Locality = std::result::Result<(), NotLocal>;
 
-/// Where the client's address is read from.
-#[derive(Debug, Clone)]
-enum Source {
-    Connection,
-    Forwarded(ForwardedHeader),
-    XForwardedFor(XForwardedHeaders),
-    Trusted(HeaderName, TrustedHeader),
-}
-
 /// The configured check on where a local-access token may be used from.
 #[derive(Debug, Clone)]
 pub struct LocalPolicy {
     /// `None` when requests need not be local.
-    source: Option<Source>,
+    source: Option<ClientAddrSource>,
 }
 
 impl LocalPolicy {
@@ -71,19 +44,7 @@ impl LocalPolicy {
     /// It applies to every local-access token, including one from `bastion token`,
     /// whether or not the server writes its own.
     pub fn new(config: &BootstrapConfig) -> Result<Self> {
-        let source = match &config.client_addr {
-            ClientAddrConfig::Connection => Source::Connection,
-            ClientAddrConfig::Forwarded => Source::Forwarded(ForwardedHeader::new()),
-            ClientAddrConfig::XForwardedFor => Source::XForwardedFor(XForwardedHeaders::new()),
-            ClientAddrConfig::TrustedHeader { header } => {
-                let name = HeaderName::from_str(header).map_err(|_| {
-                    Error::config(format!(
-                        "bootstrap.client_addr.header {header:?} is not a header name"
-                    ))
-                })?;
-                Source::Trusted(name.clone(), TrustedHeader::from(name))
-            }
-        };
+        let source = ClientAddrSource::new(&config.client_addr, "bootstrap.client_addr")?;
         Ok(Self {
             source: config
                 .require_local
@@ -97,53 +58,26 @@ impl LocalPolicy {
         let Some(source) = &self.source else {
             return Ok(());
         };
-        let ConnectInfo(peer) = extensions
-            .get::<ConnectInfo<Peer>>()
-            .ok_or(NotLocal::UnknownPeer)?;
-
-        let proxied = has_forwarding_headers(headers)
-            || matches!(source, Source::Trusted(name, _) if headers.contains_key(name));
-        // Something on this machine, talking to the socket itself.
-        if *peer == Peer::Unix && !proxied {
-            return Ok(());
-        }
-
-        let client = match source {
-            Source::Connection => match peer {
-                Peer::Tcp(address) if !proxied => address.ip(),
-                _ => return Err(NotLocal::Proxied),
-            },
-            Source::Forwarded(extractor) => extractor.client_addr(headers)?,
-            Source::XForwardedFor(extractor) => extractor.client_addr(headers)?,
-            Source::Trusted(_, extractor) => extractor.client_addr(headers)?,
-        };
-
-        // `::ffff:127.0.0.1` is loopback too.
-        let client = client.to_canonical();
-        if client.is_loopback() {
-            Ok(())
-        } else {
-            Err(NotLocal::Remote(client))
+        match source.resolve(headers, extensions)? {
+            Client::Unix => Ok(()),
+            Client::Ip(ip) if ip.is_loopback() => Ok(()),
+            Client::Ip(ip) => Err(NotLocal::Remote(ip)),
         }
     }
 }
 
-/// Whether anything says the request was passed on by a proxy.
-fn has_forwarding_headers(headers: &HeaderMap) -> bool {
-    headers.keys().any(|name| {
-        *name == header::FORWARDED
-            || name.as_str().starts_with("x-forwarded-")
-            || name.as_str() == "x-real-ip"
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr as _;
     use std::time::Duration;
 
+    use axum::extract::ConnectInfo;
+    use http::{HeaderName, header};
     use tower::ServiceExt as _;
 
     use super::*;
+    use crate::config::ClientAddrConfig;
+    use crate::listen::Peer;
     use crate::testing::TestApp;
 
     const LOOPBACK: Option<&str> = Some("127.0.0.1:5000");
@@ -185,7 +119,7 @@ mod tests {
 
         assert!(matches!(
             policy.check(&HeaderMap::new(), &Extensions::new()),
-            Err(NotLocal::UnknownPeer)
+            Err(NotLocal::Unknown(ResolveError::UnknownPeer))
         ));
     }
 
