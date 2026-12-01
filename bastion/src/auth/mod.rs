@@ -13,6 +13,7 @@ pub mod passkey;
 pub mod registration;
 pub mod router;
 pub mod session;
+pub mod tailscale;
 pub mod web;
 
 pub use account::AccountManager;

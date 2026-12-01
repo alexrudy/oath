@@ -26,6 +26,7 @@ axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
 axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
 base64.workspace = true
 bastion-api = { workspace = true, features = ["utoipa"] }
+bytes.workspace = true
 camino = { workspace = true, features = ["serde1"] }
 clap = { workspace = true, features = ["derive"] }
 config = { workspace = true, features = ["toml", "json"] }

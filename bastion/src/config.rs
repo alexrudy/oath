@@ -53,6 +53,9 @@ pub struct Config {
 
     /// Administrators' API tokens
     pub api_tokens: ApiTokensConfig,
+
+    /// Signing in with Tailscale
+    pub tailscale: TailscaleConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that
@@ -529,6 +532,51 @@ impl Default for ApiTokensConfig {
     }
 }
 
+/// Signing in with Tailscale: see `reference/TAILSCALE.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TailscaleConfig {
+    /// Whether a person can sign in with Tailscale. Off by default.
+    pub enabled: bool,
+
+    /// The unix socket of the local `tailscaled`.
+    pub socket: PathBuf,
+
+    /// The tailnets whose people may sign in, such as `example.ts.net`. There is no default,
+    /// and it may not be empty when Tailscale is enabled: a node shared in from another
+    /// tailnet must not be taken for one of ours.
+    pub allowed_tailnets: Vec<String>,
+
+    /// Where to read a client's address from, which is what `tailscaled` is asked about.
+    ///
+    /// All but `connection` trust a header, so only use them when Bastion is reachable
+    /// only through a reverse proxy which sets or overwrites it.
+    pub client_addr: ClientAddrConfig,
+}
+
+impl Default for TailscaleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            socket: PathBuf::from("/var/run/tailscale/tailscaled.sock"),
+            allowed_tailnets: Vec::new(),
+            client_addr: ClientAddrConfig::default(),
+        }
+    }
+}
+
+impl TailscaleConfig {
+    /// Refuse a configuration that would let in people it should not.
+    pub fn validate(&self) -> Result<()> {
+        if self.enabled && self.allowed_tailnets.is_empty() {
+            return Err(Error::config(
+                "tailscale.allowed_tailnets must name at least one tailnet when Tailscale is enabled",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The local access token: see [`crate::bootstrap`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -598,6 +646,19 @@ mod tests {
 
     fn parse<T: serde::de::DeserializeOwned>(toml: &str) -> T {
         toml::from_str(toml).expect("valid configuration")
+    }
+
+    #[test]
+    fn tailscale_is_off_unless_it_names_a_tailnet() {
+        let off: Config = parse("");
+        assert!(!off.tailscale.enabled && off.tailscale.validate().is_ok());
+
+        let nobody: TailscaleConfig = parse("enabled = true");
+        assert!(nobody.validate().is_err());
+
+        let ours: TailscaleConfig =
+            parse("enabled = true\nallowed_tailnets = [\"example.ts.net\"]");
+        assert!(ours.validate().is_ok());
     }
 
     #[test]

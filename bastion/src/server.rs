@@ -89,6 +89,7 @@ impl AppState {
         let registration_manager = RegistrationManager::new(&config);
         let csrf_manager = CsrfManager::new(&config, &db).await?;
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
+        config.tailscale.validate()?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
         let templates = Arc::new(Render::new(&config));
