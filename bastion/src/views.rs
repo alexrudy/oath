@@ -21,6 +21,7 @@ use uuid::Uuid;
 use bastion_api::{ClaimRule, RegistrationLinkInfo};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
+use crate::auth::tailscale::handlers::TailscaleLinkInfo;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::{AuthorizationInfo, OAuthClient};
 use crate::models::{Account, ApiTokenInfo, TrustedPublisher};
@@ -81,6 +82,8 @@ pub struct LoginView<'a> {
     pub error: Option<Cow<'a, str>>,
     pub return_to: Option<&'a str>,
     pub csrf: String,
+    /// Whether to offer signing in with Tailscale.
+    pub tailscale: bool,
 }
 
 impl View for LoginView<'_> {
@@ -130,10 +133,23 @@ pub struct AccountView<'a> {
     pub csrf: String,
     /// Only on an administrator's own page.
     pub api_tokens: Option<ApiTokensSection>,
+    /// Only when signing in with Tailscale is on, or the account has identities linked.
+    pub tailscale: Option<TailscaleSection>,
 }
 
 impl View for AccountView<'_> {
     const TEMPLATE: &'static str = "account.html";
+}
+
+/// The Tailscale part of an account page (`tailscale-section.html`).
+#[derive(Debug, Serialize)]
+pub struct TailscaleSection {
+    pub enabled: bool,
+    pub links: Vec<TailscaleLinkInfo>,
+    /// Whether this session may unlink: it signed in with the account's own credential.
+    pub can_change: bool,
+    /// Whether this session may link the device it is on: also, it is the person's own page.
+    pub can_link: bool,
 }
 
 /// The API tokens part of an administrator's own account page

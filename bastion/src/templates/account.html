@@ -59,6 +59,10 @@
                 </div>
                 {% endif %}
 
+                {% if tailscale %}
+                {% include "tailscale-section.html" %}
+                {% endif %}
+
                 {% if api_tokens %}
                 {% include "api-tokens-section.html" %}
                 {% endif %}
@@ -98,4 +102,5 @@
 {% block extra_scripts %}
 <meta name="csrf" content="{{ csrf }}">
 <script src="/static/htmx.js"></script>
+{% if tailscale %}<script src="/static/tailscale.js"></script>{% endif %}
 {% endblock %}

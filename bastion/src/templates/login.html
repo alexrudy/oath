@@ -48,7 +48,13 @@
                     </div>
                 </form>
 
-
+                {% if tailscale %}
+                <hr>
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" data-tailscale-sign-in>Sign in with Tailscale</button>
+                    <div id="tailscale-error" class="text-danger mt-2" hidden></div>
+                </div>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -57,4 +63,5 @@
 
 {% block extra_scripts %}
 <script src="/static/login.js"></script>
+{% if tailscale %}<script src="/static/tailscale.js"></script>{% endif %}
 {% endblock %}

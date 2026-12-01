@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::api_tokens;
-use crate::auth::middleware::{AdminUser, AuthenticatedUser, StandardUser, cookie};
+use crate::auth::middleware::{AdminUser, AuthenticatedUser, SignInMethod, StandardUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
@@ -29,7 +29,7 @@ use crate::passwords::{Passcode, Password, PasswordError};
 use crate::server::AppState;
 use crate::views::{
     AccountView, AccountsView, ApiTokensSection, ErrorView, ForgotView, LoginView, RegisterView,
-    RegistrationLinkView,
+    RegistrationLinkView, TailscaleSection,
 };
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +100,7 @@ pub async fn login_page(
         error: params.error.as_deref().map(Cow::from),
         return_to: return_to.as_deref(),
         csrf: token.generate(),
+        tailscale: state.tailscale.is_some(),
     })?;
 
     // Setting this header makes it easier to extract the return-to value
@@ -205,6 +206,7 @@ pub async fn post_login(
                 error: Some("Incorrect Password".into()),
                 return_to: return_to.as_deref(),
                 csrf: token.generate(),
+                tailscale: state.tailscale.is_some(),
             })?;
 
             Ok((StatusCode::UNAUTHORIZED, html).into_response())
@@ -494,8 +496,11 @@ pub async fn account_page(
         None
     };
 
+    let tailscale = tailscale_section(&state, &user, account.id).await?;
+
     state.templates.view(&AccountView {
         api_tokens,
+        tailscale,
         account: account.info(),
         authorizations,
         user: &user,
@@ -503,6 +508,29 @@ pub async fn account_page(
         passwords_allowed: state.config.registration.allow_password_accounts,
         csrf: csrf.generate(),
     })
+}
+
+/// What the account page says of Tailscale. Nothing if it is off and the account has no
+/// identities linked.
+async fn tailscale_section(
+    state: &AppState,
+    user: &AuthenticatedUser,
+    account: AccountId,
+) -> Result<Option<TailscaleSection>> {
+    let enabled = state.tailscale.is_some();
+    let links = state.db.tailscale().list_for(account).await?;
+    if !enabled && links.is_empty() {
+        return Ok(None);
+    }
+
+    // Changing how the account is signed in to takes a session that proves the person.
+    let can_change = user.method == SignInMethod::Standard;
+    Ok(Some(TailscaleSection {
+        enabled,
+        can_change,
+        can_link: enabled && can_change && user.id == account,
+        links: links.into_iter().map(Into::into).collect(),
+    }))
 }
 
 /// What an administrator's account page says of their API tokens. Nothing if the server

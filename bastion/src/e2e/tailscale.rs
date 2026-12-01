@@ -501,3 +501,63 @@ async fn unlinking_ends_signing_in_and_is_the_accounts_or_an_administrators() {
         .await;
     assert_status(&again, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn the_login_page_offers_tailscale_only_when_it_is_on() {
+    for (enabled, offered) in [(true, true), (false, false)] {
+        let fx = Fixture::with(enabled).await;
+
+        let page = fx
+            .call(Method::GET, "/login", Some(ALICE), None, None)
+            .await;
+
+        assert_status(&page, StatusCode::OK);
+        assert_eq!(page.body.contains("data-tailscale-sign-in"), offered);
+        assert_eq!(page.body.contains("/static/tailscale.js"), offered);
+    }
+}
+
+#[tokio::test]
+async fn the_account_page_shows_the_links_and_who_may_change_them() {
+    let fx = Fixture::linked().await;
+
+    // The person, signed in with their own credential, links and unlinks.
+    let own = fx.standard(&fx.alice);
+    let page = fx
+        .call(Method::GET, "/account/@me", Some(ALICE), Some(&own), None)
+        .await;
+    assert_status(&page, StatusCode::OK);
+    assert!(page.body.contains("alice@example.com"), "{}", page.body);
+    assert!(page.body.contains("data-tailscale-unlink"));
+    assert!(page.body.contains("data-tailscale-link="));
+
+    // The same person, signed in with Tailscale, sees them but changes nothing.
+    let session = fx.sign_in(Some(ALICE)).await.session().unwrap();
+    let page = fx
+        .call(
+            Method::GET,
+            "/account/@me",
+            Some(ALICE),
+            Some(&session),
+            None,
+        )
+        .await;
+    assert_status(&page, StatusCode::OK);
+    assert!(page.body.contains("example.ts.net"));
+    assert!(!page.body.contains("data-tailscale-unlink"));
+    assert!(!page.body.contains("data-tailscale-link="));
+    assert!(page.body.contains("sign in another way"));
+}
+
+#[tokio::test]
+async fn the_account_page_says_nothing_of_tailscale_while_it_is_off_and_unused() {
+    let fx = Fixture::with(false).await;
+    let own = fx.standard(&fx.alice);
+
+    let page = fx
+        .call(Method::GET, "/account/@me", None, Some(&own), None)
+        .await;
+
+    assert_status(&page, StatusCode::OK);
+    assert!(!page.body.contains("Tailscale"));
+}

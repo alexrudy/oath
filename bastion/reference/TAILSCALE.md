@@ -1,8 +1,9 @@
 # Signing in with Tailscale
 
 **Status: Partly built.** The server side is built: the `whois` client, both transports, the
-session method, linked identities, and the JSON routes. The login and account pages, and
-the end-to-end test against a real stack, are not.
+session method, linked identities, the JSON routes, and the login and account pages. The pages'
+script has been read, not run in a browser. The end-to-end test against a real stack is not
+written.
 
 ## Problem
 
