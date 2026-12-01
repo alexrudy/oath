@@ -17,6 +17,7 @@ use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
 use crate::views::{ErrorView, NotFoundView};
 
+use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
 use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
@@ -28,6 +29,7 @@ use crate::csrf::CsrfManager;
 use crate::db::Database;
 use crate::error::Result;
 use crate::handlers::create_general_router;
+use crate::listen;
 use crate::mail::MailManager;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
@@ -54,6 +56,7 @@ pub struct AppStateInner {
     pub registration_manager: RegistrationManager,
     pub mail_manager: MailManager,
     pub csrf_manager: CsrfManager,
+    pub local_policy: LocalPolicy,
     pub cookie_key: Key,
     pub templates: Arc<Render>,
 }
@@ -85,6 +88,7 @@ impl AppState {
         let trusted_publisher_manager = TrustedPublisherManager::new(&config, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
         let csrf_manager = CsrfManager::new(&config, &db).await?;
+        let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
         let templates = Arc::new(Render::new(&config));
@@ -103,6 +107,7 @@ impl AppState {
                 registration_manager,
                 mail_manager,
                 csrf_manager,
+                local_policy,
                 cookie_key,
                 templates,
             }),
@@ -367,14 +372,7 @@ async fn launch_cleanup_task(config: &Config, db: &Database) -> CleanupTask {
 
 /// Start the web server
 pub async fn start_server(config: Config, db: Database) -> Result<()> {
-    let addr = format!("{}:{}", config.server.host, config.server.port);
-
-    tracing::info!(
-        host = %config.server.host,
-        port = config.server.port,
-        origin = %config.server.origin,
-        "Starting server"
-    );
+    tracing::info!(origin = %config.server.origin, "Starting server");
 
     let _cleanup = launch_cleanup_task(&config, &db).await;
 
@@ -382,20 +380,13 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
     let _key_refresh = state.trusted_publisher_manager.spawn_refresh();
     let app = create_router(state.clone());
 
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .map_err(|e| crate::error::Error::internal(format!("Failed to bind: {}", e)))?;
+    let listeners = listen::bind(&state.config.server).await?;
 
-    tracing::info!("Server listening on {}", addr);
-
-    // Only once the port is ours: a second server which fails to start must not
-    // replace the running one's token.
+    // Only once the listeners are ours: a second server which fails to start must
+    // not replace the running one's token.
     let bootstrap = BootstrapManager::start(&state).await?;
 
-    let served = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| crate::error::Error::internal(format!("Server error: {}", e)));
+    let served = listen::serve(listeners, app, shutdown_signal()).await;
 
     if let Some(bootstrap) = bootstrap {
         bootstrap.shutdown().await;

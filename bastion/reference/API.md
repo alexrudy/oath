@@ -265,7 +265,8 @@ token with the admin scopes to `bootstrap.token_file` (mode `0600`) and replaces
 life. The replaced token stays valid for the rest of its life and is then revoked. The lifetime,
 `bootstrap.ttl`, is at most one hour. A script should read the file for each request. On a clean
 shutdown every outstanding token is revoked and the file removed. Anyone who can read the file
-can administer Bastion with the token until it expires or is revoked. A script calls the administration endpoints above:
+can administer Bastion with the token until it expires or is revoked. A script calls the
+administration endpoints above:
 
 ```sh
 curl -X PUT "$BASTION/api/clients/ott" \
@@ -278,7 +279,14 @@ curl -X PUT "$BASTION/api/clients/ott" \
 |---|---|---|
 | `[bootstrap]` config and the token file | Exists | Off by default. `enabled`, `token_file`, `scopes`, `ttl` |
 | `bastion token [--scope ...] [--ttl ...] [--output FILE]` | Exists | Mints the same kind of token offline, for first boot or containers. Scopes and lifetime default to the `[bootstrap]` settings. The server accepts it whether or not local access is on |
-| `bootstrap.require_local` | Proposed | Refuse the token unless the request comes from a loopback address. The address is taken from the connection, or from `Forwarded`, `X-Forwarded-For` or a trusted header, in the manner of `oath-redirect`'s origin extractors. Fails closed |
+| `bootstrap.require_local` | Exists | Off by default. Refuse a local token, wherever it was minted, unless the request comes from a loopback address or over a unix socket. Fails closed, with the same `401` as a bad token |
+| `bootstrap.client_addr` | Exists | `kind` is `connection` (default), `forwarded`, `x-forwarded-for` or `trusted-header` (with `header`). `connection` refuses requests with forwarding headers. The others judge by the proxy's header, except that a unix socket request with no forwarding headers is local |
+| `server.socket`, `server.tcp` | Exists | Listen on a unix domain socket (mode `0660`) as well as TCP, or instead of it. Also `bastion server --socket PATH` |
+| `server.systemd` | Exists | Serve every socket systemd passes in, TCP or unix, instead of binding. Also `bastion server --systemd` |
+
+A reverse proxy on the same machine connects from a loopback address or over the socket. If it
+adds no forwarding header, its requests cannot be told apart from a local script's, so make
+sure it adds one before relying on `require_local`.
 
 ---
 

@@ -395,6 +395,7 @@ mod tests {
                 .configure(|config| {
                     config.bootstrap.enabled = true;
                     config.bootstrap.token_file = path;
+                    config.bootstrap.require_local = Some(false);
                     configure(config);
                 })
                 .build()

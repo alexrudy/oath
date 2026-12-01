@@ -15,6 +15,7 @@ use crate::auth::middleware::cookie_key_to_pem;
 use crate::config::{Config, GITHUB_ISS, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+use crate::listen::Peer;
 use crate::models::keys::PEMKey;
 use crate::models::{Account, TrustedIssuer, WebKeySet};
 use crate::passwords::Password;
@@ -337,7 +338,8 @@ impl TestAppBuilder {
         let app = self.issuer(format!("http://{addr}")).build().await;
         let router = app.router.clone();
         let handle = tokio::task::spawn(async move {
-            if let Err(error) = axum::serve(bind, router).await {
+            let service = router.into_make_service_with_connect_info::<Peer>();
+            if let Err(error) = axum::serve(bind, service).await {
                 eprintln!("server error: {}", error);
             }
         });

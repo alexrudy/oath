@@ -289,6 +289,7 @@ where
     T: DeserializeOwned,
 {
     let token = bearer_token(req.headers())?.map(|t| Cow::Owned(t.into()));
+    let locality = state.local_policy.check(req.headers(), req.extensions());
 
     match req.extract().await {
         Ok(RawForm(form)) => {
@@ -308,7 +309,7 @@ where
             })?;
 
             if let Some(token) = token {
-                let actor = actor(&token, state).await?;
+                let actor = actor(&token, locality, state).await?;
                 Ok((actor, payload))
             } else {
                 Err(Error::unauthorized())

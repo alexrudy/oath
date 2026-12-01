@@ -329,8 +329,11 @@ async fn bearer(parts: &Parts, state: &AppState) -> Result<Option<AuthenticatedA
     let Some(token) = bearer_token(&parts.headers)? else {
         return Ok(None);
     };
+    let locality = state.local_policy.check(&parts.headers, &parts.extensions);
     Ok(Some(
-        actor(token, state).await?.ok_or_else(Error::unauthorized)?,
+        actor(token, locality, state)
+            .await?
+            .ok_or_else(Error::unauthorized)?,
     ))
 }
 

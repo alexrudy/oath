@@ -21,6 +21,7 @@
 //! only use them when the server is reachable exclusively through a
 //! proxy that sets (or overwrites) those headers.
 
+use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr as _;
 
 use http::uri::{Authority, Scheme};
@@ -56,6 +57,83 @@ impl ExtractRedirect for Uri {
         #[expect(unused)] request: &mut http::request::Parts,
     ) -> impl Future<Output = Result<Uri, BoxError>> {
         std::future::ready(Ok(self.clone()))
+    }
+}
+
+/// Reads, from headers a reverse proxy set, the address of the client which
+/// connected to that proxy.
+///
+/// The same trust caveat as [`TrustedHeader`] applies. Every implementation
+/// takes the value appended last, by the proxy closest to this server, and
+/// fails if there is none or it is not an IP address.
+pub trait ExtractClientAddr {
+    /// The client's address. IPv4-mapped IPv6 addresses are returned as IPv4.
+    fn client_addr(&self, headers: &HeaderMap) -> Result<IpAddr, ClientAddrError>;
+}
+
+/// The headers didn't yield a client address.
+#[derive(Debug, Error)]
+pub enum ClientAddrError {
+    /// The header was not present in the request.
+    #[error("missing header: {0}")]
+    Missing(HeaderName),
+
+    /// The header's last value is not an IP address.
+    #[error("no client address in the {0} header")]
+    Malformed(HeaderName),
+}
+
+/// An address, with or without a port: `192.0.2.1`, `192.0.2.1:80`, `[::1]:80`.
+fn parse_addr(value: &str) -> Option<IpAddr> {
+    let value = value.trim();
+    let addr = value
+        .parse::<IpAddr>()
+        .or_else(|_| value.parse::<SocketAddr>().map(|addr| addr.ip()));
+    addr.ok().map(|ip| ip.to_canonical())
+}
+
+/// The rightmost comma-separated value of the last instance of `name`, as an address.
+fn last_addr(headers: &HeaderMap, name: &HeaderName) -> Result<IpAddr, ClientAddrError> {
+    let line = headers
+        .get_all(name)
+        .iter()
+        .next_back()
+        .ok_or_else(|| ClientAddrError::Missing(name.clone()))?;
+    line.to_str()
+        .ok()
+        .and_then(|line| line.rsplit(',').next())
+        .and_then(parse_addr)
+        .ok_or_else(|| ClientAddrError::Malformed(name.clone()))
+}
+
+/// A single header holding the client's address, e.g. `X-Real-IP`.
+impl ExtractClientAddr for TrustedHeader {
+    fn client_addr(&self, headers: &HeaderMap) -> Result<IpAddr, ClientAddrError> {
+        last_addr(headers, &self.0)
+    }
+}
+
+/// The `for` of the rightmost `Forwarded` record.
+impl ExtractClientAddr for ForwardedHeader {
+    fn client_addr(&self, headers: &HeaderMap) -> Result<IpAddr, ClientAddrError> {
+        let name = http::header::FORWARDED;
+        let chain = ForwardingChain::from_headers(headers);
+        let record = chain
+            .last_record()
+            .ok_or_else(|| ClientAddrError::Missing(name.clone()))?;
+        record
+            .value()
+            .and_then(|element| element.r#for.as_ref())
+            .and_then(|node| node.ip())
+            .map(|ip| ip.to_canonical())
+            .ok_or(ClientAddrError::Malformed(name))
+    }
+}
+
+/// The rightmost value of `X-Forwarded-For`.
+impl ExtractClientAddr for XForwardedHeaders {
+    fn client_addr(&self, headers: &HeaderMap) -> Result<IpAddr, ClientAddrError> {
+        last_addr(headers, &HeaderName::from_static("x-forwarded-for"))
     }
 }
 
@@ -621,5 +699,90 @@ mod tests {
             ]),
             Err(ForwardedError::UnsupportedScheme(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod client_addr_tests {
+    use super::*;
+
+    fn headers(lines: &[(&str, &str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in lines {
+            headers.append(HeaderName::from_str(name).unwrap(), value.parse().unwrap());
+        }
+        headers
+    }
+
+    fn check(extractor: &impl ExtractClientAddr, name: &str, cases: &[(&str, Option<&str>)]) {
+        for (value, expected) in cases {
+            let found = extractor.client_addr(&headers(&[(name, value)])).ok();
+            let expected = expected.map(|ip| ip.parse::<IpAddr>().unwrap());
+            assert_eq!(found, expected, "{name}: {value}");
+        }
+        assert!(matches!(
+            extractor.client_addr(&HeaderMap::new()),
+            Err(ClientAddrError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn x_forwarded_for_takes_the_rightmost_value() {
+        let extractor = XForwardedHeaders::new();
+        check(
+            &extractor,
+            "x-forwarded-for",
+            &[
+                ("127.0.0.1", Some("127.0.0.1")),
+                ("127.0.0.1, 203.0.113.5", Some("203.0.113.5")),
+                ("203.0.113.5, ::1", Some("::1")),
+                ("[::1]:8080", Some("::1")),
+                ("::ffff:127.0.0.1", Some("127.0.0.1")),
+                ("127.0.0.1, unknown", None),
+                ("127.0.0.1,", None),
+            ],
+        );
+
+        // Across repeated headers, the last one is the closest proxy's.
+        let repeated = headers(&[
+            ("x-forwarded-for", "127.0.0.1"),
+            ("x-forwarded-for", "203.0.113.5"),
+        ]);
+        assert_eq!(
+            extractor.client_addr(&repeated).unwrap(),
+            "203.0.113.5".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    #[test]
+    fn forwarded_takes_the_for_of_the_rightmost_record() {
+        check(
+            &ForwardedHeader::new(),
+            "forwarded",
+            &[
+                ("for=127.0.0.1", Some("127.0.0.1")),
+                (
+                    "for=127.0.0.1, for=203.0.113.5;proto=https",
+                    Some("203.0.113.5"),
+                ),
+                ("for=\"[::1]:4711\"", Some("::1")),
+                ("for=127.0.0.1, proto=https", None),
+                ("for=unknown", None),
+                ("for=_hidden", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_trusted_header_holds_the_address() {
+        check(
+            &TrustedHeader::from(HeaderName::from_static("x-real-ip")),
+            "x-real-ip",
+            &[
+                ("127.0.0.1", Some("127.0.0.1")),
+                ("localhost", None),
+                ("", None),
+            ],
+        );
     }
 }

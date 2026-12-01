@@ -3,6 +3,7 @@
 pub mod access;
 pub mod account;
 pub mod api;
+pub mod local;
 pub mod management;
 pub mod middleware;
 pub mod passkey;

@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+systemd-connector.workspace = true
+
 [features]
 default = ["tls-ring"]
 testing = ["dep:oath-testing"]

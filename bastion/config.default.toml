@@ -3,6 +3,10 @@ host = "127.0.0.1"
 port = 3000
 origin = "http://localhost:3000"
 csrf_ttl = "14days"
+# A unix domain socket to listen on too. The owner and group may connect.
+# socket = "/run/bastion/bastion.sock"
+# tcp = false      # listen on the socket only
+# systemd = true   # serve the sockets systemd passes in, instead of the above
 
 [database]
 path = "bastion.db"
@@ -87,3 +91,14 @@ backend = "Database"
 # token_file = "bastion.token" # a relative path is beside the database
 # scopes = "bastion:admin:clients bastion:admin:accounts"
 # ttl = "1h"                   # at most 1h; replaced in the file at half this
+#
+# Refuse a local access token (from the file or `bastion token`) unless the request
+# comes from a loopback address or over server.socket.
+# require_local = true
+#
+# Behind a reverse proxy, name the header it puts the client's address in. The
+# default, "connection", refuses any request with forwarding headers. The others
+# are only safe if Bastion can be reached through the proxy alone.
+# [bootstrap.client_addr]
+# kind = "connection"          # or "forwarded", "x-forwarded-for", "trusted-header"
+# header = "x-real-ip"         # for "trusted-header"

@@ -92,32 +92,42 @@ impl Config {
 
 /// Server configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ServerConfig {
+    /// Whether to listen on `host` and `port`
+    pub tcp: bool,
+
     /// Host to bind to
     pub host: String,
 
     /// Port to bind to
     pub port: u16,
 
+    /// A unix domain socket to listen on too. Anyone in its group can connect.
+    pub socket: Option<PathBuf>,
+
+    /// Serve the sockets systemd passes in (socket activation), TCP or unix,
+    /// instead of binding `host`, `port` and `socket`
+    pub systemd: bool,
+
     /// Public origin URL (must be HTTPS in production)
     pub origin: String,
 
     /// CSRF token TTL
-    #[serde(default = "default_csrf_ttl", with = "humantime_serde")]
+    #[serde(with = "humantime_serde")]
     pub csrf_ttl: Duration,
-}
-
-fn default_csrf_ttl() -> Duration {
-    Duration::from_hours(24 * 14)
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            tcp: true,
             host: "127.0.0.1".to_string(),
             port: 3000,
+            socket: None,
+            systemd: false,
             origin: "http://localhost:3000".to_string(),
-            csrf_ttl: default_csrf_ttl(),
+            csrf_ttl: Duration::from_hours(24 * 14),
         }
     }
 }
@@ -492,6 +502,35 @@ pub struct BootstrapConfig {
     /// this, and revoked at the end.
     #[serde(with = "humantime_serde")]
     pub ttl: Duration,
+
+    /// Refuse a local access token unless the request comes from this machine:
+    /// from a loopback address, or over a unix domain socket
+    pub require_local: Option<bool>,
+
+    /// Where `require_local` reads the client's address from
+    pub client_addr: ClientAddrConfig,
+}
+
+/// Where to read a client's address from.
+///
+/// All but `connection` trust a header, so only use them when Bastion is reachable
+/// only through a reverse proxy which sets or overwrites it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ClientAddrConfig {
+    /// The connection itself. A request with forwarding headers is refused, since
+    /// a proxy is evidently in front.
+    #[default]
+    Connection,
+    /// The `for` of the rightmost `Forwarded` record.
+    Forwarded,
+    /// The rightmost value of `X-Forwarded-For`.
+    XForwardedFor,
+    /// A header which holds the address, such as `X-Real-IP`.
+    TrustedHeader {
+        /// The header's name.
+        header: String,
+    },
 }
 
 impl Default for BootstrapConfig {
@@ -503,6 +542,8 @@ impl Default for BootstrapConfig {
                 .parse()
                 .unwrap(),
             ttl: Duration::from_hours(1),
+            require_local: None,
+            client_addr: ClientAddrConfig::default(),
         }
     }
 }
@@ -510,6 +551,43 @@ impl Default for BootstrapConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse<T: serde::de::DeserializeOwned>(toml: &str) -> T {
+        toml::from_str(toml).expect("valid configuration")
+    }
+
+    #[test]
+    fn a_socket_can_be_added_by_itself() {
+        let server: ServerConfig = parse("socket = \"/run/bastion.sock\"");
+
+        assert_eq!(server.socket, Some("/run/bastion.sock".into()));
+        assert!(server.tcp && !server.systemd);
+        assert_eq!(server.port, ServerConfig::default().port);
+    }
+
+    #[test]
+    fn the_client_address_source_is_named_by_kind() {
+        let kinds = [
+            ("kind = \"connection\"", ClientAddrConfig::Connection),
+            ("kind = \"forwarded\"", ClientAddrConfig::Forwarded),
+            (
+                "kind = \"x-forwarded-for\"",
+                ClientAddrConfig::XForwardedFor,
+            ),
+            (
+                "kind = \"trusted-header\"\nheader = \"x-real-ip\"",
+                ClientAddrConfig::TrustedHeader {
+                    header: "x-real-ip".into(),
+                },
+            ),
+        ];
+
+        for (toml, expected) in kinds {
+            assert_eq!(parse::<ClientAddrConfig>(toml), expected);
+        }
+        let bootstrap: BootstrapConfig = parse("require_local = true");
+        assert_eq!(bootstrap.client_addr, ClientAddrConfig::Connection);
+    }
 
     #[test]
     fn environment_overrides_nested_settings() {

@@ -18,6 +18,7 @@
 //! present and bad is still an error, never a silent downgrade to anonymous.
 
 use super::access::ManagedAccount;
+use super::local::Locality;
 use crate::models::{AccountId, PublisherId, TokenId};
 use std::convert::Infallible;
 
@@ -328,7 +329,14 @@ pub(crate) fn bearer_token(headers: &http::HeaderMap) -> Result<Option<&str>, Er
 }
 
 /// Returns the actor that the bearer token represents, if the token is valid.
-pub async fn actor(token: &str, state: &AppState) -> Result<Option<AuthenticatedActor>, Error> {
+///
+/// `locality` is whether the request may use the local-access token: see
+/// [`LocalPolicy`](super::local::LocalPolicy).
+pub async fn actor(
+    token: &str,
+    locality: Locality,
+    state: &AppState,
+) -> Result<Option<AuthenticatedActor>, Error> {
     let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
         .token_manager
         .verify_token(token, &state.db)
@@ -355,6 +363,11 @@ pub async fn actor(token: &str, state: &AppState) -> Result<Option<Authenticated
         None if claims.sub == LOCAL_SUBJECT => {
             if claims.aud != LOCAL_AUDIENCE {
                 tracing::debug!(aud = %claims.aud, "Local token has the wrong audience");
+                return Err(Error::unauthorized());
+            }
+            // The same refusal as for a bad token, so that nothing is learned from it.
+            if let Err(reason) = locality {
+                tracing::warn!(jti = %claims.jti, %reason, "Local token refused: not local");
                 return Err(Error::unauthorized());
             }
             Principal::Local
@@ -408,7 +421,8 @@ async fn bearer_actor(
     let Some(token) = bearer_token(&parts.headers)? else {
         return Ok(None);
     };
-    actor(token, state).await
+    let locality = state.local_policy.check(&parts.headers, &parts.extensions);
+    actor(token, locality, state).await
 }
 
 /// Admin user information
