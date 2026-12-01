@@ -244,9 +244,9 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domain", "confidential"? }`. `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
+| `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domains", "confidential"? }`. `domains` is a list of the hosts redirect URIs may have (a single `"domain": "host"` is still accepted). `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
 | `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
-| `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with a different `domain` or type |
+| `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` | List |
 | `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect, including its trusted publishers |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |

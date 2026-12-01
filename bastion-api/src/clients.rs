@@ -3,9 +3,25 @@
 use jiff::Timestamp;
 use oath_types::ScopeSet;
 use secret::Secret;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::publishers::PublisherDetail;
+
+/// Read a list, or a single string as a list of one: what `domain` was before a client
+/// could have several.
+fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(domain) => vec![domain],
+        OneOrMany::Many(domains) => domains,
+    })
+}
 
 /// The body of `POST /api/clients`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -14,8 +30,11 @@ pub struct RegisterClientRequest {
     /// The id the client will have.
     pub client_id: String,
 
-    /// The host its redirect URIs must have.
-    pub domain: String,
+    /// The hosts its redirect URIs may have: one of these, and at least one. The first is
+    /// where a redirect with no host goes. A request may still name a single `domain`.
+    #[serde(alias = "domain", deserialize_with = "one_or_many")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
+    pub domains: Vec<String>,
 
     /// The name shown to people.
     pub name: String,
@@ -52,8 +71,11 @@ pub struct PutClientRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
 
-    /// The host its redirect URIs must have.
-    pub domain: String,
+    /// The hosts its redirect URIs may have: one of these, and at least one. The first is
+    /// where a redirect with no host goes. A request may still name a single `domain`.
+    #[serde(alias = "domain", deserialize_with = "one_or_many")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
+    pub domains: Vec<String>,
 
     /// The name shown to people.
     pub name: String,
@@ -115,6 +137,24 @@ mod tests {
 
         assert!(!format!("{response:?}").contains("hunter2"));
         assert_eq!(serde_json::to_value(&response).unwrap(), wire);
+    }
+
+    #[test]
+    fn a_client_may_name_one_domain_or_several() {
+        let one: RegisterClientRequest = serde_json::from_value(
+            json!({"client_id": "app", "name": "App", "domain": "a.example.com"}),
+        )
+        .unwrap();
+        assert_eq!(one.domains, ["a.example.com"]);
+
+        let many: PutClientRequest = serde_json::from_value(
+            json!({"name": "App", "domains": ["a.example.com", "b.example.com"]}),
+        )
+        .unwrap();
+        assert_eq!(many.domains, ["a.example.com", "b.example.com"]);
+
+        let wire = serde_json::to_value(&many).unwrap();
+        assert_eq!(wire["domains"], json!(["a.example.com", "b.example.com"]));
     }
 
     #[test]

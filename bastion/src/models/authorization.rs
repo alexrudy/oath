@@ -142,8 +142,9 @@ pub struct OAuthClient {
     /// Internal identifier for the client
     pub client_id: String,
 
-    /// Approved hostname for oAuth redirect
-    pub domain: String,
+    /// Approved hostnames for oAuth redirects. Never empty: a redirect may go to any
+    /// one of them.
+    pub domains: Vec<String>,
 
     /// User-facing name for this client
     pub name: String,
@@ -173,7 +174,7 @@ impl OAuthClient {
     pub fn new(client_id: String, domain: String, name: String) -> Self {
         Self {
             client_id,
-            domain,
+            domains: vec![domain],
             name,
             created_at: Timestamp::now(),
             client_secret: None,
@@ -192,6 +193,11 @@ impl OAuthClient {
             client_secret: Some(secret.hash()?),
             ..Self::new(client_id, domain, name)
         })
+    }
+
+    /// Whether `host` is one of the hostnames this client may be redirected to.
+    pub fn allows_host(&self, host: &str) -> bool {
+        self.domains.iter().any(|domain| domain == host)
     }
 
     /// Whether this client authenticates with a secret.

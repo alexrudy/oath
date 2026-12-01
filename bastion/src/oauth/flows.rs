@@ -38,9 +38,9 @@ pub struct GrantParameters {
 pub(crate) enum UpsertClient {
     /// The client was registered. A confidential client's secret is returned once.
     Created(Option<Password>),
-    /// A client with this id, redirect domain and type was already registered.
+    /// A client with this id, redirect domains and type was already registered.
     Exists,
-    /// The id belongs to a client with another redirect domain or type.
+    /// The id belongs to a client with other redirect domains or another type.
     Conflict,
 }
 
@@ -194,11 +194,13 @@ impl OAuth2Manager {
 
         let redirect_uri = if redirect_uri.host().is_none() {
             let mut parts = redirect_uri.into_parts();
+            // A redirect without a host goes to the client's first domain.
             parts.authority = Some(
                 client
-                    .domain
-                    .parse()
-                    .expect("client domains must be valid authorities"),
+                    .domains
+                    .first()
+                    .and_then(|domain| domain.parse().ok())
+                    .ok_or_else(|| Error::internal("client has no valid redirect domain"))?,
             );
             Uri::from_parts(parts).unwrap()
         } else {
@@ -349,18 +351,12 @@ impl OAuth2Manager {
     async fn new_client(
         &self,
         client_id: &str,
-        redirect_domain: &str,
+        redirect_domains: &[String],
         name: &str,
         confidential: bool,
         service_scopes: ScopeSet,
     ) -> Result<(OAuthClient, Option<Password>)> {
-        if let Err(error) = redirect_domain.parse::<Authority>() {
-            tracing::warn!("invalid redirect domain: {}", error);
-            return Err(Error::invalid_request(format!(
-                "invalid redirect domain: {}",
-                redirect_domain
-            )));
-        }
+        let redirect_domains = clean_domains(redirect_domains)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
             tracing::warn!(
@@ -386,22 +382,17 @@ impl OAuth2Manager {
             ));
         }
 
+        let first = redirect_domains[0].clone();
         let (mut client, secret) = if confidential {
             let secret = Password::generate();
-            let client = OAuthClient::new_confidential(
-                client_id.into(),
-                redirect_domain.into(),
-                name.into(),
-                &secret,
-            )?;
+            let client =
+                OAuthClient::new_confidential(client_id.into(), first, name.into(), &secret)?;
             (client, Some(secret))
         } else {
-            (
-                OAuthClient::new(client_id.into(), redirect_domain.into(), name.into()),
-                None,
-            )
+            (OAuthClient::new(client_id.into(), first, name.into()), None)
         };
 
+        client.domains = redirect_domains;
         client.service_scopes = service_scopes;
         Ok((client, secret))
     }
@@ -413,7 +404,7 @@ impl OAuth2Manager {
         &self,
         db: &Database,
         client_id: &str,
-        redirect_domain: &str,
+        redirect_domains: &[String],
         name: &str,
         confidential: bool,
         service_scopes: ScopeSet,
@@ -421,7 +412,7 @@ impl OAuth2Manager {
         let (client, secret) = self
             .new_client(
                 client_id,
-                redirect_domain,
+                redirect_domains,
                 name,
                 confidential,
                 service_scopes,
@@ -437,7 +428,7 @@ impl OAuth2Manager {
         let existing = db.clients().get(client_id).await?.ok_or_else(|| {
             Error::internal(format!("client {client_id} was removed while registering"))
         })?;
-        if existing.domain == client.domain
+        if same_domains(&existing.domains, &client.domains)
             && existing.is_confidential() == confidential
             && existing.service_scopes == client.service_scopes
         {
@@ -476,7 +467,7 @@ impl OAuth2Manager {
         self.register_service_client(
             db,
             client_id,
-            redirect_domain,
+            &[redirect_domain.to_string()],
             name,
             confidential,
             ScopeSet::new(),
@@ -491,7 +482,7 @@ impl OAuth2Manager {
         &self,
         db: &Database,
         client_id: &str,
-        redirect_domain: &str,
+        redirect_domains: &[String],
         name: &str,
         confidential: bool,
         service_scopes: ScopeSet,
@@ -499,7 +490,7 @@ impl OAuth2Manager {
         let (client, secret) = self
             .new_client(
                 client_id,
-                redirect_domain,
+                redirect_domains,
                 name,
                 confidential,
                 service_scopes,
@@ -575,21 +566,49 @@ impl OAuth2Manager {
     }
 }
 
-/// Every client, confidential or not, may only be sent to its registered redirect host.
+/// Check a client's redirect domains and drop repeats, keeping the order: the first is
+/// where a redirect with no host goes. At least one is needed.
+fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
+    let mut cleaned: Vec<String> = Vec::with_capacity(domains.len());
+    for domain in domains {
+        if let Err(error) = domain.parse::<Authority>() {
+            tracing::warn!("invalid redirect domain: {}", error);
+            return Err(Error::invalid_request(format!(
+                "invalid redirect domain: {domain}"
+            )));
+        }
+        if !cleaned.contains(domain) {
+            cleaned.push(domain.clone());
+        }
+    }
+    if cleaned.is_empty() {
+        return Err(Error::invalid_request(
+            "a client needs at least one redirect domain",
+        ));
+    }
+    Ok(cleaned)
+}
+
+/// Whether two lists name the same domains. The order does not matter.
+fn same_domains(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|domain| b.contains(domain))
+}
+
+/// Every client, confidential or not, may only be sent to one of its registered redirect hosts.
 fn check_redirect(client: &OAuthClient, redirect_uri: &Uri) -> Result<()> {
     match redirect_uri.host() {
-        Some(host) if host != client.domain => {
+        Some(host) if !client.allows_host(host) => {
+            let domains = client.domains.join(", ");
             tracing::debug!(
                 client = %client.client_id,
-                domain = %client.domain,
+                %domains,
                 "Invalid client redirect host in request: {host}",
             );
             Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
                 .client_id(&client.client_id)
                 .redirect_uri(redirect_uri.to_string())
                 .context(format!(
-                    "redirect host {host} does not match registered domain {}",
-                    client.domain
+                    "redirect host {host} does not match a registered domain ({domains})"
                 ))
                 .build()
                 .into())
@@ -882,7 +901,7 @@ mod tests {
         }
 
         let client = manager.client(&db, "app").await.unwrap();
-        assert_eq!(client.domain, "old.example.com");
+        assert_eq!(client.domains, ["old.example.com"]);
         assert_eq!(client.name, "Old");
         assert!(client.verify_secret(secret.as_ref()), "the secret is kept");
     }
@@ -899,8 +918,8 @@ mod tests {
             .unwrap();
         // Prime the cache.
         assert_eq!(
-            manager.client(&db, "app").await.unwrap().domain,
-            "old.example.com"
+            manager.client(&db, "app").await.unwrap().domains,
+            ["old.example.com"]
         );
 
         assert!(manager.delete_client(&db, "app").await.unwrap());
@@ -909,8 +928,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            manager.client(&db, "app").await.unwrap().domain,
-            "new.example.com"
+            manager.client(&db, "app").await.unwrap().domains,
+            ["new.example.com"]
         );
     }
 
@@ -950,6 +969,76 @@ mod tests {
                 .validate_redirect(&db, &client.client_id, uri)
                 .await
                 .unwrap_or_else(|e| panic!("{uri}: {e}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_client_may_be_sent_to_any_of_its_domains() {
+        let (manager, db, _) = setup().await;
+        let domains = ["a.example.com".to_string(), "b.example.com".to_string()];
+        manager
+            .register_service_client(&db, "multi", &domains, "Multi", false, ScopeSet::new())
+            .await
+            .unwrap();
+
+        for uri in ["https://a.example.com/cb", "https://b.example.com/cb"] {
+            manager
+                .validate_redirect(&db, "multi", uri)
+                .await
+                .unwrap_or_else(|e| panic!("{uri}: {e}"));
+        }
+        manager
+            .validate_redirect(&db, "multi", "https://c.example.com/cb")
+            .await
+            .unwrap_err();
+
+        let client = manager.client(&db, "multi").await.unwrap();
+        assert_eq!(client.domains, domains);
+    }
+
+    #[tokio::test]
+    async fn test_registering_again_with_the_same_domains_in_any_order_is_not_a_conflict() {
+        let (manager, db, _) = setup().await;
+        let register = |domains: Vec<String>| {
+            let (manager, db) = (manager.clone(), db.clone());
+            async move {
+                manager
+                    .upsert_client(&db, "multi", &domains, "Multi", false, ScopeSet::new())
+                    .await
+                    .unwrap()
+            }
+        };
+        let (a, b) = ("a.example.com".to_string(), "b.example.com".to_string());
+
+        assert!(matches!(
+            register(vec![a.clone(), b.clone()]).await,
+            UpsertClient::Created(_)
+        ));
+        assert!(matches!(
+            register(vec![b.clone(), a.clone()]).await,
+            UpsertClient::Exists
+        ));
+        assert!(matches!(
+            register(vec![a.clone()]).await,
+            UpsertClient::Conflict
+        ));
+        assert!(matches!(
+            register(vec![a, b, "c.example.com".into()]).await,
+            UpsertClient::Conflict
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_a_client_needs_a_valid_domain() {
+        let (manager, db, _) = setup().await;
+        for domains in [
+            vec![],
+            vec!["ok.example.com".to_string(), "not a host".to_string()],
+        ] {
+            manager
+                .register_service_client(&db, "bad", &domains, "Bad", false, ScopeSet::new())
+                .await
+                .unwrap_err();
         }
     }
 

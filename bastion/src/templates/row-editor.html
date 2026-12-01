@@ -1,0 +1,45 @@
+{# Add and remove rows of a repeated input. Include it inside the <form>, after the
+   [data-rows] containers, each with a matching [data-add] button and <template>. #}
+<script>
+(function () {
+    const form = document.currentScript.closest("form");
+
+    function addRow(name) {
+        const container = document.getElementById(name);
+        const template = document.getElementById(name + "-template");
+        container.appendChild(template.content.cloneNode(true));
+        const inputs = container.querySelectorAll("[data-row]:last-child input");
+        if (inputs.length) inputs[0].focus();
+    }
+
+    // Always offer at least one row to fill in.
+    document.querySelectorAll("[data-rows]").forEach(function (container) {
+        if (!container.querySelector("[data-row]")) addRow(container.id);
+    });
+
+    form.addEventListener("click", function (event) {
+        const add = event.target.closest("[data-add]");
+        if (add) {
+            addRow(add.dataset.add);
+            return;
+        }
+        const remove = event.target.closest("[data-remove]");
+        if (remove) {
+            const row = remove.closest("[data-row]");
+            const container = row.parentElement;
+            row.remove();
+            if (!container.querySelector("[data-row]")) addRow(container.id);
+        }
+    });
+
+    // Rows left completely blank are dropped rather than rejected.
+    form.addEventListener("submit", function () {
+        form.querySelectorAll("[data-row]").forEach(function (row) {
+            const blank = Array.from(row.querySelectorAll("input")).every(function (input) {
+                return input.value.trim() === "";
+            });
+            if (blank) row.remove();
+        });
+    });
+})();
+</script>

@@ -232,7 +232,7 @@ impl Stack {
         let client = PutClientRequest {
             client_id: None,
             // The client's domain is the host its redirect URIs must have.
-            domain: "127.0.0.1".into(),
+            domains: vec!["127.0.0.1".into()],
             name: "ott (e2e demo)".into(),
             confidential: true,
             service_scopes: Default::default(),

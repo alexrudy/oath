@@ -10,7 +10,9 @@ pub enum ClientsCommand {
     Register {
         id: String,
         name: String,
-        domain: String,
+        /// The domains redirects may go to; the first is the default
+        #[arg(required = true)]
+        domains: Vec<String>,
         /// Register a confidential client and generate a client secret
         #[arg(long)]
         confidential: bool,
@@ -27,9 +29,9 @@ impl ClientsCommand {
             ClientsCommand::Register {
                 id,
                 name,
-                domain,
+                domains,
                 confidential,
-            } => handle_register_client(config, db, id, name, domain, confidential).await,
+            } => handle_register_client(config, db, id, name, domains, confidential).await,
             ClientsCommand::Revoke { id } => handle_revoke_client(config, db, &id).await,
             ClientsCommand::List => list_clients(db).await,
         }
@@ -41,11 +43,11 @@ async fn handle_register_client(
     db: &Database,
     id: String,
     name: String,
-    domain: String,
+    domains: Vec<String>,
     confidential: bool,
 ) -> Result<()> {
     let secret = OAuth2Manager::new(config)
-        .register_client(db, &id, &domain, &name, confidential)
+        .register_service_client(db, &id, &domains, &name, confidential, Default::default())
         .await?;
 
     println!("Registered client {name}");
@@ -81,13 +83,13 @@ async fn list_clients(db: &Database) -> Result<()> {
         return Ok(());
     }
 
-    println!("Client ID  Name  Domain  Type");
+    println!("Client ID  Name  Domains  Type");
     for client in &clients {
         println!(
             "{}  {}  {}  {}",
             client.client_id,
             client.name,
-            client.domain,
+            client.domains.join(","),
             if client.is_confidential() {
                 "confidential"
             } else {

@@ -241,7 +241,7 @@ pub async fn register_client(
         .register_service_client(
             &state.db,
             &req.client_id,
-            &req.domain,
+            &req.domains,
             &req.name,
             req.confidential,
             req.service_scopes,
@@ -260,7 +260,7 @@ pub async fn register_client(
 /// Register a client, if it is not registered
 ///
 /// Safe to repeat, so provisioning can be re-run. An existing client is never
-/// changed: `200` if its redirect domain and type match, `409` if they don't.
+/// changed: `200` if its redirect domains and type match, `409` if they don't.
 #[utoipa::path(
     put,
     path = "/clients/{id}",
@@ -272,7 +272,7 @@ pub async fn register_client(
         (status = 201, description = "Registered", body = RegisterClientResponse),
         (status = 200, description = "Already registered. No secret is returned", body = RegisterClientResponse),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
-        (status = 409, description = "The client exists with a different domain or type", body = OAuthErrorResponse),
+        (status = 409, description = "The client exists with a different domains or type", body = OAuthErrorResponse),
         crate::openapi::AccessErrors,
     ),
 )]
@@ -294,7 +294,7 @@ pub async fn register_client_idempotent(
         .upsert_client(
             &state.db,
             &client_id,
-            &req.domain,
+            &req.domains,
             &req.name,
             req.confidential,
             req.service_scopes,
@@ -307,7 +307,7 @@ pub async fn register_client_idempotent(
             return Ok(error_response(
                 StatusCode::CONFLICT,
                 "conflict",
-                "the client exists with a different domain or type",
+                "the client exists with a different domains or type",
             ));
         }
     };
@@ -1188,7 +1188,7 @@ mod tests {
 
             let client = fx.stored(client_id).await.expect("stored");
             assert_eq!(client.name, "An app");
-            assert_eq!(client.domain, DOMAIN);
+            assert_eq!(client.domains, [DOMAIN]);
             assert!(fx.accepts_secret(client_id, secret).await, "{path}");
         }
     }
@@ -1228,7 +1228,7 @@ mod tests {
         }
 
         let client = fx.stored("app").await.expect("stored");
-        assert_eq!(client.domain, DOMAIN);
+        assert_eq!(client.domains, [DOMAIN]);
         assert!(client.verify_secret(&secret));
     }
 
@@ -1374,7 +1374,7 @@ mod tests {
             .await;
 
         let client = fx.stored("app").await.expect("stored");
-        assert_eq!(client.domain, DOMAIN);
+        assert_eq!(client.domains, [DOMAIN]);
         assert!(client.verify_secret(&secret));
         assert_error(&response, StatusCode::CONFLICT);
     }

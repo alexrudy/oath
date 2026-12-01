@@ -44,7 +44,7 @@ async fn admin(app: &TestApp) -> Client<Router> {
 fn web_app(domain: &str) -> PutClientRequest {
     PutClientRequest {
         client_id: None,
-        domain: domain.into(),
+        domains: vec![domain.into()],
         name: "Web App".into(),
         confidential: true,
         service_scopes: Default::default(),

@@ -23,9 +23,10 @@
 //!         "web-app",
 //!         &PutClientRequest {
 //!             client_id: None,
-//!             domain: "app.example.com".into(),
+//!             domains: vec!["app.example.com".into()],
 //!             name: "Web App".into(),
 //!             confidential: true,
+//!             service_scopes: Default::default(),
 //!         },
 //!     )
 //!     .await?;
@@ -186,7 +187,7 @@ pub enum PutClient {
         secret: Option<Secret>,
     },
 
-    /// A client with this id, domain and type was already registered. It was not changed.
+    /// A client with this id, domains and type was already registered. It was not changed.
     Existed,
 }
 
@@ -218,7 +219,7 @@ where
 {
     /// Register a client, if it is not registered. Needs `bastion:admin:clients`.
     ///
-    /// Safe to repeat. A client which exists with a different domain or type is refused
+    /// Safe to repeat. A client which exists with different domains or type is refused
     /// with `409`.
     pub async fn put_client(
         &self,

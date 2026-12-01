@@ -99,7 +99,7 @@ async fn a_registered_client_is_never_replaced() {
     );
 
     let client = app.state.db.clients().get("app").await.unwrap().unwrap();
-    assert_eq!(client.domain, "app.example.com");
+    assert_eq!(client.domains, ["app.example.com"]);
     assert!(
         client.verify_secret(&secret),
         "the original secret still works"

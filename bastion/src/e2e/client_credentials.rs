@@ -32,7 +32,7 @@ async fn app(service_scopes: &str) -> (TestApp, String, String) {
         .register_service_client(
             &app.state.db,
             "deploy",
-            "deploy.example.com",
+            &["deploy.example.com".to_string()],
             "Deploy",
             true,
             service_scopes.parse().unwrap(),
@@ -171,7 +171,7 @@ async fn service_scopes_are_checked_when_a_client_is_registered() {
                 .register_service_client(
                     &app.state.db,
                     id,
-                    "app.example.com",
+                    &["app.example.com".to_string()],
                     id,
                     confidential,
                     scopes,

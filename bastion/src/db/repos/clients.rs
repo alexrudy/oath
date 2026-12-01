@@ -59,7 +59,7 @@ impl<'a> Clients<'a> {
         let mut db = self.database.handle();
         let created = OAuthClientRow::create()
             .client_id(&client.client_id)
-            .domain(&client.domain)
+            .domain(client.domains.join(" "))
             .name(&client.name)
             .client_secret(
                 client
@@ -101,7 +101,7 @@ impl<'a> Clients<'a> {
     pub async fn save(&self, client: &OAuthClient) -> Result<()> {
         let mut db = self.database.handle();
         OAuthClientRow::upsert_by_client_id(&client.client_id)
-            .domain(&client.domain)
+            .domain(client.domains.join(" "))
             .name(&client.name)
             .client_secret(
                 client
@@ -181,7 +181,7 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
 
     Ok(OAuthClient {
         client_id: row.client_id,
-        domain: row.domain,
+        domains: row.domain.split_whitespace().map(str::to_string).collect(),
         name: row.name,
         created_at: time::from_db(row.created_at)?,
         client_secret,
@@ -232,7 +232,7 @@ mod tests {
 
         let public = clients.get("public").await.unwrap().unwrap();
         assert!(!public.is_confidential());
-        assert_eq!(public.domain, "app.example.com");
+        assert_eq!(public.domains, ["app.example.com"]);
 
         let confidential = clients.get("confidential").await.unwrap().unwrap();
         assert!(confidential.is_confidential());
@@ -270,7 +270,7 @@ mod tests {
         let ids: Vec<&str> = listed.iter().map(|c| c.client_id.as_str()).collect();
         assert_eq!(ids, ["apple", "zebra"]);
         assert_eq!(listed[0].name, "Renamed");
-        assert_eq!(listed[0].domain, "b.example.com");
+        assert_eq!(listed[0].domains, ["b.example.com"]);
     }
 
     #[tokio::test]
