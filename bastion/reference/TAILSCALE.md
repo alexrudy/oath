@@ -1,6 +1,8 @@
 # Signing in with Tailscale
 
-**Status: Proposed.** Nothing here is built.
+**Status: Partly built.** The server side is built: the `whois` client, both transports, the
+session method, linked identities, and the JSON routes. The login and account pages, and
+the end-to-end test against a real stack, are not.
 
 ## Problem
 
@@ -67,9 +69,10 @@ rights, and a test per route class.
 A new table links an account to `(tailnet, tailscale_user_id)`. Matching `LoginName` to the
 account's email is rejected: login names change, a tailnet's identity provider may not verify
 email, and a shared-in node comes from someone else's tailnet. Linking is done by a person
-who is already signed in (their own account, "Link this Tailscale identity", which calls
-`whois` on that request), or by an administrator naming a login. There is no auto-creation of
-accounts.
+who is already signed in with their account's own credential: "Link this Tailscale identity" calls
+`whois` on that request, so it links the device they are using, to their own account and no other.
+An administrator may unlink, but not link: the LocalAPI can name only the device in front of it, so
+it cannot turn a login name into an identity. There is no auto-creation of accounts.
 
 Refused, each as the same `401` so nothing is learned: a tagged node; a shared-in node (no
 tailnet); a tailnet not in `allowed_tailnets`; an identity with no link; a disabled account.

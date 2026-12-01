@@ -716,6 +716,71 @@ impl<S: AccountScope> FromRequestParts<AppState> for Account<S> {
     }
 }
 
+/// A person managing an account by **session**, who signed in with the account's own credential.
+///
+/// For what changes how the account may be signed in to. Never a token, and never a
+/// [Tailscale](super::middleware::SignInMethod::Tailscale) session, which is for the
+/// person's own account and no more. Like [`Account`], a request that changes state must
+/// be JSON.
+pub struct StandardAccount {
+    id: AccountId,
+    admin: bool,
+}
+
+impl fmt::Debug for StandardAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StandardAccount")
+            .field("id", &self.id)
+            .finish()
+    }
+}
+
+impl StandardAccount {
+    /// The caller's own account.
+    pub fn id(&self) -> AccountId {
+        self.id
+    }
+
+    /// The account named by an `/account/{account}/...` path segment, if this caller may
+    /// manage it: see [`Account::manage`].
+    pub fn manage(&self, segment: &str) -> Result<ManagedAccount, Error> {
+        ManagedAccount::authorize(segment, self.id, self.admin)
+    }
+
+    /// The caller's own account, which only they may name: `@me` or their own id, and not
+    /// another account even for an administrator.
+    pub fn own(&self, segment: &str) -> Result<ManagedAccount, Error> {
+        let account = ManagedAccount::authorize(segment, self.id, false)?;
+        debug_assert_eq!(account.id(), self.id);
+        Ok(account)
+    }
+}
+
+impl FromRequestParts<AppState> for StandardAccount {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        mark_checked(parts);
+
+        if bearer(parts, state).await?.is_some() {
+            tracing::debug!("A token does not change how an account is signed in to");
+            return Err(Error::forbidden());
+        }
+        let user = session(parts, state).await?;
+        if user.method != super::middleware::SignInMethod::Standard {
+            tracing::debug!(method = ?user.method, "This session may not change how the account is signed in to");
+            return Err(Error::forbidden());
+        }
+        Ok(Self {
+            id: user.id,
+            admin: user.admin,
+        })
+    }
+}
+
 // ----------------------------------------------------------------------------
 // UserToken
 // ----------------------------------------------------------------------------

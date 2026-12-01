@@ -114,3 +114,21 @@ require_login = true
 [api_tokens]
 enabled = false
 max_ttl = "90d" # the longest a token may be created to last
+
+# Let a person sign in from a device on a tailnet that Tailscale says they belong to, if they
+# have linked that identity to their account. Their session is for their own account only: it
+# does not administer, and cannot change how the account is signed in to. See
+# reference/TAILSCALE.md.
+[tailscale]
+enabled = false
+# "socket" for tailscaled (Linux, or the open-source one on macOS), or "macos" for the
+# Tailscale apps, which are found by their port and token.
+transport = "socket"
+socket = "/var/run/tailscale/tailscaled.sock"
+# Required when enabled: the tailnets whose people may sign in.
+allowed_tailnets = []
+
+# Where `whois` is asked about. The same choices as [bootstrap.client_addr]: use a header
+# only when Bastion is reachable only through a proxy which sets it.
+# [tailscale.client_addr]
+# kind = "connection"

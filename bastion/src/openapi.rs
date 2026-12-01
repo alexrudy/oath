@@ -199,6 +199,7 @@ mod tests {
 
     /// What the document describes. A route added to the API belongs here.
     const OPERATIONS: &[&str] = &[
+        "DELETE /api/account/{account}/tailscale/{link}",
         "DELETE /api/accounts/{id}",
         "DELETE /api/api-tokens/current",
         "DELETE /api/api-tokens/{id}",
@@ -210,6 +211,7 @@ mod tests {
         "GET /api/account/authorizations",
         "GET /api/account/passkeys",
         "GET /api/account/{account}/info",
+        "GET /api/account/{account}/tailscale",
         "GET /api/accounts",
         "GET /api/accounts/{id}",
         "GET /api/api-tokens",
@@ -223,6 +225,7 @@ mod tests {
         "GET /api/trusted-publishing/audience",
         "GET /health",
         "POST /api/account/{account}/authorizations/revoke",
+        "POST /api/account/{account}/tailscale",
         "POST /api/accounts",
         "POST /api/accounts/{id}/demote",
         "POST /api/accounts/{id}/disable",
@@ -232,6 +235,7 @@ mod tests {
         "POST /api/api-tokens",
         "POST /api/auth/begin",
         "POST /api/auth/finish",
+        "POST /api/auth/tailscale",
         "POST /api/client/register",
         "POST /api/clients",
         "POST /api/clients/{id}/secret",

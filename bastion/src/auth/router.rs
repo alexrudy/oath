@@ -13,6 +13,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::server::AppState;
 
+use super::tailscale::handlers as tailscale;
 use super::{
     account_page, accounts_page, api, api_token_handlers, forgot_post, hx_revoke_authorization,
     hx_revoke_passkey, hx_revoke_password, hx_toggle_account_status,
@@ -31,6 +32,10 @@ pub fn create_auth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(api::begin_authentication))
         .routes(routes!(api::finish_authentication))
         .routes(routes!(api::logout))
+        // Signing in with Tailscale, and linking identities
+        .routes(routes!(tailscale::sign_in))
+        .routes(routes!(tailscale::list_links, tailscale::link))
+        .routes(routes!(tailscale::unlink))
         .routes(routes!(api::begin_registration))
         .routes(routes!(api::finish_registration))
         // Password registration

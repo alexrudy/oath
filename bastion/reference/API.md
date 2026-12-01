@@ -28,7 +28,7 @@ An endpoint accepts one or more of these kinds of caller.
 
 | Caller | Credential | Used for |
 |---|---|---|
-| **Session** | Encrypted `bastion-id` cookie, set at login. Holds the account and the sign-in time, and is refused 48 hours after it | People using the web UI (and the JSON API from it) |
+| **Session** | Encrypted `bastion-id` cookie, set at login. Holds the account, the sign-in time and how the person signed in, and is refused 48 hours after it | People using the web UI (and the JSON API from it) |
 | **Bearer: user** | `Authorization: Bearer <access token>`, `sub` is an account id | An OAuth client acting for the person who authorized it |
 | **Bearer: workload** | Same header, `sub` is `workload:{issuer}:{id}` | A trusted publisher's CI job |
 | **Bearer: local** | Same header, `sub` is `local:bootstrap`. Written to a file by the server when turned on (section 5) | A script on the same machine as Bastion, using the token file |
@@ -181,6 +181,16 @@ scripted API.
 | `POST /api/register/finish` | Exists | The link token | Completes it |
 | `POST /api/logout` | Exists | Session | Clears the cookie. `204` |
 
+### Signing in with Tailscale (JSON)
+
+Specified in [TAILSCALE.md](TAILSCALE.md). Off unless `tailscale.enabled`; while off, each of these is `400`.
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/auth/tailscale` | Exists | none (the device's Tailscale identity) | Body: `{ "returnTo"? }`. Signs in the person whose device the request comes from, if their identity is linked to an active account. `200` with `{ "accountId", "email", "returnTo" }` and a session cookie. Every refusal is the same `401` |
+
+The session this sets is for the person's own account only. See "Tailscale sessions" below.
+
 ### Scripted registration (JSON)
 
 | Method and path | Status | Auth | Notes |
@@ -200,6 +210,20 @@ account id, or `@me` for the caller's own account. An administrator session may 
 | `GET /api/account/authorizations` | Exists | Session, or bearer `bastion:account` | The OAuth clients this account authorized: id, client, granted, last used, scopes |
 | `GET /api/account/passkeys` | Exists | Session, or bearer `bastion:account` | Registered passkeys |
 | `POST /api/account/{account}/authorizations/revoke` | Exists | Session, or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
+
+| `GET /api/account/{account}/tailscale` | Exists | Session, or bearer `bastion:account` | The Tailscale identities that sign in to the account: id, tailnet, login name when linked |
+| `POST /api/account/{account}/tailscale` | Exists | Session that signed in with the account's own credential, from a device on an allowed tailnet | Links the identity of the device making the request, to the caller's own account only (`@me` or their id). `201`. Linking one that is already linked is the same `201`. An identity that signs in to another account is `400` |
+| `DELETE /api/account/{account}/tailscale/{link}` | Exists | Session that signed in with the account's own credential | Unlinks. An administrator's session may name any account. `204`, or `404` if the account has no such link |
+
+As for every cookie-authenticated request that changes state, `POST` and `DELETE` must declare
+`Content-Type: application/json`.
+
+### Tailscale sessions
+
+A session set by `POST /api/auth/tailscale` is held to the person's own account. It is refused
+(`403`) on every administrative route, whatever the account is, and on creating an API token. It
+cannot link or unlink a Tailscale identity, or add or revoke a passkey or password. It can use the
+own-account routes above and approve an OAuth consent.
 
 Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 /account/{account}/authorizations/{id}`, `DELETE /account/{account}/passkeys/{id}`, `DELETE

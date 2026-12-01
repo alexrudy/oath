@@ -30,8 +30,6 @@ pub use keys::{Keys, WebKeys};
 pub use outbox::Outbox;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;
-// Used by the routes that link identities, which come later in this series.
-#[allow(unused_imports)]
 pub use tailscale::{LinkResult, TailscaleIdentities};
 pub use tokens::{Rotation, Tokens};
 pub use trust::{TrustedPublishers, TrustedTokens};

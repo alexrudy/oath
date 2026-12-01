@@ -19,6 +19,7 @@ use crate::views::{ErrorView, NotFoundView};
 
 use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
+use crate::auth::tailscale::Tailscale;
 use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
     create_auth_web_router,
@@ -57,6 +58,8 @@ pub struct AppStateInner {
     pub mail_manager: MailManager,
     pub csrf_manager: CsrfManager,
     pub local_policy: LocalPolicy,
+    /// `None` unless signing in with Tailscale is enabled.
+    pub tailscale: Option<Tailscale>,
     pub cookie_key: Key,
     pub templates: Arc<Render>,
 }
@@ -89,7 +92,7 @@ impl AppState {
         let registration_manager = RegistrationManager::new(&config);
         let csrf_manager = CsrfManager::new(&config, &db).await?;
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
-        config.tailscale.validate()?;
+        let tailscale = Tailscale::new(&config.tailscale)?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
         let templates = Arc::new(Render::new(&config));
@@ -109,6 +112,7 @@ impl AppState {
                 mail_manager,
                 csrf_manager,
                 local_policy,
+                tailscale,
                 cookie_key,
                 templates,
             }),

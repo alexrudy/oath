@@ -18,5 +18,6 @@ mod client_credentials;
 mod clients;
 mod oidc;
 mod serve;
+mod tailscale;
 mod tailscale_session;
 mod trust;

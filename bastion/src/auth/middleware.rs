@@ -635,8 +635,6 @@ pub fn cookie(account_id: AccountId) -> Cookie<'static> {
 }
 
 /// The session cookie for a person who has just signed in with Tailscale.
-// Used by the sign-in route, which comes later in this series.
-#[allow(dead_code)]
 pub fn tailscale_cookie(account_id: AccountId) -> Cookie<'static> {
     session_cookie(account_id, SignInMethod::Tailscale, Timestamp::now())
 }
