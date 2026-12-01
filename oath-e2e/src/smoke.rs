@@ -123,6 +123,7 @@ fn refused_client() -> PutClientRequest {
         domain: "127.0.0.1".into(),
         name: "should not be registered".into(),
         confidential: false,
+        service_scopes: Default::default(),
     }
 }
 

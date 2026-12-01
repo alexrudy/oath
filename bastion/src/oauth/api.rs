@@ -238,12 +238,13 @@ pub async fn register_client(
     tracing::info!(client_id = %req.client_id, "Registering client {}", req.client_id);
     let secret = state
         .oauth_manager
-        .register_client(
+        .register_service_client(
             &state.db,
             &req.client_id,
             &req.domain,
             &req.name,
             req.confidential,
+            req.service_scopes,
         )
         .await?;
 
@@ -296,6 +297,7 @@ pub async fn register_client_idempotent(
             &req.domain,
             &req.name,
             req.confidential,
+            req.service_scopes,
         )
         .await?
     {

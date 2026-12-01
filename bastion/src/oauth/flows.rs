@@ -11,6 +11,7 @@ use crate::models::authorization::AuthorizationInfo;
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::oauth::access::{AuthenticatedClient, ValidatedClient};
 use crate::passwords::Password;
+use crate::scope::BastionScopeSet as _;
 use http::Uri;
 use http::uri::Authority;
 use moka::future::Cache;
@@ -351,6 +352,7 @@ impl OAuth2Manager {
         redirect_domain: &str,
         name: &str,
         confidential: bool,
+        service_scopes: ScopeSet,
     ) -> Result<(OAuthClient, Option<Password>)> {
         if let Err(error) = redirect_domain.parse::<Authority>() {
             tracing::warn!("invalid redirect domain: {}", error);
@@ -371,7 +373,20 @@ impl OAuth2Manager {
             )));
         }
 
-        let (client, secret) = if confidential {
+        // The client credentials grant has no person to consent, so what it may get is
+        // only ever what an administrator allowed here, and never an administrative scope.
+        if let Some(reserved) = service_scopes.reserved() {
+            return Err(Error::invalid_request(format!(
+                "service_scopes cannot include the reserved scope '{reserved}'"
+            )));
+        }
+        if !service_scopes.is_empty() && !confidential {
+            return Err(Error::invalid_request(
+                "service_scopes need a confidential client: a public client has no secret to prove who it is",
+            ));
+        }
+
+        let (mut client, secret) = if confidential {
             let secret = Password::generate();
             let client = OAuthClient::new_confidential(
                 client_id.into(),
@@ -387,6 +402,7 @@ impl OAuth2Manager {
             )
         };
 
+        client.service_scopes = service_scopes;
         Ok((client, secret))
     }
 
@@ -400,9 +416,16 @@ impl OAuth2Manager {
         redirect_domain: &str,
         name: &str,
         confidential: bool,
+        service_scopes: ScopeSet,
     ) -> Result<UpsertClient> {
         let (client, secret) = self
-            .new_client(client_id, redirect_domain, name, confidential)
+            .new_client(
+                client_id,
+                redirect_domain,
+                name,
+                confidential,
+                service_scopes,
+            )
             .await?;
 
         if db.clients().create(&client).await? {
@@ -414,7 +437,10 @@ impl OAuth2Manager {
         let existing = db.clients().get(client_id).await?.ok_or_else(|| {
             Error::internal(format!("client {client_id} was removed while registering"))
         })?;
-        if existing.domain == client.domain && existing.is_confidential() == confidential {
+        if existing.domain == client.domain
+            && existing.is_confidential() == confidential
+            && existing.service_scopes == client.service_scopes
+        {
             Ok(UpsertClient::Exists)
         } else {
             Ok(UpsertClient::Conflict)
@@ -447,8 +473,37 @@ impl OAuth2Manager {
         name: &str,
         confidential: bool,
     ) -> Result<Option<Password>> {
+        self.register_service_client(
+            db,
+            client_id,
+            redirect_domain,
+            name,
+            confidential,
+            ScopeSet::new(),
+        )
+        .await
+    }
+
+    /// Register a client which may also use the client credentials grant, for
+    /// `service_scopes`.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn register_service_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domain: &str,
+        name: &str,
+        confidential: bool,
+        service_scopes: ScopeSet,
+    ) -> Result<Option<Password>> {
         let (client, secret) = self
-            .new_client(client_id, redirect_domain, name, confidential)
+            .new_client(
+                client_id,
+                redirect_domain,
+                name,
+                confidential,
+                service_scopes,
+            )
             .await?;
 
         if !db.clients().create(&client).await? {

@@ -154,9 +154,21 @@ pub struct OAuthClient {
     /// Hashed client secret for confidential clients (None for public clients).
     #[serde(default)]
     pub client_secret: Option<PasswordHash>,
+
+    /// What the client may ask for itself with the client credentials grant. Empty
+    /// if it may not use that grant. Never holds a reserved scope.
+    #[serde(default)]
+    pub service_scopes: ScopeSet,
 }
 
 impl OAuthClient {
+    /// The `sub` of a token the client holds for itself (the client credentials grant).
+    /// Not an account id, a `workload:` subject, or the local token's, so it is nobody
+    /// Bastion would let in.
+    pub fn subject(client_id: &str) -> String {
+        format!("client:{client_id}")
+    }
+
     /// Create a new public client (no secret; relies on PKCE + redirect domain).
     pub fn new(client_id: String, domain: String, name: String) -> Self {
         Self {
@@ -165,6 +177,7 @@ impl OAuthClient {
             name,
             created_at: Timestamp::now(),
             client_secret: None,
+            service_scopes: ScopeSet::new(),
         }
     }
 

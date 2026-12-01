@@ -68,6 +68,7 @@ impl<'a> Clients<'a> {
                     .map(|hash| hash.as_phc().to_string()),
             )
             .created_at(time::to_db(client.created_at))
+            .service_scopes(client.service_scopes.to_string())
             .exec(&mut db)
             .await;
 
@@ -109,6 +110,7 @@ impl<'a> Clients<'a> {
                     .map(|hash| hash.as_phc().to_string()),
             )
             .created_at(time::to_db(client.created_at))
+            .service_scopes(client.service_scopes.to_string())
             .exec(&mut db)
             .await?;
         Ok(())
@@ -170,12 +172,20 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
             ))
         })?;
 
+    let service_scopes = row.service_scopes.parse().map_err(|error| {
+        Error::internal(format!(
+            "Stored service scopes for client {} are invalid: {error:?}",
+            row.client_id
+        ))
+    })?;
+
     Ok(OAuthClient {
         client_id: row.client_id,
         domain: row.domain,
         name: row.name,
         created_at: time::from_db(row.created_at)?,
         client_secret,
+        service_scopes,
     })
 }
 

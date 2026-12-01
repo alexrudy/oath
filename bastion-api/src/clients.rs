@@ -1,6 +1,7 @@
 //! Client administration: `/api/clients`.
 
 use jiff::Timestamp;
+use oath_types::ScopeSet;
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,12 @@ pub struct RegisterClientRequest {
     /// Whether the client has a secret.
     #[serde(default)]
     pub confidential: bool,
+
+    /// What the client may ask for itself with the client credentials grant. Empty,
+    /// the default, means it may not use that grant. A confidential client only.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub service_scopes: ScopeSet,
 }
 
 /// Response returned after registering a client (the secret is shown only once).
@@ -54,6 +61,12 @@ pub struct PutClientRequest {
     /// Whether the client has a secret.
     #[serde(default)]
     pub confidential: bool,
+
+    /// What the client may ask for itself with the client credentials grant. Empty,
+    /// the default, means it may not use that grant. A confidential client only.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub service_scopes: ScopeSet,
 }
 
 /// A client, as listed

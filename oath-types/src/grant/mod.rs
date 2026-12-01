@@ -84,6 +84,14 @@ impl TokenRequest {
     /// Validates the token request and returns a [`GrantRequest`] if valid.
     pub fn validate(self) -> Result<GrantRequest, TokenRequestError> {
         match self.grant_type.as_str() {
+            "client_credentials" => Ok(GrantRequest::ClientCredentials(ClientCredentialsRequest {
+                scope: self.scope,
+                // Usually only in the Authorization header (RFC 6749 section 2.3.1).
+                client_credentials: self.client_id.map(|client_id| ClientCredentials {
+                    client_id,
+                    client_secret: self.client_secret,
+                }),
+            })),
             "authorization_code" => Ok(GrantRequest::AuthorizationCode(AuthorizationCodeRequest {
                 code: self.code.ok_or("authorization_code: code is required")?,
                 code_verifier: self.code_verifier,
@@ -224,6 +232,7 @@ impl GrantRequest {
     /// Returns the client credentials of this request, if available.
     pub fn client_credentials(&self) -> Option<&ClientCredentials> {
         match self {
+            Self::ClientCredentials(r) => r.client_credentials.as_ref(),
             Self::AuthorizationCode(r) => r.client_credentials.as_ref(),
             Self::Refresh(r) => r.client_credentials.as_ref(),
             _ => None,
@@ -594,7 +603,7 @@ mod tests {
 
     #[test]
     fn an_unknown_grant_type_is_unsupported_not_invalid() {
-        for grant in ["password", "client_credentials", "implicit"] {
+        for grant in ["password", "implicit"] {
             assert_eq!(
                 token_request(grant).validate().unwrap_err(),
                 TokenRequestError::UnsupportedGrantType(grant.into())

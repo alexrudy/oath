@@ -1445,7 +1445,6 @@ async fn the_token_endpoint_refuses_grants_it_does_not_offer() {
     let mut findings = Findings::default();
     for grant in [
         "password",
-        "client_credentials",
         "implicit",
         "urn:ietf:params:oauth:grant-type:device_code",
     ] {

@@ -588,7 +588,7 @@ struct GrantBody<'a> {
 async fn an_unsupported_grant_type_is_named_as_such() {
     let (app, secret) = app().await;
 
-    for grant_type in ["password", "client_credentials"] {
+    for grant_type in ["password", "implicit"] {
         let response = app
             .server
             .post("/api/oauth/token")

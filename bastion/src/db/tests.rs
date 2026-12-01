@@ -170,6 +170,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         domain: "app.example.com",
         name: "Public",
         created_at: time::now(),
+        service_scopes: "",
     })
     .exec(&mut db)
     .await
@@ -182,6 +183,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         name: "Confidential",
         client_secret: hash.as_phc(),
         created_at: time::now(),
+        service_scopes: "",
     })
     .exec(&mut db)
     .await

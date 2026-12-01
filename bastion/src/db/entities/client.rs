@@ -16,4 +16,8 @@ pub struct OAuthClientRow {
     pub client_secret: Option<String>,
 
     pub created_at: i64,
+
+    /// Space-separated scopes the client may get for itself with the client
+    /// credentials grant. Empty if it may not use that grant.
+    pub service_scopes: String,
 }

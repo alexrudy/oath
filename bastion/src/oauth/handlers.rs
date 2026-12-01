@@ -17,8 +17,8 @@ use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_types::grant::{
-    AuthorizationCodeRequest, ClientCredentials, GrantRequest, RefreshRequest,
-    TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
+    AuthorizationCodeRequest, ClientCredentials, ClientCredentialsRequest, GrantRequest,
+    RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::oidc::UserInfo;
 use oath_types::token::OAuthErrorResponse;
@@ -36,13 +36,16 @@ use serde::{Deserialize, Serialize};
 
 /// Token endpoint
 ///
-/// The grant types are `authorization_code`, `refresh_token` and
+/// The grant types are `authorization_code`, `refresh_token`, `client_credentials` and
 /// `urn:ietf:params:oauth:grant-type:token-exchange` (trusted publishing). Which
 /// fields are needed depends on the grant type:
 ///
 /// * `authorization_code`: `code`, `redirect_uri`, `client_id`, and `code_verifier`
 ///   if the authorization request used PKCE.
 /// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`.
+/// * `client_credentials`: only for a confidential client which was registered with
+///   `service_scopes`. Optionally a narrower `scope`. The token is the client's own, with
+///   no refresh token or ID token.
 /// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
 ///   client the token is for), and optionally `audience` and `scope`.
 ///
@@ -116,6 +119,9 @@ pub async fn token(
                 auth.client_credentials = Some(credentials);
             }
             handle_authorization_code_grant(&state, auth, presented_secret).await
+        }
+        GrantRequest::ClientCredentials(request) => {
+            handle_client_credentials_grant(&state, request, credentials).await
         }
         GrantRequest::Refresh(refresh) => {
             handle_refresh_token_grant(&state, refresh, presented_secret).await
@@ -341,6 +347,89 @@ async fn handle_authorization_code_grant(
         refresh_token: token_pair.refresh_token.map(|t| t.into_inner()),
         id_token,
         scope: grant.scope,
+        issued_token_type: None,
+    }))
+}
+
+/// Handle the client credentials grant (RFC 6749 section 4.4).
+///
+/// The client acts for itself, so there is no person to consent: what it may have is the
+/// `service_scopes` an administrator registered it with, and a request may only narrow
+/// that. The token's subject is `client:<id>` and its audience is the client, as for a
+/// trusted publisher's token. It has no refresh token: the client asks again.
+async fn handle_client_credentials_grant(
+    state: &AppState,
+    req: ClientCredentialsRequest,
+    credentials: Option<ClientCredentials>,
+) -> Result<Json<TokenResponse>> {
+    let Some(credentials) = credentials else {
+        return Err(Error::invalid_request(
+            "client credentials are required for client_credentials grant",
+        ));
+    };
+
+    // A client that does not exist is refused like one with the wrong secret, and a
+    // public client cannot prove who it is.
+    let client = state
+        .oauth_manager
+        .client(&state.db, &credentials.client_id)
+        .await?;
+    if !client.is_confidential() {
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
+            .client_id(&client.client_id)
+            .context("the client credentials grant needs a confidential client")
+            .build()
+            .into());
+    }
+    authenticate_client(&client, credentials.client_secret.as_deref())?;
+
+    if client.service_scopes.is_empty() {
+        return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
+            .client_id(&client.client_id)
+            .context("the client may not use the client credentials grant")
+            .build()
+            .into());
+    }
+
+    let scope = match req.scope {
+        Some(requested) if client.service_scopes.permits_scope_set(&requested) => requested,
+        Some(requested) => {
+            tracing::warn!(
+                client_id = %client.client_id,
+                %requested,
+                permitted = %client.service_scopes,
+                "Client asked for more than its service scopes"
+            );
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidScope)
+                .client_id(&client.client_id)
+                .context("scope not permitted")
+                .build()
+                .into());
+        }
+        None => client.service_scopes.clone(),
+    };
+
+    let claims = oath_types::token::OAuthClaims::access_token(
+        OAuthClient::subject(&client.client_id),
+        client.client_id.clone(),
+        Some(scope.clone()),
+    );
+    let claims = state
+        .token_manager
+        .prepare_claims(TokenKind::AccessToken, claims);
+    let expires_in = Some(claims.exp)
+        .and_then(|exp| exp.duration_since(claims.iat).try_into().ok())
+        .map(|d: std::time::Duration| d.as_secs());
+    let access_token = state.token_manager.issue(&state.db, claims).await?;
+
+    tracing::info!(client_id = %client.client_id, %scope, "Client credentials token issued");
+    Ok(Json(TokenResponse {
+        access_token: access_token.into(),
+        token_type: TokenType::Bearer,
+        expires_in,
+        refresh_token: None,
+        id_token: None,
+        scope: Some(scope),
         issued_token_type: None,
     }))
 }

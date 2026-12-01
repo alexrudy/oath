@@ -43,6 +43,7 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
         grant_types_supported: vec![
             "authorization_code".to_string(),
             "refresh_token".to_string(),
+            "client_credentials".to_string(),
         ],
         subject_types_supported: vec!["public".to_string()],
         id_token_signing_alg_values_supported: vec!["RS256".to_string()],

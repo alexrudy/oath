@@ -105,6 +105,7 @@ impl From<RegisterClientForm> for RegisterClientRequest {
             domain: form.domain,
             name: form.name,
             confidential: form.confidential,
+            service_scopes: Default::default(),
         }
     }
 }

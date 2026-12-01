@@ -195,6 +195,7 @@ impl Stack {
             domain: "127.0.0.1".into(),
             name: "ott (e2e demo)".into(),
             confidential: true,
+            service_scopes: Default::default(),
         };
         let registered = api
             .put_client(CLIENT_ID, &client)

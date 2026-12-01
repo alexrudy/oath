@@ -14,6 +14,7 @@ mod api_tokens;
 mod auth;
 mod authorize;
 mod bearer;
+mod client_credentials;
 mod clients;
 mod oidc;
 mod serve;

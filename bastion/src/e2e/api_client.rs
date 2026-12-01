@@ -47,6 +47,7 @@ fn web_app(domain: &str) -> PutClientRequest {
         domain: domain.into(),
         name: "Web App".into(),
         confidential: true,
+        service_scopes: Default::default(),
     }
 }
 
