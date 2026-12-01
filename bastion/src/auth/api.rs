@@ -38,9 +38,10 @@ use webauthn_rs::prelude::*;
 pub struct BeginRegistrationRequest {
     /// Registration token from the invitation link
     pub token: Uuid,
-    /// Temporary password from the invitation
-    #[schema(value_type = String)]
-    pub code: Passcode,
+    /// Temporary password from the invitation, for links that have one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub code: Option<Passcode>,
     /// Name for the passkey
     pub passkey: String,
     /// Where to redirect the user after successful registration
@@ -81,7 +82,7 @@ pub async fn begin_registration(
     // Start the registration ceremony
     let (account_id, challenge, registration_state) = state
         .passkey_manager
-        .start_token_registration(&state.db, req.token, &req.code)
+        .start_token_registration(&state.db, req.token, req.code.as_ref())
         .await?;
 
     // Store the registration state for the finish step
@@ -801,7 +802,7 @@ mod tests {
     fn test_request_serialization() {
         let req = BeginRegistrationRequest {
             token: Uuid::now_v7(),
-            code: Passcode::generate(),
+            code: Some(Passcode::generate()),
             passkey: "my passkey".to_string(),
             return_to: None,
         };

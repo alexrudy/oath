@@ -7,6 +7,7 @@ command lines and configuration files.
 
 ```sh
 just e2e          # start both and leave them running; Ctrl-C stops them
+just e2e-watch    # as e2e, and restart Bastion each time it is rebuilt
 just e2e-smoke    # start both, sign in over HTTP, and exit (non-zero if that fails)
 ```
 
@@ -39,7 +40,7 @@ and you land on ott's profile page.
    turns this on with `BASTION_TAILSCALE__ENABLED`; `up` leaves it off.
 
 Bastion is killed when the tool stops, so it does not remove or revoke its token. The token
-expires within an hour, and the next run clears the work dir.
+expires within an hour, and the next run clears the work dir (apart from the database).
 
 ## Configuration
 
@@ -60,6 +61,13 @@ ones above. For example, `BASTION_SITE__NAME="My IdP"` or `OTT_OATH__SCOPES="ope
 Some settings in the files are load-bearing: the tool needs the `[bootstrap]` token, in its
 default place, and a password account.
 
+## Trying a change
+
+`just e2e-watch` (or `oath-e2e up --watch`) checks the `bastion` binary once a second. When a
+build replaces it, the tool stops Bastion and starts the new one on the same port and database,
+so a browser session carries on. ott is not restarted, and keeps its client secret. Build in
+another terminal with `cargo build -p bastion`, or `cargo watch -x 'build -p bastion'`.
+
 ## Logging
 
 Both servers log through their `[tracing]` configuration, to files, so the terminal stays
@@ -76,7 +84,7 @@ server, set its own variable, such as `OTT_TRACING__FILE__FILTER=trace`; that be
 default in the file. Anything the servers print outside tracing, such as a panic, goes to
 `bastion.stderr` and `ott.stderr`. When a run fails, the tail of all four is printed.
 
-Everything lives under `target/e2e/` and is recreated on each run.
+Everything lives under `target/e2e/` and is recreated on each run, except for the Bastion database. If `bastion.db` is there, it is kept, so accounts and passkeys survive between runs, and the demo client gets a new secret. Delete `bastion.db*` to start fresh.
 
 ## Options
 

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use bastion_api::client::{Client, PutClient, TokenSource};
 use bastion_api::{CreateAccountRequest, Password, PutClientRequest, RegistrationRequest};
 use eyre::{Context as _, Result, bail, ensure, eyre};
+use http::StatusCode;
 use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use oath_testing::browser::TestBrowser;
@@ -28,6 +29,9 @@ const TAILSCALE_SOCKET: &str = "tailscaled.sock";
 
 /// Where Bastion writes its local access token: its default, beside the database.
 const TOKEN_FILE: &str = "bastion.token";
+
+/// Bastion's database, which is kept between runs if it is there.
+const DATABASE_FILE: &str = "bastion.db";
 
 /// A client of Bastion's API, over real sockets.
 pub(crate) type Api = Client<SharedClientService<Body, Body>>;
@@ -144,25 +148,18 @@ impl Stack {
             );
         }
 
-        if self.options.work_dir.exists() {
-            std::fs::remove_dir_all(&self.options.work_dir).wrap_err("clearing the work dir")?;
-        }
+        self.clear_work_dir()?;
         std::fs::create_dir_all(&self.options.work_dir).wrap_err("creating the work dir")?;
 
-        std::fs::write(self.work("bastion.toml"), BASTION_TOML)?;
+        std::fs::write(self.work("bastion.toml"), self.bastion_toml())?;
         std::fs::write(self.work("ott.toml"), OTT_TOML)?;
         if self.options.tailscale {
             tailscale::serve(&self.work(TAILSCALE_SOCKET))?;
         }
 
         step(&format!("Starting Bastion on {}", self.idp.origin()));
-        let config = self.work("bastion.toml").display().to_string();
-        self.spawn(
-            "bastion",
-            &["--config", &config, "server"],
-            self.bastion_env(),
-        )?;
-        self.wait_ready(self.idp.url("/health")).await?;
+        self.spawn_bastion()?;
+        self.wait_ready("bastion", self.idp.url("/health")).await?;
         self.wait_for_file(TOKEN_FILE).await?;
 
         let secret = self.seed().await?;
@@ -174,7 +171,40 @@ impl Stack {
         let config = self.work("ott.toml").display().to_string();
         self.spawn("ott", &["--config", &config], self.ott_env(&secret))?;
         self.client_secret = Some(secret);
-        self.wait_ready(self.app.url("/healthz")).await
+        self.wait_ready("ott", self.app.url("/healthz")).await
+    }
+
+    /// Empty the work dir, except for the Bastion database if there is one.
+    ///
+    /// Keeping the database lets accounts and passkeys survive between runs. Delete
+    /// `bastion.db` (and its `-wal` and `-shm` files) to start fresh.
+    fn clear_work_dir(&self) -> Result<()> {
+        let dir = &self.options.work_dir;
+        if !dir.exists() {
+            return Ok(());
+        }
+        if !self.work(DATABASE_FILE).exists() {
+            return std::fs::remove_dir_all(dir).wrap_err("clearing the work dir");
+        }
+        step("Keeping the existing Bastion database");
+        for entry in std::fs::read_dir(dir).wrap_err("reading the work dir")? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(DATABASE_FILE)
+            {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            }
+            .wrap_err_with(|| format!("removing {}", path.display()))?;
+        }
+        Ok(())
     }
 
     /// A client of Bastion's API which authenticates with `token`.
@@ -211,22 +241,37 @@ impl Stack {
             .put_client(CLIENT_ID, &client)
             .await
             .wrap_err("registering the client")?;
-        let PutClient::Created {
-            secret: Some(secret),
-        } = registered
-        else {
-            bail!("expected a new client with a secret, got {registered:?}");
+        let secret = match registered {
+            PutClient::Created {
+                secret: Some(secret),
+            } => secret,
+            // The database was kept from an earlier run, and the secret was only shown to it.
+            PutClient::Existed => {
+                step("The client exists, so replacing its secret");
+                api.rotate_client_secret(CLIENT_ID)
+                    .await
+                    .wrap_err("rotating the client's secret")?
+            }
+            registered => bail!("expected a new client with a secret, got {registered:?}"),
         };
 
         step(&format!("Creating {EMAIL}'s account"));
-        let link = api
+        let link = match api
             .create_account(&CreateAccountRequest {
                 email: EMAIL.into(),
                 admin: false,
                 notify: false,
             })
             .await
-            .wrap_err("creating the account")?;
+        {
+            Ok(link) => link,
+            // The database was kept from an earlier run, and the account is in it.
+            Err(error) if error.status() == Some(StatusCode::CONFLICT) => {
+                step("The account exists, so keeping it as it is");
+                return Ok(secret);
+            }
+            Err(error) => return Err(error).wrap_err("creating the account"),
+        };
         api.complete_registration(
             link.link.token,
             &RegistrationRequest {
@@ -239,6 +284,17 @@ impl Stack {
         .wrap_err("setting the password")?;
 
         Ok(secret)
+    }
+
+    /// `config/bastion.toml` with this run's ports in it.
+    ///
+    /// The environment variables from `bastion_env` say the same, but only reach the server this
+    /// tool starts. Putting the ports in the file too means `bastion --config` run by hand
+    /// from the work dir (to make a registration link, say) agrees with the running server.
+    fn bastion_toml(&self) -> String {
+        BASTION_TOML
+            .replace("http://localhost:3100", &self.idp.origin())
+            .replace("port = 3100", &format!("port = {}", self.idp.addr.port()))
     }
 
     /// What differs from `config/bastion.toml` on this run, as `BASTION_*` variables.
@@ -257,7 +313,7 @@ impl Stack {
             ("BASTION_OAUTH__ISSUER".into(), origin),
             (
                 "BASTION_DATABASE__PATH".into(),
-                self.work("bastion.db").to_string_lossy().into_owned(),
+                self.work(DATABASE_FILE).to_string_lossy().into_owned(),
             ),
             (
                 "BASTION_TRACING__FILE__DIRECTORY".into(),
@@ -269,6 +325,11 @@ impl Stack {
         }
         if self.options.tailscale {
             env.push(("BASTION_TAILSCALE__ENABLED".into(), "true".into()));
+            // This tool is on the same machine as Bastion, and is that machine's node.
+            env.push((
+                "BASTION_TAILSCALE__LOOPBACK_IS_THIS_NODE".into(),
+                "true".into(),
+            ));
             env.push((
                 "BASTION_TAILSCALE__SOCKET".into(),
                 self.work(TAILSCALE_SOCKET).to_string_lossy().into_owned(),
@@ -329,12 +390,37 @@ impl Stack {
         Ok(())
     }
 
-    /// Wait for the newest server to answer `url` with a 200.
-    async fn wait_ready(&mut self, url: String) -> Result<()> {
+    fn spawn_bastion(&mut self) -> Result<()> {
+        let config = self.work("bastion.toml").display().to_string();
+        self.spawn(
+            "bastion",
+            &["--config", &config, "server"],
+            self.bastion_env(),
+        )
+    }
+
+    /// Stop Bastion and start it again from its binary on disk, with the same database.
+    async fn restart_bastion(&mut self) -> Result<()> {
+        step("Bastion was rebuilt, so restarting it");
+        if let Some(index) = self.daemons.iter().position(|d| d.name == "bastion") {
+            let mut old = self.daemons.remove(index);
+            let _ = old.child.start_kill();
+            let _ = old.child.wait().await;
+        }
+        self.spawn_bastion()?;
+        self.wait_ready("bastion", self.idp.url("/health")).await
+    }
+
+    /// Wait for the server called `name` to answer `url` with a 200.
+    async fn wait_ready(&mut self, name: &str, url: String) -> Result<()> {
         let mut browser = self.browser();
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let daemon = self.daemons.last_mut().expect("a server was started");
+            let daemon = self
+                .daemons
+                .iter_mut()
+                .find(|d| d.name == name)
+                .expect("a server was started");
             if let Some(status) = daemon.child.try_wait()? {
                 bail!("{} exited during startup ({status})", daemon.name);
             }
@@ -377,17 +463,40 @@ impl Stack {
     }
 
     /// Run until Ctrl-C, or until a server exits.
-    pub(crate) async fn wait(&mut self) -> Result<()> {
-        let [bastion, ott] = self.daemons.as_mut_slice() else {
-            bail!("the servers are not running");
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                println!("\nstopping");
-                Ok(())
+    ///
+    /// With `watch`, Bastion is restarted when its binary is replaced.
+    pub(crate) async fn wait(&mut self, watch: bool) -> Result<()> {
+        let binary = self.binary("bastion")?;
+        let mut seen = modified(&binary);
+        let mut poll = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            let exited = async {
+                let (first, rest) = self.daemons.split_first_mut().expect("servers are running");
+                let ott = &mut rest[0];
+                tokio::select! {
+                    status = first.child.wait() => (first.name, status),
+                    status = ott.child.wait() => (ott.name, status),
+                }
+            };
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {
+                    println!("\nstopping");
+                    return Ok(());
+                }
+                (name, status) = exited => bail!("{name} exited ({status:?})"),
+                _ = poll.tick(), if watch => {
+                    let now = modified(&binary);
+                    if now.is_some() && now != seen {
+                        // A build writes the binary over a moment. Wait until it stops changing.
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        if modified(&binary) == now {
+                            seen = now;
+                            self.restart_bastion().await?;
+                            println!("Bastion is back on {}", self.idp.origin());
+                        }
+                    }
+                }
             }
-            status = bastion.child.wait() => bail!("bastion exited ({status:?})"),
-            status = ott.child.wait() => bail!("ott exited ({status:?})"),
         }
     }
 
@@ -408,6 +517,11 @@ impl Stack {
             let _ = daemon.child.wait().await;
         }
     }
+}
+
+/// When `path` was last changed, if it can be told.
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// Sign in at Bastion's own login page, as its user would.

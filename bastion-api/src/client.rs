@@ -238,6 +238,26 @@ where
         })
     }
 
+    /// Replace a confidential client's secret, and return the new one. Needs
+    /// `bastion:admin:clients`.
+    ///
+    /// The old secret stops working at once. The new one is only sent this once.
+    pub async fn rotate_client_secret(&self, client_id: &str) -> Result<Secret, Error> {
+        let path = format!(
+            "/api/clients/{}/secret",
+            utf8_percent_encode(client_id, SEGMENT)
+        );
+        let token = self.token.token()?;
+        let (status, body) = self
+            .send(Method::POST, &path, Some(&token), &serde_json::json!({}))
+            .await?;
+        let response: RegisterClientResponse = decode(status, &body)?;
+        response.client_secret.ok_or_else(|| Error::Decode {
+            status,
+            source: serde::de::Error::missing_field("client_secret"),
+        })
+    }
+
     /// Create a registration link for a new account. Needs `bastion:admin:accounts`.
     ///
     /// The account exists once the link is completed.

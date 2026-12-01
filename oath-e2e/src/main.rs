@@ -10,9 +10,9 @@
 //! binaries that sit next to it (`target/debug/bastion` and `target/debug/ott`), so it uses
 //! the real command lines and configuration files, which the in-process interop tests do not.
 //!
-//! State lives in `target/e2e/` and is recreated on every run: the Bastion database, both
-//! configuration files (holding a client secret and cookie key made for the run), and the
-//! logs.
+//! State lives in `target/e2e/` and is recreated on every run: both configuration files
+//! (holding a client secret and cookie key made for the run) and the logs. The exception is
+//! the Bastion database, which is kept if `bastion.db` is there. Delete it to start fresh.
 //!
 //! Bastion is served at `http://localhost:PORT` and ott at `http://127.0.0.1:PORT`. The hosts
 //! differ on purpose: a browser shares cookies between the ports of one host, so serving both
@@ -40,10 +40,21 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Start Bastion and ott and leave them running for a browser (Ctrl-C stops both).
-    Up(Setup),
+    Up(Up),
 
     /// Start Bastion and ott, sign in through them over HTTP, then stop. Fails if the login does.
     Smoke(Setup),
+}
+
+#[derive(Debug, Args)]
+struct Up {
+    #[command(flatten)]
+    setup: Setup,
+
+    /// Restart Bastion whenever its binary is rebuilt (`cargo build -p bastion`), keeping its
+    /// database, so a change can be tried in the browser without restarting the whole stack.
+    #[arg(long, env = "E2E_WATCH")]
+    watch: bool,
 }
 
 #[derive(Debug, Args)]
@@ -100,9 +111,9 @@ impl Setup {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let (smoke, setup) = match Cli::parse().command {
-        Command::Up(setup) => (false, setup),
-        Command::Smoke(setup) => (true, setup),
+    let (smoke, watch, setup) = match Cli::parse().command {
+        Command::Up(up) => (false, up.watch, up.setup),
+        Command::Smoke(setup) => (true, false, setup),
     };
 
     let mut stack = match setup.options(smoke).and_then(Stack::new) {
@@ -112,7 +123,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = run(&mut stack, smoke).await;
+    let result = run(&mut stack, smoke, watch).await;
 
     let code = match &result {
         Ok(()) => ExitCode::SUCCESS,
@@ -126,12 +137,12 @@ async fn main() -> ExitCode {
     code
 }
 
-async fn run(stack: &mut Stack, smoke: bool) -> Result<()> {
+async fn run(stack: &mut Stack, smoke: bool, watch: bool) -> Result<()> {
     stack.start().await?;
     if smoke {
         smoke::run(stack).await
     } else {
         stack.print_banner();
-        stack.wait().await
+        stack.wait(watch).await
     }
 }

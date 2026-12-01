@@ -65,6 +65,12 @@ e2e:
     cargo +{{ rust }} build -p bastion -p ott -p oath-e2e
     target/debug/oath-e2e up
 
+# As `e2e`, but restart Bastion whenever it is rebuilt. Run `cargo build -p bastion` (or
+# `cargo watch -x 'build -p bastion'`) in another terminal to pick up a change.
+e2e-watch:
+    cargo +{{ rust }} build -p bastion -p ott -p oath-e2e
+    target/debug/oath-e2e up --watch
+
 # As `e2e`, but sign in over HTTP and exit; non-zero if the login fails.
 e2e-smoke:
     cargo +{{ rust }} build -p bastion -p ott -p oath-e2e

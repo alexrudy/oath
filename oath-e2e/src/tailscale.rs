@@ -1,7 +1,9 @@
 //! Signing in with Tailscale, against the real Bastion and a stand-in for `tailscaled`.
 //!
-//! There is no tailnet here. A small server on a unix socket answers the LocalAPI's `whois`
-//! for `127.0.0.1`, which is where this tool connects from, as if it were Alice's laptop. What
+//! There is no tailnet here. A small server on a unix socket plays `tailscaled` on Alice's
+//! laptop: it says the machine is `100.64.0.1`, and answers `whois` for that. This tool connects
+//! from `127.0.0.1`, which Bastion is told to take for this machine's node
+//! (`loopback_is_this_node`), as it is when trying Tailscale on one machine. What
 //! this covers that the in-process tests do not is Bastion as a real process: its configuration
 //! file and environment, the socket, and the address of a real TCP connection.
 
@@ -22,30 +24,38 @@ use crate::stack::{EMAIL, Stack, sign_in, step};
 /// The tailnet the stand-in puts Alice's laptop in. `config/bastion.toml` allows it.
 pub(crate) const TAILNET: &str = "example.ts.net";
 
-/// Answer `whois` for `127.0.0.1` with Alice's laptop, and nothing else.
+/// This machine, as the stand-in says it is on the tailnet.
+const THIS_NODE: &str = "100.64.0.1";
+
+/// Answer `status` with this machine's address, and `whois` for it with Alice's laptop.
 pub(crate) fn serve(socket: &Path) -> Result<()> {
     let listener = UnixListener::bind(socket)
         .wrap_err_with(|| format!("listening on {}", socket.display()))?;
-    let app = axum::Router::new().route(
-        "/localapi/v0/whois",
-        get(|Query(query): Query<HashMap<String, String>>| async move {
-            if query.get("addr").map(String::as_str) != Some("127.0.0.1") {
-                return (StatusCode::NOT_FOUND, "no match for IP:port").into_response();
-            }
-            axum::Json(json!({
-                "Node": {
-                    "Name": format!("laptop.{TAILNET}."),
-                    "ComputedName": "laptop",
-                },
-                "UserProfile": {
-                    "ID": 42,
-                    "LoginName": EMAIL,
-                    "DisplayName": "Alice",
-                },
-            }))
-            .into_response()
-        }),
-    );
+    let app = axum::Router::new()
+        .route(
+            "/localapi/v0/status",
+            get(|| async { axum::Json(json!({ "TailscaleIPs": [THIS_NODE] })) }),
+        )
+        .route(
+            "/localapi/v0/whois",
+            get(|Query(query): Query<HashMap<String, String>>| async move {
+                if query.get("addr").map(String::as_str) != Some(THIS_NODE) {
+                    return (StatusCode::NOT_FOUND, "no match for IP:port").into_response();
+                }
+                axum::Json(json!({
+                    "Node": {
+                        "Name": format!("laptop.{TAILNET}."),
+                        "ComputedName": "laptop",
+                    },
+                    "UserProfile": {
+                        "ID": 42,
+                        "LoginName": EMAIL,
+                        "DisplayName": "Alice",
+                    },
+                }))
+                .into_response()
+            }),
+        );
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }

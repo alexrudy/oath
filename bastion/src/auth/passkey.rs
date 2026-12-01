@@ -98,6 +98,15 @@ pub struct PasskeyManager {
     webauthn: Webauthn,
 }
 
+/// The error for a link that needs a registration code when the request has none.
+fn missing_code() -> Error {
+    AuthError::builder(AuthErrorKind::InvalidCredentials)
+        .ceremony_type(CeremonyType::Registration)
+        .context("registration code required")
+        .build()
+        .into()
+}
+
 impl PasskeyManager {
     /// Create a new passkey manager
     pub fn new(config: &Config) -> Result<Self> {
@@ -126,7 +135,7 @@ impl PasskeyManager {
         &self,
         db: &Database,
         token: Uuid,
-        registration_code: &Passcode,
+        registration_code: Option<&Passcode>,
     ) -> Result<(AccountId, CreationChallengeResponse, PasskeyRegistration)> {
         tracing::info!("Starting passkey registration");
 
@@ -162,7 +171,7 @@ impl PasskeyManager {
             } => {
                 if let Some(code_hash) = code_hash {
                     code_hash
-                        .verify_code(registration_code)
+                        .verify_code(registration_code.ok_or_else(missing_code)?)
                         .map_err(|err| match err {
                             PasswordError::Internal(msg) => crate::error::Error::internal(msg),
                             PasswordError::Invalid => {
@@ -186,7 +195,7 @@ impl PasskeyManager {
 
             RegistrationMode::ResetPasskey { account, code_hash } => {
                 code_hash
-                    .verify_code(registration_code)
+                    .verify_code(registration_code.ok_or_else(missing_code)?)
                     .map_err(|err| match err {
                         PasswordError::Internal(msg) => crate::error::Error::internal(msg),
                         PasswordError::Invalid => {
@@ -491,7 +500,7 @@ mod tests {
         db.migrate().await.unwrap();
 
         let result = manager
-            .start_token_registration(&db, Uuid::now_v7(), &Passcode::generate())
+            .start_token_registration(&db, Uuid::now_v7(), Some(&Passcode::generate()))
             .await;
 
         // Should fail because registration link doesn't exist

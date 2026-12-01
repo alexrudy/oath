@@ -6,7 +6,9 @@ document
     }
     e.preventDefault();
     const token = document.getElementById("token").value;
-    const code = document.getElementById("registration-code").value;
+    // Only present when the link needs a registration code. Adding a passkey
+    // to an existing account doesn't.
+    const code = document.getElementById("registration-code")?.value;
     const passkey = document.getElementById("passkey").value;
     const returnTo = document.getElementById("returnTo").value;
 
