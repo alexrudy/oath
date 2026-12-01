@@ -22,7 +22,7 @@ use crate::server::AppState;
 use crate::views::{AccountDetailView, AccountListItemView};
 
 use super::access::SelfService;
-use super::middleware::AuthenticatedUser;
+use super::middleware::{AuthenticatedUser, StandardUser};
 
 // ===============
 // Manage Passkeys
@@ -61,7 +61,7 @@ pub async fn list_passkeys(
 /// route's parameters, so two separate `Path`s cannot work.
 pub async fn hx_revoke_passkey(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: StandardUser,
     Path((account, passkey)): Path<(String, CredentialID)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage(&account)?;
@@ -479,7 +479,7 @@ pub async fn hx_toggle_account_status_detail(
 
 pub async fn hx_revoke_password(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: StandardUser,
     Path(account): Path<String>,
 ) -> Result<StatusCode> {
     let account_id = user.manage(&account)?;

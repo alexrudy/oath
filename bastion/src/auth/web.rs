@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::api_tokens;
-use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
+use crate::auth::middleware::{AdminUser, AuthenticatedUser, StandardUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
@@ -547,7 +547,7 @@ pub async fn accounts_page(
 pub async fn new_passkey(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    user: AuthenticatedUser,
+    user: StandardUser,
 ) -> Result<Response> {
     let link = state
         .registration_manager
@@ -665,7 +665,7 @@ pub async fn reset_password_page(
 
 pub async fn set_password_page(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: StandardUser,
     csrf: CsrfToken,
 ) -> Result<Html<String>> {
     let link = state

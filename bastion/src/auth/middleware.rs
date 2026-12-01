@@ -157,7 +157,13 @@ impl AuthenticatedActor {
 pub struct AuthenticatedUser {
     pub id: AccountId,
     pub email: String,
+    /// Whether this *session* may administer. It is the account's right, and only when
+    /// the person signed in by a method that allows it: a [Tailscale](SignInMethod::Tailscale)
+    /// session never may, whatever the account is. So it is `false` there, and every check
+    /// of `admin` (and so each admin extractor) refuses it without knowing why.
     pub admin: bool,
+    /// How the person signed in, which the cookie carries.
+    pub method: SignInMethod,
     /// When the person signed in, which the cookie carries.
     #[serde(skip)]
     signed_in_at: Timestamp,
@@ -310,6 +316,7 @@ pub(super) async fn cookie_user(
     let Some(Session {
         account: account_id,
         signed_in_at,
+        method,
     }) = read_session(&jar, Timestamp::now())
     else {
         tracing::debug!("No usable session cookie available");
@@ -329,7 +336,8 @@ pub(super) async fn cookie_user(
     Ok(Some(AuthenticatedUser {
         id: account.id,
         email: account.email,
-        admin: account.admin,
+        admin: account.admin && method.may_administer(),
+        method,
         signed_in_at,
         jar: Some(jar),
     }))
@@ -502,6 +510,41 @@ impl FromRequestParts<AppState> for AdminUser {
     }
 }
 
+/// A session whose sign-in proves the person: not a [Tailscale](SignInMethod::Tailscale)
+/// one. Ask for this where a session changes how the account is signed in to (a passkey, a
+/// password), which a device on a tailnet must not do.
+#[derive(Debug, Clone, Serialize)]
+pub struct StandardUser {
+    #[serde(flatten)]
+    pub user: AuthenticatedUser,
+}
+
+impl std::ops::Deref for StandardUser {
+    type Target = AuthenticatedUser;
+
+    fn deref(&self) -> &AuthenticatedUser {
+        &self.user
+    }
+}
+
+impl FromRequestParts<AppState> for StandardUser {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user =
+            <AuthenticatedUser as FromRequestParts<AppState>>::from_request_parts(parts, state)
+                .await?;
+        match user.method {
+            SignInMethod::Standard => Ok(Self { user }),
+            // Authenticated, but not by a method which may do this.
+            SignInMethod::Tailscale => Err(Error::forbidden()),
+        }
+    }
+}
+
 pub const COOKIE_NAME: &str = "bastion-id";
 
 /// How long a sign-in lasts. The cookie's `Max-Age` asks the browser to forget it, and
@@ -511,40 +554,111 @@ const SESSION_LIFETIME: Duration = Duration::hours(48);
 /// How lately a person must have signed in for [`AuthenticatedUser::signed_in_recently`].
 const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(10);
 
+/// How a person signed in.
+///
+/// The cookie records it so that a session can be held to what its sign-in proves. The
+/// rights of a session are the account's, less what the method does not allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignInMethod {
+    /// The account's own credential: a passkey or a password. All of the account's
+    /// rights.
+    Standard,
+
+    /// The person's device is on a tailnet that Tailscale says they belong to (see
+    /// `reference/TAILSCALE.md`). That identifies a device and not a person, so the session
+    /// is for the person's own account only: it may not administer, and it may not change
+    /// the account's credentials.
+    Tailscale,
+}
+
+impl SignInMethod {
+    /// Whether a session may use an administrator's rights.
+    fn may_administer(self) -> bool {
+        matches!(self, SignInMethod::Standard)
+    }
+
+    /// The cookie's suffix. A [standard](SignInMethod::Standard) session has none, so that
+    /// a cookie from before the method was recorded is a standard session, and a cookie
+    /// that says `tailscale` is one only this code could have written.
+    fn suffix(self) -> Option<&'static str> {
+        match self {
+            SignInMethod::Standard => None,
+            SignInMethod::Tailscale => Some("tailscale"),
+        }
+    }
+
+    /// `None` for a suffix that is not ours, which is no session at all.
+    fn from_suffix(suffix: Option<&str>) -> Option<Self> {
+        match suffix {
+            None => Some(SignInMethod::Standard),
+            Some("tailscale") => Some(SignInMethod::Tailscale),
+            Some(_) => None,
+        }
+    }
+}
+
 /// What a session cookie holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Session {
     account: AccountId,
     signed_in_at: Timestamp,
+    method: SignInMethod,
 }
 
 /// The session in the cookie, if there is one which is still good at `now`. A cookie that
 /// does not hold both an account id and a sign-in time (say, one from before sessions
 /// recorded the time) is no session at all.
+///
+/// The value is `account.time`, with `.tailscale` after it for a Tailscale session.
 fn read_session(jar: &PrivateCookieJar<Key>, now: Timestamp) -> Option<Session> {
     let cookie = jar.get(COOKIE_NAME)?;
-    let (account, signed_in_at) = cookie.value().split_once('.')?;
+    let (account, rest) = cookie.value().split_once('.')?;
+    let (signed_in_at, method) = match rest.split_once('.') {
+        Some((signed_in_at, method)) => (signed_in_at, Some(method)),
+        None => (rest, None),
+    };
     let session = Session {
         account: account.parse().ok()?,
         signed_in_at: Timestamp::from_second(signed_in_at.parse().ok()?).ok()?,
+        method: SignInMethod::from_suffix(method)?,
     };
     let age = now.duration_since(session.signed_in_at);
     (age.as_secs() < SESSION_LIFETIME.whole_seconds()).then_some(session)
 }
 
-/// The session cookie for an account which has just signed in. Sessions are keyed by
-/// account id, so one does not outlive its account, even if the email is later
-/// registered again.
+/// The session cookie for an account which has just signed in with its own credential.
+/// Sessions are keyed by account id, so one does not outlive its account, even if the
+/// email is later registered again.
 pub fn cookie(account_id: AccountId) -> Cookie<'static> {
     cookie_signed_in_at(account_id, Timestamp::now())
 }
 
-/// [`cookie`], for a sign-in at a given time.
+/// The session cookie for a person who has just signed in with Tailscale.
+// Used by the sign-in route, which comes later in this series.
+#[allow(dead_code)]
+pub fn tailscale_cookie(account_id: AccountId) -> Cookie<'static> {
+    session_cookie(account_id, SignInMethod::Tailscale, Timestamp::now())
+}
+
+/// [`cookie`], for a standard sign-in at a given time.
 pub(crate) fn cookie_signed_in_at(
     account_id: AccountId,
     signed_in_at: Timestamp,
 ) -> Cookie<'static> {
-    let value = format!("{account_id}.{}", signed_in_at.as_second());
+    session_cookie(account_id, SignInMethod::Standard, signed_in_at)
+}
+
+fn session_cookie(
+    account_id: AccountId,
+    method: SignInMethod,
+    signed_in_at: Timestamp,
+) -> Cookie<'static> {
+    let mut value = format!("{account_id}.{}", signed_in_at.as_second());
+    if let Some(suffix) = method.suffix() {
+        value.push('.');
+        value.push_str(suffix);
+    }
     Cookie::build((COOKIE_NAME, value))
         .path("/")
         .http_only(true)
@@ -629,8 +743,9 @@ mod test {
     use time::Duration;
 
     use super::{
-        AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, Principal, bearer_token, cookie,
-        cookie_key_from_pem, cookie_key_to_pem, cookie_signed_in_at, read_session,
+        AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, Principal, SignInMethod, bearer_token,
+        cookie, cookie_key_from_pem, cookie_key_to_pem, cookie_signed_in_at, read_session,
+        session_cookie,
     };
     use axum_extra::extract::PrivateCookieJar;
     use axum_extra::extract::cookie::{Cookie, Key};
@@ -689,6 +804,53 @@ mod test {
     }
 
     #[test]
+    fn the_session_cookie_holds_how_the_person_signed_in() {
+        let id = AccountId::generate();
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let read = |cookie| read_session(&PrivateCookieJar::new(Key::generate()).add(cookie), now);
+
+        assert_eq!(
+            read(cookie_signed_in_at(id, now)).map(|s| s.method),
+            Some(SignInMethod::Standard)
+        );
+        let tailscale = session_cookie(id, SignInMethod::Tailscale, now);
+        assert_eq!(
+            read(tailscale).map(|s| s.method),
+            Some(SignInMethod::Tailscale)
+        );
+    }
+
+    #[test]
+    fn a_cookie_from_before_the_method_was_recorded_is_a_standard_session() {
+        // The value is exactly what `cookie` always wrote.
+        let id = AccountId::generate();
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let old = Cookie::new(COOKIE_NAME, format!("{id}.{}", now.as_second()));
+        let jar = PrivateCookieJar::new(Key::generate()).add(old);
+
+        let session = read_session(&jar, now).expect("a session");
+        assert_eq!(session.method, SignInMethod::Standard);
+        assert_eq!(session.account, id);
+    }
+
+    #[test]
+    fn a_cookie_naming_another_method_is_no_session() {
+        let id = AccountId::generate();
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        for method in ["", "admin", "standard", "tailscale.x", "Tailscale"] {
+            let value = format!("{id}.{}.{method}", now.as_second());
+            let jar = PrivateCookieJar::new(Key::generate()).add(Cookie::new(COOKIE_NAME, value));
+            assert_eq!(read_session(&jar, now), None, "{method:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_standard_session_may_administer() {
+        assert!(SignInMethod::Standard.may_administer());
+        assert!(!SignInMethod::Tailscale.may_administer());
+    }
+
+    #[test]
     fn a_session_ends_48_hours_after_signing_in() {
         let signed_in = Timestamp::from_second(1_700_000_000).unwrap();
         let jar = PrivateCookieJar::new(Key::generate())
@@ -721,6 +883,7 @@ mod test {
             id: AccountId::generate(),
             email: "alice@example.com".into(),
             admin,
+            method: SignInMethod::Standard,
             signed_in_at: Timestamp::now(),
             jar: Some(PrivateCookieJar::new(Key::generate())),
         }
