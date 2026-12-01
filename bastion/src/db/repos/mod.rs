@@ -15,8 +15,8 @@ mod grants;
 mod keys;
 mod outbox;
 mod registration_links;
-mod revoked_tokens;
 mod sessions;
+mod tokens;
 mod trust;
 
 pub use accounts::{Accounts, Administered};
@@ -26,20 +26,21 @@ pub use grants::Grants;
 pub use keys::{Keys, WebKeys};
 pub use outbox::Outbox;
 pub use registration_links::{Completion, RegistrationLinks};
-pub use revoked_tokens::RevokedTokens;
 pub use sessions::Sessions;
+pub use tokens::{Rotation, Tokens};
 pub use trust::{TrustedPublishers, TrustedTokens};
 
 use super::Database;
 
 impl Database {
-    /// Delete everything that has expired: ceremony sessions, authorization codes
-    /// and registration links. Safe to run at any time.
+    /// Delete everything that has expired: ceremony sessions, authorization codes,
+    /// registration links and token records. Safe to run at any time.
     pub async fn purge_expired(&self) -> crate::error::Result<()> {
         self.sessions().delete_expired().await?;
         self.grants().delete_expired().await?;
         self.registration_links().delete_expired().await?;
         self.trusted_tokens().delete_expired().await?;
+        self.tokens().delete_expired().await?;
         Ok(())
     }
 
@@ -78,14 +79,14 @@ impl Database {
         RegistrationLinks::new(self)
     }
 
-    /// Revoked tokens.
-    pub fn revoked_tokens(&self) -> RevokedTokens<'_> {
-        RevokedTokens::new(self)
-    }
-
     /// In-flight WebAuthn ceremonies.
     pub fn sessions(&self) -> Sessions<'_> {
         Sessions::new(self)
+    }
+
+    /// Issued access and refresh tokens.
+    pub fn tokens(&self) -> Tokens<'_> {
+        Tokens::new(self)
     }
 
     /// Trusted publishers.

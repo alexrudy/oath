@@ -1,27 +1,38 @@
 use uuid::Uuid;
 
-/// A revoked access or refresh token, identified by its `jti`.
+/// A signed access or refresh token which Bastion has issued, identified by its
+/// `jti`. A token without a row here is not accepted.
 #[derive(Debug, toasty::Model)]
-#[table = "revoked_tokens"]
-pub struct RevokedTokenRow {
+#[table = "tokens"]
+pub struct TokenRow {
     #[key]
     pub jti: Uuid,
 
-    pub revoked_at: i64,
-}
+    /// Access or refresh, as the token type URN.
+    pub kind: String,
 
-#[cfg(test)]
-mod tests {
+    pub subject: String,
 
-    use super::*;
+    /// The account the token acts for, if it acts for a person. Not a Toasty
+    /// relation: a token that outlives its account is refused when the account is
+    /// looked up.
+    #[index]
+    pub account_id: Option<Uuid>,
 
-    #[test]
-    fn row_impl_debug() {
-        let row = RevokedTokenRow {
-            jti: Uuid::new_v4(),
-            revoked_at: 10,
-        };
+    /// The audience of the token.
+    #[index]
+    pub client_id: String,
 
-        assert!(format!("{:?}", row).contains("RevokedTokenRow"));
-    }
+    /// Shared by the tokens issued together, and by every token refreshed from them.
+    #[index]
+    pub grant_id: Uuid,
+
+    pub scopes: Vec<String>,
+
+    pub issued_at: i64,
+
+    #[index]
+    pub expires_at: i64,
+
+    pub revoked_at: Option<i64>,
 }

@@ -662,7 +662,13 @@ async fn a_bearer_token_does_not_sign_anyone_in() {
     let token = app
         .state
         .token_manager
-        .generate_token_pair(account.id.to_string(), "web-app".into(), None)
+        .generate_token_pair(
+            &app.state.db,
+            account.id.to_string(),
+            "web-app".into(),
+            None,
+        )
+        .await
         .expect("generate tokens")
         .access_token;
 
@@ -759,4 +765,124 @@ async fn the_consent_form_carries_state_only_if_the_client_sent_one() {
         let field = format!(r#"name="state" value="{state}""#);
         assert!(with.contains(&field), "{with}");
     }
+}
+
+/// Removing an authorization ends what was issued under it.
+#[tokio::test]
+async fn removing_an_authorization_revokes_its_tokens() {
+    let (app, secret) = app().await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let tokens: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let access = tokens["access_token"].as_str().unwrap();
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+    // Issued before the authorization is removed, redeemed after.
+    let pending = authorization_code(&app, "web-app", REDIRECT).await;
+
+    let account = app
+        .state
+        .db
+        .accounts()
+        .get_by_email("ivy@example.com")
+        .await
+        .unwrap()
+        .expect("the account");
+    assert!(
+        app.state
+            .db
+            .authorizations()
+            .revoke(account.id, "web-app")
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(bearer_status(&app, access).await, StatusCode::UNAUTHORIZED);
+    let refreshed = refresh_with_scope(&app, &secret, refresh, "openid").await;
+    assert_eq!(refreshed.json::<Value>()["error"], "invalid_grant");
+    let redeemed = exchange(&app, "web-app", &secret, REDIRECT, &pending).await;
+    assert_eq!(redeemed.json::<Value>()["error"], "invalid_grant");
+}
+
+/// Sign `ivy` in to `web-app` and return the token response.
+async fn issued(app: &TestApp, secret: &str) -> Value {
+    let code = authorization_code(app, "web-app", REDIRECT).await;
+    exchange(app, "web-app", secret, REDIRECT, &code)
+        .await
+        .json()
+}
+
+/// RFC 9700 section 4.14.2: either the client or a thief holds the spent token, and
+/// there is no telling which, so neither keeps anything.
+#[tokio::test]
+async fn reusing_a_refresh_token_revokes_the_whole_grant() {
+    let (app, secret) = app().await;
+    let first = issued(&app, &secret).await;
+    let unrelated = issued(&app, &secret).await;
+    let spent = first["refresh_token"].as_str().unwrap();
+
+    let second: Value = refresh_with_scope(&app, &secret, spent, "openid")
+        .await
+        .json();
+    let access = second["access_token"].as_str().unwrap();
+    assert_eq!(bearer_status(&app, access).await, StatusCode::OK);
+
+    let reused = refresh_with_scope(&app, &secret, spent, "openid").await;
+    assert_eq!(reused.json::<Value>()["error"], "invalid_grant");
+
+    assert_eq!(bearer_status(&app, access).await, StatusCode::UNAUTHORIZED);
+    let latest = second["refresh_token"].as_str().unwrap();
+    let refreshed = refresh_with_scope(&app, &secret, latest, "openid").await;
+    assert_eq!(refreshed.json::<Value>()["error"], "invalid_grant");
+
+    let other = unrelated["access_token"].as_str().unwrap();
+    assert_eq!(bearer_status(&app, other).await, StatusCode::OK);
+}
+
+/// Someone who cannot authenticate as the client cannot end its grants.
+#[tokio::test]
+async fn a_spent_refresh_token_without_the_client_secret_revokes_nothing() {
+    let (app, secret) = app().await;
+    let first = issued(&app, &secret).await;
+    let spent = first["refresh_token"].as_str().unwrap();
+    let second: Value = refresh_with_scope(&app, &secret, spent, "openid")
+        .await
+        .json();
+
+    let refused = refresh_with_scope(&app, "not-the-secret", spent, "openid").await;
+    assert_eq!(refused.json::<Value>()["error"], "invalid_client");
+
+    let access = second["access_token"].as_str().unwrap();
+    assert_eq!(bearer_status(&app, access).await, StatusCode::OK);
+}
+
+/// RFC 7009 section 2.1.
+#[tokio::test]
+async fn revoking_a_refresh_token_revokes_its_access_token() {
+    let (app, secret) = app().await;
+    let tokens = issued(&app, &secret).await;
+
+    app.server
+        .post("/api/oauth/revoke")
+        .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+        .form(&RevokeBodyNoClient {
+            token: tokens["refresh_token"].as_str().unwrap(),
+        })
+        .await
+        .assert_status_ok();
+
+    let access = tokens["access_token"].as_str().unwrap();
+    assert_eq!(bearer_status(&app, access).await, StatusCode::UNAUTHORIZED);
+}
+
+/// A client registered again under the same id inherits none of the old one's tokens.
+#[tokio::test]
+async fn deleting_a_client_revokes_its_tokens() {
+    let (app, secret) = app().await;
+    let tokens = issued(&app, &secret).await;
+    let access = tokens["access_token"].as_str().unwrap();
+
+    assert!(app.state.db.clients().delete("web-app").await.unwrap());
+
+    assert_eq!(bearer_status(&app, access).await, StatusCode::UNAUTHORIZED);
 }

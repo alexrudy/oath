@@ -76,7 +76,7 @@ async fn migrated_schema_matches_every_entity() {
     RegistrationLinkRow::all().exec(&mut db).await.unwrap();
     AuthSessionRow::all().exec(&mut db).await.unwrap();
     RegistrationSessionRow::all().exec(&mut db).await.unwrap();
-    RevokedTokenRow::all().exec(&mut db).await.unwrap();
+    TokenRow::all().exec(&mut db).await.unwrap();
     SigningKeyRow::all().exec(&mut db).await.unwrap();
     MailOutboxRow::all().exec(&mut db).await.unwrap();
 }

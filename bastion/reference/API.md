@@ -116,7 +116,7 @@ Grants:
 | `grant_type` | Status | Result |
 |---|---|---|
 | `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified |
-| `refresh_token` | Exists | New access token. A request may narrow the scope, never widen it |
+| `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
 | `client_credentials` | Not supported | Answers `unsupported_grant_type` |
 | `urn:ietf:params:oauth:grant-type:device_code` | Not supported | |
@@ -136,9 +136,12 @@ Response (`200`):
 
 ### Token management and user info
 
+Every access and refresh token Bastion issues is recorded until it expires, and is accepted only
+while its record is there and not revoked. ID tokens are not recorded.
+
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/oauth/revoke` | Exists | Client (public clients allowed) | RFC 7009. Body: `token`, optional `token_type_hint`. Answers `200` |
+| `POST /api/oauth/revoke` | Exists | Client (public clients allowed) | RFC 7009. Body: `token`, optional `token_type_hint`. Revoking a refresh token also revokes the access tokens of its grant. Answers `200` |
 | `POST /api/oauth/introspect` | Exists | Client (confidential only) | RFC 7662. Body: `token`. Returns `active` and claims |
 | `GET`, `POST /api/oauth/userinfo` | Exists | Bearer: user, scope `openid` | `sub`, and `email` and `email_verified` when `email` was granted. Also accepts `access_token` in a form body |
 
@@ -218,7 +221,7 @@ admin scopes cannot be granted to one.
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with a different `domain` or type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` | List |
 | `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect, including its trusted publishers |
-| `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client and revokes its authorizations |
+| `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
 
 ### Trusted publishers
@@ -228,7 +231,7 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
 | `GET`, `POST /api/clients/{id}/trusted-publishers` | Exists | `bastion:admin:clients` | List, create |
-| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` | Inspect, change, remove. The scopes a publisher may mint may not include reserved scopes |
+| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` | Inspect, change, remove. Removing one revokes the tokens minted through it. The scopes a publisher may mint may not include reserved scopes |
 | `GET /api/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database. Today the only rejections recorded are those for scope |
 | `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | The same history, for a publisher of that client |
 

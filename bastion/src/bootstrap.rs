@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::auth::middleware::{LOCAL_AUDIENCE, LOCAL_SUBJECT};
 use crate::config::Config;
+use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::models::TokenId;
 use crate::oauth::TokenManager;
@@ -64,9 +65,10 @@ pub(crate) fn validate(scopes: &ScopeSet, ttl: Duration) -> Result<()> {
     Ok(())
 }
 
-/// Sign a local access token. The caller [validates](validate) what it asks for.
-pub(crate) fn mint(
+/// Issue a local access token. The caller [validates](validate) what it asks for.
+pub(crate) async fn mint(
     tokens: &TokenManager,
+    db: &Database,
     scopes: &ScopeSet,
     ttl: Duration,
 ) -> Result<(Secret, TokenId)> {
@@ -77,7 +79,7 @@ pub(crate) fn mint(
     );
     let jti = TokenId::new(claims.jti);
     let claims = tokens.prepare_claims_with_ttl(claims, ttl);
-    Ok((Secret::from(tokens.sign_claims(claims)?), jti))
+    Ok((Secret::from(tokens.issue(db, claims).await?), jti))
 }
 
 /// Atomically replace `path` with the token, readable only by its owner.
@@ -172,7 +174,7 @@ impl BootstrapManager {
     /// [`revoke_ended`](Self::revoke_ended) finds its life is over.
     pub async fn rotate(&mut self, state: &AppState) -> Result<()> {
         let at = (Instant::now(), Timestamp::now());
-        let (token, jti) = mint(&state.token_manager, &self.scopes, self.ttl)?;
+        let (token, jti) = mint(&state.token_manager, &state.db, &self.scopes, self.ttl).await?;
 
         write_token(self.path.clone(), &token).await?;
 

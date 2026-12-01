@@ -2,6 +2,7 @@ use crate::models::AccountId;
 use uuid::Uuid;
 
 use crate::db::entities::{AccountRow, AuthorizationRow};
+use crate::db::repos::tokens;
 use crate::db::{Database, scope, time};
 use crate::error::{Error, Result};
 use crate::models::Authorization;
@@ -12,7 +13,7 @@ use oath_types::ScopeSet;
 ///
 /// Authorizations are addressed by the account's id and the client id. There is
 /// at most one per pair. Deleting an account or a client removes its
-/// authorizations.
+/// authorizations. Revoking one also revokes the tokens issued under it.
 #[derive(Debug, Clone, Copy)]
 pub struct Authorizations<'a> {
     database: &'a Database,
@@ -134,6 +135,7 @@ impl<'a> Authorizations<'a> {
         };
 
         row.delete().exec(&mut tx).await?;
+        tokens::revoke_authorized(&mut tx, account_id.uuid(), client_id).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -159,6 +161,7 @@ impl<'a> Authorizations<'a> {
 
         let revoked = authorization_from_row(&row)?;
         row.delete().exec(&mut tx).await?;
+        tokens::revoke_authorized(&mut tx, account_id.uuid(), &revoked.client_id).await?;
         tx.commit().await?;
         Ok(Some(revoked))
     }

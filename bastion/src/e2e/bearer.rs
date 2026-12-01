@@ -190,36 +190,41 @@ impl Fixture {
     }
 
     /// An access token for `account`, as an OAuth client would hold.
-    fn access_token(&self, account: AccountId, scope: Option<&str>) -> AccessToken {
-        self.token_pair(account, scope).access_token
+    async fn access_token(&self, account: AccountId, scope: Option<&str>) -> AccessToken {
+        self.token_pair(account, scope).await.access_token
     }
 
-    fn token_pair(&self, account: AccountId, scope: Option<&str>) -> TokenSet {
+    async fn token_pair(&self, account: AccountId, scope: Option<&str>) -> TokenSet {
         self.app
             .state
             .token_manager
             .generate_token_pair(
+                &self.app.state.db,
                 account.to_string(),
                 "web-app".into(),
                 scope.map(|s| s.parse().unwrap()),
             )
+            .await
             .expect("generate tokens")
     }
 
     /// A token like the one Bastion writes for local scripts, holding `scope`.
-    fn local_token(&self, scope: &str) -> String {
+    async fn local_token(&self, scope: &str) -> String {
         self.local_token_for(LOCAL_SUBJECT, LOCAL_AUDIENCE, scope)
+            .await
     }
 
-    fn local_token_for(&self, subject: &str, audience: &str, scope: &str) -> String {
+    async fn local_token_for(&self, subject: &str, audience: &str, scope: &str) -> String {
         self.app
             .state
             .token_manager
             .generate_token_pair(
+                &self.app.state.db,
                 subject.into(),
                 audience.into(),
                 Some(scope.parse().unwrap()),
             )
+            .await
             .expect("generate tokens")
             .access_token
             .revealed()
@@ -334,7 +339,7 @@ fn challenge(response: &axum_test::TestResponse) -> String {
 async fn a_user_token_makes_an_actor_for_that_user() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
-    let token = fx.access_token(account.id, Some("openid email"));
+    let token = fx.access_token(account.id, Some("openid email")).await;
 
     let response = fx
         .server
@@ -401,7 +406,7 @@ async fn an_actor_needs_a_valid_bearer_token() {
 async fn the_bearer_scheme_is_case_insensitive_and_other_schemes_are_not_bearer() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
-    let token = fx.access_token(account.id, None);
+    let token = fx.access_token(account.id, None).await;
 
     let lowercase = fx
         .server
@@ -436,7 +441,7 @@ async fn the_bearer_scheme_is_case_insensitive_and_other_schemes_are_not_bearer(
 async fn a_refresh_token_does_not_authenticate_requests() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
-    let pair = fx.token_pair(account.id, Some("openid"));
+    let pair = fx.token_pair(account.id, Some("openid")).await;
 
     let response = fx
         .server
@@ -459,7 +464,7 @@ async fn a_revoked_token_is_refused() {
         .register_client("web-app", "app.test", "test web app", false)
         .await;
     assert_eq!(secret, None, "secret returned for public client");
-    let token = fx.access_token(account.id, None);
+    let token = fx.access_token(account.id, None).await;
 
     let ok = fx
         .server
@@ -487,7 +492,7 @@ async fn a_revoked_token_is_refused() {
 async fn a_token_does_not_outlive_its_account() {
     let fx = Fixture::new().await;
     let mut account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
-    let token = fx.access_token(account.id, None);
+    let token = fx.access_token(account.id, None).await;
 
     account.status = AccountStatus::Disabled;
     fx.app
@@ -505,7 +510,7 @@ async fn a_token_does_not_outlive_its_account() {
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
     // A token for an account that never existed is no better.
-    let stranger = fx.access_token(AccountId::generate(), None);
+    let stranger = fx.access_token(AccountId::generate(), None).await;
     let response = fx
         .server
         .get("/api/probe/actor")
@@ -574,7 +579,7 @@ async fn a_token_must_be_good_for_what_it_asks() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("o@example.com", PASSWORD, false).await;
 
-    let allowed = fx.access_token(account.id, Some("openid email"));
+    let allowed = fx.access_token(account.id, Some("openid email")).await;
     let response = fx
         .server
         .get("/api/probe/email")
@@ -582,7 +587,7 @@ async fn a_token_must_be_good_for_what_it_asks() {
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
 
-    let denied = fx.access_token(account.id, Some("openid"));
+    let denied = fx.access_token(account.id, Some("openid")).await;
     let response = fx
         .server
         .get("/api/probe/email")
@@ -600,7 +605,7 @@ async fn a_token_must_be_good_for_what_it_asks() {
 async fn a_user_is_a_session_and_never_a_bearer_token() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
-    let token = fx.access_token(account.id, Some("openid"));
+    let token = fx.access_token(account.id, Some("openid")).await;
 
     let response = fx
         .server
@@ -635,7 +640,7 @@ async fn authenticated_is_a_session_or_a_bearer_token() {
         StatusCode::UNAUTHORIZED
     );
 
-    let token = fx.access_token(account.id, None);
+    let token = fx.access_token(account.id, None).await;
     let by_token = fx
         .server
         .get("/api/probe/whoami")
@@ -677,7 +682,7 @@ async fn optional_authentication_is_none_only_without_credentials() {
         json!(false)
     );
 
-    let token = fx.access_token(account.id, None);
+    let token = fx.access_token(account.id, None).await;
     let with_token =
         |path: &'static str| fx.server.get(path).authorization_bearer(token.revealed());
     assert_eq!(known(with_token("/api/probe/maybe").await), json!(true));
@@ -709,7 +714,7 @@ async fn userinfo_describes_the_user_a_token_is_for() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
 
-    let with_email = fx.access_token(account.id, Some("openid email"));
+    let with_email = fx.access_token(account.id, Some("openid email")).await;
     let response = fx
         .server
         .get("/api/oauth/userinfo")
@@ -721,7 +726,7 @@ async fn userinfo_describes_the_user_a_token_is_for() {
         json!({ "sub": account.id, "email": "a@example.com", "email_verified": true })
     );
 
-    let without_email = fx.access_token(account.id, Some("openid"));
+    let without_email = fx.access_token(account.id, Some("openid")).await;
     let response = fx
         .server
         .get("/api/oauth/userinfo")
@@ -736,7 +741,7 @@ async fn userinfo_refuses_what_it_cannot_describe() {
     let fx = Fixture::trusting(Some(issuer)).await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
 
-    let no_scope = fx.access_token(account.id, Some("email"));
+    let no_scope = fx.access_token(account.id, Some("email")).await;
     let response = fx
         .server
         .get("/api/oauth/userinfo")
@@ -777,14 +782,17 @@ async fn introspection_needs_a_client_that_proves_who_it_is() {
     fx.app
         .register_client("public-app", "public.example.com", "Public", false)
         .await;
-    let token = fx.access_token(account.id, Some("openid"));
+    let token = fx.access_token(account.id, Some("openid")).await;
 
     let anonymous = introspect(&fx, None, token.revealed()).await;
     assert_eq!(anonymous.status_code(), StatusCode::UNAUTHORIZED);
     assert!(challenge(&anonymous).starts_with("Basic"));
 
     // Whatever is wrong with the credentials, the answer is the same.
-    let bearer = format!("Bearer {}", fx.access_token(account.id, None).revealed());
+    let bearer = format!(
+        "Bearer {}",
+        fx.access_token(account.id, None).await.revealed()
+    );
     let refusals = [
         ("wrong secret", basic("web-app", "wrong")),
         ("unknown client", basic("ghost", &secret)),
@@ -809,7 +817,7 @@ async fn a_client_learns_about_the_tokens_issued_to_it() {
     let fx = Fixture::new().await;
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
     let secret = fx.client("web-app").await;
-    let token = fx.access_token(account.id, Some("openid email"));
+    let token = fx.access_token(account.id, Some("openid email")).await;
 
     let response = introspect(&fx, Some(&basic("web-app", &secret)), token.revealed()).await;
 
@@ -830,7 +838,7 @@ async fn a_client_learns_nothing_about_tokens_issued_to_others() {
     let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
     fx.client("web-app").await;
     let nosy = fx.client("nosy-app").await;
-    let token = fx.access_token(account.id, Some("openid"));
+    let token = fx.access_token(account.id, Some("openid")).await;
 
     let response = introspect(&fx, Some(&basic("nosy-app", &nosy)), token.revealed()).await;
 
@@ -874,7 +882,7 @@ async fn introspection_reports_bad_tokens_as_inactive() {
     let secret = fx.client("web-app").await;
     let authorization = basic("web-app", &secret);
 
-    let revoked = fx.access_token(account.id, None);
+    let revoked = fx.access_token(account.id, None).await;
     fx.server
         .post("/api/oauth/revoke")
         .authorization(&authorization)
@@ -966,7 +974,7 @@ async fn a_session_that_changes_state_must_be_json() {
     assert_eq!(bare.status_code(), StatusCode::BAD_REQUEST);
 
     // A bearer token is not sent by a browser on its own, so it needs no such guard.
-    let token = fx.local_token("bastion:admin:clients");
+    let token = fx.local_token("bastion:admin:clients").await;
     let response = fx
         .server
         .post("/api/guard/clients")
@@ -992,7 +1000,7 @@ async fn a_bad_bearer_token_is_not_rescued_by_a_valid_session() {
         .app
         .seed_account("user@example.com", PASSWORD, false)
         .await;
-    let token = fx.access_token(user.id, Some("openid"));
+    let token = fx.access_token(user.id, Some("openid")).await;
     let response = get_with(&fx, "/api/guard/clients", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }
@@ -1001,7 +1009,7 @@ async fn a_bad_bearer_token_is_not_rescued_by_a_valid_session() {
 async fn the_local_token_is_an_administrator_for_the_scopes_it_holds() {
     let fx = Fixture::new().await;
 
-    let token = fx.local_token("bastion:admin:clients");
+    let token = fx.local_token("bastion:admin:clients").await;
     let response = get_with(&fx, "/api/guard/clients", &token).await;
     assert_eq!(response.status_code(), StatusCode::OK);
     assert!(caller(&response).starts_with("local:"));
@@ -1021,7 +1029,7 @@ async fn the_local_token_is_an_administrator_for_the_scopes_it_holds() {
         "bastion",
         "bastion:admin:clients:read",
     ] {
-        let token = fx.local_token(scope);
+        let token = fx.local_token(scope).await;
         let response = get_with(&fx, "/api/guard/clients", &token).await;
         assert_eq!(response.status_code(), StatusCode::FORBIDDEN, "{scope}");
     }
@@ -1031,11 +1039,13 @@ async fn the_local_token_is_an_administrator_for_the_scopes_it_holds() {
 async fn all_of_several_scopes_means_all_of_them() {
     let fx = Fixture::new().await;
 
-    let one = fx.local_token("bastion:admin:clients");
+    let one = fx.local_token("bastion:admin:clients").await;
     let response = get_with(&fx, "/api/guard/both", &one).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
-    let both = fx.local_token("bastion:admin:clients bastion:admin:accounts");
+    let both = fx
+        .local_token("bastion:admin:clients bastion:admin:accounts")
+        .await;
     let response = get_with(&fx, "/api/guard/both", &both).await;
     assert_eq!(response.status_code(), StatusCode::OK);
 }
@@ -1044,7 +1054,9 @@ async fn all_of_several_scopes_means_all_of_them() {
 async fn a_local_token_must_be_for_bastions_own_audience() {
     let fx = Fixture::new().await;
 
-    let wrong = fx.local_token_for(LOCAL_SUBJECT, "web-app", "bastion:admin:clients");
+    let wrong = fx
+        .local_token_for(LOCAL_SUBJECT, "web-app", "bastion:admin:clients")
+        .await;
     let response = get_with(&fx, "/api/guard/clients", &wrong).await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
@@ -1053,11 +1065,13 @@ async fn a_local_token_must_be_for_bastions_own_audience() {
         .app
         .seed_account("user@example.com", PASSWORD, true)
         .await;
-    let not_local = fx.local_token_for(
-        &user.id.to_string(),
-        LOCAL_AUDIENCE,
-        "bastion:admin:clients",
-    );
+    let not_local = fx
+        .local_token_for(
+            &user.id.to_string(),
+            LOCAL_AUDIENCE,
+            "bastion:admin:clients",
+        )
+        .await;
     let response = get_with(&fx, "/api/guard/clients", &not_local).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }
@@ -1070,10 +1084,12 @@ async fn a_revoked_local_token_is_refused() {
         .state
         .token_manager
         .generate_token_pair(
+            &fx.app.state.db,
             LOCAL_SUBJECT.into(),
             LOCAL_AUDIENCE.into(),
             Some("bastion:admin:clients".parse().unwrap()),
         )
+        .await
         .unwrap();
     let token = pair.access_token.revealed().to_owned();
 
@@ -1115,10 +1131,12 @@ async fn a_users_token_is_never_an_administrator() {
         .app
         .seed_account("root@example.com", PASSWORD, true)
         .await;
-    let token = fx.access_token(
-        admin.id,
-        Some("openid email bastion:account bastion:admin:clients bastion:admin:accounts"),
-    );
+    let token = fx
+        .access_token(
+            admin.id,
+            Some("openid email bastion:account bastion:admin:clients bastion:admin:accounts"),
+        )
+        .await;
 
     for path in [
         "/api/guard/clients",
@@ -1144,11 +1162,13 @@ async fn a_publishers_token_is_never_an_administrator() {
         .store(&publisher)
         .await
         .unwrap();
-    let token = fx.local_token_for(
-        &publisher.subject(),
-        "pkg",
-        "publish bastion:admin:clients bastion:admin:accounts",
-    );
+    let token = fx
+        .local_token_for(
+            &publisher.subject(),
+            "pkg",
+            "publish bastion:admin:clients bastion:admin:accounts",
+        )
+        .await;
 
     for path in ["/api/guard/clients", "/api/guard/accounts"] {
         let response = get_with(&fx, path, &token).await;
@@ -1160,11 +1180,11 @@ async fn a_publishers_token_is_never_an_administrator() {
 async fn an_administrator_holds_what_its_credential_holds() {
     let fx = Fixture::new().await;
 
-    let without = fx.local_token("bastion:admin:clients");
+    let without = fx.local_token("bastion:admin:clients").await;
     let response = get_with(&fx, "/api/guard/holds", &without).await;
     assert_eq!(response.json::<Value>()["holds_email"], false);
 
-    let with = fx.local_token("bastion:admin:clients email");
+    let with = fx.local_token("bastion:admin:clients email").await;
     let response = get_with(&fx, "/api/guard/holds", &with).await;
     assert_eq!(response.json::<Value>()["holds_email"], true);
 
@@ -1241,7 +1261,9 @@ async fn a_token_manages_its_own_account_when_it_holds_the_scope() {
         .app
         .seed_account("user@example.com", PASSWORD, false)
         .await;
-    let token = fx.access_token(user.id, Some("openid bastion:account"));
+    let token = fx
+        .access_token(user.id, Some("openid bastion:account"))
+        .await;
 
     for segment in ["@me".to_owned(), user.id.to_string()] {
         let response = get_with(
@@ -1256,12 +1278,12 @@ async fn a_token_manages_its_own_account_when_it_holds_the_scope() {
         assert_eq!(body["via"], "Token");
     }
 
-    let openid_only = fx.access_token(user.id, Some("openid email"));
+    let openid_only = fx.access_token(user.id, Some("openid email")).await;
     let response = get_with(&fx, "/api/guard/account/@me", openid_only.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
     assert_eq!(challenge(&response), r#"Bearer error="insufficient_scope""#);
 
-    let none = fx.access_token(user.id, None);
+    let none = fx.access_token(user.id, None).await;
     let response = get_with(&fx, "/api/guard/account/@me", none.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }
@@ -1277,7 +1299,7 @@ async fn a_token_does_not_reach_another_account_even_an_administrators() {
         .app
         .seed_account("other@example.com", PASSWORD, false)
         .await;
-    let token = fx.access_token(admin.id, Some("bastion:account"));
+    let token = fx.access_token(admin.id, Some("bastion:account")).await;
 
     let response = get_with(&fx, "/api/guard/account/@me", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::OK);
@@ -1295,11 +1317,15 @@ async fn a_token_does_not_reach_another_account_even_an_administrators() {
 #[tokio::test]
 async fn only_a_users_token_manages_an_account() {
     let fx = Fixture::new().await;
-    let local = fx.local_token("bastion:account bastion:admin:clients");
+    let local = fx
+        .local_token("bastion:account bastion:admin:clients")
+        .await;
     let response = get_with(&fx, "/api/guard/account/@me", &local).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
-    let stranger = fx.access_token(AccountId::generate(), Some("bastion:account"));
+    let stranger = fx
+        .access_token(AccountId::generate(), Some("bastion:account"))
+        .await;
     let response = get_with(&fx, "/api/guard/account/@me", stranger.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -1312,22 +1338,22 @@ async fn a_user_token_route_wants_the_scope_and_a_token() {
         .seed_account("user@example.com", PASSWORD, false)
         .await;
 
-    let token = fx.access_token(user.id, Some("openid"));
+    let token = fx.access_token(user.id, Some("openid")).await;
     let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::OK);
     let body: Value = response.json();
     assert_eq!(body["account"], json!(user.id));
     assert_eq!(body["email"], false);
 
-    let token = fx.access_token(user.id, Some("openid email"));
+    let token = fx.access_token(user.id, Some("openid email")).await;
     let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
     assert_eq!(response.json::<Value>()["email"], true);
 
-    let token = fx.access_token(user.id, Some("email"));
+    let token = fx.access_token(user.id, Some("email")).await;
     let response = get_with(&fx, "/api/guard/userinfo", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
-    let local = fx.local_token("openid");
+    let local = fx.local_token("openid").await;
     let response = get_with(&fx, "/api/guard/userinfo", &local).await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 }
@@ -1355,11 +1381,11 @@ async fn an_unchecked_actor_is_held_to_the_scope_it_is_asked_for() {
     let response = fx.server.get("/api/guard/unchecked/email").await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
-    let token = fx.access_token(user.id, Some("email"));
+    let token = fx.access_token(user.id, Some("email")).await;
     let response = get_with(&fx, "/api/guard/unchecked/email", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::OK);
 
-    let token = fx.access_token(user.id, Some("openid"));
+    let token = fx.access_token(user.id, Some("openid")).await;
     let response = get_with(&fx, "/api/guard/unchecked/email", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }
@@ -1372,15 +1398,17 @@ async fn an_unchecked_actor_cannot_be_given_a_reserved_scope_by_anyone_but_the_l
         .seed_account("user@example.com", PASSWORD, true)
         .await;
 
-    let forced = fx.access_token(user.id, Some("bastion:admin:clients"));
+    let forced = fx
+        .access_token(user.id, Some("bastion:admin:clients"))
+        .await;
     let response = get_with(&fx, "/api/guard/unchecked/clients", forced.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 
-    let local = fx.local_token("bastion:admin:clients");
+    let local = fx.local_token("bastion:admin:clients").await;
     let response = get_with(&fx, "/api/guard/unchecked/clients", &local).await;
     assert_eq!(response.status_code(), StatusCode::OK);
 
-    let local = fx.local_token("openid");
+    let local = fx.local_token("openid").await;
     let response = get_with(&fx, "/api/guard/unchecked/clients", &local).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }
@@ -1399,7 +1427,7 @@ async fn a_route_with_no_access_decision_is_a_server_fault() {
         .app
         .seed_account("user@example.com", PASSWORD, false)
         .await;
-    let token = fx.access_token(user.id, Some("openid"));
+    let token = fx.access_token(user.id, Some("openid")).await;
     let response = get_with(&fx, "/api/guard/unchecked/forgotten", token.revealed()).await;
     assert_eq!(response.status_code(), StatusCode::INTERNAL_SERVER_ERROR);
 }
@@ -1419,7 +1447,7 @@ async fn a_refusal_is_an_access_decision_and_is_not_mistaken_for_an_unprotected_
     // 401 and 403, not 500: the extractor decided.
     let response = fx.server.get("/api/guard/clients").await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
-    let token = fx.local_token("openid");
+    let token = fx.local_token("openid").await;
     let response = get_with(&fx, "/api/guard/clients", &token).await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }

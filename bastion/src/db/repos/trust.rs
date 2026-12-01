@@ -5,6 +5,7 @@ use oath_types::{Scope, ScopeSet};
 
 use crate::db::Database;
 use crate::db::entities::{TrustedPublisherRow, TrustedTokenRow};
+use crate::db::repos::tokens;
 use crate::db::time;
 use crate::error::{Error, Result};
 use crate::models::TrustedPublisher;
@@ -53,11 +54,20 @@ impl<'a> TrustedPublishers<'a> {
         Ok(())
     }
 
-    /// Delete the publisher and the record of every token it has handled.
+    /// Delete the publisher, revoking the tokens minted for it, along with the
+    /// record of every token it has handled.
     pub async fn delete(&self, publisher_id: PublisherId) -> Result<()> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
+        if let Some(row) = TrustedPublisherRow::filter_by_id(publisher_id.uuid())
+            .first()
+            .exec(&mut tx)
+            .await?
+        {
+            let publisher = publisher_from_row(row)?;
+            tokens::revoke_subject(&mut tx, &publisher.client_id, &publisher.subject()).await?;
+        }
         TrustedTokenRow::filter_by_publisher_id(publisher_id.uuid())
             .delete()
             .exec(&mut tx)

@@ -290,9 +290,14 @@ mod tests {
             .build()
             .await;
         let scopes = app.state.config.bootstrap.scopes.clone();
-        let (token, _) =
-            crate::bootstrap::mint(&app.state.token_manager, &scopes, Duration::from_secs(600))
-                .unwrap();
+        let (token, _) = crate::bootstrap::mint(
+            &app.state.token_manager,
+            &app.state.db,
+            &scopes,
+            Duration::from_secs(600),
+        )
+        .await
+        .unwrap();
         let bearer = format!("Bearer {}", token.revealed());
         let bearer = (header::AUTHORIZATION, bearer.as_str());
         let session = app.login("admin@example.com", "correct-horse").await;

@@ -38,5 +38,5 @@ pub use mail::MailOutboxRow;
 pub use passkey::PasskeyRow;
 pub use registration::RegistrationLinkRow;
 pub use session::{AuthSessionRow, RegistrationSessionRow};
-pub use token::RevokedTokenRow;
+pub use token::TokenRow;
 pub use trust::{TrustedPublisherRow, TrustedTokenRow};

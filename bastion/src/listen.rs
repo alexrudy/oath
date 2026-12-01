@@ -307,9 +307,14 @@ mod tests {
             .build()
             .await;
         let scopes = app.state.config.bootstrap.scopes.clone();
-        let (token, _) =
-            crate::bootstrap::mint(&app.state.token_manager, &scopes, Duration::from_secs(600))
-                .expect("mint");
+        let (token, _) = crate::bootstrap::mint(
+            &app.state.token_manager,
+            &app.state.db,
+            &scopes,
+            Duration::from_secs(600),
+        )
+        .await
+        .expect("mint");
         (app, token.revealed().to_owned())
     }
 

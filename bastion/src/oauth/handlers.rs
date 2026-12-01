@@ -305,11 +305,21 @@ async fn handle_authorization_code_grant(
     let sub = account.id.to_string();
 
     // Generate access + refresh tokens
-    let token_pair = state.token_manager.generate_token_pair(
-        sub.clone(),
-        grant.client_id.clone(),
-        grant.scope.clone(),
-    )?;
+    let token_pair = state
+        .token_manager
+        .generate_authorized_token_pair(
+            &state.db,
+            account.id,
+            grant.client_id.clone(),
+            grant.scope.clone(),
+        )
+        .await?
+        .ok_or_else(|| {
+            OAuthError::builder(OAuthErrorCode::InvalidGrant)
+                .client_id(&client_creds.client_id)
+                .context("authorization has been removed")
+                .build()
+        })?;
 
     // Issue an ID token when the openid scope was granted
     let id_token = build_id_token(
@@ -347,15 +357,15 @@ async fn handle_refresh_token_grant(
         ));
     };
 
-    // Verify and extract claims from refresh token
-    let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
+    // Verify and extract claims from refresh token. Whether it has been spent is
+    // decided when it is rotated, once the client has authenticated.
+    let claims = state
         .token_manager
-        .verify_token(req.refresh_token.revealed(), &state.db)
-        .await
+        .decode_token(req.refresh_token.revealed())
         .map_err(|error| match error {
-            // RFC 6749 section 5.2: a refresh token that is expired, revoked, or not ours
-            // is an invalid grant. (`verify_token` also serves bearer tokens, where it is
-            // a plain JWT failure.)
+            // RFC 6749 section 5.2: a refresh token that is expired or not ours is an
+            // invalid grant. (`decode_token` also serves bearer tokens, where it is a
+            // plain JWT failure.)
             Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::JwtError => {
                 OAuthError::builder(OAuthErrorCode::InvalidGrant)
                     .context("refresh token is not valid")
@@ -373,14 +383,6 @@ async fn handle_refresh_token_grant(
             .build()
             .into());
     }
-
-    let Some(ati) = claims.access_token_identifier else {
-        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
-            .client_id(&claims.aud)
-            .context("access token identifier is missing")
-            .build()
-            .into());
-    };
 
     // Look up and authenticate the client
     let client = state.oauth_manager.client(&state.db, &claims.aud).await?;
@@ -422,11 +424,17 @@ async fn handle_refresh_token_grant(
         _ => claims.scope.as_ref(),
     };
 
-    // Generate new token pair
-    let token_pair =
-        state
-            .token_manager
-            .generate_token_pair(sub.clone(), claims.aud.clone(), scope.cloned())?;
+    // Spend the old refresh token for a new pair
+    let token_pair = state
+        .token_manager
+        .rotate_token_pair(
+            &state.db,
+            TokenId::new(claims.jti),
+            sub.clone(),
+            claims.aud.clone(),
+            scope.cloned(),
+        )
+        .await?;
 
     // Re-issue an ID token when openid scope is present (no nonce on refresh)
     let id_token = build_id_token(
@@ -437,12 +445,6 @@ async fn handle_refresh_token_grant(
         &account,
         None,
     )?;
-
-    // Revoke the old refresh token and access token;
-    state
-        .token_manager
-        .revoke_tokens(&state.db, &[TokenId::new(ati), TokenId::new(claims.jti)])
-        .await?;
 
     tracing::info!("Refresh token exchanged for new tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
@@ -576,16 +578,13 @@ pub async fn revoke(
                 .into())
         }
         Ok(claims) => {
-            if let Some(ati) = claims.access_token_identifier {
-                state
-                    .token_manager
-                    .revoke_tokens(&state.db, &[TokenId::new(claims.jti), TokenId::new(ati)])
-                    .await?;
+            // RFC 7009 section 2.1: revoking a refresh token also ends the access
+            // tokens of the same grant.
+            let jti = TokenId::new(claims.jti);
+            if claims.is_refresh_token() {
+                state.token_manager.revoke_grant(&state.db, jti).await?;
             } else {
-                state
-                    .token_manager
-                    .revoke_token(&state.db, TokenId::new(claims.jti))
-                    .await?;
+                state.token_manager.revoke_token(&state.db, jti).await?;
             }
 
             tracing::info!(jti = %claims.jti, "Token revoked");

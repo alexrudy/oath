@@ -597,7 +597,7 @@ impl TrustedPublisherManager {
         );
 
         let claims = tokens.prepare_claims(TokenKind::Generic, claims);
-        let token = tokens.sign_claims(claims.clone())?;
+        let token = tokens.issue(db, claims.clone()).await?;
 
         db.trusted_tokens()
             .store(record.with_mint(claims.clone()))
@@ -1060,6 +1060,22 @@ mod tests {
         let records = fx.db.trusted_tokens().list(fx.publisher.id).await.unwrap();
         assert_eq!(records.len(), 1);
         assert!(records[0].minted.is_some());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_publisher_revokes_its_tokens() {
+        let fx = Fixture::new().await;
+        let token = fx.mint(&fx.token("one"), None).await.unwrap();
+        let verify = || fx.tokens.verify_token(token.revealed(), &fx.db);
+        assert!(verify().await.is_ok());
+
+        fx.db
+            .trusted_publishers()
+            .delete(fx.publisher.id)
+            .await
+            .unwrap();
+
+        assert!(verify().await.is_err());
     }
 
     /// A manager whose stored keys are `stored`'s, and which finds keys at a local

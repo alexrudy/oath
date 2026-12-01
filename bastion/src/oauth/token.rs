@@ -1,5 +1,5 @@
 //! Token generation and validation using JWT
-use crate::models::TokenId;
+use crate::models::{AccountId, TokenId};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +11,7 @@ use jiff::Timestamp;
 
 use crate::config::Config;
 use crate::db::Database;
+use crate::db::repos::Rotation;
 use crate::error::{OAuthError, Result};
 
 use oath_types::ScopeSet;
@@ -49,6 +50,19 @@ impl TokenPropertySet {
     }
 }
 
+/// A signed pair, with the claims by which to record it.
+struct SignedPair {
+    tokens: TokenSet,
+    access: TokenClaims<OAuthClaims>,
+    refresh: TokenClaims<OAuthClaims>,
+}
+
+impl SignedPair {
+    fn claims(&self) -> [&TokenClaims<OAuthClaims>; 2] {
+        [&self.access, &self.refresh]
+    }
+}
+
 /// Manages JWT token generation and validation
 #[derive(Debug)]
 pub struct TokenManager {
@@ -83,14 +97,82 @@ impl TokenManager {
         &self.properties.issuer
     }
 
-    /// Generate an access and refresh token pair
-    #[tracing::instrument(skip(self))]
-    pub fn generate_token_pair(
+    /// Issue an access and refresh token pair, as a new grant.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn generate_token_pair(
         &self,
+        db: &Database,
         sub: String,
         client_id: String,
         scope: Option<ScopeSet>,
     ) -> Result<TokenSet> {
+        let pair = self.sign_pair(sub, client_id, scope)?;
+        db.tokens().record(&pair.claims()).await?;
+        Ok(pair.tokens)
+    }
+
+    /// Issue a token pair for a client to act for `account`, or `None` if the
+    /// account does not (or does no longer) authorize the client.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn generate_authorized_token_pair(
+        &self,
+        db: &Database,
+        account: AccountId,
+        client_id: String,
+        scope: Option<ScopeSet>,
+    ) -> Result<Option<TokenSet>> {
+        let pair = self.sign_pair(account.to_string(), client_id.clone(), scope)?;
+        let authorized = db
+            .tokens()
+            .record_authorized(account, &client_id, &pair.claims())
+            .await?;
+        Ok(authorized.then_some(pair.tokens))
+    }
+
+    /// Exchange the refresh token `spent` for a new pair in the same grant.
+    ///
+    /// The caller has verified the signature and claims of `spent`, and that the
+    /// client presenting it may. A spent token which is presented again ends the
+    /// whole grant, and is refused with `invalid_grant`.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn rotate_token_pair(
+        &self,
+        db: &Database,
+        spent: TokenId,
+        sub: String,
+        client_id: String,
+        scope: Option<ScopeSet>,
+    ) -> Result<TokenSet> {
+        let pair = self.sign_pair(sub, client_id, scope)?;
+        match db.tokens().rotate(spent, &pair.claims()).await? {
+            Rotation::Rotated => return Ok(pair.tokens),
+            Rotation::Reused => {
+                tracing::warn!(jti = %spent, "Spent refresh token presented; grant revoked");
+            }
+            Rotation::Unknown => {
+                tracing::debug!(jti = %spent, "Refresh token was never recorded");
+            }
+        }
+        Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .context("refresh token is not valid")
+            .build()
+            .into())
+    }
+
+    /// Sign these claims and record the token, without which it is not accepted.
+    pub async fn issue(&self, db: &Database, claims: TokenClaims<OAuthClaims>) -> Result<String> {
+        let token = self.sign_claims(claims.clone())?;
+        db.tokens().record(&[&claims]).await?;
+        Ok(token)
+    }
+
+    /// Sign an access and refresh token pair, which is yet to be recorded.
+    fn sign_pair(
+        &self,
+        sub: String,
+        client_id: String,
+        scope: Option<ScopeSet>,
+    ) -> Result<SignedPair> {
         tracing::info!(sub = %sub, client_id = %client_id, "Generating token pair");
 
         // Create access token claims
@@ -105,16 +187,19 @@ impl TokenManager {
         let access_claims = self.prepare_claims_at(TokenKind::AccessToken, access_claims, now);
         let refresh_claims = self.prepare_claims_at(TokenKind::RefreshToken, refresh_claims, now);
 
-        let expires_at = access_claims.exp;
-        let access_token = self.sign_claims(access_claims)?;
-        let refresh_token = self.sign_claims(refresh_claims)?;
+        let access_token = self.sign_claims(access_claims.clone())?;
+        let refresh_token = self.sign_claims(refresh_claims.clone())?;
 
-        Ok(TokenSet::new(
-            AccessToken::new(access_token, Some(expires_at)),
-            Some(RefreshToken::new(refresh_token)),
-            None,
-            None,
-        ))
+        Ok(SignedPair {
+            tokens: TokenSet::new(
+                AccessToken::new(access_token, Some(access_claims.exp)),
+                Some(RefreshToken::new(refresh_token)),
+                None,
+                None,
+            ),
+            access: access_claims,
+            refresh: refresh_claims,
+        })
     }
 
     /// Generate a signed OpenID Connect ID token.
@@ -192,13 +277,31 @@ impl TokenManager {
         TokenClaims::new(claims, &properties)
     }
 
-    /// Verify and decode a token
+    /// Verify and decode a token which Bastion issued and has not revoked
     #[tracing::instrument(skip(self, token_str, db))]
     pub async fn verify_token(
         &self,
         token_str: &str,
         db: &Database,
     ) -> Result<TokenClaims<OAuthClaims>> {
+        let claims = self.decode_token(token_str)?;
+
+        // Check that the token was recorded, and has not been revoked since
+        if !db.tokens().is_active(TokenId::new(claims.jti)).await? {
+            return Err(OAuthError::builder(OAuthErrorCode::JwtError)
+                .context("token has been revoked or was never issued")
+                .build()
+                .into());
+        }
+
+        Ok(claims)
+    }
+
+    /// Verify a token's signature, lifetime and issuer, and decode it.
+    ///
+    /// This does not say that the token is still good: use
+    /// [`verify_token`](Self::verify_token) to accept one.
+    pub fn decode_token(&self, token_str: &str) -> Result<TokenClaims<OAuthClaims>> {
         tracing::debug!("Verifying token");
 
         // Parse token
@@ -253,41 +356,29 @@ impl TokenManager {
                 .into());
         }
 
-        // Check if token is revoked
-        if self.is_token_revoked(db, TokenId::new(claims.jti)).await? {
-            return Err(OAuthError::builder(OAuthErrorCode::JwtError)
-                .context("token has been revoked")
-                .build()
-                .into());
-        }
-
         Ok(claims)
-    }
-
-    /// Check if a token is revoked
-    #[tracing::instrument(skip(self, db))]
-    pub async fn is_token_revoked(&self, db: &Database, jti: TokenId) -> Result<bool> {
-        db.revoked_tokens().is_revoked(jti).await
     }
 
     /// Revoke a token by its JTI
     #[tracing::instrument(skip(self, db))]
     pub async fn revoke_token(&self, db: &Database, jti: TokenId) -> Result<()> {
-        tracing::info!(jti = %jti, "Revoking token");
-
-        db.revoked_tokens().revoke(&[jti]).await?;
-
-        tracing::info!(jti = %jti, "Token revoked successfully");
-        Ok(())
+        self.revoke_tokens(db, &[jti]).await
     }
 
     /// Revoke several tokens by their JTI
     #[tracing::instrument(skip(self, db))]
     pub async fn revoke_tokens(&self, db: &Database, jtis: &[TokenId]) -> Result<()> {
         tracing::info!(?jtis, "Revoking tokens");
-        db.revoked_tokens().revoke(jtis).await?;
+        db.tokens().revoke(jtis).await?;
         tracing::info!(?jtis, "Tokens revoked successfully");
         Ok(())
+    }
+
+    /// Revoke a token along with every other token of its grant
+    #[tracing::instrument(skip(self, db))]
+    pub async fn revoke_grant(&self, db: &Database, jti: TokenId) -> Result<()> {
+        tracing::info!(%jti, "Revoking the grant of a token");
+        db.tokens().revoke_grant_of(jti).await
     }
 
     /// Get the JSON Web Key for this token manager
@@ -302,31 +393,6 @@ impl TokenManager {
             id: self.verifying_key.id.clone(),
             key,
         }
-    }
-
-    /// Refresh an access token using a refresh token
-    #[tracing::instrument(skip(self, refresh_token, db))]
-    #[allow(dead_code)]
-    pub async fn refresh_access_token(
-        &self,
-        refresh_token: &str,
-        db: &Database,
-    ) -> Result<TokenSet> {
-        tracing::info!("Refreshing access token");
-
-        // Verify refresh token
-        let claims = self.verify_token(refresh_token, db).await?.into_inner();
-
-        // Ensure it's a refresh token
-        if !claims.is_refresh_token() {
-            return Err(OAuthError::builder(OAuthErrorCode::InvalidTokenType)
-                .context("expected refresh token, got access token")
-                .build()
-                .into());
-        }
-
-        // Generate new token pair, preserving subject and scope
-        self.generate_token_pair(claims.sub, claims.aud, claims.scope)
     }
 }
 
@@ -382,10 +448,12 @@ mod tests {
 
         let pair = manager
             .generate_token_pair(
+                &database,
                 "user-123".to_string(),
                 "my-app".to_string(),
                 Some("openid".parse().unwrap()),
             )
+            .await
             .unwrap();
 
         assert!(!pair.access_token.revealed().is_empty());
@@ -432,10 +500,12 @@ mod tests {
 
         let pair = manager
             .generate_token_pair(
+                &database,
                 "user-123".to_string(),
                 "my-app".to_string(),
                 Some("openid".parse().unwrap()),
             )
+            .await
             .unwrap();
 
         // Verify access token
@@ -449,38 +519,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_token_refresh() {
+    async fn a_signed_token_which_was_never_recorded_is_refused() {
         let (config, database) = setup_test_keys().await;
         let manager = TokenManager::new(&config, &database).await.unwrap();
 
-        let pair = manager
-            .generate_token_pair(
-                "user-123".to_string(),
-                "my-app".to_string(),
-                Some("openid".parse().unwrap()),
-            )
-            .unwrap();
+        let claims = OAuthClaims::access_token("user-123".into(), "my-app".into(), None);
+        let token = manager.sign_token(TokenKind::AccessToken, claims).unwrap();
 
-        // Refresh using refresh token
-        //
-        let refresh_token = pair.refresh_token.clone().unwrap();
-        let new_pair = manager
-            .refresh_access_token(refresh_token.revealed(), &database)
-            .await
-            .unwrap();
-
-        assert!(!new_pair.access_token.revealed().is_empty());
-        assert_ne!(
-            new_pair.access_token.revealed(),
-            pair.access_token.revealed()
-        );
-
-        // Verify new access token
-        let claims = manager
-            .verify_token(new_pair.access_token.revealed(), &database)
-            .await
-            .unwrap();
-        assert_eq!(claims.sub, "user-123");
+        assert!(manager.decode_token(&token).is_ok());
+        assert!(manager.verify_token(&token, &database).await.is_err());
     }
 
     #[tokio::test]
@@ -499,10 +546,12 @@ mod tests {
 
         let pair = manager
             .generate_token_pair(
+                &database,
                 "user-123".to_string(),
                 "my-app".to_string(),
                 Some("openid".parse().unwrap()),
             )
+            .await
             .unwrap();
 
         // Token should be valid initially
@@ -526,10 +575,11 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("revoked"));
 
         // Check revocation status directly
-        let is_revoked = manager
-            .is_token_revoked(&database, TokenId::new(claims.jti))
+        let is_active = database
+            .tokens()
+            .is_active(TokenId::new(claims.jti))
             .await
             .unwrap();
-        assert!(is_revoked);
+        assert!(!is_active);
     }
 }

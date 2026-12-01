@@ -826,15 +826,17 @@ mod tests {
         }
 
         /// An access token signed by Bastion.
-        fn token(&self, subject: &str, audience: &str, scope: &str) -> String {
+        async fn token(&self, subject: &str, audience: &str, scope: &str) -> String {
             self.app
                 .state
                 .token_manager
                 .generate_token_pair(
+                    &self.app.state.db,
                     subject.into(),
                     audience.into(),
                     Some(scope.parse().expect("valid scope")),
                 )
+                .await
                 .expect("sign tokens")
                 .access_token
                 .revealed()
@@ -842,8 +844,8 @@ mod tests {
         }
 
         /// A request from a local script, holding the scope these endpoints need.
-        fn script(&self, method: Method, path: &str) -> TestRequest {
-            let token = self.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, SCOPE);
+        async fn script(&self, method: Method, path: &str) -> TestRequest {
+            let token = self.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, SCOPE).await;
             self.server.method(method, path).authorization_bearer(token)
         }
 
@@ -1164,7 +1166,7 @@ mod tests {
         let fx = Fixture::new().await;
         // Even an administrator's own token, claiming the scope.
         let admin = fx.app.seed_account(EMAIL, PASSWORD, true).await;
-        let token = fx.token(&admin.id.to_string(), "app", SCOPE);
+        let token = fx.token(&admin.id.to_string(), "app", SCOPE).await;
 
         assert_all_refused(&fx, StatusCode::FORBIDDEN, Some(INSUFFICIENT_SCOPE), |r| {
             r.authorization_bearer(&token)
@@ -1183,7 +1185,7 @@ mod tests {
             .store(&publisher)
             .await
             .expect("store publisher");
-        let token = fx.token(&publisher.subject(), "app", SCOPE);
+        let token = fx.token(&publisher.subject(), "app", SCOPE).await;
 
         assert_all_refused(&fx, StatusCode::FORBIDDEN, Some(INSUFFICIENT_SCOPE), |r| {
             r.authorization_bearer(&token)
@@ -1194,7 +1196,9 @@ mod tests {
     #[tokio::test]
     async fn a_local_token_without_the_clients_scope_is_403() {
         let fx = Fixture::new().await;
-        let token = fx.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, "bastion:admin:accounts");
+        let token = fx
+            .token(LOCAL_SUBJECT, LOCAL_AUDIENCE, "bastion:admin:accounts")
+            .await;
 
         assert_all_refused(&fx, StatusCode::FORBIDDEN, Some(INSUFFICIENT_SCOPE), |r| {
             r.authorization_bearer(&token)
@@ -1210,7 +1214,7 @@ mod tests {
 
         for (method, path, body, status) in endpoints() {
             // A bearer token needs no CSRF token, nor a content type.
-            let mut request = fx.script(method.clone(), path);
+            let mut request = fx.script(method.clone(), path).await;
             if let Some(body) = body {
                 request = request.json(&body);
             }
@@ -1288,7 +1292,7 @@ mod tests {
         for (path, client_id) in REGISTER.into_iter().zip(["one", "two"]) {
             let mut body = registration(client_id);
             body["name"] = "An app".into();
-            let response = fx.script(Method::POST, path).json(&body).await;
+            let response = fx.script(Method::POST, path).await.json(&body).await;
 
             assert_eq!(response.status_code(), StatusCode::CREATED, "{path}");
             let body: Value = response.json();
@@ -1312,6 +1316,7 @@ mod tests {
         for (path, client_id) in REGISTER.into_iter().zip(["one", "two"]) {
             let response = fx
                 .script(Method::POST, path)
+                .await
                 .json(&json!({ "client_id": client_id, "name": "An app", "domain": DOMAIN }))
                 .await;
 
@@ -1331,7 +1336,7 @@ mod tests {
         for path in REGISTER {
             let mut body = registration("app");
             body["domain"] = "evil.example.com".into();
-            let response = fx.script(Method::POST, path).json(&body).await;
+            let response = fx.script(Method::POST, path).await.json(&body).await;
 
             let error = assert_error(&response, StatusCode::BAD_REQUEST);
             assert_eq!(error["error"], "invalid_request", "{path}");
@@ -1355,6 +1360,7 @@ mod tests {
         ] {
             let response = fx
                 .script(method.clone(), path)
+                .await
                 .json(&registration(id))
                 .await;
 
@@ -1374,7 +1380,7 @@ mod tests {
             (Method::POST, "/api/client/register"),
             (Method::PUT, "/api/clients/app"),
         ] {
-            let response = fx.script(method.clone(), path).json(&body).await;
+            let response = fx.script(method.clone(), path).await.json(&body).await;
 
             assert_error(&response, StatusCode::BAD_REQUEST);
             assert!(fx.stored("app").await.is_none(), "{method} {path}");
@@ -1387,6 +1393,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients")
+            .await
             .json(&json!({ "client_id": "app" }))
             .await;
 
@@ -1407,6 +1414,7 @@ mod tests {
 
         let response = fx
             .script(Method::PUT, "/api/clients/ott")
+            .await
             .json(&json!({ "name": "ott", "domain": "127.0.0.1", "confidential": true }))
             .await;
 
@@ -1428,6 +1436,7 @@ mod tests {
 
         let response = fx
             .script(Method::PUT, "/api/clients/ott")
+            .await
             .json(&registration("other"))
             .await;
 
@@ -1448,7 +1457,7 @@ mod tests {
             let mut body = registration(client_id);
             body["confidential"] = confidential.into();
 
-            let first = fx.script(Method::PUT, &path).json(&body).await;
+            let first = fx.script(Method::PUT, &path).await.json(&body).await;
             assert_eq!(first.status_code(), StatusCode::CREATED, "{client_id}");
             let secret = first.json::<Value>()["client_secret"]
                 .as_str()
@@ -1456,7 +1465,7 @@ mod tests {
             assert_eq!(secret.is_some(), confidential, "{client_id}");
             let created = fx.stored(client_id).await.expect("stored");
 
-            let again = fx.script(Method::PUT, &path).json(&body).await;
+            let again = fx.script(Method::PUT, &path).await.json(&body).await;
             assert_eq!(again.status_code(), StatusCode::OK, "{client_id}");
             assert_eq!(again.json::<Value>(), json!({ "client_id": client_id }));
             let kept = fx.stored(client_id).await.expect("stored");
@@ -1474,7 +1483,11 @@ mod tests {
         let mut body = registration("app");
         body["domain"] = "other.example.com".into();
 
-        let response = fx.script(Method::PUT, "/api/clients/app").json(&body).await;
+        let response = fx
+            .script(Method::PUT, "/api/clients/app")
+            .await
+            .json(&body)
+            .await;
 
         let client = fx.stored("app").await.expect("stored");
         assert_eq!(client.domain, DOMAIN);
@@ -1489,7 +1502,11 @@ mod tests {
         let mut body = registration("app");
         body["confidential"] = false.into();
 
-        let response = fx.script(Method::PUT, "/api/clients/app").json(&body).await;
+        let response = fx
+            .script(Method::PUT, "/api/clients/app")
+            .await
+            .json(&body)
+            .await;
 
         let client = fx.stored("app").await.expect("stored");
         assert!(client.verify_secret(&secret));
@@ -1503,6 +1520,7 @@ mod tests {
 
         let response = fx
             .script(Method::PUT, "/api/clients/app")
+            .await
             .json(&registration("app"))
             .await;
 
@@ -1518,7 +1536,7 @@ mod tests {
     async fn listing_shows_every_client_and_no_secrets() {
         let fx = Fixture::new().await;
 
-        let empty = fx.script(Method::GET, "/api/clients").await;
+        let empty = fx.script(Method::GET, "/api/clients").await.await;
         assert_eq!(empty.status_code(), StatusCode::OK);
         assert_eq!(empty.json::<Value>(), json!([]));
 
@@ -1527,7 +1545,7 @@ mod tests {
         let app = fx.stored("app").await.expect("stored");
         let spa = fx.stored("spa").await.expect("stored");
 
-        let response = fx.script(Method::GET, "/api/clients").await;
+        let response = fx.script(Method::GET, "/api/clients").await.await;
 
         assert_eq!(response.status_code(), StatusCode::OK);
         // The whole body, so that no other field (a secret hash, say) slips in.
@@ -1551,7 +1569,7 @@ mod tests {
         fx.public("other").await;
         let created_at = fx.stored("app").await.expect("stored").created_at;
 
-        let response = fx.script(Method::GET, "/api/clients/app").await;
+        let response = fx.script(Method::GET, "/api/clients/app").await.await;
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(
             response.json::<Value>(),
@@ -1567,7 +1585,7 @@ mod tests {
         fx.store_publisher("other").await;
         let id = fx.publishers("app").await[0].id;
 
-        let response = fx.script(Method::GET, "/api/clients/app").await;
+        let response = fx.script(Method::GET, "/api/clients/app").await.await;
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(
             response.json::<Value>()["trusted_publishers"],
@@ -1585,7 +1603,7 @@ mod tests {
     async fn inspecting_an_unknown_client_is_404() {
         let fx = Fixture::new().await;
 
-        let response = fx.script(Method::GET, "/api/clients/ghost").await;
+        let response = fx.script(Method::GET, "/api/clients/ghost").await.await;
 
         assert_error(&response, StatusCode::NOT_FOUND);
     }
@@ -1595,7 +1613,7 @@ mod tests {
     async fn the_unknown_client_error_is_a_code_not_a_sentence() {
         let fx = Fixture::new().await;
 
-        let response = fx.script(Method::GET, "/api/clients/ghost").await;
+        let response = fx.script(Method::GET, "/api/clients/ghost").await.await;
 
         let body: Value = response.json();
         let code = body["error"].as_str().expect("an error");
@@ -1616,7 +1634,7 @@ mod tests {
         fx.confidential("kept").await;
         fx.store_publisher("app").await;
 
-        let response = fx.script(Method::DELETE, "/api/clients/app").await;
+        let response = fx.script(Method::DELETE, "/api/clients/app").await.await;
 
         assert_eq!(response.status_code(), StatusCode::NO_CONTENT);
         assert_eq!(response.text(), "");
@@ -1624,7 +1642,7 @@ mod tests {
         assert!(fx.stored("kept").await.is_some());
         let publishers = fx.app.state.db.trusted_publishers().for_client("app").await;
         assert!(publishers.expect("list publishers").is_empty());
-        let inspect = fx.script(Method::GET, "/api/clients/app").await;
+        let inspect = fx.script(Method::GET, "/api/clients/app").await.await;
         assert_error(&inspect, StatusCode::NOT_FOUND);
     }
 
@@ -1641,7 +1659,7 @@ mod tests {
                 .expect("grant");
         }
 
-        let response = fx.script(Method::DELETE, "/api/clients/app").await;
+        let response = fx.script(Method::DELETE, "/api/clients/app").await.await;
 
         assert_eq!(response.status_code(), StatusCode::NO_CONTENT);
         let left = authorizations.list(account.id).await.expect("list");
@@ -1656,7 +1674,7 @@ mod tests {
         // Also puts the client in the server's cache.
         assert!(fx.accepts_secret("app", &secret).await);
 
-        fx.script(Method::DELETE, "/api/clients/app").await;
+        fx.script(Method::DELETE, "/api/clients/app").await.await;
 
         assert!(!fx.accepts_secret("app", &secret).await);
     }
@@ -1665,7 +1683,7 @@ mod tests {
     async fn deleting_an_unknown_client_is_404() {
         let fx = Fixture::new().await;
 
-        let response = fx.script(Method::DELETE, "/api/clients/ghost").await;
+        let response = fx.script(Method::DELETE, "/api/clients/ghost").await.await;
 
         assert_error(&response, StatusCode::NOT_FOUND);
     }
@@ -1679,7 +1697,10 @@ mod tests {
         let fx = Fixture::new().await;
         let old = fx.confidential("app").await;
 
-        let response = fx.script(Method::POST, "/api/clients/app/secret").await;
+        let response = fx
+            .script(Method::POST, "/api/clients/app/secret")
+            .await
+            .await;
 
         assert_eq!(response.status_code(), StatusCode::OK);
         let body: Value = response.json();
@@ -1691,7 +1712,7 @@ mod tests {
         assert!(client.verify_secret(new));
         assert!(!client.verify_secret(&old));
 
-        let inspect = fx.script(Method::GET, "/api/clients/app").await;
+        let inspect = fx.script(Method::GET, "/api/clients/app").await.await;
         assert!(!inspect.text().contains(new), "the secret is shown again");
     }
 
@@ -1701,7 +1722,10 @@ mod tests {
         let old = fx.confidential("app").await;
         assert!(fx.accepts_secret("app", &old).await);
 
-        let response = fx.script(Method::POST, "/api/clients/app/secret").await;
+        let response = fx
+            .script(Method::POST, "/api/clients/app/secret")
+            .await
+            .await;
         let body: Value = response.json();
         let new = body["client_secret"].as_str().expect("a secret");
 
@@ -1720,7 +1744,10 @@ mod tests {
         let fx = Fixture::new().await;
         fx.public("spa").await;
 
-        let response = fx.script(Method::POST, "/api/clients/spa/secret").await;
+        let response = fx
+            .script(Method::POST, "/api/clients/spa/secret")
+            .await
+            .await;
 
         let error = assert_error(&response, StatusCode::BAD_REQUEST);
         assert!(error.get("client_secret").is_none());
@@ -1731,7 +1758,10 @@ mod tests {
     async fn rotating_an_unknown_clients_secret_is_404() {
         let fx = Fixture::new().await;
 
-        let response = fx.script(Method::POST, "/api/clients/ghost/secret").await;
+        let response = fx
+            .script(Method::POST, "/api/clients/ghost/secret")
+            .await
+            .await;
 
         assert_error(&response, StatusCode::NOT_FOUND);
     }
@@ -1747,7 +1777,7 @@ mod tests {
         fx.public("other").await;
         let path = "/api/clients/app/trusted-publishers";
 
-        let empty = fx.script(Method::GET, path).await;
+        let empty = fx.script(Method::GET, path).await.await;
         assert_eq!(empty.status_code(), StatusCode::OK);
         assert_eq!(empty.json::<Value>(), json!([]));
 
@@ -1755,7 +1785,7 @@ mod tests {
         fx.store_publisher("other").await;
         let id = fx.publishers("app").await[0].id;
 
-        let response = fx.script(Method::GET, path).await;
+        let response = fx.script(Method::GET, path).await.await;
 
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(
@@ -1776,6 +1806,7 @@ mod tests {
 
         let response = fx
             .script(Method::GET, "/api/clients/ghost/trusted-publishers")
+            .await
             .await;
 
         let error = assert_error(&response, StatusCode::NOT_FOUND);
@@ -1801,6 +1832,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
             .json(&body)
             .await;
 
@@ -1813,7 +1845,11 @@ mod tests {
         let fx = publisher_fixture().await;
         let path = "/api/clients/app/trusted-publishers";
 
-        let response = fx.script(Method::POST, path).json(&new_publisher()).await;
+        let response = fx
+            .script(Method::POST, path)
+            .await
+            .json(&new_publisher())
+            .await;
 
         assert_eq!(
             response.status_code(),
@@ -1844,7 +1880,7 @@ mod tests {
                 "lifetime": 600,
             })
         );
-        let listed = fx.script(Method::GET, path).await;
+        let listed = fx.script(Method::GET, path).await.await;
         assert_eq!(listed.json::<Value>(), json!([created]));
     }
 
@@ -1856,6 +1892,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
             .json(&body)
             .await;
 
@@ -1877,6 +1914,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
             .json(&body)
             .await;
 
@@ -1891,6 +1929,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients/ghost/trusted-publishers")
+            .await
             .json(&new_publisher())
             .await;
 
@@ -1924,6 +1963,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
             .json(&new_publisher())
             .await;
 
@@ -1995,7 +2035,7 @@ mod tests {
         let fx = target_fixture().await;
         let before = format!("{:?}", fx.target().await);
 
-        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+        let response = fx.script(Method::PUT, TARGET_PATH).await.json(&body).await;
 
         assert_error(&response, StatusCode::BAD_REQUEST);
         assert_eq!(format!("{:?}", fx.target().await), before, "{body}");
@@ -2005,7 +2045,7 @@ mod tests {
     async fn inspecting_a_publisher_shows_its_settings() {
         let fx = target_fixture().await;
 
-        let response = fx.script(Method::GET, TARGET_PATH).await;
+        let response = fx.script(Method::GET, TARGET_PATH).await.await;
 
         assert_eq!(response.status_code(), StatusCode::OK);
         assert_eq!(
@@ -2039,6 +2079,7 @@ mod tests {
             ] {
                 let response = fx
                     .script(method.clone(), &format!("{path}{suffix}"))
+                    .await
                     .json(&publisher_change())
                     .await;
 
@@ -2068,6 +2109,7 @@ mod tests {
         ] {
             let response = fx
                 .script(method.clone(), &path)
+                .await
                 .json(&publisher_change())
                 .await;
 
@@ -2083,6 +2125,7 @@ mod tests {
 
         let response = fx
             .script(Method::PUT, TARGET_PATH)
+            .await
             .json(&publisher_change())
             .await;
 
@@ -2100,7 +2143,7 @@ mod tests {
             "lifetime": 300,
         });
         assert_eq!(response.json::<Value>(), expected);
-        let inspect = fx.script(Method::GET, TARGET_PATH).await;
+        let inspect = fx.script(Method::GET, TARGET_PATH).await.await;
         assert_eq!(inspect.json::<Value>(), expected);
         assert_eq!(fx.target().await.expect("stored").created_at, created_at);
     }
@@ -2109,9 +2152,17 @@ mod tests {
     #[tokio::test]
     async fn putting_back_what_was_inspected_changes_nothing() {
         let fx = target_fixture().await;
-        let current = fx.script(Method::GET, TARGET_PATH).await.json::<Value>();
+        let current = fx
+            .script(Method::GET, TARGET_PATH)
+            .await
+            .await
+            .json::<Value>();
 
-        let response = fx.script(Method::PUT, TARGET_PATH).json(&current).await;
+        let response = fx
+            .script(Method::PUT, TARGET_PATH)
+            .await
+            .json(&current)
+            .await;
 
         assert_eq!(
             response.status_code(),
@@ -2128,7 +2179,7 @@ mod tests {
         let mut body = publisher_change();
         body["claims"] = json!([{ "key": "repository", "value": "me/moved" }]);
 
-        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+        let response = fx.script(Method::PUT, TARGET_PATH).await.json(&body).await;
 
         assert_eq!(
             response.status_code(),
@@ -2174,7 +2225,7 @@ mod tests {
         let mut body = publisher_change();
         body["issuer"] = "github".into();
 
-        let response = fx.script(Method::PUT, TARGET_PATH).json(&body).await;
+        let response = fx.script(Method::PUT, TARGET_PATH).await.json(&body).await;
 
         assert_error(&response, StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -2225,7 +2276,7 @@ mod tests {
         let fx = target_fixture().await;
         fx.store_publisher("app").await;
 
-        let response = fx.script(Method::DELETE, TARGET_PATH).await;
+        let response = fx.script(Method::DELETE, TARGET_PATH).await.await;
 
         assert_eq!(
             response.status_code(),
@@ -2237,7 +2288,7 @@ mod tests {
         assert!(fx.target().await.is_none());
         assert_eq!(fx.publishers("app").await.len(), 1);
         assert!(fx.stored("app").await.is_some());
-        let again = fx.script(Method::DELETE, TARGET_PATH).await;
+        let again = fx.script(Method::DELETE, TARGET_PATH).await.await;
         assert_error(&again, StatusCode::NOT_FOUND);
     }
 
@@ -2254,7 +2305,7 @@ mod tests {
     async fn activity(fx: &Fixture) -> Vec<Value> {
         let mut histories = Vec::new();
         for path in ACTIVITY {
-            let response = fx.script(Method::GET, path).await;
+            let response = fx.script(Method::GET, path).await.await;
             assert_eq!(response.status_code(), StatusCode::OK, "{path}");
             histories.push(response.json::<Vec<Value>>());
         }
@@ -2274,7 +2325,7 @@ mod tests {
         let fx = publisher_fixture().await;
         let path = format!("/api/trusted-publishers/{}/activity", Uuid::now_v7());
 
-        let response = fx.script(Method::GET, &path).await;
+        let response = fx.script(Method::GET, &path).await.await;
 
         assert_error(&response, StatusCode::NOT_FOUND);
     }

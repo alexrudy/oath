@@ -954,15 +954,17 @@ mod tests {
             Self { app, server }
         }
 
-        fn token(&self, subject: &str, audience: &str, scope: &str) -> String {
+        async fn token(&self, subject: &str, audience: &str, scope: &str) -> String {
             self.app
                 .state
                 .token_manager
                 .generate_token_pair(
+                    &self.app.state.db,
                     subject.into(),
                     audience.into(),
                     Some(scope.parse().expect("valid scope")),
                 )
+                .await
                 .expect("sign tokens")
                 .access_token
                 .revealed()
@@ -970,8 +972,8 @@ mod tests {
         }
 
         /// A request from a local script, holding the scope these endpoints need.
-        fn script(&self, method: Method, path: &str) -> TestRequest {
-            let token = self.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, SCOPE);
+        async fn script(&self, method: Method, path: &str) -> TestRequest {
+            let token = self.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, SCOPE).await;
             self.server.method(method, path).authorization_bearer(token)
         }
 
@@ -1107,7 +1109,7 @@ mod tests {
     async fn administration_is_refused_to_a_users_token_whatever_its_scope() {
         let fx = Fixture::new().await;
         let admin = fx.account(ROOT, true).await;
-        let token = fx.token(&admin.id.to_string(), "app", SCOPE);
+        let token = fx.token(&admin.id.to_string(), "app", SCOPE).await;
 
         assert_all_refused(&fx, http::StatusCode::FORBIDDEN, |r| {
             r.authorization_bearer(&token)
@@ -1118,7 +1120,9 @@ mod tests {
     #[tokio::test]
     async fn administration_needs_the_accounts_scope() {
         let fx = Fixture::new().await;
-        let token = fx.token(LOCAL_SUBJECT, LOCAL_AUDIENCE, "bastion:admin:clients");
+        let token = fx
+            .token(LOCAL_SUBJECT, LOCAL_AUDIENCE, "bastion:admin:clients")
+            .await;
 
         assert_all_refused(&fx, http::StatusCode::FORBIDDEN, |r| {
             r.authorization_bearer(&token)
@@ -1134,7 +1138,7 @@ mod tests {
         let target = fx.account("target@example.com", false).await;
 
         for (method, path, body, status) in endpoints(target.id) {
-            let mut request = fx.script(method, &path);
+            let mut request = fx.script(method, &path).await;
             if let Some(body) = body {
                 request = request.json(&body);
             }
@@ -1183,7 +1187,7 @@ mod tests {
         let fx = Fixture::new().await;
 
         for (method, path, body, _) in endpoints(AccountId::generate()).into_iter().skip(2) {
-            let mut request = fx.script(method, &path);
+            let mut request = fx.script(method, &path).await;
             if let Some(body) = body {
                 request = request.json(&body);
             }
@@ -1200,6 +1204,7 @@ mod tests {
             let path = path.replace(&id.to_string(), "nonsense");
             let response = fx
                 .script(method, &path)
+                .await
                 .json(&json!({ "credential": "passkey" }))
                 .await;
             assert_error(&response, http::StatusCode::BAD_REQUEST, "invalid_request");
@@ -1214,6 +1219,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/accounts")
+            .await
             .json(&json!({ "email": " New@Example.com " }))
             .await;
 
@@ -1246,6 +1252,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/accounts")
+            .await
             .json(&json!({ "email": "new@example.com" }))
             .await;
 
@@ -1259,6 +1266,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/accounts")
+            .await
             .json(&json!({ "email": "new@example.com", "notify": false }))
             .await;
 
@@ -1274,6 +1282,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, "/api/accounts")
+            .await
             .json(&json!({ "email": ROOT, "admin": true }))
             .await;
 
@@ -1293,6 +1302,7 @@ mod tests {
         for admin in [false, true] {
             let response = fx
                 .script(Method::POST, "/api/accounts")
+                .await
                 .json(&json!({ "email": "Taken@Example.com", "admin": admin }))
                 .await;
             assert_error(&response, http::StatusCode::CONFLICT, "conflict");
@@ -1313,7 +1323,11 @@ mod tests {
             json!({ "email": "two words@example.com" }),
             json!({ "email": "a@example.com", "admin": "yes" }),
         ] {
-            let response = fx.script(Method::POST, "/api/accounts").json(&body).await;
+            let response = fx
+                .script(Method::POST, "/api/accounts")
+                .await
+                .json(&body)
+                .await;
             assert_error(&response, http::StatusCode::BAD_REQUEST, "invalid_request");
         }
     }
@@ -1336,7 +1350,7 @@ mod tests {
             })
         };
 
-        let list = fx.script(Method::GET, "/api/accounts").await;
+        let list = fx.script(Method::GET, "/api/accounts").await.await;
         assert_status(&list, http::StatusCode::OK);
         assert_eq!(
             list.json::<Value>(),
@@ -1345,6 +1359,7 @@ mod tests {
 
         let one = fx
             .script(Method::GET, &format!("/api/accounts/{}", bob.id))
+            .await
             .await;
         assert_status(&one, http::StatusCode::OK);
         assert_eq!(one.json::<Value>(), expected(&bob));
@@ -1362,13 +1377,16 @@ mod tests {
             .expect("a secret");
         let account = fx.account("someone@example.com", false).await;
         fx.sign_in("someone@example.com").await;
-        let token = fx.token(&account.id.to_string(), "app", "openid");
+        let token = fx.token(&account.id.to_string(), "app", "openid").await;
         let path = format!("/api/accounts/{}", account.id);
 
         for (action, works) in [("disable", false), ("enable", true)] {
             // Twice, since asking again for the same state is fine.
             for _ in 0..2 {
-                let response = fx.script(Method::POST, &format!("{path}/{action}")).await;
+                let response = fx
+                    .script(Method::POST, &format!("{path}/{action}"))
+                    .await
+                    .await;
                 assert_status(&response, http::StatusCode::NO_CONTENT);
             }
 
@@ -1411,7 +1429,7 @@ mod tests {
         for (action, admin) in [("promote", true), ("demote", false)] {
             let path = format!("/api/accounts/{}/{action}", account.id);
             assert_status(
-                &fx.script(Method::POST, &path).await,
+                &fx.script(Method::POST, &path).await.await,
                 http::StatusCode::NO_CONTENT,
             );
             assert_eq!(fx.stored(account.id).await.expect("stored").admin, admin);
@@ -1433,7 +1451,7 @@ mod tests {
             (Method::POST, format!("{path}/disable")),
             (Method::DELETE, path.clone()),
         ] {
-            let response = fx.script(method, &path).await;
+            let response = fx.script(method, &path).await.await;
             assert_error(&response, http::StatusCode::CONFLICT, "conflict");
         }
 
@@ -1442,8 +1460,11 @@ mod tests {
 
         // With a second one, it can.
         let enable = format!("/api/accounts/{}/enable", other.id);
-        fx.script(Method::POST, &enable).await;
-        let demoted = fx.script(Method::POST, &format!("{path}/demote")).await;
+        fx.script(Method::POST, &enable).await.await;
+        let demoted = fx
+            .script(Method::POST, &format!("{path}/demote"))
+            .await
+            .await;
         assert_status(&demoted, http::StatusCode::NO_CONTENT);
     }
 
@@ -1464,11 +1485,11 @@ mod tests {
             .grant(account.id, "app", &Default::default())
             .await
             .expect("grant");
-        let token = fx.token(&account.id.to_string(), "app", "openid");
+        let token = fx.token(&account.id.to_string(), "app", "openid").await;
         assert!(introspects_active(&fx, &secret, &token).await);
         let path = format!("/api/accounts/{}", account.id);
 
-        let response = fx.script(Method::DELETE, &path).await;
+        let response = fx.script(Method::DELETE, &path).await.await;
 
         assert_status(&response, http::StatusCode::NO_CONTENT);
         assert_eq!(response.text(), "");
@@ -1476,7 +1497,7 @@ mod tests {
         assert!(fx.stored(kept.id).await.is_some());
         assert!(authorizations.list(account.id).await.unwrap().is_empty());
         assert!(!introspects_active(&fx, &secret, &token).await);
-        let again = fx.script(Method::DELETE, &path).await;
+        let again = fx.script(Method::DELETE, &path).await.await;
         assert_error(&again, http::StatusCode::NOT_FOUND, "not_found");
     }
 
@@ -1490,6 +1511,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, &path)
+            .await
             .json(&json!({ "credential": "password" }))
             .await;
 
@@ -1513,6 +1535,7 @@ mod tests {
 
         let response = fx
             .script(Method::POST, &path)
+            .await
             .json(&json!({ "credential": "passkey", "notify": false }))
             .await;
 
@@ -1533,7 +1556,7 @@ mod tests {
             json!({ "credential": "totp" }),
             json!({ "credential": "password" }),
         ] {
-            let response = fx.script(Method::POST, &path).json(&body).await;
+            let response = fx.script(Method::POST, &path).await.json(&body).await;
             assert_error(&response, http::StatusCode::BAD_REQUEST, "invalid_request");
         }
 

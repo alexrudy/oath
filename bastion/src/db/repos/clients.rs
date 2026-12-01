@@ -1,4 +1,5 @@
 use crate::db::entities::{AuthorizationRow, OAuthClientRow, TrustedPublisherRow, TrustedTokenRow};
+use crate::db::repos::tokens;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
 use crate::models::OAuthClient;
@@ -113,7 +114,8 @@ impl<'a> Clients<'a> {
         Ok(())
     }
 
-    /// Unregister the client and revoke every user's authorization of it.
+    /// Unregister the client, revoking every user's authorization of it and every
+    /// token issued for it.
     /// Returns whether the client existed.
     ///
     /// Authorizations and trusted publishers go with the client: otherwise
@@ -135,6 +137,7 @@ impl<'a> Clients<'a> {
             .delete()
             .exec(&mut tx)
             .await?;
+        tokens::revoke_client(&mut tx, client_id).await?;
 
         // Publishers mint tokens for the client, so they go with it, along with
         // the record of the tokens they handled.
