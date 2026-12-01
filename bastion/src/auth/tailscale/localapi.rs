@@ -1,11 +1,12 @@
 //! A client of the `tailscaled` LocalAPI, for the one question we ask it.
 //!
-//! The LocalAPI is HTTP over a unix socket, which only the local machine can reach. It
-//! expects a `Host` of `local-tailscaled.sock`, and no `Origin` or `Referer`, whatever the
-//! transport.
+//! The LocalAPI is HTTP, over a unix socket or (for the macOS apps) a port of `127.0.0.1`
+//! with a token, which only the local machine can reach. It expects a `Host` of
+//! `local-tailscaled.sock`, and no `Origin` or `Referer`, whatever the transport.
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use http::{Method, Request, StatusCode, header};
@@ -15,7 +16,9 @@ use hyperdriver::client::SharedClientService;
 use hyperdriver::client::conn::transport::unix::StaticAddressUnixTransport;
 use hyperdriver::stream::unix::UnixStream;
 
+use super::macos::{Credentials, Discovery, NotFound};
 use super::whois::{Identity, Refused, WhoIsResponse};
+use crate::config::{TailscaleConfig, TailscaleTransport};
 
 /// The `Host` that LocalAPI accepts.
 const HOST: &str = "local-tailscaled.sock";
@@ -34,6 +37,10 @@ pub enum LocalApiError {
     #[error("tailscaled is unavailable: {0}")]
     Unavailable(String),
 
+    /// `tailscaled` did not accept our credentials.
+    #[error("tailscaled refused our credentials ({0})")]
+    Unauthorized(StatusCode),
+
     /// `tailscaled` does not know the address: it is not a tailnet address.
     #[error("tailscaled knows nothing of {0}")]
     Unknown(IpAddr),
@@ -47,10 +54,27 @@ pub enum LocalApiError {
     Refused(#[from] Refused),
 }
 
+/// Where requests go.
+#[derive(Clone)]
+enum Target {
+    /// A unix socket, which the transport of the client already knows.
+    Socket,
+
+    /// A macOS app: a port and a token, which change when the app restarts.
+    App(Arc<App>),
+}
+
+struct App {
+    discovery: Discovery,
+    /// What was found last. Looked up again when it stops working.
+    credentials: Mutex<Option<Credentials>>,
+}
+
 /// A connection to the LocalAPI.
 #[derive(Clone)]
 pub struct LocalApi {
     client: SharedClientService<Body, Body>,
+    target: Target,
 }
 
 impl std::fmt::Debug for LocalApi {
@@ -60,24 +84,69 @@ impl std::fmt::Debug for LocalApi {
 }
 
 impl LocalApi {
+    /// The LocalAPI the configuration names.
+    pub fn new(config: &TailscaleConfig) -> Self {
+        match config.transport {
+            TailscaleTransport::Socket => Self::unix(&config.socket),
+            TailscaleTransport::Macos => Self::app(Discovery::default()),
+        }
+    }
+
     /// The LocalAPI at a unix socket.
     pub fn unix(socket: &Path) -> Self {
         let client = hyperdriver::Client::builder()
             .with_transport(StaticAddressUnixTransport::<UnixStream>::new(socket))
             .with_auto_http()
             .build_service();
-        Self { client }
+        Self {
+            client,
+            target: Target::Socket,
+        }
+    }
+
+    fn app(discovery: Discovery) -> Self {
+        Self {
+            client: hyperdriver::Client::build_tcp_http().build_service(),
+            target: Target::App(Arc::new(App {
+                discovery,
+                credentials: Mutex::new(None),
+            })),
+        }
     }
 
     /// The person at a tailnet address.
     #[tracing::instrument(skip(self))]
     pub async fn who_is(&self, address: IpAddr) -> Result<Identity, LocalApiError> {
+        let result = self.ask(address, false).await;
+        // An app's port and token change when it restarts: look again, once.
+        match (&self.target, &result) {
+            (
+                Target::App(_),
+                Err(LocalApiError::Unavailable(_) | LocalApiError::Unauthorized(_)),
+            ) => {
+                tracing::debug!("The Tailscale app did not answer; looking for it again");
+                self.ask(address, true).await
+            }
+            _ => result,
+        }
+    }
+
+    async fn ask(&self, address: IpAddr, rediscover: bool) -> Result<Identity, LocalApiError> {
         let request = Request::builder()
             .method(Method::GET)
-            .uri(format!("http://{HOST}/localapi/v0/whois?addr={address}"))
-            .header(header::HOST, HOST)
-            .body(Body::empty())
-            .map_err(|error| LocalApiError::Unexpected(error.to_string()))?;
+            .header(header::HOST, HOST);
+        let path = format!("/localapi/v0/whois?addr={address}");
+        let request = match &self.target {
+            Target::Socket => request.uri(format!("http://{HOST}{path}")),
+            Target::App(app) => {
+                let credentials = app.credentials(rediscover).await?;
+                request
+                    .uri(format!("http://127.0.0.1:{}{path}", credentials.port))
+                    .header(header::AUTHORIZATION, credentials.authorization())
+            }
+        }
+        .body(Body::empty())
+        .map_err(|error| LocalApiError::Unexpected(error.to_string()))?;
 
         let (status, body) = tokio::time::timeout(TIMEOUT, self.send(request))
             .await
@@ -86,6 +155,9 @@ impl LocalApi {
         match status {
             StatusCode::OK => {}
             StatusCode::NOT_FOUND => return Err(LocalApiError::Unknown(address)),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                return Err(LocalApiError::Unauthorized(status));
+            }
             status => return Err(LocalApiError::Unexpected(status.to_string())),
         }
 
@@ -116,8 +188,26 @@ impl LocalApi {
     }
 }
 
+impl App {
+    /// The port and token to use: what was found before, unless `rediscover`.
+    async fn credentials(&self, rediscover: bool) -> Result<Credentials, LocalApiError> {
+        if !rediscover && let Some(found) = self.credentials.lock().expect("not poisoned").clone() {
+            return Ok(found);
+        }
+        let found = self
+            .discovery
+            .find()
+            .await
+            .map_err(|error: NotFound| LocalApiError::Unavailable(error.to_string()))?;
+        *self.credentials.lock().expect("not poisoned") = Some(found.clone());
+        Ok(found)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use axum::Router;
     use axum::extract::Query;
     use axum::http::HeaderMap;
@@ -130,12 +220,10 @@ mod tests {
 
     const ALICE: &str = "100.64.0.1";
 
-    /// A LocalAPI that knows `ALICE`, and a tagged server at `100.64.0.2`, and insists on
-    /// the host LocalAPI does.
-    async fn serve(dir: &Path) -> LocalApi {
-        let path = dir.join("tailscaled.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        let app = Router::new().route(
+    /// The LocalAPI as `tailscaled` serves it: it knows `ALICE`, and a tagged server at
+    /// `100.64.0.2`, and insists on the host LocalAPI does.
+    fn whois() -> Router {
+        Router::new().route(
             "/localapi/v0/whois",
             get(
                 |headers: HeaderMap,
@@ -169,8 +257,13 @@ mod tests {
                     .into_response()
                 },
             ),
-        );
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        )
+    }
+
+    async fn serve(dir: &Path) -> LocalApi {
+        let path = dir.join("tailscaled.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move { axum::serve(listener, whois()).await });
         LocalApi::unix(&path)
     }
 
@@ -221,5 +314,95 @@ mod tests {
             api.who_is(ALICE.parse().unwrap()).await,
             Err(LocalApiError::Unavailable(_))
         ));
+    }
+
+    /// An app's LocalAPI: a port of `127.0.0.1` that wants a token, which is read through
+    /// `token` so that a test can change it as a restarted app would.
+    async fn serve_app(token: Arc<Mutex<String>>) -> (u16, tokio::task::JoinHandle<()>) {
+        use axum::extract::Request;
+        use axum::middleware::{self, Next};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = whois().layer(middleware::from_fn(move |request: Request, next: Next| {
+            let token = token.clone();
+            async move {
+                let expected = Credentials::new(0, token.lock().unwrap().clone()).authorization();
+                match request.headers().get(header::AUTHORIZATION) {
+                    Some(given) if given.as_bytes() == expected.as_bytes() => {
+                        next.run(request).await
+                    }
+                    Some(_) => (StatusCode::FORBIDDEN, "bad password").into_response(),
+                    None => (StatusCode::UNAUTHORIZED, "auth required").into_response(),
+                }
+            }
+        }));
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (port, task)
+    }
+
+    /// What the standalone app writes for `port` and `token`.
+    fn write_app_files(dir: &Path, port: u16, token: &str) {
+        let _ = std::fs::remove_file(dir.join("ipnport"));
+        std::os::unix::fs::symlink(port.to_string(), dir.join("ipnport")).unwrap();
+        std::fs::write(dir.join(format!("sameuserproof-{port}")), token).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_app_is_found_by_its_files_and_asked_with_its_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = Arc::new(Mutex::new("feedface".to_owned()));
+        let (port, _server) = serve_app(token).await;
+        write_app_files(dir.path(), port, "feedface");
+        let api = LocalApi::app(Discovery::in_directory(dir.path()));
+
+        let identity = api.who_is(ALICE.parse().unwrap()).await.unwrap();
+
+        assert_eq!(identity.user, 42);
+    }
+
+    #[tokio::test]
+    async fn an_app_which_restarted_is_found_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = Arc::new(Mutex::new("feedface".to_owned()));
+        let (port, _server) = serve_app(token.clone()).await;
+        write_app_files(dir.path(), port, "feedface");
+        let api = LocalApi::app(Discovery::in_directory(dir.path()));
+        api.who_is(ALICE.parse().unwrap()).await.unwrap();
+
+        // A new token, as a restarted app has, on a new port.
+        *token.lock().unwrap() = "0badc0de".to_owned();
+        let (port, _restarted) = serve_app(token).await;
+        write_app_files(dir.path(), port, "0badc0de");
+
+        let identity = api.who_is(ALICE.parse().unwrap()).await.unwrap();
+        assert_eq!(identity.user, 42);
+    }
+
+    #[tokio::test]
+    async fn an_app_which_refuses_our_token_is_asked_once_more_and_then_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = Arc::new(Mutex::new("feedface".to_owned()));
+        let (port, _server) = serve_app(token).await;
+        write_app_files(dir.path(), port, "wrong");
+        let api = LocalApi::app(Discovery::in_directory(dir.path()));
+
+        let error = api.who_is(ALICE.parse().unwrap()).await.unwrap_err();
+
+        assert!(matches!(error, LocalApiError::Unauthorized(_)), "{error}");
+        assert!(!error.to_string().contains("wrong"));
+    }
+
+    #[tokio::test]
+    async fn no_app_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = LocalApi::app(Discovery::in_directory(dir.path()));
+
+        let error = api.who_is(ALICE.parse().unwrap()).await.unwrap_err();
+
+        assert!(matches!(error, LocalApiError::Unavailable(_)), "{error}");
+        assert!(error.to_string().contains("Standalone app"), "{error}");
     }
 }

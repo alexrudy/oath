@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod localapi;
+mod macos;
 mod whois;
 
 #[allow(unused_imports)]

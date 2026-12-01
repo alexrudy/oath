@@ -539,7 +539,10 @@ pub struct TailscaleConfig {
     /// Whether a person can sign in with Tailscale. Off by default.
     pub enabled: bool,
 
-    /// The unix socket of the local `tailscaled`.
+    /// How to reach the local Tailscale.
+    pub transport: TailscaleTransport,
+
+    /// The unix socket of the local `tailscaled`, for `transport = "socket"`.
     pub socket: PathBuf,
 
     /// The tailnets whose people may sign in, such as `example.ts.net`. There is no default,
@@ -558,11 +561,25 @@ impl Default for TailscaleConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            transport: TailscaleTransport::default(),
             socket: PathBuf::from("/var/run/tailscale/tailscaled.sock"),
             allowed_tailnets: Vec::new(),
             client_addr: ClientAddrConfig::default(),
         }
     }
+}
+
+/// How to reach the local Tailscale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TailscaleTransport {
+    /// A unix socket: `tailscaled` on Linux, or the open-source one on macOS.
+    #[default]
+    Socket,
+
+    /// A macOS app, which serves the LocalAPI on a port of `127.0.0.1` with a token. Both the
+    /// App Store app and the standalone app are tried, in that order.
+    Macos,
 }
 
 impl TailscaleConfig {
@@ -659,6 +676,15 @@ mod tests {
         let ours: TailscaleConfig =
             parse("enabled = true\nallowed_tailnets = [\"example.ts.net\"]");
         assert!(ours.validate().is_ok());
+    }
+
+    #[test]
+    fn tailscale_is_reached_by_socket_unless_it_says_macos() {
+        let default: TailscaleConfig = parse("");
+        assert_eq!(default.transport, TailscaleTransport::Socket);
+
+        let mac: TailscaleConfig = parse("transport = \"macos\"");
+        assert_eq!(mac.transport, TailscaleTransport::Macos);
     }
 
     #[test]

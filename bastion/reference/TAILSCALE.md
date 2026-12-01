@@ -130,8 +130,9 @@ The `lsof` step in 1 is the fragile one: it parses a file name that Tailscale do
 as a contract. We contain it:
 
 - One function does the discovery, returning a port and a token, with the parsing tested against
-  recorded `lsof` output. If Tailscale changes the name, that function and its test are all
-  that change.
+  `lsof` output written in the shape Tailscale's client looks for. It has **not** been
+  checked against a real App Store app: replace it with a recording when there is one. If
+  Tailscale changes the name, that function and its test are all that change.
 - The `lsof` path is `/usr/sbin/lsof`, not looked up on `PATH`, and it is run with no shell.
   The token is a credential: it is never logged, and the port is logged only at debug.
 - `lsof -u<uid>` finds only the app of the user Bastion runs as. Bastion running as a

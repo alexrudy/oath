@@ -531,6 +531,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.10.4",
  "rust-embed",
+ "rustix",
  "rustls",
  "secret",
  "serde",
