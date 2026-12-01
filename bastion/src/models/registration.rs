@@ -37,6 +37,11 @@ pub enum RegistrationMode {
         account: AccountId,
         code_hash: Option<PasswordHash>,
     },
+    /// A signed-in person setting the password on their own account. Unlike a
+    /// reset, this is not a recovery, so the account's API tokens survive it.
+    SetPassword {
+        account: AccountId,
+    },
 }
 
 /// A registration link for creating a new account
@@ -128,13 +133,18 @@ impl RegistrationLink {
         Self::with_mode(RegistrationMode::ResetPassword { account, code_hash }, ttl)
     }
 
+    pub fn set_password(account: AccountId, ttl: Duration) -> Self {
+        Self::with_mode(RegistrationMode::SetPassword { account }, ttl)
+    }
+
     /// The account this link creates or changes.
     pub fn account_id(&self) -> AccountId {
         match &self.registration {
             RegistrationMode::NewAccount { account, .. }
             | RegistrationMode::AddPasskey { account }
             | RegistrationMode::ResetPasskey { account, .. }
-            | RegistrationMode::ResetPassword { account, .. } => *account,
+            | RegistrationMode::ResetPassword { account, .. }
+            | RegistrationMode::SetPassword { account } => *account,
         }
     }
 

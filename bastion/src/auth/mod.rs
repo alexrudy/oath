@@ -3,6 +3,8 @@
 pub mod access;
 pub mod account;
 pub mod api;
+pub mod api_token_handlers;
+pub mod api_tokens;
 pub mod local;
 pub mod management;
 pub mod middleware;

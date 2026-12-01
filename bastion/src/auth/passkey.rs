@@ -60,8 +60,9 @@ fn account_with_passkey(
                 .filter(|account| account.id == *account_id)
                 .ok_or_else(|| missing_account(*account_id))?
         }
-        RegistrationMode::ResetPassword { account, .. } => {
-            tracing::error!(account_id = %account, "Reset password link used on passkey path");
+        RegistrationMode::ResetPassword { account, .. }
+        | RegistrationMode::SetPassword { account } => {
+            tracing::error!(account_id = %account, "Password link used on passkey path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(*account)
                 .ceremony_type(CeremonyType::Registration)
@@ -203,7 +204,8 @@ impl PasskeyManager {
             RegistrationMode::AddPasskey { account } => {
                 existing_account_email(db, *account).await?
             }
-            RegistrationMode::ResetPassword { account, .. } => {
+            RegistrationMode::ResetPassword { account, .. }
+            | RegistrationMode::SetPassword { account } => {
                 return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                     .account_id(*account)
                     .ceremony_type(CeremonyType::Registration)

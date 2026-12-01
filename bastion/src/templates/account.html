@@ -59,6 +59,10 @@
                 </div>
                 {% endif %}
 
+                {% if api_tokens %}
+                {% include "api-tokens-section.html" %}
+                {% endif %}
+
                 <hr>
 
                 <h5>Authorized Applications</h5>

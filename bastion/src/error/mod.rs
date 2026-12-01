@@ -43,7 +43,9 @@ impl Error {
             Error::Common(CommonError::InvalidRequest(_)) => StatusCode::BAD_REQUEST,
             Error::Common(CommonError::Csrf(_)) => StatusCode::BAD_REQUEST,
             Error::Common(CommonError::Unauthorized) => StatusCode::UNAUTHORIZED,
-            Error::Common(CommonError::Forbidden) => StatusCode::FORBIDDEN,
+            Error::Common(CommonError::Forbidden | CommonError::ReauthenticationRequired) => {
+                StatusCode::FORBIDDEN
+            }
             Error::Common(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -56,7 +58,9 @@ impl Error {
             Error::Common(CommonError::InvalidRequest(_)) => OAuthErrorCode::InvalidRequest,
             Error::Common(CommonError::Csrf(_)) => OAuthErrorCode::InvalidRequest,
             Error::Common(CommonError::Unauthorized) => OAuthErrorCode::AccessDenied,
-            Error::Common(CommonError::Forbidden) => OAuthErrorCode::AccessDenied,
+            Error::Common(CommonError::Forbidden | CommonError::ReauthenticationRequired) => {
+                OAuthErrorCode::AccessDenied
+            }
             Error::Common(_) => OAuthErrorCode::ServerError,
         }
     }
@@ -68,6 +72,9 @@ impl Error {
             Error::Auth(e) => e.kind().to_string().into(),
             Error::Common(CommonError::Unauthorized) => "Unauthorized".into(),
             Error::Common(CommonError::Forbidden) => "Forbidden".into(),
+            Error::Common(CommonError::ReauthenticationRequired) => {
+                "Sign out and sign in again to do this".into()
+            }
             Error::Common(CommonError::InvalidRequest(_)) => "Invalid Request".into(),
             Error::Common(CommonError::Csrf(_)) => "Invalid Request".into(),
             Error::Common(_) => "Server Error".into(),
@@ -100,6 +107,10 @@ impl Error {
 
     pub(crate) fn forbidden() -> Self {
         Error::Common(CommonError::Forbidden)
+    }
+
+    pub(crate) fn reauthentication_required() -> Self {
+        Error::Common(CommonError::ReauthenticationRequired)
     }
 
     pub(crate) fn internal(msg: impl Into<String>) -> Self {

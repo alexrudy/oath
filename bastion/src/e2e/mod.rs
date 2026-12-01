@@ -10,6 +10,7 @@ mod support;
 
 mod account;
 mod api_client;
+mod api_tokens;
 mod auth;
 mod authorize;
 mod bearer;

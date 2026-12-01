@@ -28,7 +28,7 @@ use crate::{auth::access::ClientsAdmin, server::AppState};
     get,
     path = "/clients",
     tag = "clients",
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "Every client", body = Vec<ClientInfo>),
         crate::openapi::AccessErrors,
@@ -95,7 +95,7 @@ async fn get_client_or_not_found(
     path = "/clients/{id}",
     tag = "clients",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The client", body = ClientDetails),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -143,7 +143,7 @@ pub async fn get_client_details(
     path = "/clients/{id}",
     tag = "clients",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 204, description = "Deleted"),
         (status = 400, description = "A session request which is not JSON", body = OAuthErrorResponse),
@@ -175,7 +175,7 @@ pub async fn delete_client(
     path = "/clients/{id}/secret",
     tag = "clients",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The new secret", body = RegisterClientResponse),
         (status = 400, description = "A public client has no secret", body = OAuthErrorResponse),
@@ -221,7 +221,7 @@ pub async fn rotate_client_secret(
     path = "/clients",
     tag = "clients",
     request_body = RegisterClientRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 201, description = "Registered", body = RegisterClientResponse),
         (status = 400, description = "The request is not valid, or the id is taken", body = OAuthErrorResponse),
@@ -266,7 +266,7 @@ pub async fn register_client(
     tag = "clients",
     params(("id" = String, Path, description = "Client id")),
     request_body = PutClientRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 201, description = "Registered", body = RegisterClientResponse),
         (status = 200, description = "Already registered. No secret is returned", body = RegisterClientResponse),
@@ -326,7 +326,7 @@ pub async fn register_client_idempotent(
     path = "/clients/{id}/trusted-publishers",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The publishers", body = Vec<PublisherDetail>),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -359,7 +359,7 @@ pub async fn list_publishers(
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
     request_body = CreatePublisherRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 201, description = "Created", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -421,7 +421,7 @@ pub async fn create_publisher(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The publisher", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -455,7 +455,7 @@ pub async fn get_publisher(
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
     request_body = PutPublisher,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The publisher as changed", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -524,7 +524,7 @@ pub async fn put_publisher(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 204, description = "Deleted"),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -571,7 +571,7 @@ impl From<TrustedToken> for TrustedTokenInfo {
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -613,7 +613,7 @@ pub async fn publisher_activity(
     path = "/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),

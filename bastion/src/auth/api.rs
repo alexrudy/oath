@@ -462,12 +462,13 @@ fn is_email(email: &str) -> bool {
 ///
 /// Creates a registration link for a new account. The account exists once the link
 /// is completed. The link is mailed to the address unless `notify` is false.
+/// An API token may not create an administrator.
 #[utoipa::path(
     post,
     path = "/accounts",
     tag = "accounts",
     request_body = CreateAccountRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 201, description = "The registration link", body = LinkResponse),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -478,10 +479,13 @@ fn is_email(email: &str) -> bool {
 #[tracing::instrument(skip_all)]
 pub async fn create_account_registration(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     body: Result<Json<CreateAccountRequest>, JsonRejection>,
 ) -> Result<Response> {
     let request = json_body(body)?;
+    if request.admin {
+        admin.refuse_api_token()?;
+    }
     let email = normalize_email(&request.email);
     if !is_email(&email) {
         return Err(Error::invalid_request("email is not an email address"));
@@ -516,7 +520,7 @@ pub async fn create_account_registration(
     get,
     path = "/accounts",
     tag = "accounts",
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 200, description = "Every account", body = Vec<AccountInfo>),
         crate::openapi::AccessErrors,
@@ -539,7 +543,7 @@ pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> R
     path = "/accounts/{id}",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 200, description = "The account", body = AccountInfo),
         (status = 400, description = "Not an account id", body = OAuthErrorResponse),
@@ -590,7 +594,7 @@ async fn change_account(
     path = "/accounts/{id}/enable",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 204, description = "Done"),
         (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
@@ -617,7 +621,7 @@ pub async fn enable_account(
     path = "/accounts/{id}/disable",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 204, description = "Done"),
         (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
@@ -638,6 +642,8 @@ pub async fn disable_account(
 }
 
 /// Make an account an administrator
+///
+/// An API token may not do this.
 #[utoipa::path(
     post,
     path = "/accounts/{id}/promote",
@@ -653,9 +659,10 @@ pub async fn disable_account(
 )]
 pub async fn promote_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
+    admin.refuse_api_token()?;
     change_account(&state, path, |account| account.admin = true).await
 }
 
@@ -665,7 +672,7 @@ pub async fn promote_account(
     path = "/accounts/{id}/demote",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 204, description = "Done"),
         (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
@@ -690,7 +697,7 @@ pub async fn demote_account(
     path = "/accounts/{id}",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 204, description = "Done"),
         (status = 400, description = "Not an account id, or a session request which is not JSON", body = OAuthErrorResponse),
@@ -713,14 +720,15 @@ pub async fn delete_account(
 /// Reset a credential
 ///
 /// Creates a link which replaces the account's passkey or password. The link is
-/// mailed to the account unless `notify` is false.
+/// mailed to the account unless `notify` is false. An API token may not reset an
+/// administrator.
 #[utoipa::path(
     post,
     path = "/accounts/{id}/reset",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
     request_body = ResetAccountRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
     responses(
         (status = 201, description = "The reset link", body = LinkResponse),
         (status = 400, description = "The request is not valid, or passwords are disabled", body = OAuthErrorResponse),
@@ -731,14 +739,18 @@ pub async fn delete_account(
 #[tracing::instrument(skip_all)]
 pub async fn reset_account_credential(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
     body: Result<Json<ResetAccountRequest>, JsonRejection>,
 ) -> Result<Response> {
     let id = path_params(path)?;
     let request = json_body(body)?;
-    if !state.db.accounts().exists(id).await? {
+    let Some(account) = state.db.accounts().get_by_id(id).await? else {
         return Ok(account_not_found());
+    };
+    // Whoever holds the link takes over the account.
+    if account.admin {
+        admin.refuse_api_token()?;
     }
 
     let manager = &state.registration_manager;

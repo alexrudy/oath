@@ -24,14 +24,15 @@ is the supported way to automate Bastion.
 
 ### Authentication
 
-Four kinds of caller exist. An endpoint accepts one or more of them.
+An endpoint accepts one or more of these kinds of caller.
 
 | Caller | Credential | Used for |
 |---|---|---|
-| **Session** | Encrypted `bastion-id` cookie, set at login | People using the web UI (and the JSON API from it) |
+| **Session** | Encrypted `bastion-id` cookie, set at login. Holds the account and the sign-in time, and is refused 48 hours after it | People using the web UI (and the JSON API from it) |
 | **Bearer: user** | `Authorization: Bearer <access token>`, `sub` is an account id | An OAuth client acting for the person who authorized it |
 | **Bearer: workload** | Same header, `sub` is `workload:{issuer}:{id}` | A trusted publisher's CI job |
 | **Bearer: local** | Same header, `sub` is `local:bootstrap`. Written to a file by the server when turned on (section 5) | A script on the same machine as Bastion, using the token file |
+| **Bearer: API token** | Same header, an opaque `bastion_api_...` value which an administrator created ([API_TOKENS.md](API_TOKENS.md)) | A script on another machine |
 | **Client** | HTTP Basic (`client_secret_basic`) or `client_id`/`client_secret` in the form body | An OAuth client acting as itself |
 
 Rules:
@@ -208,9 +209,12 @@ Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 
 ## 4. Administration
 
-Callers: an **administrator session**, or a **local** bearer token ([SCOPES.md](SCOPES.md))
-holding the scope in the table. A user bearer token, whatever its scope, is never accepted: the
-admin scopes cannot be granted to one.
+Callers: an **administrator session**, or a **local** bearer token or **API token**
+([SCOPES.md](SCOPES.md)) holding the scope in the table. A user bearer token, whatever its scope,
+is never accepted: the admin scopes cannot be granted to one.
+
+An API token may not create or take over an administrator: `POST /api/accounts` with
+`admin: true`, `.../promote`, and `.../reset` of an administrator are `403` for it.
 
 ### Clients
 
@@ -248,8 +252,24 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 | `DELETE /api/accounts/{id}` | Exists | `bastion:admin:accounts` | Deletes the account, its authorizations and its tokens. `204` |
 
 There is always an active administrator: demoting, disabling or deleting the last one is a `409`.
+Demoting, disabling or deleting an account, or completing a passkey or password reset, revokes its
+API tokens for good.
 A service which verifies access tokens offline, with the JWKS, accepts a disabled or deleted
 account's token until it expires. Introspection reports it inactive.
+
+### API tokens
+
+Specified in [API_TOKENS.md](API_TOKENS.md). Off unless `api_tokens.enabled`.
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/api-tokens` | Exists | Administrator **session**, signed in within 10 minutes. No bearer token | Body: `{ "name", "scope", "ttl"? }`, for the session's own account. `201` with `{ "id", "token", "scope", "expires_at" }`. The token is sent once |
+| `GET /api/api-tokens` | Exists | `bastion:admin:accounts` | Every token on record: `id`, `account`, `name`, `scope`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` |
+| `DELETE /api/api-tokens/{id}` | Exists | `bastion:admin:accounts` | Revoke. `204` |
+| `DELETE /api/api-tokens/current` | Exists | Any API token | A token revokes itself, whatever its scope. `204` |
+
+An administrator's own account page also lists, creates and revokes their tokens, and the CLI has
+`bastion api-token create`, `list` and `revoke`.
 
 ### Web equivalents (session only)
 
@@ -311,6 +331,7 @@ disagree, one of them is wrong.
 | Caller | May use |
 |---|---|
 | Anyone | Discovery, JWKS, `/health`, `GET /api/trusted-publishing/audience`, `/login`, registration pages, the token-exchange grant |
+| API token | Administration, as far as its scopes and the limits in section 4 allow, and revoking itself |
 | Browser session | The web UI, the API documentation, WebAuthn ceremonies, `/authorize`, self-service and (as an administrator) administration |
 | OAuth client (confidential) | `/api/oauth/token`, `introspect`, `revoke` |
 | OAuth client's user bearer | `userinfo` (`openid`), and self-service with `bastion:account` |

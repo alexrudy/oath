@@ -19,7 +19,7 @@ Scopes fall into three groups, by how a token comes to hold them.
 |---|---|---|
 | **Protocol** | The user, on the consent page, to an OAuth client | `openid`, `email` |
 | **Self-service** | The user, on the consent page, to an OAuth client | `bastion:account` |
-| **Administrative** | Bastion itself, to the local token only. **Reserved**: no OAuth flow can grant them | `bastion:admin:clients`, `bastion:admin:accounts`, `bastion:admin:keys` |
+| **Administrative** | Bastion itself, to the local token or an administrator's API token. **Reserved**: no OAuth flow can grant them | `bastion:admin:clients`, `bastion:admin:accounts`, `bastion:admin:keys` |
 
 Every scope in the `bastion:` namespace is Bastion's. A third party's scopes must not use it, and
 a service consuming Bastion tokens must not mint it.
@@ -66,6 +66,9 @@ OAuth flow.
 The local access token holds the scopes named in `local_access.scopes`. By default these are
 `bastion:admin:clients` and `bastion:admin:accounts`.
 
+An [API token](API_TOKENS.md) holds one or both of the same two, chosen when an administrator
+creates it. There is no default.
+
 Two scopes (and not one `bastion:admin`) so that a script can be given less than everything. For
 example, a deploy step that registers clients needs no power over accounts. Finer `read` and
 `write` splits (`bastion:admin:clients:read`) are possible later, and are not needed yet.
@@ -91,10 +94,12 @@ administrative tokens at all.
 
 ### How they are used
 
-An endpoint that accepts administrative scopes accepts two kinds of caller:
+An endpoint that accepts administrative scopes accepts three kinds of caller:
 
 1. An **administrator session** (the account's `admin` flag; scopes do not apply).
 2. A **local** bearer token (`sub = local:bootstrap`, `aud = bastion:local`) holding the scope.
+3. An administrator's **API token** holding the scope, within the limits
+   [API_TOKENS.md](API_TOKENS.md) puts on `bastion:admin:accounts`.
 
 It never accepts a user or workload token. Even if one somehow carried the scope, the actor kind
 is checked first. This is a second, independent barrier behind the reserved-scope rule.

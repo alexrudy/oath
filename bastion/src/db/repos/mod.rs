@@ -9,6 +9,7 @@
 //! under a concurrent update) the repository does it in one transaction.
 
 mod accounts;
+mod api_tokens;
 mod authorizations;
 mod clients;
 mod grants;
@@ -20,6 +21,7 @@ mod tokens;
 mod trust;
 
 pub use accounts::{Accounts, Administered};
+pub use api_tokens::ApiTokens;
 pub use authorizations::Authorizations;
 pub use clients::Clients;
 pub use grants::Grants;
@@ -34,19 +36,26 @@ use super::Database;
 
 impl Database {
     /// Delete everything that has expired: ceremony sessions, authorization codes,
-    /// registration links and token records. Safe to run at any time.
+    /// registration links and token records, and API tokens which expired long ago. Safe
+    /// to run at any time.
     pub async fn purge_expired(&self) -> crate::error::Result<()> {
         self.sessions().delete_expired().await?;
         self.grants().delete_expired().await?;
         self.registration_links().delete_expired().await?;
         self.trusted_tokens().delete_expired().await?;
         self.tokens().delete_expired().await?;
+        self.api_tokens().delete_expired().await?;
         Ok(())
     }
 
     /// Accounts and their passkeys.
     pub fn accounts(&self) -> Accounts<'_> {
         Accounts::new(self)
+    }
+
+    /// Administrators' API tokens.
+    pub fn api_tokens(&self) -> ApiTokens<'_> {
+        ApiTokens::new(self)
     }
 
     /// The applications each account has authorized.

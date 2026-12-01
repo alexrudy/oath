@@ -1,6 +1,7 @@
 //! CLI commands for Bastion OAuth2 provider
 
 pub mod accounts;
+pub mod api_tokens;
 pub mod clients;
 pub mod config;
 pub mod db;
@@ -50,6 +51,10 @@ pub enum Commands {
     /// from its own issuer. A token cannot be listed or withdrawn, so keep its life
     /// short.
     Token(token::TokenCommand),
+
+    /// Create, list and revoke administrators' API tokens
+    #[command(subcommand)]
+    ApiToken(api_tokens::ApiTokenCommand),
 
     /// Client management utilities
     #[command(subcommand)]

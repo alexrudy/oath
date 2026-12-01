@@ -81,6 +81,14 @@ impl Modify for SecuritySchemes {
             ),
         );
         components.add_security_scheme(
+            "api_token",
+            http(
+                HttpAuthScheme::Bearer,
+                "An API token (`bastion_api_...`) which an administrator created for a script. \
+                 Needs `[api_tokens] enabled`.",
+            ),
+        );
+        components.add_security_scheme(
             "client_basic",
             http(HttpAuthScheme::Basic, "An OAuth client's id and secret."),
         );
@@ -192,6 +200,8 @@ mod tests {
     /// What the document describes. A route added to the API belongs here.
     const OPERATIONS: &[&str] = &[
         "DELETE /api/accounts/{id}",
+        "DELETE /api/api-tokens/current",
+        "DELETE /api/api-tokens/{id}",
         "DELETE /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "DELETE /api/clients/{id}",
         "GET /.well-known/jwks.json",
@@ -202,6 +212,7 @@ mod tests {
         "GET /api/account/{account}/info",
         "GET /api/accounts",
         "GET /api/accounts/{id}",
+        "GET /api/api-tokens",
         "GET /api/clients",
         "GET /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "GET /api/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
@@ -218,6 +229,7 @@ mod tests {
         "POST /api/accounts/{id}/enable",
         "POST /api/accounts/{id}/promote",
         "POST /api/accounts/{id}/reset",
+        "POST /api/api-tokens",
         "POST /api/auth/begin",
         "POST /api/auth/finish",
         "POST /api/client/register",

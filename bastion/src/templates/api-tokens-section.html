@@ -1,0 +1,58 @@
+<hr>
+
+<div class="mb-4">
+    <h5>API tokens</h5>
+    <p class="text-muted">Credentials for scripts which administer {{ site.name }} as you.</p>
+
+    {% if api_tokens.tokens %}
+    <ul class="list-group mb-3">
+        {% for token in api_tokens.tokens %}
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+            <div>
+                <h6 class="mb-1">{{ token.name }}</h6>
+                <small class="text-muted d-block">{{ token.scope }}</small>
+                <small class="text-muted d-block">
+                    Created {{ token.created_at }}. Expires {{ token.expires_at }}.
+                    {% if token.last_used_at %}Last used {{ token.last_used_at }}.{% else %}Never used.{% endif %}
+                </small>
+            </div>
+            <form action="/account/{{ account.id }}/api-tokens/{{ token.id }}/revoke" method="post">
+                <input type="hidden" name="csrf" value="{{ csrf }}" />
+                <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-muted">No API tokens.</p>
+    {% endif %}
+
+    {% if not api_tokens.enabled %}
+    <p class="text-muted">API tokens are turned off on this server.</p>
+    {% elif not api_tokens.signed_in_recently %}
+    <p class="text-muted">To create a token, sign out and sign in again.</p>
+    {% else %}
+    <form action="/account/{{ account.id }}/api-tokens" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}" />
+        <div class="mb-2">
+            <label for="api-token-name" class="form-label">Name</label>
+            <input type="text" class="form-control" id="api-token-name" name="name" maxlength="100" required />
+        </div>
+        <div class="mb-2">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="api-token-clients" name="clients" value="on" />
+                <label class="form-check-label" for="api-token-clients">Manage OAuth clients (<code>bastion:admin:clients</code>)</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="api-token-accounts" name="accounts" value="on" />
+                <label class="form-check-label" for="api-token-accounts">Manage accounts (<code>bastion:admin:accounts</code>)</label>
+            </div>
+        </div>
+        <div class="mb-2">
+            <label for="api-token-ttl" class="form-label">Lifetime (at most {{ api_tokens.max_ttl }})</label>
+            <input type="text" class="form-control" id="api-token-ttl" name="ttl" value="{{ api_tokens.default_ttl }}" required />
+        </div>
+        <button type="submit" class="btn btn-outline-secondary">Create API token</button>
+    </form>
+    {% endif %}
+</div>

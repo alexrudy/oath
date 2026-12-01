@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}API token - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-4">API token created</h2>
+
+                <div class="alert alert-warning" role="alert">
+                    Copy the token now. It is not shown again.
+                </div>
+
+                <pre class="bg-body-secondary p-3 text-wrap text-break"><code>{{ token }}</code></pre>
+
+                <dl class="row">
+                    <dt class="col-sm-3">Name</dt>
+                    <dd class="col-sm-9">{{ info.name }}</dd>
+                    <dt class="col-sm-3">Scope</dt>
+                    <dd class="col-sm-9">{{ info.scope }}</dd>
+                    <dt class="col-sm-3">Expires</dt>
+                    <dd class="col-sm-9">{{ info.expires_at }}</dd>
+                </dl>
+
+                <a href="/account/@me" class="btn btn-outline-secondary">Back to your account</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

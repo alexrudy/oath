@@ -6,9 +6,13 @@
 //!
 //! | Extractor | Accepts | Scope parameter |
 //! |---|---|---|
-//! | [`Admin<S>`] | an administrator's **session**, or the **local** token holding `S` | [`AdminScope`] |
+//! | [`Admin<S>`] | an administrator's **session**, or the **local** token or an **API token** holding `S` | [`AdminScope`] |
 //! | [`Account<S>`] | any active **session**, or a **user's** token holding `S` | [`AccountScope`] |
 //! | [`UserToken<S>`] | a **user's** token holding `S`; never a session | [`ProtocolScope`] |
+//!
+//! Two more serve API tokens themselves: [`RecentAdmin`] is an administrator who has just
+//! signed in (who alone may create one), and [`CurrentApiToken`] is the API token which
+//! made the request (so that it may revoke itself).
 //!
 //! The scope is a zero-sized marker type (see `scopes!`), because the stable alternative,
 //! a const generic `&'static str`, does not exist yet. The markers are Bastion's own, closed
@@ -87,7 +91,7 @@ pub trait ProtocolScope: ScopeRequirement {}
 pub trait AccountScope: ScopeRequirement {}
 
 /// An administrative scope. These are [reserved](BastionScope::is_reserved): only Bastion puts them in
-/// a token, and only the local-access token holds them.
+/// a token, and only the local-access token and administrators' API tokens hold them.
 pub trait AdminScope: ScopeRequirement {}
 
 fn join(scopes: &[Scope], separator: &str) -> String {
@@ -105,7 +109,7 @@ pub enum ScopeClass {
     Protocol,
     /// Granted by the user, on the consent page, to act on the user's own account.
     SelfService,
-    /// Never granted by OAuth. Only Bastion mints it, for the local token.
+    /// Never granted by OAuth. Only Bastion grants it, to the local token or an API token.
     Administrative,
 }
 
@@ -354,6 +358,13 @@ pub enum Caller {
         /// The token's id.
         token: TokenId,
     },
+    /// A script holding an administrator's API token.
+    ApiToken {
+        /// The administrator the token acts for.
+        account: AccountId,
+        /// The token's id.
+        token: TokenId,
+    },
 }
 
 impl fmt::Display for Caller {
@@ -361,11 +372,15 @@ impl fmt::Display for Caller {
         match self {
             Caller::Session { account } => write!(f, "session:{account}"),
             Caller::Local { token } => write!(f, "local:{token}"),
+            Caller::ApiToken { account, token } => {
+                write!(f, "api-token:{token} account:{account}")
+            }
         }
     }
 }
 
-/// An administrator: a signed-in administrator, or the local-access token holding the scope `S`.
+/// An administrator: a signed-in administrator, or the local-access token or an
+/// administrator's API token holding the scope `S`.
 ///
 /// Only [`AdminScope`]s: a user's or a publisher's token is refused, whatever it holds.
 pub struct Admin<S: AdminScope> {
@@ -389,11 +404,26 @@ impl<S: AdminScope> Admin<S> {
         &self.caller
     }
 
-    /// The signed-in administrator's account, or `None` for the local token.
+    /// The administrator's account, or `None` for the local token.
     pub fn account(&self) -> Option<AccountId> {
         match self.caller {
-            Caller::Session { account } => Some(account),
+            Caller::Session { account } | Caller::ApiToken { account, .. } => Some(account),
             Caller::Local { .. } => None,
+        }
+    }
+
+    /// Refuse an API token, for something which would create or take over an
+    /// administrator. Revoking the token would not take back the access that made.
+    pub fn refuse_api_token(&self) -> Result<(), Error> {
+        match self.caller {
+            Caller::Session { .. } | Caller::Local { .. } => Ok(()),
+            Caller::ApiToken { .. } => {
+                tracing::warn!(
+                    caller = %self.caller,
+                    "An API token may not create or take over an administrator"
+                );
+                Err(Error::forbidden())
+            }
         }
     }
 
@@ -425,19 +455,35 @@ impl<S: AdminScope> FromRequestParts<AppState> for Admin<S> {
 
         let (caller, granted) = match bearer(parts, state).await? {
             Some(actor) => {
-                if actor.principal != Principal::Local {
-                    tracing::debug!(principal = ?actor.principal, "Only the local token is an administrator");
-                    return Err(Error::forbidden());
-                }
+                let caller = match actor.principal {
+                    Principal::Local => Caller::Local { token: actor.token },
+                    Principal::Administrator(account) => Caller::ApiToken {
+                        account,
+                        token: actor.token,
+                    },
+                    Principal::User(_) | Principal::Publisher(_) => {
+                        tracing::debug!(principal = ?actor.principal, "This token is not an administrator's");
+                        return Err(Error::forbidden());
+                    }
+                };
                 if !S::satisfied_by(&actor.scope) {
                     tracing::debug!(
                         required = %S::describe(),
-                        token = %actor.token,
-                        "Local token lacks the required scope"
+                        %caller,
+                        "Token lacks the required scope"
                     );
                     return Err(Error::forbidden());
                 }
-                (Caller::Local { token: actor.token }, Some(actor.scope))
+                if matches!(caller, Caller::ApiToken { .. }) {
+                    // Names both the person and the credential.
+                    tracing::info!(
+                        %caller,
+                        method = %parts.method,
+                        path = %parts.uri.path(),
+                        "Administration by API token"
+                    );
+                }
+                (caller, Some(actor.scope))
             }
             None => {
                 let user = session(parts, state).await?;
@@ -454,6 +500,84 @@ impl<S: AdminScope> FromRequestParts<AppState> for Admin<S> {
             granted,
             _scope: PhantomData,
         })
+    }
+}
+
+// ----------------------------------------------------------------------------
+// API tokens
+// ----------------------------------------------------------------------------
+
+/// An administrator's session whose person signed in recently. Never a bearer token of
+/// any kind: this is who may create a credential which outlasts the session.
+#[derive(Debug)]
+pub struct RecentAdmin {
+    account: AccountId,
+}
+
+impl RecentAdmin {
+    /// The administrator's account.
+    pub fn account(&self) -> AccountId {
+        self.account
+    }
+}
+
+impl FromRequestParts<AppState> for RecentAdmin {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        mark_checked(parts);
+
+        // A bad token is a `401` as everywhere. A good one is still not a person.
+        if let Some(actor) = bearer(parts, state).await? {
+            tracing::debug!(principal = ?actor.principal, "A token cannot do what needs a person");
+            return Err(Error::forbidden());
+        }
+        let user = session(parts, state).await?;
+        if !user.admin {
+            tracing::debug!(account = %user.id, "Session is not an administrator's");
+            return Err(Error::forbidden());
+        }
+        if !user.signed_in_recently() {
+            tracing::debug!(account = %user.id, "Session did not sign in recently");
+            return Err(Error::reauthentication_required());
+        }
+        Ok(Self { account: user.id })
+    }
+}
+
+/// The API token which made the request, whatever its scope. Nothing else is accepted.
+#[derive(Debug)]
+pub struct CurrentApiToken {
+    id: TokenId,
+}
+
+impl CurrentApiToken {
+    /// The token's id.
+    pub fn id(&self) -> TokenId {
+        self.id
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentApiToken {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        mark_checked(parts);
+
+        let actor = bearer(parts, state)
+            .await?
+            .ok_or_else(Error::unauthorized)?;
+        let Principal::Administrator(_) = actor.principal else {
+            tracing::debug!(principal = ?actor.principal, "Only an API token is an API token");
+            return Err(Error::forbidden());
+        };
+        Ok(Self { id: actor.token })
     }
 }
 
@@ -698,14 +822,18 @@ pub struct UncheckedActor {
 impl UncheckedActor {
     /// Require `scope` of the token, and get the actor.
     ///
-    /// A [reserved](BastionScope::is_reserved) scope is only ever held by a local token, so it
-    /// is also refused to any other kind of actor, whatever the token says.
+    /// A [reserved](BastionScope::is_reserved) scope is only ever held by a local token or an
+    /// API token, so it is also refused to any other kind of actor, whatever the token says.
     pub fn require(&self, scope: &Scope) -> Result<&AuthenticatedActor, Error> {
         if let Some(checked) = &self.checked {
             checked.mark();
         }
-        if scope.is_reserved() && self.actor.principal != Principal::Local {
-            tracing::debug!(%scope, principal = ?self.actor.principal, "Reserved scope asked of a non-local token");
+        let administers = matches!(
+            self.actor.principal,
+            Principal::Local | Principal::Administrator(_)
+        );
+        if scope.is_reserved() && !administers {
+            tracing::debug!(%scope, principal = ?self.actor.principal, "Reserved scope asked of a token which may not hold one");
             return Err(Error::forbidden());
         }
         self.actor.require_scope(scope)?;
@@ -856,6 +984,10 @@ mod tests {
         assert_eq!(
             Caller::Local { token }.to_string(),
             format!("local:{token}")
+        );
+        assert_eq!(
+            Caller::ApiToken { account, token }.to_string(),
+            format!("api-token:{token} account:{account}")
         );
     }
 }

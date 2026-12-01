@@ -29,6 +29,10 @@ pub enum CommonError {
     #[error("forbidden")]
     Forbidden,
 
+    /// The caller is signed in, but not recently enough for what was asked
+    #[error("a recent sign-in is required")]
+    ReauthenticationRequired,
+
     /// Internal server error
     #[error("internal server error: {0}")]
     Internal(String),

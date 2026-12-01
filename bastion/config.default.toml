@@ -107,3 +107,10 @@ backend = "Database"
 # them needs a signed-in session unless require_login is false.
 [docs]
 require_login = true
+
+# Named, scoped, expiring bearer tokens which an administrator creates for scripts
+# on other machines, on their account page or with `bastion api-token create`. While
+# off, none can be created and existing ones are refused.
+[api_tokens]
+enabled = false
+max_ttl = "90d" # the longest a token may be created to last

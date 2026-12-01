@@ -50,6 +50,9 @@ pub struct Config {
 
     /// The API documentation
     pub docs: DocsConfig,
+
+    /// Administrators' API tokens
+    pub api_tokens: ApiTokensConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that
@@ -501,6 +504,27 @@ impl Default for DocsConfig {
     fn default() -> Self {
         Self {
             require_login: true,
+        }
+    }
+}
+
+/// Administrators' API tokens: see [`crate::auth::api_tokens`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApiTokensConfig {
+    /// Whether API tokens can be created and used. Off by default.
+    pub enabled: bool,
+
+    /// The longest a token may be created to last.
+    #[serde(with = "humantime_serde")]
+    pub max_ttl: Duration,
+}
+
+impl Default for ApiTokensConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_ttl: Duration::from_hours(24 * 90),
         }
     }
 }

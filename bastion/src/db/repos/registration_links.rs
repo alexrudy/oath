@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use super::accounts::{find_account_by_email, find_account_by_id, save_account};
+use super::api_tokens;
 use crate::db::entities::RegistrationLinkRow;
 use crate::db::{Database, time};
 use crate::error::Result;
@@ -51,7 +52,8 @@ impl<'a> RegistrationLinks<'a> {
     /// In one write transaction this loads the link and checks it is still
     /// usable, loads the account the link is for (if there is one), calls
     /// `apply` to decide what the account should become, saves that account, and
-    /// marks the link used. If any step fails, including `apply`, nothing is
+    /// marks the link used. A link which resets a credential also revokes the
+    /// account's API tokens. If any step fails, including `apply`, nothing is
     /// written and the link stays usable.
     ///
     /// Because the link is checked and spent in the same transaction, when
@@ -90,6 +92,14 @@ impl<'a> RegistrationLinks<'a> {
         };
         let account = apply(&link, existing)?;
         save_account(&mut tx, &account).await?;
+        // A reset may be a recovery from someone else's access, which may have left
+        // them a token.
+        if matches!(
+            link.registration,
+            RegistrationMode::ResetPasskey { .. } | RegistrationMode::ResetPassword { .. }
+        ) {
+            api_tokens::revoke_account(&mut tx, account.id.uuid()).await?;
+        }
 
         link.mark_used();
         save_link(&mut tx, &link).await?;
@@ -200,6 +210,7 @@ mod tests {
             RegistrationLink::add_passkey(account, ttl),
             RegistrationLink::reset_passkey(account, Passcode::generate().hash().unwrap(), ttl),
             RegistrationLink::reset_password(account, None, ttl),
+            RegistrationLink::set_password(account, ttl),
         ];
         for link in &all {
             links.save(link).await.unwrap();

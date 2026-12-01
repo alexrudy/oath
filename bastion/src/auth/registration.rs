@@ -63,6 +63,7 @@ fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
     let code_hash = match &link.registration {
         RegistrationMode::NewAccount { code_hash, .. }
         | RegistrationMode::ResetPassword { code_hash, .. } => code_hash.as_ref(),
+        RegistrationMode::SetPassword { .. } => None,
         RegistrationMode::AddPasskey { .. } | RegistrationMode::ResetPasskey { .. } => {
             tracing::error!(%account_id, "Passkey link used on password path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
@@ -124,6 +125,9 @@ fn account_with_password(
         RegistrationMode::ResetPassword {
             account: account_id,
             ..
+        }
+        | RegistrationMode::SetPassword {
+            account: account_id,
         } => {
             // The link names the account it was issued for. If that account has
             // since been deleted and re-registered under the same email, the
@@ -285,11 +289,11 @@ impl RegistrationManager {
         db: &Database,
         account: AccountId,
     ) -> Result<RegistrationLinkInfo> {
-        tracing::info!("Creating password reset flow");
+        tracing::info!("Creating set password link");
 
         let email = existing_account(db, account).await?.email;
 
-        let link = RegistrationLink::reset_password(account, None, self.config.password_reset_ttl);
+        let link = RegistrationLink::set_password(account, self.config.password_reset_ttl);
 
         db.registration_links().save(&link).await?;
 

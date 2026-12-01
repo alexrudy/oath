@@ -17,7 +17,7 @@ use std::time::Duration;
 ///
 /// Everything after this works on the account's id, so a command acts on the
 /// account that was found, whichever way it was named.
-async fn resolve_account(db: &Database, account: &str) -> Result<Account> {
+pub(super) async fn resolve_account(db: &Database, account: &str) -> Result<Account> {
     let manager = AccountManager::new();
     match account.trim().parse::<AccountId>() {
         Ok(id) => manager.load_account(db, id).await,

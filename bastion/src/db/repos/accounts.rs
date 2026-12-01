@@ -1,6 +1,7 @@
 use crate::models::AccountId;
 use std::collections::HashMap;
 
+use super::api_tokens;
 use crate::db::entities::{AccountRow, PasskeyRow};
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
@@ -26,6 +27,9 @@ pub enum Administered {
 /// id. Emails are matched case-insensitively: every email lookup and write uses
 /// [`normalize_email`]. An [`Account`] is stored as one `accounts` row plus one
 /// `passkeys` row per passkey, and is always read and written as a whole.
+///
+/// Only an active administrator may have API tokens which work: any write or delete
+/// which leaves an account otherwise revokes them, in the same transaction.
 ///
 /// Concurrent changes to the same account must go through [`Accounts::update`],
 /// which holds SQLite's write lock across the read and the write. Doing
@@ -183,6 +187,7 @@ impl<'a> Accounts<'a> {
             return Ok(Administered::LastAdmin);
         }
 
+        api_tokens::revoke_account(&mut tx, row.id).await?;
         // Toasty cascades this to the account's passkeys and authorizations.
         row.delete().exec(&mut tx).await?;
         tx.commit().await?;
@@ -203,6 +208,7 @@ impl<'a> Accounts<'a> {
             return Ok(false);
         };
 
+        api_tokens::revoke_account(&mut tx, row.id).await?;
         // Toasty cascades this to the account's passkeys and authorizations.
         row.delete().exec(&mut tx).await?;
         tx.commit().await?;
@@ -317,6 +323,12 @@ async fn write(db: &mut dyn toasty::Executor, row: &AccountRow, account: &Accoun
         )
         .exec(db)
         .await?;
+
+    // Revoked for good, so that enabling or promoting the account again does not bring
+    // a long-lived credential back with it.
+    if !(account.admin && account.is_active()) {
+        api_tokens::revoke_account(db, row.id).await?;
+    }
 
     let stored = loaded_passkeys(row)?;
     let mut remaining: HashMap<&str, &PasskeyRow> = stored

@@ -12,11 +12,13 @@ use axum::{
 };
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
+use jiff::Timestamp;
 use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::auth::api_tokens;
 use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
@@ -26,7 +28,8 @@ use crate::models::{Account, RegistrationLink};
 use crate::passwords::{Passcode, Password, PasswordError};
 use crate::server::AppState;
 use crate::views::{
-    AccountView, AccountsView, ErrorView, ForgotView, LoginView, RegisterView, RegistrationLinkView,
+    AccountView, AccountsView, ApiTokensSection, ErrorView, ForgotView, LoginView, RegisterView,
+    RegistrationLinkView,
 };
 
 #[derive(Debug, Deserialize)]
@@ -249,7 +252,8 @@ pub async fn register_page(
     let existing_email = match &link.registration {
         RegistrationMode::NewAccount { .. } | RegistrationMode::AddPasskey { .. } => None,
         RegistrationMode::ResetPasskey { account, .. }
-        | RegistrationMode::ResetPassword { account, .. } => {
+        | RegistrationMode::ResetPassword { account, .. }
+        | RegistrationMode::SetPassword { account } => {
             let Some(account) = state.db.accounts().get_by_id(*account).await? else {
                 tracing::warn!(account_id = %account, "Registration link is for an account that no longer exists");
                 return invalid_link_page(&state, &link);
@@ -289,17 +293,19 @@ pub async fn register_page(
             user: None,
         },
 
-        RegistrationMode::ResetPassword { .. } => RegisterView {
-            create: false,
-            mode: "password",
-            needs_password: false,
-            email: existing_email.as_deref().unwrap_or_default(),
-            token,
-            error: query.error.as_deref().map(Cow::Borrowed),
-            return_to: query.return_to.as_deref(),
-            csrf: csrf.generate(),
-            user: None,
-        },
+        RegistrationMode::ResetPassword { .. } | RegistrationMode::SetPassword { .. } => {
+            RegisterView {
+                create: false,
+                mode: "password",
+                needs_password: false,
+                email: existing_email.as_deref().unwrap_or_default(),
+                token,
+                error: query.error.as_deref().map(Cow::Borrowed),
+                return_to: query.return_to.as_deref(),
+                csrf: csrf.generate(),
+                user: None,
+            }
+        }
 
         RegistrationMode::AddPasskey { .. } => {
             tracing::error!(
@@ -481,7 +487,15 @@ pub async fn account_page(
         .list_authorizations(&state.db, account.id)
         .await?;
 
+    // An administrator's API tokens are theirs alone to manage here.
+    let api_tokens = if user.admin && user.id == account.id {
+        api_tokens_section(&state, &user).await?
+    } else {
+        None
+    };
+
     state.templates.view(&AccountView {
+        api_tokens,
         account: account.info(),
         authorizations,
         user: &user,
@@ -489,6 +503,30 @@ pub async fn account_page(
         passwords_allowed: state.config.registration.allow_password_accounts,
         csrf: csrf.generate(),
     })
+}
+
+/// What an administrator's account page says of their API tokens. Nothing if the server
+/// has them turned off and the account has none left.
+async fn api_tokens_section(
+    state: &AppState,
+    user: &AuthenticatedUser,
+) -> Result<Option<ApiTokensSection>> {
+    let config = &state.config.api_tokens;
+    let now = Timestamp::now();
+    let mut tokens = state.db.api_tokens().list_for(user.id).await?;
+    tokens.retain(|token| token.revoked_at.is_none() && now < token.expires_at);
+    if !config.enabled && tokens.is_empty() {
+        return Ok(None);
+    }
+
+    let format = |ttl| humantime::format_duration(ttl).to_string();
+    Ok(Some(ApiTokensSection {
+        tokens,
+        enabled: config.enabled,
+        signed_in_recently: user.signed_in_recently(),
+        default_ttl: format(api_tokens::DEFAULT_TTL.min(config.max_ttl)),
+        max_ttl: format(config.max_ttl),
+    }))
 }
 
 pub async fn accounts_page(

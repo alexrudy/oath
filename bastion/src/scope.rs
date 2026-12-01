@@ -10,7 +10,7 @@
 //!   to an OAuth client on the consent page.
 //! * **Administrative** scopes, all in the [`ADMIN_NAMESPACE`] `bastion:admin:`. They are
 //!   [reserved](BastionScope::is_reserved): only Bastion puts them in a token, and only the local
-//!   access token holds them. The administrative scopes get their own namespace so that a
+//!   access token and administrators' API tokens hold them. The administrative scopes get their own namespace so that a
 //!   scope's power shows in its name: `bastion:account` (a user's) and `bastion:admin:accounts`
 //!   (the administrator's) are not one letter apart.
 //!

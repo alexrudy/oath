@@ -85,7 +85,8 @@ impl PublisherId {
 }
 
 uuid_id! {
-    /// The `jti` of a token that Bastion signed, which is what revokes it.
+    /// The `jti` of a token that Bastion signed, or the id of an API token, which is what
+    /// revokes it.
     ///
     /// The `jti` of a token from elsewhere, such as the OIDC token a publisher presents, is
     /// whatever string its issuer chose, and is not one of these.

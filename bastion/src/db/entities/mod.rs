@@ -18,6 +18,7 @@
 #![allow(missing_debug_implementations)]
 
 mod account;
+mod api_token;
 mod authorization;
 mod client;
 mod grant;
@@ -30,6 +31,7 @@ mod token;
 mod trust;
 
 pub use account::AccountRow;
+pub use api_token::ApiTokenRow;
 pub use authorization::AuthorizationRow;
 pub use client::OAuthClientRow;
 pub use grant::AuthorizationGrantRow;

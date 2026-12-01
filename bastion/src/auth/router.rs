@@ -14,11 +14,11 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use crate::server::AppState;
 
 use super::{
-    account_page, accounts_page, api, forgot_post, hx_revoke_authorization, hx_revoke_passkey,
-    hx_revoke_password, hx_toggle_account_status, hx_toggle_account_status_detail,
-    hx_toggle_admin_status, hx_toggle_admin_status_detail, login_page, logout_page, management,
-    new_passkey, post_login, register_page, register_post, registration_link_page,
-    reset_passkey_page, reset_password_page, set_password_page,
+    account_page, accounts_page, api, api_token_handlers, forgot_post, hx_revoke_authorization,
+    hx_revoke_passkey, hx_revoke_password, hx_toggle_account_status,
+    hx_toggle_account_status_detail, hx_toggle_admin_status, hx_toggle_admin_status_detail,
+    login_page, logout_page, management, new_passkey, post_login, register_page, register_post,
+    registration_link_page, reset_passkey_page, reset_password_page, set_password_page,
 };
 
 /// Create the authentication API router
@@ -51,6 +51,13 @@ pub fn create_auth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(api::promote_account))
         .routes(routes!(api::demote_account))
         .routes(routes!(api::reset_account_credential))
+        // Administrators' API tokens
+        .routes(routes!(
+            api_token_handlers::list_api_tokens,
+            api_token_handlers::create_api_token
+        ))
+        .routes(routes!(api_token_handlers::revoke_api_token))
+        .routes(routes!(api_token_handlers::revoke_current_api_token))
 }
 
 /// Create the authentication web router
@@ -68,6 +75,14 @@ pub fn create_auth_web_router() -> Router<AppState> {
         .route("/new-registration", post(registration_link_page))
         // Account management web pages
         .route("/account/{account}", get(account_page))
+        .route(
+            "/account/{account}/api-tokens",
+            post(api_token_handlers::create_api_token_page),
+        )
+        .route(
+            "/account/{account}/api-tokens/{id}/revoke",
+            post(api_token_handlers::revoke_api_token_page),
+        )
         .route("/accounts", get(accounts_page))
         .route("/new-passkey", get(new_passkey))
         .route("/set-password", get(set_password_page).post(register_post))

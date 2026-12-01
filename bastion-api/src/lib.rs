@@ -7,6 +7,7 @@
 //! With the `client` feature, [`client`] sends them.
 
 mod accounts;
+mod api_tokens;
 #[cfg(feature = "client")]
 pub mod client;
 mod clients;
@@ -20,6 +21,7 @@ pub use self::accounts::{
     AccountInfo, AccountStatus, CreateAccountRequest, Credential, LinkResponse, PasskeyInfo,
     RegistrationLinkInfo, RegistrationRequest, RegistrationResponse, ResetAccountRequest,
 };
+pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
 pub use self::clients::{
     ClientDetails, ClientInfo, PutClientRequest, RegisterClientRequest, RegisterClientResponse,
 };

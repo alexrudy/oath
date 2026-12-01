@@ -6,10 +6,10 @@
 //!   web UI. Cookies are sent by browsers on their own, so routes that change
 //!   an account take this and nothing else.
 //! * A **bearer token** (`Authorization: Bearer ...`) makes an
-//!   [`AuthenticatedActor`]: something acting for an account with a token
-//!   Bastion minted, limited to the token's scope. That is an OAuth client
-//!   acting for the person who authorized it, or a trusted publisher's
-//!   workload.
+//!   [`AuthenticatedActor`]: something acting with a token Bastion minted,
+//!   limited to the token's scope. That is an OAuth client acting for the
+//!   person who authorized it, a trusted publisher's workload, a local script,
+//!   or a script holding an administrator's [API token](super::api_tokens).
 //!
 //! A route that takes either asks for [`Authenticated`]. Each extractor also
 //! implements [`OptionalFromRequestParts`], for routes that only vary their
@@ -18,6 +18,7 @@
 //! present and bad is still an error, never a silent downgrade to anonymous.
 
 use super::access::ManagedAccount;
+use super::api_tokens;
 use super::local::Locality;
 use crate::models::{AccountId, PublisherId, TokenId};
 use std::convert::Infallible;
@@ -41,6 +42,7 @@ use axum_extra::extract::{
 };
 use der::{SecretDocument, Sequence, asn1::OctetStringRef, zeroize::Zeroizing};
 use http::{header::AUTHORIZATION, request::Parts};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use time::Duration;
 
@@ -72,16 +74,25 @@ pub enum Principal {
     /// [`LOCAL_AUDIENCE`]. It acts for no account, and has no identity beyond its
     /// [token](AuthenticatedActor::token).
     ///
-    /// This is the only kind that holds the administrative scopes.
+    /// This and [`Principal::Administrator`] are the kinds that hold the
+    /// administrative scopes.
     Local,
+
+    /// A script holding an administrator's [API token](super::api_tokens). Not
+    /// [`Principal::User`], so that it never passes a self-service or `userinfo` route
+    /// by accident: it administers, as this account.
+    Administrator(AccountId),
 }
 
 impl Principal {
     /// The account acted for: a user's own. Nothing else acts for an account.
+    ///
+    /// An administrator's API token answers `None`: it does not act as the person, and
+    /// its account is checked where the token is.
     pub fn account(self) -> Option<AccountId> {
         match self {
             Principal::User(account) => Some(account),
-            Principal::Publisher(_) | Principal::Local => None,
+            Principal::Publisher(_) | Principal::Local | Principal::Administrator(_) => None,
         }
     }
 }
@@ -93,6 +104,10 @@ pub const LOCAL_SUBJECT: &str = "local:bootstrap";
 /// The `aud` of Bastion's local-access token. Client ids in the `bastion:` namespace are
 /// reserved so that no client can have it.
 pub const LOCAL_AUDIENCE: &str = "bastion:local";
+
+/// The audience of an API token, which was issued to no client. Client ids in the
+/// `bastion:` namespace are reserved, so that no client can have it.
+pub const API_TOKEN_AUDIENCE: &str = "bastion:api-token";
 
 /// Authenticated actor information
 ///
@@ -109,7 +124,8 @@ pub struct AuthenticatedActor {
     pub scope: ScopeSet,
 
     /// The token's audience: the OAuth client it was issued to, or for a
-    /// publisher the client it was minted for.
+    /// publisher the client it was minted for. An API token's is
+    /// [`API_TOKEN_AUDIENCE`].
     pub audience: String,
 
     /// The token's id, which revokes it.
@@ -142,6 +158,9 @@ pub struct AuthenticatedUser {
     pub id: AccountId,
     pub email: String,
     pub admin: bool,
+    /// When the person signed in, which the cookie carries.
+    #[serde(skip)]
+    signed_in_at: Timestamp,
     #[serde(skip)]
     jar: Option<PrivateCookieJar<Key>>,
 }
@@ -161,6 +180,12 @@ impl AuthenticatedUser {
             // Authenticated, but not an admin.
             Err(Error::forbidden())
         }
+    }
+
+    /// Whether the person signed in recently enough to do something that outlasts the
+    /// session, such as create an API token.
+    pub fn signed_in_recently(&self) -> bool {
+        Timestamp::now().duration_since(self.signed_in_at) <= RECENT_SIGN_IN
     }
 
     pub fn logout(self) -> Option<LogoutUser> {
@@ -282,7 +307,11 @@ pub(super) async fn cookie_user(
         "Private cookie jar extracted from request",
     );
 
-    let Some(account_id) = session_account_id(&jar) else {
+    let Some(Session {
+        account: account_id,
+        signed_in_at,
+    }) = read_session(&jar, Timestamp::now())
+    else {
         tracing::debug!("No usable session cookie available");
         return Ok(None);
     };
@@ -301,6 +330,7 @@ pub(super) async fn cookie_user(
         id: account.id,
         email: account.email,
         admin: account.admin,
+        signed_in_at,
         jar: Some(jar),
     }))
 }
@@ -328,7 +358,21 @@ pub(crate) fn bearer_token(headers: &http::HeaderMap) -> Result<Option<&str>, Er
     }
 }
 
+/// The actor an API token makes, if the token still works.
+async fn api_token_actor(token: &str, state: &AppState) -> Result<AuthenticatedActor, Error> {
+    let info = api_tokens::authenticate(&state.config.api_tokens, &state.db, token).await?;
+    Ok(AuthenticatedActor {
+        principal: Principal::Administrator(info.account),
+        scope: info.scope,
+        audience: API_TOKEN_AUDIENCE.to_owned(),
+        token: info.id,
+    })
+}
+
 /// Returns the actor that the bearer token represents, if the token is valid.
+///
+/// A value with the [API token prefix](api_tokens::PREFIX) is looked up as an API token,
+/// and any other is verified as a JWT. Neither falls back to the other.
 ///
 /// `locality` is whether the request may use the local-access token: see
 /// [`LocalPolicy`](super::local::LocalPolicy).
@@ -337,6 +381,10 @@ pub async fn actor(
     locality: Locality,
     state: &AppState,
 ) -> Result<Option<AuthenticatedActor>, Error> {
+    if token.starts_with(api_tokens::PREFIX) {
+        return api_token_actor(token, state).await.map(Some);
+    }
+
     let claims: oath_types::token::TokenClaims<oath_types::token::OAuthClaims> = state
         .token_manager
         .verify_token(token, &state.db)
@@ -456,21 +504,52 @@ impl FromRequestParts<AppState> for AdminUser {
 
 pub const COOKIE_NAME: &str = "bastion-id";
 
-/// The id of the account a session cookie was issued to. A cookie that does not
-/// hold an account id (say, one from before sessions were keyed by id) is no
-/// session at all.
-fn session_account_id(jar: &PrivateCookieJar<Key>) -> Option<AccountId> {
-    jar.get(COOKIE_NAME)?.value().parse().ok()
+/// How long a sign-in lasts. The cookie's `Max-Age` asks the browser to forget it, and
+/// the server refuses it after this long whatever the browser did.
+const SESSION_LIFETIME: Duration = Duration::hours(48);
+
+/// How lately a person must have signed in for [`AuthenticatedUser::signed_in_recently`].
+const RECENT_SIGN_IN: SignedDuration = SignedDuration::from_mins(10);
+
+/// What a session cookie holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Session {
+    account: AccountId,
+    signed_in_at: Timestamp,
 }
 
-/// The session cookie for an account. Sessions are keyed by account id, so one
-/// does not outlive its account, even if the email is later registered again.
+/// The session in the cookie, if there is one which is still good at `now`. A cookie that
+/// does not hold both an account id and a sign-in time (say, one from before sessions
+/// recorded the time) is no session at all.
+fn read_session(jar: &PrivateCookieJar<Key>, now: Timestamp) -> Option<Session> {
+    let cookie = jar.get(COOKIE_NAME)?;
+    let (account, signed_in_at) = cookie.value().split_once('.')?;
+    let session = Session {
+        account: account.parse().ok()?,
+        signed_in_at: Timestamp::from_second(signed_in_at.parse().ok()?).ok()?,
+    };
+    let age = now.duration_since(session.signed_in_at);
+    (age.as_secs() < SESSION_LIFETIME.whole_seconds()).then_some(session)
+}
+
+/// The session cookie for an account which has just signed in. Sessions are keyed by
+/// account id, so one does not outlive its account, even if the email is later
+/// registered again.
 pub fn cookie(account_id: AccountId) -> Cookie<'static> {
-    Cookie::build((COOKIE_NAME, account_id.to_string()))
+    cookie_signed_in_at(account_id, Timestamp::now())
+}
+
+/// [`cookie`], for a sign-in at a given time.
+pub(crate) fn cookie_signed_in_at(
+    account_id: AccountId,
+    signed_in_at: Timestamp,
+) -> Cookie<'static> {
+    let value = format!("{account_id}.{}", signed_in_at.as_second());
+    Cookie::build((COOKIE_NAME, value))
         .path("/")
         .http_only(true)
         .same_site(SameSite::Lax)
-        .max_age(Duration::hours(48))
+        .max_age(SESSION_LIFETIME)
         .build()
 }
 
@@ -551,11 +630,12 @@ mod test {
 
     use super::{
         AuthenticatedActor, AuthenticatedUser, COOKIE_NAME, Principal, bearer_token, cookie,
-        cookie_key_from_pem, cookie_key_to_pem, session_account_id,
+        cookie_key_from_pem, cookie_key_to_pem, cookie_signed_in_at, read_session,
     };
     use axum_extra::extract::PrivateCookieJar;
     use axum_extra::extract::cookie::{Cookie, Key};
     use http::{Request, header::AUTHORIZATION};
+    use jiff::{SignedDuration, Timestamp};
     use oath_types::Scope;
     use uuid::Uuid;
 
@@ -598,21 +678,42 @@ mod test {
     }
 
     #[test]
-    fn the_session_cookie_holds_the_account_id() {
+    fn the_session_cookie_holds_the_account_id_and_when_it_signed_in() {
         let id = AccountId::generate();
-        let jar = PrivateCookieJar::new(Key::generate()).add(cookie(id));
-        assert_eq!(session_account_id(&jar), Some(id));
+        let now = Timestamp::from_second(1_700_000_000).unwrap();
+        let jar = PrivateCookieJar::new(Key::generate()).add(cookie_signed_in_at(id, now));
+
+        let session = read_session(&jar, now).expect("a session");
+        assert_eq!(session.account, id);
+        assert_eq!(session.signed_in_at, now);
     }
 
     #[test]
-    fn a_cookie_that_is_not_an_account_id_is_no_session() {
-        let key = Key::generate();
-        let jar = PrivateCookieJar::new(key.clone());
-        assert_eq!(session_account_id(&jar), None);
+    fn a_session_ends_48_hours_after_signing_in() {
+        let signed_in = Timestamp::from_second(1_700_000_000).unwrap();
+        let jar = PrivateCookieJar::new(Key::generate())
+            .add(cookie_signed_in_at(AccountId::generate(), signed_in));
+        let after = |seconds| signed_in + SignedDuration::from_secs(seconds);
 
-        // Sessions used to be keyed by email.
-        let jar = jar.add(Cookie::new(COOKIE_NAME, "alice@example.com"));
-        assert_eq!(session_account_id(&jar), None);
+        assert!(read_session(&jar, after(48 * 3600 - 1)).is_some());
+        assert!(read_session(&jar, after(48 * 3600)).is_none());
+    }
+
+    #[test]
+    fn a_cookie_without_an_account_id_and_sign_in_time_is_no_session() {
+        let jar = PrivateCookieJar::new(Key::generate());
+        let now = Timestamp::now();
+        assert_eq!(read_session(&jar, now), None);
+
+        // Sessions used to be keyed by email, then by account id alone.
+        for value in [
+            "alice@example.com".to_owned(),
+            AccountId::generate().to_string(),
+            format!("{}.yesterday", AccountId::generate()),
+        ] {
+            let jar = jar.clone().add(Cookie::new(COOKIE_NAME, value.clone()));
+            assert_eq!(read_session(&jar, now), None, "{value}");
+        }
     }
 
     fn user(admin: bool) -> AuthenticatedUser {
@@ -620,6 +721,7 @@ mod test {
             id: AccountId::generate(),
             email: "alice@example.com".into(),
             admin,
+            signed_in_at: Timestamp::now(),
             jar: Some(PrivateCookieJar::new(Key::generate())),
         }
     }

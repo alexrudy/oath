@@ -7,7 +7,7 @@ pub mod trust;
 
 pub use account::{Account, AccountStatus};
 pub use authorization::{Authorization, AuthorizationGrant, OAuthClient};
-pub use bastion_api::{AccountId, PublisherId, TokenId};
+pub use bastion_api::{AccountId, ApiTokenInfo, PublisherId, TokenId};
 pub use bastion_api::{OidcTokenInfo, RequestInfo, TrustedIssuer};
 pub use credential::{AuthenticationSession, RegistrationSession};
 pub use keys::WebKeySet;
