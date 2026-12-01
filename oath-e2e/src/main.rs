@@ -26,6 +26,7 @@ use eyre::{Context as _, Result};
 
 mod smoke;
 mod stack;
+mod tailscale;
 
 use self::stack::{Options, Stack};
 
@@ -70,7 +71,8 @@ struct Setup {
 }
 
 impl Setup {
-    fn options(self) -> Result<Options> {
+    /// `tailscale` turns on Bastion's sign-in with Tailscale, against a stand-in `tailscaled`.
+    fn options(self, tailscale: bool) -> Result<Options> {
         let bin_dir = match self.bin_dir {
             Some(dir) => dir,
             None => std::env::current_exe()
@@ -91,6 +93,7 @@ impl Setup {
             bin_dir,
             work_dir,
             log_filter: self.log_filter,
+            tailscale,
         })
     }
 }
@@ -102,7 +105,7 @@ async fn main() -> ExitCode {
         Command::Smoke(setup) => (true, setup),
     };
 
-    let mut stack = match setup.options().and_then(Stack::new) {
+    let mut stack = match setup.options(smoke).and_then(Stack::new) {
         Ok(stack) => stack,
         Err(error) => {
             eprintln!("\x1b[31merror:\x1b[0m {error:#}");

@@ -8,6 +8,7 @@ publish = false
 description = "Runs Bastion and ott as real processes, wired together, for a browser demo or a smoke test"
 
 [dependencies]
+axum.workspace = true
 bastion-api = { workspace = true, features = ["client"] }
 clap = { workspace = true, features = ["env"] }
 eyre.workspace = true

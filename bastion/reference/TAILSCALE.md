@@ -1,9 +1,9 @@
 # Signing in with Tailscale
 
 **Status: Partly built.** The server side is built: the `whois` client, both transports, the
-session method, linked identities, the JSON routes, and the login and account pages. The pages'
-script has been read, not run in a browser. The end-to-end test against a real stack is not
-written.
+session method, linked identities, the JSON routes, and the login and account pages, and a smoke test
+of the real Bastion against a stand-in `tailscaled` (`just e2e-smoke`). The pages' script has been
+read, not run in a browser, and nothing here has met a real `tailscaled` or Tailscale app.
 
 ## Problem
 

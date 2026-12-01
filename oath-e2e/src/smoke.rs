@@ -110,6 +110,8 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     refuses_no_token(stack).await?;
     refuses_openid_token(stack, &mut browser).await?;
 
+    crate::tailscale::run(stack).await?;
+
     step(&format!(
         "Smoke test passed: {EMAIL} signed in to ott through Bastion"
     ));

@@ -45,3 +45,8 @@ filter = "info,bastion=debug,oath_redirect=trace,tower_http=info"
 directory = "."
 name = "bastion.log"
 rotation = "never"
+
+# Signing in with Tailscale is off, and oath-e2e turns it on for `smoke` with a stand-in
+# `tailscaled` (BASTION_TAILSCALE__ENABLED and __SOCKET). There is no tailnet in this demo.
+[tailscale]
+allowed_tailnets = ["example.ts.net"]

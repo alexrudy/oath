@@ -15,11 +15,16 @@ use oath_testing::browser::TestBrowser;
 use secret::Secret;
 use tokio::process::{Child, Command};
 
+use crate::tailscale;
+
 /// The demo user, whose registration the tool completes so that the browser starts signed out.
 pub(crate) const EMAIL: &str = "alice@example.com";
 pub(crate) const PASSWORD: &str = "correct-horse-battery-staple";
 
 pub(crate) const CLIENT_ID: &str = "ott";
+
+/// The stand-in `tailscaled`'s socket, in the work dir.
+const TAILSCALE_SOCKET: &str = "tailscaled.sock";
 
 /// Where Bastion writes its local access token: its default, beside the database.
 const TOKEN_FILE: &str = "bastion.token";
@@ -35,6 +40,8 @@ pub(crate) struct Options {
     pub(crate) work_dir: PathBuf,
     /// Overrides both servers' log filters, e.g. `debug` or `info,oath=trace`.
     pub(crate) log_filter: Option<String>,
+    /// Turn on signing in with Tailscale, with a stand-in for `tailscaled` which this tool runs.
+    pub(crate) tailscale: bool,
 }
 
 /// The static configuration files, copied to the work dir so what ran can be read afterwards.
@@ -144,6 +151,9 @@ impl Stack {
 
         std::fs::write(self.work("bastion.toml"), BASTION_TOML)?;
         std::fs::write(self.work("ott.toml"), OTT_TOML)?;
+        if self.options.tailscale {
+            tailscale::serve(&self.work(TAILSCALE_SOCKET))?;
+        }
 
         step(&format!("Starting Bastion on {}", self.idp.origin()));
         let config = self.work("bastion.toml").display().to_string();
@@ -256,6 +266,13 @@ impl Stack {
         ];
         if let Some(filter) = &self.options.log_filter {
             env.push(("BASTION_TRACING__FILE__FILTER".into(), filter.clone()));
+        }
+        if self.options.tailscale {
+            env.push(("BASTION_TAILSCALE__ENABLED".into(), "true".into()));
+            env.push((
+                "BASTION_TAILSCALE__SOCKET".into(),
+                self.work(TAILSCALE_SOCKET).to_string_lossy().into_owned(),
+            ));
         }
         env
     }
