@@ -8,6 +8,8 @@ use jaws::crypto::signature::Keypair;
 use jaws::key::{Identified, PublicWebKey, SigningWebKey, VerifyingWebKey};
 use jaws::{SignatureBytes, Token};
 use jiff::Timestamp;
+use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 use crate::config::Config;
 use crate::db::Database;
@@ -16,8 +18,8 @@ use crate::error::{OAuthError, Result};
 
 use oath_types::ScopeSet;
 use oath_types::token::{
-    AccessToken, IdentityClaims, OAuthClaims, OAuthErrorCode, RefreshToken, TokenClaims, TokenKind,
-    TokenProperties, TokenSet,
+    AccessToken, IdentityClaims, OAuthClaims, OAuthErrorCode, RefreshToken, TokenClaims,
+    TokenIdentifier, TokenKind, TokenProperties, TokenSet,
 };
 
 /// Longest allowed token lifetime (7 days)
@@ -160,9 +162,13 @@ impl TokenManager {
     }
 
     /// Sign these claims and record the token, without which it is not accepted.
-    pub async fn issue(&self, db: &Database, claims: TokenClaims<OAuthClaims>) -> Result<String> {
+    pub async fn issue<C>(&self, db: &Database, claims: TokenClaims<C>) -> Result<String>
+    where
+        C: serde::Serialize + Clone,
+        TokenClaims<C>: Into<TokenClaims<OAuthClaims>>,
+    {
         let token = self.sign_claims(claims.clone())?;
-        db.tokens().record(&[&claims]).await?;
+        db.tokens().record(&[&claims.into()]).await?;
         Ok(token)
     }
 
@@ -279,15 +285,19 @@ impl TokenManager {
 
     /// Verify and decode a token which Bastion issued and has not revoked
     #[tracing::instrument(skip(self, token_str, db))]
-    pub async fn verify_token(
-        &self,
-        token_str: &str,
-        db: &Database,
-    ) -> Result<TokenClaims<OAuthClaims>> {
-        let claims = self.decode_token(token_str)?;
+    pub async fn verify_token<C>(&self, token_str: &str, db: &Database) -> Result<TokenClaims<C>>
+    where
+        C: DeserializeOwned + Clone + Send + 'static,
+        C: TokenIdentifier<TokenId = Uuid>,
+    {
+        let claims: TokenClaims<C> = self.decode_token(token_str)?;
 
         // Check that the token was recorded, and has not been revoked since
-        if !db.tokens().is_active(TokenId::new(claims.jti)).await? {
+        if !db
+            .tokens()
+            .is_active(TokenId::new(claims.token_id()))
+            .await?
+        {
             return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("token has been revoked or was never issued")
                 .build()
@@ -301,20 +311,20 @@ impl TokenManager {
     ///
     /// This does not say that the token is still good: use
     /// [`verify_token`](Self::verify_token) to accept one.
-    pub fn decode_token(&self, token_str: &str) -> Result<TokenClaims<OAuthClaims>> {
+    pub fn decode_token<C>(&self, token_str: &str) -> Result<TokenClaims<C>>
+    where
+        C: DeserializeOwned + Clone + Send + 'static,
+    {
         tracing::debug!("Verifying token");
 
         // Parse token
-        let token: Token<
-            TokenClaims<OAuthClaims>,
-            jaws::token::Unverified<()>,
-            jaws::token::Compact,
-        > = token_str.parse().map_err(|e| {
-            OAuthError::builder(OAuthErrorCode::JwtError)
-                .context("parsing token")
-                .source(e)
-                .build()
-        })?;
+        let token: Token<TokenClaims<C>, jaws::token::Unverified<()>, jaws::token::Compact> =
+            token_str.parse().map_err(|e| {
+                OAuthError::builder(OAuthErrorCode::JwtError)
+                    .context("parsing token")
+                    .source(e)
+                    .build()
+            })?;
 
         // Verify signature
         let verified = token
@@ -322,7 +332,7 @@ impl TokenManager {
             .map_err(|e| {
                 OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("verifying token signature")
-                    .source(e)
+                    .source(e.kind)
                     .build()
             })?;
 
@@ -509,7 +519,7 @@ mod tests {
             .unwrap();
 
         // Verify access token
-        let claims = manager
+        let claims: TokenClaims<OAuthClaims> = manager
             .verify_token(pair.access_token.revealed(), &database)
             .await
             .unwrap();
@@ -526,8 +536,17 @@ mod tests {
         let claims = OAuthClaims::access_token("user-123".into(), "my-app".into(), None);
         let token = manager.sign_token(TokenKind::AccessToken, claims).unwrap();
 
-        assert!(manager.decode_token(&token).is_ok());
-        assert!(manager.verify_token(&token, &database).await.is_err());
+        assert!(
+            manager.decode_token::<OAuthClaims>(&token).is_ok(),
+            "decode_token should succeed"
+        );
+        assert!(
+            manager
+                .verify_token::<OAuthClaims>(&token, &database)
+                .await
+                .is_err(),
+            "verify_token should fail"
+        );
     }
 
     #[tokio::test]
@@ -535,7 +554,9 @@ mod tests {
         let (config, database) = setup_test_keys().await;
         let manager = TokenManager::new(&config, &database).await.unwrap();
 
-        let result = manager.verify_token("invalid.token.here", &database).await;
+        let result = manager
+            .verify_token::<OAuthClaims>("invalid.token.here", &database)
+            .await;
         assert!(result.is_err());
     }
 
@@ -555,7 +576,7 @@ mod tests {
             .unwrap();
 
         // Token should be valid initially
-        let claims = manager
+        let claims: TokenClaims<OAuthClaims> = manager
             .verify_token(pair.access_token.revealed(), &database)
             .await
             .unwrap();
@@ -569,7 +590,7 @@ mod tests {
 
         // Token should now be invalid
         let result = manager
-            .verify_token(pair.access_token.revealed(), &database)
+            .verify_token::<OAuthClaims>(pair.access_token.revealed(), &database)
             .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("revoked"));

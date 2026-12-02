@@ -448,6 +448,12 @@ pub struct TrustedIssuerConfig {
     #[serde(default)]
     pub claims: ExpectedParameters,
 
+    /// Claims of the issuer's tokens to copy into the tokens Bastion mints for
+    /// its publishers, by name. A claim the token lacks is skipped. These may
+    /// not be claims Bastion sets itself (`sub`, `aud`, `scope` and so on).
+    #[serde(default)]
+    pub forward_claims: Vec<String>,
+
     /// The JWKS URI for the trusted issuer, instead of the one its discovery
     /// document names.
     #[serde(default)]
@@ -469,6 +475,7 @@ impl Default for TrustedIssuerConfig {
         Self {
             iss: None,
             claims: ExpectedParameters::default(),
+            forward_claims: Vec::new(),
             jwks_uri: None,
             refresh: default_jwks_refresh(),
         }

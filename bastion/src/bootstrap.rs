@@ -374,6 +374,7 @@ fn remove_if_holds(path: &Path, contents: &str) -> io::Result<()> {
 mod tests {
     use axum_test::TestServer;
     use http::{Method, StatusCode};
+    use oath_types::PreserveFields;
     use tempfile::TempDir;
 
     use super::*;
@@ -498,7 +499,7 @@ mod tests {
             .app
             .state
             .token_manager
-            .verify_token(&token, &fx.app.state.db)
+            .verify_token::<PreserveFields<OAuthClaims>>(&token, &fx.app.state.db)
             .await
             .unwrap();
         assert_eq!(claims.exp.as_second() - claims.iat.as_second(), 600);

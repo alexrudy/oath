@@ -69,6 +69,7 @@ mod tests {
     use axum_test::TestServer;
     use clap::Parser as _;
     use http::StatusCode;
+    use oath_types::token::OAuthClaims;
 
     use super::*;
     use crate::cli::{Cli, Commands};
@@ -94,7 +95,10 @@ mod tests {
 
     /// The seconds a token lasts, according to the server it is for.
     async fn lifetime(state: &AppState, token: &str) -> i64 {
-        let claims = state.token_manager.verify_token(token, &state.db).await;
+        let claims = state
+            .token_manager
+            .verify_token::<OAuthClaims>(token, &state.db)
+            .await;
         let claims = claims.expect("a valid token");
         claims.exp.as_second() - claims.iat.as_second()
     }

@@ -23,8 +23,8 @@ use crate::scope::BastionScopeSet;
 use crate::views::LIFETIME_PRINTER;
 use bastion_api::ClaimRule;
 
-use oath_types::ScopeSet;
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
+use oath_types::{PreserveFields, ScopeSet};
 
 use super::TokenManager;
 use super::jwks::JwksFetcher;
@@ -596,11 +596,21 @@ impl TrustedPublisherManager {
             Some(scope.clone()),
         );
 
+        let mut claims = PreserveFields::new(claims);
+        if let Some(entry) = self.issuers.get(&issuer) {
+            claims.extra = entry
+                .config
+                .forward_claims
+                .iter()
+                .filter_map(|name| Some((format!("fwd:{name}"), parameters.get(name)?.clone())))
+                .collect();
+        }
+
         let claims = tokens.prepare_claims(TokenKind::Generic, claims);
         let token = tokens.issue(db, claims.clone()).await?;
 
         db.trusted_tokens()
-            .store(record.with_mint(claims.clone()))
+            .store(record.with_mint(claims.into()))
             .await?;
 
         tracing::info!(
@@ -940,6 +950,7 @@ mod tests {
     use super::*;
     use crate::config::GITHUB_ISS;
     use crate::models::OidcTokenInfo;
+    use oath_types::token::TokenClaims;
     use serde_json::json;
 
     use crate::{
@@ -993,6 +1004,12 @@ mod tests {
             let issuer = KeySet::trusted();
             let mut config = Config::default();
             trust_keys(&mut config, &db, issuer.jwks()).await;
+            config
+                .trusted
+                .issuers
+                .get_mut(&TrustedIssuer::GITHUB)
+                .unwrap()
+                .forward_claims = vec!["repository".into(), "absent".into()];
             let manager = TrustedPublisherManager::new(&config, &db).await.unwrap();
             let tokens = TokenManager::new(&config, &db).await.unwrap();
             let publisher = publisher("pkg");
@@ -1067,7 +1084,10 @@ mod tests {
     async fn deleting_a_publisher_revokes_its_tokens() {
         let fx = Fixture::new().await;
         let token = fx.mint(&fx.token("one"), None).await.unwrap();
-        let verify = || fx.tokens.verify_token(token.revealed(), &fx.db);
+        let verify = || {
+            fx.tokens
+                .verify_token::<OAuthClaims>(token.revealed(), &fx.db)
+        };
         assert!(verify().await.is_ok());
 
         fx.db
@@ -1596,6 +1616,26 @@ mod tests {
         assert_eq!(
             claims["sub"],
             format!("workload:github:{}", fx.publisher.id)
+        );
+    }
+
+    /// The issuer's configuration names the claims that carry over; a claim the
+    /// original token lacks is skipped, and nothing else is copied.
+    #[tokio::test]
+    async fn configured_claims_are_forwarded() {
+        let fx = Fixture::new().await;
+        let token = fx.mint(&fx.token("fwd"), None).await.unwrap();
+        let claims: TokenClaims<PreserveFields<OAuthClaims>> = fx
+            .tokens
+            .verify_token(token.revealed(), &fx.db)
+            .await
+            .unwrap();
+
+        assert_eq!(claims.extra.len(), 1, "{:?}", claims.extra);
+        assert_eq!(
+            claims.extra["fwd:repository"], "me/repo",
+            "{:?}",
+            claims.extra
         );
     }
 

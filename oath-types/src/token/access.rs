@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::scopes::{Scope, ScopeSet};
 
-use super::TokenKind;
+use super::{TokenIdentifier, TokenKind};
 
 /// JWT token claims
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -30,6 +30,14 @@ pub struct OAuthClaims {
     /// Token type
     #[serde(rename = "token_type")]
     pub token_type: TokenKind,
+}
+
+impl TokenIdentifier for OAuthClaims {
+    type TokenId = Uuid;
+
+    fn token_id(&self) -> Self::TokenId {
+        self.jti
+    }
 }
 
 impl OAuthClaims {

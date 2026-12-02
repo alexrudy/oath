@@ -21,7 +21,7 @@ use crate::server::AppState;
 
 /// JWT token claims
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TokenClaims {
+pub struct CSRFClaims {
     /// Expiration time (Unix timestamp)
     #[serde(with = "jaws::claims::jiff_jwt_serde")]
     pub exp: Timestamp,
@@ -38,7 +38,7 @@ pub struct TokenClaims {
     pub token_type: TokenType,
 }
 
-impl TokenClaims {
+impl CSRFClaims {
     pub fn new(ttl: Duration) -> Self {
         let now = Timestamp::now();
         Self {
@@ -96,7 +96,7 @@ impl CsrfManager {
     }
 
     pub fn generate_token(&self) -> String {
-        let claims = TokenClaims::new(self.token_ttl);
+        let claims = CSRFClaims::new(self.token_ttl);
         let token = Token::compact((), claims);
         let signed = token
             .sign::<_, rsa::pkcs1v15::Signature>(&*self.signing_key)
@@ -108,7 +108,7 @@ impl CsrfManager {
     #[tracing::instrument(skip(self, token_str))]
     pub fn verify_token(&self, token_str: &str) -> Result<()> {
         // Parse token
-        let token: Token<TokenClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
+        let token: Token<CSRFClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
             token_str.parse().map_err(|error| {
                 tracing::debug!(%error, %token_str, "csrf token parse error");
                 Error::csrf("error parsing csrf token")

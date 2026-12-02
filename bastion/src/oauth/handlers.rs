@@ -21,11 +21,11 @@ use oath_types::grant::{
     RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::oidc::UserInfo;
-use oath_types::token::OAuthErrorResponse;
 use oath_types::token::{
     ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
     TokenType,
 };
+use oath_types::token::{OAuthClaims, OAuthErrorResponse};
 use oath_types::{Scope, ScopeSet};
 
 use serde::{Deserialize, Serialize};
@@ -450,7 +450,7 @@ async fn handle_refresh_token_grant(
     // decided when it is rotated, once the client has authenticated.
     let claims = state
         .token_manager
-        .decode_token(req.refresh_token.revealed())
+        .decode_token::<OAuthClaims>(req.refresh_token.revealed())
         .map_err(|error| match error {
             // RFC 6749 section 5.2: a refresh token that is expired or not ours is an
             // invalid grant. (`decode_token` also serves bearer tokens, where it is a
@@ -642,7 +642,7 @@ pub async fn revoke(
     // Verify the token to extract claims
     match state
         .token_manager
-        .verify_token(&req.token, &state.db)
+        .verify_token::<OAuthClaims>(&req.token, &state.db)
         .await
     {
         Ok(claims) if claims.aud != client.client_id => {
@@ -708,7 +708,7 @@ pub async fn introspect(
 ) -> Result<Json<TokenInformation>> {
     let claims = match state
         .token_manager
-        .verify_token(&request.token, &state.db)
+        .verify_token::<OAuthClaims>(&request.token, &state.db)
         .await
     {
         Ok(claims) if claims.aud == client.client_id => claims,

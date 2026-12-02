@@ -17,6 +17,7 @@ use jiff::Timestamp;
 use secret::Secret;
 use serde::{Deserialize, Serialize};
 
+use crate::PreserveFields;
 use crate::scopes::ScopeSet;
 
 mod access;
@@ -26,6 +27,37 @@ mod introspection;
 pub use self::access::OAuthClaims;
 pub use self::identity::{Audience, IdentityClaims};
 pub use self::introspection::{ClaimInformation, TokenInformation, TokenQuery};
+
+/// A trait for identifying a token.
+pub trait TokenIdentifier {
+    /// The token ID type.
+    type TokenId;
+
+    /// Returns the token ID for this token.
+    fn token_id(&self) -> Self::TokenId;
+}
+
+impl<C> TokenIdentifier for PreserveFields<C>
+where
+    C: TokenIdentifier,
+{
+    type TokenId = C::TokenId;
+
+    fn token_id(&self) -> Self::TokenId {
+        self.inner.token_id()
+    }
+}
+
+impl<C> TokenIdentifier for TokenClaims<C>
+where
+    C: TokenIdentifier,
+{
+    type TokenId = C::TokenId;
+
+    fn token_id(&self) -> Self::TokenId {
+        self.custom.token_id()
+    }
+}
 
 /// Token properties for JWT token generation
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,6 +194,17 @@ impl<C> TokenClaims<C> {
             self.custom,
         )
     }
+
+    /// Creates a new `TokenClaims` from the given `Parts` and custom claims.
+    pub fn from_parts(parts: Parts, custom: C) -> Self {
+        TokenClaims {
+            iss: parts.iss,
+            exp: parts.exp,
+            iat: parts.iat,
+            nbf: parts.nbf,
+            custom,
+        }
+    }
 }
 
 impl<C> Deref for TokenClaims<C> {
@@ -169,6 +212,15 @@ impl<C> Deref for TokenClaims<C> {
 
     fn deref(&self) -> &Self::Target {
         &self.custom
+    }
+}
+
+impl<C> From<TokenClaims<PreserveFields<C>>> for TokenClaims<C> {
+    fn from(claims: TokenClaims<PreserveFields<C>>) -> Self {
+        let (parts, claims) = claims.into_parts();
+        let (inner, _) = claims.into_parts();
+
+        TokenClaims::from_parts(parts, inner)
     }
 }
 
