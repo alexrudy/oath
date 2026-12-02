@@ -992,7 +992,8 @@ pub struct JwksResponse {
 
 /// JSON Web Key Set
 ///
-/// The public keys which verify the tokens Bastion signs.
+/// The public keys which verify the tokens Bastion signs: the current key, and the
+/// next and previous keys either side of it in the rotation.
 #[utoipa::path(
     get,
     path = "/.well-known/jwks.json",
@@ -1003,9 +1004,9 @@ pub struct JwksResponse {
 )]
 #[tracing::instrument(skip(state))]
 pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
-    let jwk = state.token_manager.get_jwk();
-
-    Ok(Json(JwksResponse { keys: vec![jwk] }))
+    Ok(Json(JwksResponse {
+        keys: state.token_manager.get_jwks(),
+    }))
 }
 
 // ============================================================================

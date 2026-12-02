@@ -15,8 +15,13 @@ path = "bastion.db"
 # keys are generated in process by default; uncomment to download them from a
 # storage backend first (anything absent there is still generated). Either way
 # the keys are saved in the database.
+#
+# Three signing keys are always published: the previous, current and next. Every
+# `rotation_interval` a new key is made, the next key starts signing, and the oldest
+# key is dropped. Use "0s" to turn rotation off.
 [keys]
 bits = 2048
+rotation_interval = "30days"
 # [keys.storage]
 # bucket = "secrets"
 # signing_key = "signing-key.pem"

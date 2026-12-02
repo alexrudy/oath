@@ -4,6 +4,9 @@
 //! configured storage backend, or generated in process when no backend is
 //! configured or the backend has no such file. Either way it is then saved in
 //! the database, so later startups never look elsewhere.
+//!
+//! A downloaded or generated signing key is the first of the rotating set, which
+//! [`keyring`](crate::keyring) then fills in to three keys.
 
 use axum_extra::extract::cookie::Key;
 use camino::Utf8Path;
@@ -24,11 +27,12 @@ use crate::models::keys::PEMKey;
 /// Fill in whichever of the signing and cookie keys the database lacks.
 pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Result<()> {
     let keys = database.keys();
-    let need_signing = !keys.exists(JWT_PRIVATE_KEY).await?;
+    // The first key keeps its well-known name only until a rotation drops it.
+    let need_signing = keys.signing_keys().await?.is_empty();
     let need_cookie = !keys.exists(COOKIE_KEY).await?;
 
     if !need_signing && !need_cookie {
-        return Ok(());
+        return crate::keyring::fill_keys(database, config.bits).await;
     }
 
     let bucket = match &config.storage {
@@ -116,7 +120,8 @@ pub(crate) async fn ensure_keys(config: &KeysConfig, database: &Database) -> Res
         new_keys.push((COOKIE_KEY, pem));
     }
 
-    keys.put_all(&new_keys).await
+    keys.put_all(&new_keys).await?;
+    crate::keyring::fill_keys(database, config.bits).await
 }
 
 /// Download a key file; `None` if it does not exist.
@@ -153,7 +158,7 @@ fn validate_signing_pem(pem: &str) -> Result<()> {
         .map_err(|e| Error::config(format!("Downloaded signing key is invalid: {e}")))
 }
 
-async fn generate_signing_pem(bits: usize) -> Result<String> {
+pub(crate) async fn generate_signing_pem(bits: usize) -> Result<String> {
     // RSA key generation is slow enough to stall the runtime.
     tokio::task::spawn_blocking(move || {
         let mut rng = UnwrapErr(SysRng);
@@ -183,6 +188,7 @@ mod tests {
         KeysConfig {
             storage: None,
             bits: 1024,
+            ..KeysConfig::default()
         }
     }
 
@@ -197,7 +203,7 @@ mod tests {
 
         assert!(db.keys().exists(JWT_PRIVATE_KEY).await.unwrap());
         assert!(db.keys().exists(COOKIE_KEY).await.unwrap());
-        db.keys().get_signing_key().await.unwrap();
+        crate::keyring::KeyRing::load(&db).await.unwrap();
         crate::auth::middleware::read_cookie_key(&db).await.unwrap();
     }
 
@@ -238,6 +244,7 @@ mod tests {
                 cookie_key: "cookie-key.json".into(),
             }),
             bits: 1024,
+            ..KeysConfig::default()
         };
 
         let db = database().await;
@@ -245,7 +252,7 @@ mod tests {
 
         assert_eq!(db.keys().get(COOKIE_KEY).await.unwrap().unwrap(), cookie);
         // The signing key was absent from storage, so it was generated.
-        db.keys().get_signing_key().await.unwrap();
+        crate::keyring::KeyRing::load(&db).await.unwrap();
     }
 
     #[tokio::test]
@@ -262,6 +269,7 @@ mod tests {
                 cookie_key: "cookie-key.json".into(),
             }),
             bits: 1024,
+            ..KeysConfig::default()
         };
 
         let db = database().await;
@@ -286,6 +294,7 @@ mod tests {
                 cookie_key: "cookie-key.json".into(),
             }),
             bits: 1024,
+            ..KeysConfig::default()
         };
 
         let db = database().await;
