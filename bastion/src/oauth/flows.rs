@@ -6,18 +6,21 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::db::Database;
+use crate::db::repos::{Decided, Decision, Polled};
 use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
 use crate::models::authorization::AuthorizationInfo;
+use crate::models::device::{self, DeviceGrant};
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::oauth::access::{AuthenticatedClient, ValidatedClient};
+use crate::oauth::guesses::GuessLimiter;
 use crate::passwords::Password;
-use crate::scope::BastionScopeSet as _;
+use crate::scope::{BastionScope as _, BastionScopeSet as _};
 use http::Uri;
 use http::uri::Authority;
 use moka::future::Cache;
-use oath_types::ScopeSet;
 use oath_types::grant::ClientCredentials;
 use oath_types::token::OAuthErrorCode;
+use oath_types::{Scope, ScopeSet};
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
@@ -44,10 +47,23 @@ pub(crate) enum UpsertClient {
     Conflict,
 }
 
+/// What an administrator lets a client do besides the authorization code flow.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ClientScopes {
+    /// What the client may get for itself with the client credentials grant
+    pub service: ScopeSet,
+
+    /// Capabilities of the client, such as `bastion:admin:device`
+    pub capabilities: ScopeSet,
+}
+
 /// Manages OAuth2 authorization flows
 #[derive(Debug, Clone)]
 pub struct OAuth2Manager {
     authorization_code_ttl: Duration,
+    device_code_ttl: Duration,
+    device_poll_interval: Duration,
+    device_guesses: GuessLimiter,
     clients: Cache<String, OAuthClient>,
 }
 
@@ -56,6 +72,12 @@ impl OAuth2Manager {
     pub fn new(config: &Config) -> Self {
         Self {
             authorization_code_ttl: config.oauth.authorization_code_ttl,
+            device_code_ttl: config.oauth.device_code_ttl,
+            device_poll_interval: config.oauth.device_poll_interval,
+            device_guesses: GuessLimiter::new(
+                config.oauth.device_guess_limit,
+                config.oauth.device_guess_window,
+            ),
             clients: Cache::builder()
                 .max_capacity(128)
                 .time_to_live(Duration::from_secs(60))
@@ -354,8 +376,12 @@ impl OAuth2Manager {
         redirect_domains: &[String],
         name: &str,
         confidential: bool,
-        service_scopes: ScopeSet,
+        scopes: ClientScopes,
     ) -> Result<(OAuthClient, Option<Password>)> {
+        let ClientScopes {
+            service: service_scopes,
+            capabilities,
+        } = scopes;
         let redirect_domains = clean_domains(redirect_domains)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
@@ -382,6 +408,17 @@ impl OAuth2Manager {
             ));
         }
 
+        // Only the capabilities Bastion defines mean anything, and a typo must not pass for
+        // one.
+        if let Some(unknown) = capabilities
+            .iter()
+            .find(|capability| **capability != Scope::BASTION_DEVICE)
+        {
+            return Err(Error::invalid_request(format!(
+                "'{unknown}' is not a capability of a client"
+            )));
+        }
+
         let first = redirect_domains[0].clone();
         let (mut client, secret) = if confidential {
             let secret = Password::generate();
@@ -394,6 +431,7 @@ impl OAuth2Manager {
 
         client.domains = redirect_domains;
         client.service_scopes = service_scopes;
+        client.capabilities = capabilities;
         Ok((client, secret))
     }
 
@@ -407,16 +445,10 @@ impl OAuth2Manager {
         redirect_domains: &[String],
         name: &str,
         confidential: bool,
-        service_scopes: ScopeSet,
+        scopes: ClientScopes,
     ) -> Result<UpsertClient> {
         let (client, secret) = self
-            .new_client(
-                client_id,
-                redirect_domains,
-                name,
-                confidential,
-                service_scopes,
-            )
+            .new_client(client_id, redirect_domains, name, confidential, scopes)
             .await?;
 
         if db.clients().create(&client).await? {
@@ -431,6 +463,7 @@ impl OAuth2Manager {
         if same_domains(&existing.domains, &client.domains)
             && existing.is_confidential() == confidential
             && existing.service_scopes == client.service_scopes
+            && existing.capabilities == client.capabilities
         {
             Ok(UpsertClient::Exists)
         } else {
@@ -470,13 +503,13 @@ impl OAuth2Manager {
             &[redirect_domain.to_string()],
             name,
             confidential,
-            ScopeSet::new(),
+            ClientScopes::default(),
         )
         .await
     }
 
-    /// Register a client which may also use the client credentials grant, for
-    /// `service_scopes`.
+    /// Register a client with `scopes`: the service scopes it may get with the client
+    /// credentials grant, and its capabilities, such as the device flow.
     #[tracing::instrument(skip(self, db))]
     pub async fn register_service_client(
         &self,
@@ -485,16 +518,10 @@ impl OAuth2Manager {
         redirect_domains: &[String],
         name: &str,
         confidential: bool,
-        service_scopes: ScopeSet,
+        scopes: ClientScopes,
     ) -> Result<Option<Password>> {
         let (client, secret) = self
-            .new_client(
-                client_id,
-                redirect_domains,
-                name,
-                confidential,
-                service_scopes,
-            )
+            .new_client(client_id, redirect_domains, name, confidential, scopes)
             .await?;
 
         if !db.clients().create(&client).await? {
@@ -505,6 +532,39 @@ impl OAuth2Manager {
         // A cache entry for this id, from a client since deleted, must not outlive it.
         self.clients.invalidate(&client.client_id).await;
         Ok(secret)
+    }
+
+    /// Allow or forbid a client to issue device codes (RFC 8628). Returns whether the
+    /// client exists. Requests the client has under way are ended by a refusal: they are not
+    /// answered or collected while it may not use the flow.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn set_device_flow(
+        &self,
+        db: &Database,
+        client_id: &str,
+        allowed: bool,
+    ) -> Result<bool> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(false);
+        };
+        let mut capabilities = client.capabilities;
+        if allowed {
+            if !capabilities.has(&Scope::BASTION_DEVICE) {
+                capabilities.push(Scope::BASTION_DEVICE);
+            }
+        } else {
+            capabilities = capabilities
+                .iter()
+                .filter(|capability| **capability != Scope::BASTION_DEVICE)
+                .cloned()
+                .collect();
+        }
+        db.clients()
+            .update_capabilities(client_id, &capabilities)
+            .await?;
+        // The change must apply now, not when the cache entry ages out.
+        self.clients.invalidate(client_id).await;
+        Ok(true)
     }
 
     /// Unregister a client, revoking every user's authorization of it. Returns
@@ -568,6 +628,289 @@ impl OAuth2Manager {
 
 /// Check a client's redirect domains and drop repeats, keeping the order: the first is
 /// where a redirect with no host goes. At least one is needed.
+/// A device's request, started and stored. Hand `device_code` to the device and show the
+/// person `user_code`.
+#[derive(Debug, Clone)]
+pub struct DeviceAuthorization {
+    /// What the device polls with. Not stored: only its hash is.
+    pub device_code: String,
+
+    /// What the person types, as stored. Show it with [`device::display_user_code`].
+    pub user_code: String,
+
+    /// How long both codes work.
+    pub expires_in: Duration,
+
+    /// The least time the device waits between polls.
+    pub interval: Duration,
+}
+
+/// A device's request as the person who is asked to answer it sees it.
+#[derive(Debug, Clone)]
+pub struct DeviceRequest {
+    /// The user code, as stored
+    pub user_code: String,
+
+    /// The client the device runs
+    pub client: OAuthClient,
+
+    /// What the device asks for
+    pub scope: Option<ScopeSet>,
+}
+
+/// Why a person's answer to a device's request was not recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceAnswerError {
+    /// No live request has this code.
+    Unknown,
+
+    /// Somebody answered already.
+    Answered,
+
+    /// The account has guessed wrong too often, and is not let answer for a while.
+    Locked,
+}
+
+/// What looking up the request for a typed code found.
+#[derive(Debug, Clone)]
+pub enum DeviceLookup {
+    /// A live request nobody has answered.
+    Found(Box<DeviceRequest>),
+
+    /// No such request: a wrong code, or one that is spent, expired or not a code. It counted
+    /// as a wrong guess.
+    Unknown,
+
+    /// The account has guessed wrong too often. Nothing was looked up.
+    Locked,
+}
+
+fn not_allowed_the_device_flow(client_id: &str) -> Error {
+    OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
+        .client_id(client_id)
+        .context("the client may not use the device flow")
+        .build()
+        .into()
+}
+
+impl OAuth2Manager {
+    /// Start a device's request (RFC 8628 section 3.1).
+    ///
+    /// Only a client which an administrator allowed the device flow (the
+    /// `bastion:admin:device` capability) may ask, and is refused with `unauthorized_client`
+    /// otherwise. Whether the client is who it says is the caller's to check, if it is
+    /// confidential. Asking for a reserved scope is refused with `invalid_scope`.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn start_device_authorization(
+        &self,
+        db: &Database,
+        client_id: &str,
+        scope: Option<ScopeSet>,
+    ) -> Result<DeviceAuthorization> {
+        // An unknown client is an unauthenticated one.
+        let client = self
+            .get_client(db, client_id)
+            .await
+            .map_err(|error| match error {
+                Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
+                    Error::unauthorized()
+                }
+                other => other,
+            })?;
+        if !client.may_use_device_flow() {
+            return Err(not_allowed_the_device_flow(client_id));
+        }
+
+        if let Some(reserved) = scope.as_ref().and_then(|scope| scope.reserved()) {
+            tracing::debug!(%reserved, "Device authorization asked for a reserved scope");
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidScope)
+                .client_id(client_id)
+                .context("scope not permitted")
+                .build()
+                .into());
+        }
+
+        // A collision of 2.6e10 codes is rare, and a few more tries are plenty.
+        for _ in 0..8 {
+            let device_code = device::generate_device_code();
+            let user_code = device::generate_user_code();
+            let grant = DeviceGrant::new(
+                &device_code,
+                user_code.clone(),
+                client_id.to_string(),
+                scope.clone(),
+                self.device_code_ttl,
+                self.device_poll_interval,
+            );
+            if db.device_grants().create(&grant).await? {
+                tracing::info!(client_id, "Device authorization started");
+                return Ok(DeviceAuthorization {
+                    device_code,
+                    user_code,
+                    expires_in: self.device_code_ttl,
+                    interval: self.device_poll_interval,
+                });
+            }
+        }
+        Err(Error::internal("could not find an unused user code"))
+    }
+
+    /// The request `account_id` typed the code of, if it is live and nobody has answered it.
+    ///
+    /// `typed` is what the person typed. Anything which cannot be a user code is as
+    /// unknown as a code nobody was given, and counts as a wrong guess. An account which has
+    /// guessed wrong too often is not let look anything up for a while, however right the
+    /// code: see [`GuessLimiter`].
+    pub async fn device_request(
+        &self,
+        db: &Database,
+        account_id: AccountId,
+        typed: &str,
+    ) -> Result<DeviceLookup> {
+        if self.device_guesses.is_locked(account_id) {
+            tracing::warn!(%account_id, "Too many wrong device codes");
+            return Ok(DeviceLookup::Locked);
+        }
+
+        let found = self.find_device_request(db, typed).await?;
+        match found {
+            Some(request) => Ok(DeviceLookup::Found(Box::new(request))),
+            None => {
+                self.device_guesses.record_miss(account_id);
+                Ok(DeviceLookup::Unknown)
+            }
+        }
+    }
+
+    async fn find_device_request(
+        &self,
+        db: &Database,
+        typed: &str,
+    ) -> Result<Option<DeviceRequest>> {
+        let Some(user_code) = device::normalize_user_code(typed) else {
+            return Ok(None);
+        };
+        let Some(grant) = db.device_grants().find_by_user_code(&user_code).await? else {
+            return Ok(None);
+        };
+        if grant.status != device::DeviceStatus::Pending {
+            return Ok(None);
+        }
+        // A client which was deleted, or may not use the flow any more, leaves a request
+        // nobody should answer.
+        let Ok(client) = self.get_client(db, &grant.client_id).await else {
+            return Ok(None);
+        };
+        if !client.may_use_device_flow() {
+            return Ok(None);
+        }
+        Ok(Some(DeviceRequest {
+            user_code,
+            client,
+            scope: grant.scope,
+        }))
+    }
+
+    /// Record `account_id`'s answer to the device's request which has this user code.
+    ///
+    /// An approval records the authorization, as the consent page of the authorization
+    /// code flow does, so the person finds the client among the applications they
+    /// authorized and can revoke it there.
+    #[tracing::instrument(skip(self, db))]
+    pub async fn answer_device_request(
+        &self,
+        db: &Database,
+        account_id: AccountId,
+        typed: &str,
+        approve: bool,
+    ) -> Result<std::result::Result<(), DeviceAnswerError>> {
+        let request = match self.device_request(db, account_id, typed).await? {
+            DeviceLookup::Found(request) => request,
+            DeviceLookup::Unknown => return Ok(Err(DeviceAnswerError::Unknown)),
+            DeviceLookup::Locked => return Ok(Err(DeviceAnswerError::Locked)),
+        };
+
+        let decision = if approve {
+            self.authorize_client(
+                db,
+                account_id,
+                request.client.client_id.clone(),
+                &request.scope.clone().unwrap_or_default(),
+            )
+            .await?;
+            Decision::Approve(account_id)
+        } else {
+            Decision::Deny
+        };
+
+        Ok(
+            match db
+                .device_grants()
+                .decide(&request.user_code, decision)
+                .await?
+            {
+                Decided::Recorded(_) => {
+                    tracing::info!(%account_id, client_id = %request.client.client_id, approve, "Device request answered");
+                    Ok(())
+                }
+                Decided::Unknown | Decided::Expired => Err(DeviceAnswerError::Unknown),
+                Decided::Answered => Err(DeviceAnswerError::Answered),
+            },
+        )
+    }
+
+    /// A device polls the token endpoint (RFC 8628 section 3.5).
+    ///
+    /// Returns the approved request, which is spent: the caller issues the tokens. Every
+    /// other state is the error RFC 8628 names for it.
+    #[tracing::instrument(skip_all, fields(client_id))]
+    pub async fn poll_device_request(
+        &self,
+        db: &Database,
+        device_code: &str,
+        client_id: &str,
+    ) -> Result<DeviceGrant> {
+        let polled = db
+            .device_grants()
+            .poll(
+                &device::hash_device_code(device_code),
+                client_id,
+                jiff::Timestamp::now(),
+            )
+            .await?;
+
+        let (code, context) = match polled {
+            Polled::Approved(grant) => return Ok(grant),
+            Polled::Pending => (
+                OAuthErrorCode::AuthorizationPending,
+                "the person has not answered yet",
+            ),
+            Polled::SlowDown => (OAuthErrorCode::SlowDown, "polling too fast"),
+            Polled::Denied => {
+                // RFC 8628 section 3.5 answers 400, not the 403 which access_denied
+                // usually has.
+                return Err(OAuthError::builder(OAuthErrorCode::AccessDenied)
+                    .client_id(client_id)
+                    .status(http::StatusCode::BAD_REQUEST)
+                    .context("the person refused")
+                    .build()
+                    .into());
+            }
+            Polled::Expired => (OAuthErrorCode::ExpiredToken, "the device code has expired"),
+            Polled::Unknown => (OAuthErrorCode::InvalidGrant, "the device code is not valid"),
+            Polled::OtherClient => (
+                OAuthErrorCode::InvalidGrant,
+                "the device code was issued to another client",
+            ),
+        };
+        Err(OAuthError::builder(code)
+            .client_id(client_id)
+            .context(context)
+            .build()
+            .into())
+    }
+}
+
 fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
     let mut cleaned: Vec<String> = Vec::with_capacity(domains.len());
     for domain in domains {
@@ -649,11 +992,12 @@ mod tests {
             .await
             .unwrap();
 
-        let client = OAuthClient::new(
+        let mut client = OAuthClient::new(
             "my-client".into(),
             "app.example.com".into(),
             "My Client".into(),
         );
+        client.capabilities = [Scope::BASTION_DEVICE].into_iter().collect();
         db.clients().save(&client).await.unwrap();
         (manager, db, client)
     }
@@ -824,6 +1168,339 @@ mod tests {
         assert_eq!(error.status_code(), axum::http::StatusCode::NOT_FOUND);
     }
 
+    fn error_code(error: Error) -> OAuthErrorCode {
+        match error {
+            Error::OAuth(oauth) => oauth.kind().clone(),
+            other => panic!("not an OAuth error: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_request_is_started_answered_and_collected() {
+        let (manager, db, client) = setup().await;
+        let scope: ScopeSet = "openid email".parse().unwrap();
+
+        let started = manager
+            .start_device_authorization(&db, &client.client_id, Some(scope.clone()))
+            .await
+            .unwrap();
+        assert_eq!(started.expires_in, Config::default().oauth.device_code_ttl);
+        assert_eq!(
+            started.interval,
+            Config::default().oauth.device_poll_interval
+        );
+
+        // The person sees who asks and for what, however they type the code.
+        let request = manager
+            .device_request(
+                &db,
+                ACCOUNT,
+                &device::display_user_code(&started.user_code).to_lowercase(),
+            )
+            .await
+            .unwrap();
+        let DeviceLookup::Found(request) = request else {
+            panic!("no request for that code: {request:?}");
+        };
+        assert_eq!(request.client.client_id, client.client_id);
+        assert_eq!(request.scope, Some(scope.clone()));
+
+        // Approving records the authorization, as the consent page does.
+        let answered = manager
+            .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+            .await
+            .unwrap();
+        assert_eq!(answered, Ok(()));
+        assert!(
+            manager
+                .is_client_authorized(&db, ACCOUNT, &client.client_id, Some(&scope))
+                .await
+                .unwrap()
+        );
+
+        let grant = manager
+            .poll_device_request(&db, &started.device_code, &client.client_id)
+            .await
+            .unwrap();
+        assert_eq!(grant.status, device::DeviceStatus::Approved(ACCOUNT));
+        assert_eq!(grant.scope, Some(scope));
+    }
+
+    #[tokio::test]
+    async fn a_device_which_polls_hears_what_rfc_8628_says() {
+        let (manager, db, client) = setup().await;
+        let id = client.client_id.as_str();
+        let started = manager
+            .start_device_authorization(&db, id, None)
+            .await
+            .unwrap();
+        let polled = |code: &str| {
+            let (manager, db, code) = (manager.clone(), db.clone(), code.to_string());
+            async move { manager.poll_device_request(&db, &code, id).await }
+        };
+
+        let pending = polled(&started.device_code).await.unwrap_err();
+        assert_eq!(error_code(pending), OAuthErrorCode::AuthorizationPending);
+
+        // The default interval is not up.
+        let early = polled(&started.device_code).await.unwrap_err();
+        assert_eq!(error_code(early), OAuthErrorCode::SlowDown);
+
+        let unknown = polled("never-issued").await.unwrap_err();
+        assert_eq!(error_code(unknown), OAuthErrorCode::InvalidGrant);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_reaches_the_device_once() {
+        let (manager, db, client) = setup().await;
+        let id = client.client_id.as_str();
+        let started = manager
+            .start_device_authorization(&db, id, None)
+            .await
+            .unwrap();
+
+        let answered = manager
+            .answer_device_request(&db, ACCOUNT, &started.user_code, false)
+            .await
+            .unwrap();
+        assert_eq!(answered, Ok(()));
+        assert!(
+            !manager
+                .is_client_authorized(&db, ACCOUNT, id, None)
+                .await
+                .unwrap(),
+            "refusing authorizes nothing"
+        );
+
+        let denied = manager
+            .poll_device_request(&db, &started.device_code, id)
+            .await
+            .unwrap_err();
+        assert_eq!(error_code(denied), OAuthErrorCode::AccessDenied);
+    }
+
+    #[tokio::test]
+    async fn a_request_cannot_be_answered_twice_or_by_a_wrong_code() {
+        let (manager, db, client) = setup().await;
+        let started = manager
+            .start_device_authorization(&db, &client.client_id, None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            manager
+                .answer_device_request(&db, ACCOUNT, "BCDFGHJK", true)
+                .await
+                .unwrap(),
+            Err(DeviceAnswerError::Unknown)
+        );
+        assert_eq!(
+            manager
+                .answer_device_request(&db, ACCOUNT, "nonsense", true)
+                .await
+                .unwrap(),
+            Err(DeviceAnswerError::Unknown)
+        );
+
+        manager
+            .answer_device_request(&db, ACCOUNT, &started.user_code, false)
+            .await
+            .unwrap()
+            .unwrap();
+        // Once answered, a request is not shown to anyone, and so not answered again.
+        assert!(matches!(
+            manager
+                .device_request(&db, ACCOUNT, &started.user_code)
+                .await
+                .unwrap(),
+            DeviceLookup::Unknown
+        ));
+        assert_eq!(
+            manager
+                .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+                .await
+                .unwrap(),
+            Err(DeviceAnswerError::Unknown)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_needs_the_capability_to_start_a_request() {
+        let (manager, db, client) = setup().await;
+        let started = manager
+            .start_device_authorization(&db, &client.client_id, None)
+            .await
+            .unwrap();
+
+        // Taking the capability away stops the new, and the old: nobody is asked to answer.
+        assert!(
+            manager
+                .set_device_flow(&db, &client.client_id, false)
+                .await
+                .unwrap()
+        );
+        let refused = manager
+            .start_device_authorization(&db, &client.client_id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error_code(refused), OAuthErrorCode::UnauthorizedClient);
+        assert!(matches!(
+            manager
+                .device_request(&db, ACCOUNT, &started.user_code)
+                .await
+                .unwrap(),
+            DeviceLookup::Unknown
+        ));
+
+        // And giving it back restores them.
+        manager
+            .set_device_flow(&db, &client.client_id, true)
+            .await
+            .unwrap();
+        assert!(matches!(
+            manager
+                .device_request(&db, ACCOUNT, &started.user_code)
+                .await
+                .unwrap(),
+            DeviceLookup::Found(_)
+        ));
+        assert!(!manager.set_device_flow(&db, "nobody", true).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn only_the_capabilities_bastion_defines_are_accepted() {
+        let (manager, db, _) = setup().await;
+        let domains = ["app.example.com".to_string()];
+
+        for capabilities in [
+            "publish:library",
+            "bastion:admin:clients",
+            "bastion:admin:device typo",
+        ] {
+            let error = manager
+                .register_service_client(
+                    &db,
+                    "odd",
+                    &domains,
+                    "Odd",
+                    false,
+                    ClientScopes {
+                        capabilities: capabilities.parse().unwrap(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.status_code(),
+                axum::http::StatusCode::BAD_REQUEST,
+                "{capabilities}"
+            );
+        }
+
+        // The device capability is for public clients too.
+        manager
+            .register_service_client(
+                &db,
+                "cli",
+                &domains,
+                "Cli",
+                false,
+                ClientScopes {
+                    capabilities: "bastion:admin:device".parse().unwrap(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(
+            manager
+                .client(&db, "cli")
+                .await
+                .unwrap()
+                .may_use_device_flow()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_account_which_guesses_wrong_too_often_is_locked_out() {
+        let mut config = Config::default();
+        config.oauth.device_guess_limit = 3;
+        let (_, db, client) = setup().await;
+        let manager = OAuth2Manager::new(&config);
+        let started = manager
+            .start_device_authorization(&db, &client.client_id, None)
+            .await
+            .unwrap();
+
+        for typed in ["BCDFGHJK", "nonsense", "WXZWXZWX"] {
+            let lookup = manager.device_request(&db, ACCOUNT, typed).await.unwrap();
+            assert!(
+                matches!(lookup, DeviceLookup::Unknown),
+                "{typed}: {lookup:?}"
+            );
+        }
+
+        // Even the right code is refused now, and says nothing of being right.
+        let lookup = manager
+            .device_request(&db, ACCOUNT, &started.user_code)
+            .await
+            .unwrap();
+        assert!(matches!(lookup, DeviceLookup::Locked), "{lookup:?}");
+        let answered = manager
+            .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+            .await
+            .unwrap();
+        assert_eq!(answered, Err(DeviceAnswerError::Locked));
+
+        // Another account is not held to it.
+        let other = AccountId::generate();
+        assert!(matches!(
+            manager
+                .device_request(&db, other, &started.user_code)
+                .await
+                .unwrap(),
+            DeviceLookup::Found(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_limit_of_zero_allows_any_number_of_guesses() {
+        let mut config = Config::default();
+        config.oauth.device_guess_limit = 0;
+        let (_, db, _) = setup().await;
+        let manager = OAuth2Manager::new(&config);
+
+        for _ in 0..20 {
+            let lookup = manager
+                .device_request(&db, ACCOUNT, "BCDFGHJK")
+                .await
+                .unwrap();
+            assert!(matches!(lookup, DeviceLookup::Unknown));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_client_or_a_reserved_scope_starts_nothing() {
+        let (manager, db, client) = setup().await;
+
+        let unknown = manager
+            .start_device_authorization(&db, "nobody", None)
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.status_code(), axum::http::StatusCode::UNAUTHORIZED);
+
+        let reserved = manager
+            .start_device_authorization(
+                &db,
+                &client.client_id,
+                Some("openid bastion:admin".parse().unwrap()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error_code(reserved), OAuthErrorCode::InvalidScope);
+    }
+
     #[tokio::test]
     async fn test_authorization_code_persists_oidc_params() {
         let (manager, db, client) = setup().await;
@@ -977,7 +1654,14 @@ mod tests {
         let (manager, db, _) = setup().await;
         let domains = ["a.example.com".to_string(), "b.example.com".to_string()];
         manager
-            .register_service_client(&db, "multi", &domains, "Multi", false, ScopeSet::new())
+            .register_service_client(
+                &db,
+                "multi",
+                &domains,
+                "Multi",
+                false,
+                ClientScopes::default(),
+            )
             .await
             .unwrap();
 
@@ -1003,7 +1687,14 @@ mod tests {
             let (manager, db) = (manager.clone(), db.clone());
             async move {
                 manager
-                    .upsert_client(&db, "multi", &domains, "Multi", false, ScopeSet::new())
+                    .upsert_client(
+                        &db,
+                        "multi",
+                        &domains,
+                        "Multi",
+                        false,
+                        ClientScopes::default(),
+                    )
                     .await
                     .unwrap()
             }
@@ -1036,7 +1727,14 @@ mod tests {
             vec!["ok.example.com".to_string(), "not a host".to_string()],
         ] {
             manager
-                .register_service_client(&db, "bad", &domains, "Bad", false, ScopeSet::new())
+                .register_service_client(
+                    &db,
+                    "bad",
+                    &domains,
+                    "Bad",
+                    false,
+                    ClientScopes::default(),
+                )
                 .await
                 .unwrap_err();
         }

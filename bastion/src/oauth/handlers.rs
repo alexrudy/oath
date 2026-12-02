@@ -2,22 +2,28 @@
 
 use crate::auth::middleware::Principal;
 use crate::error::{Error, OAuthError, Result};
-use crate::models::{Account, AccountId, AuthorizationGrant, OAuthClient, RequestInfo, TokenId};
+use crate::models::device::display_user_code;
+use crate::models::{
+    Account, AccountId, AuthorizationGrant, DeviceStatus, OAuthClient, RequestInfo, TokenId,
+};
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
 use crate::server::AppState;
 use axum::extract::rejection::FormRejection;
+use axum::response::IntoResponse;
 use axum::{
     Form, Json,
+    body::Bytes,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
 };
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_types::grant::{
-    AuthorizationCodeRequest, ClientCredentials, ClientCredentialsRequest, GrantRequest,
+    AuthorizationCodeRequest, ClientCredentials, ClientCredentialsRequest,
+    DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceCodeRequest, GrantRequest,
     RefreshRequest, TokenExchangeGrantRequest, TokenRequest, TokenRequestError,
 };
 use oath_types::oidc::UserInfo;
@@ -36,7 +42,8 @@ use serde::{Deserialize, Serialize};
 
 /// Token endpoint
 ///
-/// The grant types are `authorization_code`, `refresh_token`, `client_credentials` and
+/// The grant types are `authorization_code`, `refresh_token`, `client_credentials`,
+/// `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628) and
 /// `urn:ietf:params:oauth:grant-type:token-exchange` (trusted publishing). Which
 /// fields are needed depends on the grant type:
 ///
@@ -46,6 +53,11 @@ use serde::{Deserialize, Serialize};
 /// * `client_credentials`: only for a confidential client which was registered with
 ///   `service_scopes`. Optionally a narrower `scope`. The token is the client's own, with
 ///   no refresh token or ID token.
+/// * device code: `device_code` and `client_id`, as the device authorization endpoint
+///   returned them. While the person has not answered, the error is
+///   `authorization_pending`. A device which polls sooner than its `interval` is told
+///   `slow_down` and must wait 5 seconds longer from then on. A person who refuses
+///   makes it `access_denied`, and a code which ran out of time `expired_token`.
 /// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
 ///   client the token is for), and optionally `audience` and `scope`.
 ///
@@ -66,6 +78,28 @@ use serde::{Deserialize, Serialize};
 #[tracing::instrument(skip_all, fields(grant_type = tracing::field::Empty, client_id = tracing::field::Empty))]
 pub async fn token(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    extracted: Result<Form<TokenRequest>, FormRejection>,
+) -> Result<impl IntoResponse> {
+    token_response(&state, headers, extracted)
+        .await
+        .map(no_store)
+}
+
+/// Tokens and the codes which lead to them must not be kept by a cache (RFC 6749 section
+/// 5.1, which RFC 8628 section 3.2 applies to the device authorization response too).
+fn no_store<T: IntoResponse>(body: T) -> impl IntoResponse {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::PRAGMA, "no-cache"),
+        ],
+        body,
+    )
+}
+
+async fn token_response(
+    state: &AppState,
     headers: HeaderMap,
     extracted: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Json<TokenResponse>> {
@@ -118,21 +152,20 @@ pub async fn token(
             if let Some(credentials) = credentials.clone() {
                 auth.client_credentials = Some(credentials);
             }
-            handle_authorization_code_grant(&state, auth, presented_secret).await
+            handle_authorization_code_grant(state, auth, presented_secret).await
         }
         GrantRequest::ClientCredentials(request) => {
-            handle_client_credentials_grant(&state, request, credentials).await
+            handle_client_credentials_grant(state, request, credentials).await
         }
         GrantRequest::Refresh(refresh) => {
-            handle_refresh_token_grant(&state, refresh, presented_secret).await
+            handle_refresh_token_grant(state, refresh, presented_secret).await
+        }
+        GrantRequest::DeviceCode(request) => {
+            handle_device_code_grant(state, request, credentials).await
         }
         GrantRequest::TokenExchange(exchange) => {
-            handle_token_exchange_grant(&state, RequestInfo::default(), exchange).await
+            handle_token_exchange_grant(state, RequestInfo::default(), exchange).await
         }
-        _ => Err(Error::invalid_request(format!(
-            "Unsupported grant_type: {}",
-            grant_request.grant_type()
-        ))),
     }
 }
 
@@ -340,6 +373,173 @@ async fn handle_authorization_code_grant(
     tracing::info!("Authorization code exchanged for tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
 
+    Ok(Json(TokenResponse {
+        access_token: token_pair.access_token.into_inner(),
+        token_type: TokenType::Bearer,
+        expires_in,
+        refresh_token: token_pair.refresh_token.map(|t| t.into_inner()),
+        id_token,
+        scope: grant.scope,
+        issued_token_type: None,
+    }))
+}
+
+/// Device authorization endpoint
+///
+/// A device which cannot take a browser asks here (RFC 8628 section 3.1) and shows the
+/// person the `user_code` and `verification_uri` it gets back. The person signs in at the
+/// `verification_uri` on another device and enters the code. Meanwhile the device polls the
+/// token endpoint with the `device_code`, no more often than `interval` seconds.
+///
+/// A confidential client authenticates with HTTP Basic or with `client_id` and
+/// `client_secret` in the form. A public client sends only `client_id`. The optional
+/// `scope` is what the device asks for, as in an authorization request.
+#[utoipa::path(
+    post,
+    path = "/oauth/device_authorization",
+    tag = "oauth",
+    request_body(content = DeviceAuthorizationRequest, content_type = "application/x-www-form-urlencoded"),
+    security((), ("client_basic" = [])),
+    responses(
+        (status = 200, description = "The codes for the device and the person", body = DeviceAuthorizationResponse),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 401, description = "The client did not authenticate", body = OAuthErrorResponse),
+    ),
+)]
+#[tracing::instrument(skip_all, fields(client_id = tracing::field::Empty))]
+pub async fn device_authorization(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse> {
+    // Read the form by hand: a confidential client which authenticates with HTTP Basic and
+    // asks for no scope has nothing to send, and `Form` refuses a request which has no
+    // form content type.
+    let req: DeviceAuthorizationRequest = serde_urlencoded::from_bytes(&body).map_err(|err| {
+        tracing::trace!("Invalid device authorization request: {err}");
+        Error::invalid_request("the request is not a valid form")
+    })?;
+
+    let credentials = ClientCredentials::extract_any(&headers)
+        .map_err(|err| {
+            tracing::trace!("Invalid client credentials: {err}");
+            Error::invalid_request("Client credentials not found".to_string())
+        })?
+        .or_else(|| {
+            req.client_id.clone().map(|client_id| ClientCredentials {
+                client_id,
+                client_secret: req.client_secret.clone(),
+            })
+        })
+        .ok_or_else(|| Error::invalid_request("client_id is required"))?;
+    tracing::Span::current().record("client_id", tracing::field::display(&credentials.client_id));
+
+    let client = state
+        .oauth_manager
+        .client(&state.db, &credentials.client_id)
+        .await?;
+    authenticate_client(&client, credentials.client_secret.as_deref())?;
+
+    let started = state
+        .oauth_manager
+        .start_device_authorization(&state.db, &client.client_id, req.scope)
+        .await?;
+
+    let verification_uri = format!("{}/device", state.config.oauth.issuer.trim_end_matches('/'));
+    let user_code = display_user_code(&started.user_code);
+    Ok(no_store(Json(DeviceAuthorizationResponse {
+        device_code: started.device_code.into(),
+        verification_uri_complete: Some(format!("{verification_uri}?user_code={user_code}")),
+        user_code,
+        verification_uri,
+        expires_in: started.expires_in.as_secs(),
+        interval: started.interval.as_secs(),
+    })))
+}
+
+/// Handle the device code grant (RFC 8628 section 3.4).
+///
+/// The client authenticates first, so that only the client the code was issued to can
+/// spend it. Then the poll either learns what the person decided or is told why not.
+async fn handle_device_code_grant(
+    state: &AppState,
+    req: DeviceCodeRequest,
+    credentials: Option<ClientCredentials>,
+) -> Result<Json<TokenResponse>> {
+    let Some(credentials) = credentials else {
+        return Err(Error::invalid_request(
+            "client_id is required for the device_code grant",
+        ));
+    };
+    if req.device_code.revealed().is_empty() {
+        return Err(Error::invalid_request(
+            "device_code is required for the device_code grant",
+        ));
+    }
+
+    let client = state
+        .oauth_manager
+        .client(&state.db, &credentials.client_id)
+        .await?;
+    authenticate_client(&client, credentials.client_secret.as_deref())?;
+    // Permission may have been taken away since the codes were issued.
+    if !client.may_use_device_flow() {
+        return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
+            .client_id(&client.client_id)
+            .context("the client may not use the device flow")
+            .build()
+            .into());
+    }
+
+    let grant = state
+        .oauth_manager
+        .poll_device_request(&state.db, req.device_code.revealed(), &client.client_id)
+        .await?;
+    let DeviceStatus::Approved(account_id) = grant.status else {
+        return Err(Error::internal("a collected device grant was not approved"));
+    };
+
+    let account = state
+        .account_manager
+        .load_account(&state.db, account_id)
+        .await?;
+    if !account.is_active() {
+        return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .client_id(&client.client_id)
+            .context("account is not active")
+            .build()
+            .into());
+    }
+    let sub = account.id.to_string();
+
+    let token_pair = state
+        .token_manager
+        .generate_authorized_token_pair(
+            &state.db,
+            account.id,
+            client.client_id.clone(),
+            grant.scope.clone(),
+        )
+        .await?
+        .ok_or_else(|| {
+            OAuthError::builder(OAuthErrorCode::InvalidGrant)
+                .client_id(&client.client_id)
+                .context("authorization has been removed")
+                .build()
+        })?;
+
+    // A device has no redirect to carry a nonce, so the ID token has none.
+    let id_token = build_id_token(
+        state,
+        grant.scope.as_ref(),
+        &sub,
+        &client.client_id,
+        &account,
+        None,
+    )?;
+
+    tracing::info!(client_id = %client.client_id, "Device code exchanged for tokens");
+    let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
     Ok(Json(TokenResponse {
         access_token: token_pair.access_token.into_inner(),
         token_type: TokenType::Bearer,

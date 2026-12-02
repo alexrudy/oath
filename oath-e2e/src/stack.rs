@@ -236,6 +236,7 @@ impl Stack {
             name: "ott (e2e demo)".into(),
             confidential: true,
             service_scopes: Default::default(),
+            capabilities: Default::default(),
         };
         let registered = api
             .put_client(CLIENT_ID, &client)

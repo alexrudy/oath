@@ -48,6 +48,13 @@ pub struct RegisterClientRequest {
     #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: ScopeSet,
+
+    /// What the client may do besides the authorization code flow: `bastion:admin:device`
+    /// lets it issue device codes (RFC 8628). Empty, the default, means nothing. Unlike
+    /// `service_scopes` it is for public clients too, and no token ever holds it.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub capabilities: ScopeSet,
 }
 
 /// Response returned after registering a client (the secret is shown only once).
@@ -89,6 +96,13 @@ pub struct PutClientRequest {
     #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: ScopeSet,
+
+    /// What the client may do besides the authorization code flow: `bastion:admin:device`
+    /// lets it issue device codes (RFC 8628). Empty, the default, means nothing. Unlike
+    /// `service_scopes` it is for public clients too, and no token ever holds it.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub capabilities: ScopeSet,
 }
 
 /// A client, as listed

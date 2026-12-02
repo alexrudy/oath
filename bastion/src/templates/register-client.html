@@ -43,6 +43,12 @@
                         <label for="confidential" class="form-check-label">Confidential client</label>
                         <div class="form-text">Generate a client secret. Public clients use PKCE instead.</div>
                     </div>
+                    <div class="form-check mb-3">
+                        <input type="checkbox" class="form-check-input" id="device" name="device">
+                        <label for="device" class="form-check-label">Device flow</label>
+                        <div class="form-text">Let the client sign people in on devices without a browser. Only for clients you trust to show the person the code.</div>
+                    </div>
+                    </div>
 
                     <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
                     {% include "row-editor.html" %}

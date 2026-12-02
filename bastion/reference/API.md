@@ -82,7 +82,8 @@ Discovery lists these endpoints, so clients should use discovery and not hard-co
 | `GET /.well-known/oauth-authorization-server` | Exists | none | RFC 8414 metadata, the same document |
 | `GET /.well-known/jwks.json` | Exists | none | The signing key as a JWK Set (RS256) |
 
-Advertised today: `code` response type; `authorization_code` and `refresh_token` grants;
+Advertised today: `code` response type; `authorization_code`, `refresh_token`, `client_credentials` and
+`urn:ietf:params:oauth:grant-type:device_code` grants, and the device authorization endpoint;
 `client_secret_basic`, `client_secret_post` and `none` token endpoint auth; PKCE `S256` and
 `plain`; scopes `openid` and `email`. **Proposed** additions: the token-exchange grant (already
 handled by the token endpoint, not yet advertised), and `bastion:account` in `scopes_supported`.
@@ -106,6 +107,60 @@ never redirected to.
 A request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused: `GET /authorize` shows an
 error page. **Proposed**: it redirects with `invalid_scope` instead.
 
+### Device authorization
+
+RFC 8628, for a device which cannot take a browser: a command line tool, a television.
+
+| Method and path | Status | Auth | Notes |
+|---|---|---|---|
+| `POST /api/oauth/device_authorization` | Exists | Client (confidential), or none (public) | Form-encoded: `client_id` (unless HTTP Basic carries it), `client_secret`, `scope`. A confidential client sends HTTP Basic and no body at all if it asks for no scope |
+| `GET /device` | Exists | Session | Asks for the code, or with `?user_code=` shows who is asking and for what |
+| `POST /device` | Exists | Session, CSRF | `user_code` and `action=allow` or `deny` |
+
+The device gets `device_code` (a secret it polls with), `user_code` (`BCDF-GHJK`: letters only, and
+typed in any case, with or without the hyphen), `verification_uri`, `verification_uri_complete`,
+`expires_in` and `interval`. The person opens the URI on another device, signs in, checks that the
+code is the one on the device, and answers. Arriving with `verification_uri_complete` grants
+nothing: the person still has to answer.
+
+The device polls `POST /api/oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`,
+`device_code` and `client_id` (and its secret, if confidential). It is told:
+
+| `error` | Meaning |
+|---|---|
+| `authorization_pending` | Nobody has answered. Poll again after `interval` |
+| `slow_down` | It polled before `interval` was up. The interval is now 5 seconds longer, for good, and the poll counted as a poll |
+| `access_denied` | The person refused. Told once. `400`, as RFC 8628 says, though Bastion's other `access_denied` answers are `403` |
+| `unauthorized_client` | The client may not use the device flow (see below), or lost the right since it asked |
+| `expired_token` | The codes ran out of time (`oauth.device_code_ttl`, 15 minutes). Start again |
+| `invalid_grant` | Unknown, already collected, or issued to another client. Another client which presents a device code spends it |
+| `invalid_client` | The client did not authenticate. Checked first, so a failed attempt does not spend an approval |
+
+All of these are `400` except `invalid_client` (`401`). The responses of the device authorization and
+token endpoints carry `Cache-Control: no-store` and `Pragma: no-cache`.
+
+**Which clients.** Only a client which an administrator gave the `bastion:admin:device` capability
+([SCOPES.md](SCOPES.md#client-capabilities)). Set it with `"capabilities": "bastion:admin:device"` in
+`POST /api/clients` or `PUT /api/clients/{id}`, the checkbox on the client registration page, or
+`bastion clients register --device` (and `bastion clients device <id> [--off]` for a client which is
+registered already). A client without it is refused with `unauthorized_client`, and anything it
+had under way is not answered or collected. It works for public clients as well as confidential ones.
+
+**Guessing.** A user code is short enough to guess, so an account which enters 5 wrong ones in 15
+minutes (`oauth.device_guess_limit`, `oauth.device_guess_window`; a limit of `0` turns it off) is
+refused all lookups for the rest of the window with `429`, even for a right code, so the refusal tells
+a guesser nothing. A right code does not reset the count. The count is per account and kept in
+memory, so a restart forgives it. Codes are also 8 letters from a 20-letter alphabet (about
+2.6e10), and expire in 15 minutes.
+
+Approving a device records the authorization as the consent page does, so it appears in
+`GET /api/account/authorizations` and revoking it stops the device's refresh token. Any registered
+client may use the flow: it is not restricted by redirect domain, which a device does not use. A
+reserved scope ([SCOPES.md](SCOPES.md)) is refused with `invalid_scope`.
+
+The device code is stored as a SHA-256 hash. A request is answered once and collected once, even
+when several requests race. `oauth.device_poll_interval` (default 5 seconds) sets `interval`.
+
 ### Token
 
 | Method and path | Status | Auth | Notes |
@@ -120,7 +175,7 @@ Grants:
 | `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
 | `client_credentials` | Not supported | Answers `unsupported_grant_type` |
-| `urn:ietf:params:oauth:grant-type:device_code` | Not supported | |
+| `urn:ietf:params:oauth:grant-type:device_code` | Exists | Access token, refresh token, and an ID token if `openid` was granted (it has no `nonce`). See [Device authorization](#device-authorization). The grant is named by its URN alone |
 
 Response (`200`):
 

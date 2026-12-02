@@ -19,7 +19,9 @@ mod refresh;
 pub use self::authorization_code::AuthorizationCodeRequest;
 pub use self::client_credentials::ClientCredentials;
 pub use self::client_credentials::ClientCredentialsRequest;
-pub use self::device_code::{DeviceAuthorizationResponse, DeviceCodeRequest};
+pub use self::device_code::{
+    DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceCodeRequest,
+};
 pub use self::exchange::TokenExchangeGrantRequest;
 pub use self::refresh::RefreshRequest;
 
@@ -47,6 +49,9 @@ pub struct TokenRequest {
 
     /// Refresh token for the refresh token grant type.
     pub refresh_token: Option<String>,
+
+    /// Device code for the device authorization grant type (RFC 8628 §3.4).
+    pub device_code: Option<String>,
 
     /// Grant type for the token request.
     pub grant_type: String,
@@ -121,6 +126,18 @@ impl TokenRequest {
                     client_secret: self.client_secret,
                 }),
             })),
+            "urn:ietf:params:oauth:grant-type:device_code" => {
+                Ok(GrantRequest::DeviceCode(DeviceCodeRequest {
+                    device_code: self
+                        .device_code
+                        .ok_or("device_code: device_code is required")?
+                        .into(),
+                    client_credentials: self.client_id.map(|client_id| ClientCredentials {
+                        client_id,
+                        client_secret: self.client_secret,
+                    }),
+                }))
+            }
             "urn:ietf:params:oauth:grant-type:token-exchange" | "token-exchange" => {
                 Ok(GrantRequest::TokenExchange(TokenExchangeGrantRequest {
                     resource: self.resource,
@@ -235,6 +252,7 @@ impl GrantRequest {
             Self::ClientCredentials(r) => r.client_credentials.as_ref(),
             Self::AuthorizationCode(r) => r.client_credentials.as_ref(),
             Self::Refresh(r) => r.client_credentials.as_ref(),
+            Self::DeviceCode(r) => r.client_credentials.as_ref(),
             _ => None,
         }
     }
@@ -409,6 +427,77 @@ fn append_query(uri: &str, params: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn device_request(grant_type: &str) -> TokenRequest {
+        TokenRequest {
+            grant_type: grant_type.into(),
+            device_code: Some("dev-abc".into()),
+            client_id: Some("cli".into()),
+            ..TokenRequest::default()
+        }
+    }
+
+    #[test]
+    fn a_device_code_request_is_read_from_the_form() {
+        let GrantRequest::DeviceCode(request) =
+            device_request("urn:ietf:params:oauth:grant-type:device_code")
+                .validate()
+                .unwrap()
+        else {
+            panic!("not a device code grant");
+        };
+        assert_eq!(request.device_code.revealed(), "dev-abc");
+        let credentials = request.client_credentials.unwrap();
+        assert_eq!(credentials.client_id, "cli");
+        assert_eq!(credentials.client_secret, None);
+    }
+
+    /// RFC 8628 names the grant by its URN alone.
+    #[test]
+    fn a_device_code_request_needs_the_urn_grant_type() {
+        assert!(matches!(
+            device_request("device_code").validate(),
+            Err(TokenRequestError::UnsupportedGrantType(_))
+        ));
+    }
+
+    #[test]
+    fn a_device_code_request_needs_its_code() {
+        let request = TokenRequest {
+            device_code: None,
+            ..device_request("urn:ietf:params:oauth:grant-type:device_code")
+        };
+        assert!(matches!(
+            request.validate(),
+            Err(TokenRequestError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn a_device_code_request_may_leave_the_client_to_the_header() {
+        let request = TokenRequest {
+            client_id: None,
+            ..device_request("urn:ietf:params:oauth:grant-type:device_code")
+        };
+        let grant = request.validate().unwrap();
+        assert!(grant.client_credentials().is_none());
+        assert!(matches!(grant.grant_type(), GrantType::DeviceCode));
+    }
+
+    #[test]
+    fn a_device_code_request_sends_the_grant_type_and_code() {
+        let fields = GrantRequest::from(DeviceCodeRequest::new("dev-abc")).build_fields(None);
+        assert_eq!(
+            fields,
+            [
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:device_code".to_owned()
+                ),
+                ("device_code", "dev-abc".to_owned()),
+            ]
+        );
+    }
 
     #[test]
     fn test_authorization_request_validation() {

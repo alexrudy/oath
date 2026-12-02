@@ -126,6 +126,7 @@ fn refused_client() -> PutClientRequest {
         name: "should not be registered".into(),
         confidential: false,
         service_scopes: Default::default(),
+        capabilities: Default::default(),
     }
 }
 

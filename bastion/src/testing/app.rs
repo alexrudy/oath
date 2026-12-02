@@ -90,6 +90,17 @@ impl TestApp {
             .map(|secret| secret.as_ref().to_string())
     }
 
+    /// Let a registered client issue device codes (RFC 8628), as an administrator does.
+    pub async fn allow_device_flow(&self, client_id: &str) {
+        let existed = self
+            .state
+            .oauth_manager
+            .set_device_flow(&self.state.db, client_id, true)
+            .await
+            .expect("allow the device flow");
+        assert!(existed, "no client {client_id}");
+    }
+
     /// Perform a password login and return the session cookie.
     ///
     /// Panics if the login is not accepted.

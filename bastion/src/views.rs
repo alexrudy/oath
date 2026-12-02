@@ -266,6 +266,42 @@ impl View for AuthorizeView<'_> {
     const TEMPLATE: &'static str = "authorize.html";
 }
 
+/// The request a person is asked to answer on the device page.
+#[derive(Debug, Serialize)]
+pub struct DeviceRequestInfo {
+    /// The code, as the device shows it
+    pub user_code: String,
+    pub client_name: String,
+    pub scopes: Vec<ScopeInfo>,
+}
+
+/// Device page (`device.html`): the form for the code, or the request for that code.
+#[derive(Debug, Serialize)]
+pub struct DeviceView<'a> {
+    pub user: &'a AuthenticatedUser,
+    /// Why the code was not accepted
+    pub error: Option<&'a str>,
+    /// The request to answer. The page asks for a code when there is none.
+    pub request: Option<DeviceRequestInfo>,
+    pub csrf: String,
+}
+
+impl View for DeviceView<'_> {
+    const TEMPLATE: &'static str = "device.html";
+}
+
+/// What a person decided about a device (`device-done.html`).
+#[derive(Debug, Serialize)]
+pub struct DeviceDoneView<'a> {
+    pub user: &'a AuthenticatedUser,
+    pub client_name: &'a str,
+    pub allowed: bool,
+}
+
+impl View for DeviceDoneView<'_> {
+    const TEMPLATE: &'static str = "device-done.html";
+}
+
 /// OAuth client registration form (`register-client.html`).
 #[derive(Debug, Serialize)]
 pub struct RegisterClientView<'a> {

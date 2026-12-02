@@ -241,6 +241,7 @@ mod tests {
         "POST /api/clients/{id}/secret",
         "POST /api/clients/{id}/trusted-publishers",
         "POST /api/logout",
+        "POST /api/oauth/device_authorization",
         "POST /api/oauth/introspect",
         "POST /api/oauth/revoke",
         "POST /api/oauth/token",

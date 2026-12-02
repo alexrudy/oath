@@ -16,6 +16,7 @@ mod authorize;
 mod bearer;
 mod client_credentials;
 mod clients;
+mod device;
 mod oidc;
 mod serve;
 mod tailscale;

@@ -44,6 +44,12 @@ pub trait BastionScope {
     /// OAuth flow grants it.
     const BASTION_ACCOUNTS: Scope;
 
+    /// `bastion:admin:device`: a **capability of a client**, not of a token. An administrator
+    /// gives it to a client to let that client issue device codes (RFC 8628). It is
+    /// [reserved](BastionScope::is_reserved), so no authorization request, consent or token
+    /// can carry it.
+    const BASTION_DEVICE: Scope;
+
     /// Whether only Bastion itself may put this scope in a token.
     ///
     /// Every scope in the [`bastion:admin:`](ADMIN_NAMESPACE) namespace is reserved, and so is
@@ -65,6 +71,7 @@ impl BastionScope for Scope {
     const BASTION_ACCOUNT: Scope = Scope::from_static("bastion:account");
     const BASTION_CLIENTS: Scope = Scope::from_static("bastion:admin:clients");
     const BASTION_ACCOUNTS: Scope = Scope::from_static("bastion:admin:accounts");
+    const BASTION_DEVICE: Scope = Scope::from_static("bastion:admin:device");
 
     fn is_reserved(&self) -> bool {
         let admin = ADMIN_NAMESPACE.trim_end_matches(':');
@@ -101,6 +108,7 @@ mod tests {
             Scope::BASTION_ACCOUNT,
             Scope::BASTION_CLIENTS,
             Scope::BASTION_ACCOUNTS,
+            Scope::BASTION_DEVICE,
         ] {
             assert_eq!(Scope::new(scope.as_str().to_owned()).unwrap(), scope);
             assert!(scope.as_str().starts_with(NAMESPACE));
@@ -111,6 +119,7 @@ mod tests {
     fn the_administrative_scopes_are_reserved_and_the_rest_are_not() {
         assert!(Scope::BASTION_CLIENTS.is_reserved());
         assert!(Scope::BASTION_ACCOUNTS.is_reserved());
+        assert!(Scope::BASTION_DEVICE.is_reserved());
         assert!(!Scope::BASTION_ACCOUNT.is_reserved(), "self-service");
         assert!(!Scope::OPENID.is_reserved());
         assert!(!Scope::EMAIL.is_reserved());
