@@ -9,7 +9,8 @@
 //! after a 401.
 //!
 //! ```no_run
-//! # use oath::{OAuth2Client, TokenEndpoint, TokenSet};
+//! # use oath::{OAuth2Client, TokenEndpoint};
+//! # use oath_types::token::TokenSet;
 //! # async fn build_and_use(endpoint: TokenEndpoint, tokens: TokenSet) -> Result<(), oath::Error> {
 //! let oauth = OAuth2Client::from_authorization_code(
 //!     endpoint,

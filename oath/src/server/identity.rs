@@ -108,7 +108,7 @@ where
     ///     Ok(Identity {
     ///         username: claims.sub.clone(),
     ///         data: AppUser {
-    ///             email: claims.email.unwrap_or_default(),
+    ///             email: claims.email.clone().unwrap_or_default(),
     ///         },
     ///     })
     /// });
@@ -138,8 +138,8 @@ where
     /// let resolver = IdentityResolver::with_provider(|provider: ProviderId, tokens: IdTokenSet| async move {
     ///     let claims = tokens.claims.unwrap();
     ///     Ok(Identity {
-    ///         username: claims.sub,
-    ///         data: AppUser { provider, email: claims.email },
+    ///         username: claims.sub.clone(),
+    ///         data: AppUser { provider, email: claims.email.clone() },
     ///     })
     /// });
     /// # let _ = resolver;

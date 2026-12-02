@@ -89,6 +89,9 @@ test-run *args:
 test-build *args:
     cargo +{{ rust }} nextest run --workspace --features {{ features }} --no-run {{ args }}
 
+test-doc:
+    cargo +{{ rust }} test --doc --workspace --features {{ features }}
+
 # Test a single TLS-dependent crate, e.g. `just test-crate oath`.
 test-crate crate *args:
     cargo +{{ rust }} test -p {{ crate }} --features {{ features }} {{ args }}

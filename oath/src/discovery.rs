@@ -8,9 +8,9 @@
 //! a [`crate::TokenEndpoint`] without hand-typing each URL.
 //!
 //! ```no_run
-//! # use oath::{ProviderMetadata, TokenEndpoint};
+//! # use oath::{TokenEndpoint, discovery::discover};
 //! # use secret::Secret;
-//! # async fn discover() -> Result<TokenEndpoint, Box<dyn std::error::Error>> {
+//! # async fn build_endpoint() -> Result<TokenEndpoint, Box<dyn std::error::Error>> {
 //! let metadata = discover(
 //!     &"https://accounts.google.com".parse()?,
 //! ).await?;

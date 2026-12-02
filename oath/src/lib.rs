@@ -88,7 +88,7 @@
 //! #     pending: PendingAuthorization,
 //! #     returned_state: &str,
 //! #     returned_code: &str,
-//! # ) -> Result<oath::TokenSet, oath::CallbackError> {
+//! # ) -> Result<oath_types::token::TokenSet, oath::CallbackError> {
 //! let token_set = pending
 //!     .complete(endpoint, returned_state, returned_code)
 //!     .await?;
@@ -99,7 +99,8 @@
 //! # Quick start: refresh-aware client
 //!
 //! ```no_run
-//! # use oath::{OAuth2Client, TokenEndpoint, TokenSet};
+//! # use oath::{OAuth2Client, TokenEndpoint};
+//! # use oath_types::token::TokenSet;
 //! # async fn use_oauth_client(endpoint: TokenEndpoint, tokens: TokenSet) -> Result<(), oath::Error> {
 //! let oauth = OAuth2Client::from_authorization_code(
 //!     endpoint,
