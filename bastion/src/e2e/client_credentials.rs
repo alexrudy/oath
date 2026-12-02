@@ -35,7 +35,10 @@ async fn app(service_scopes: &str) -> (TestApp, String, String) {
             &["deploy.example.com".to_string()],
             "Deploy",
             true,
-            service_scopes.parse().unwrap(),
+            crate::oauth::flows::ClientScopes {
+                service: service_scopes.parse().unwrap(),
+                ..Default::default()
+            },
         )
         .await
         .unwrap()
@@ -174,7 +177,10 @@ async fn service_scopes_are_checked_when_a_client_is_registered() {
                     &["app.example.com".to_string()],
                     id,
                     confidential,
-                    scopes,
+                    crate::oauth::flows::ClientScopes {
+                        service: scopes,
+                        ..Default::default()
+                    },
                 )
                 .await
         }

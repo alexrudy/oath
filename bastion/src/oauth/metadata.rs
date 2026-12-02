@@ -34,7 +34,7 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
             introspection_endpoint: Some(format!("{issuer}/api/oauth/introspect")),
             registration_endpoint: Some(format!("{issuer}/api/client/register")),
             userinfo_endpoint: Some(format!("{issuer}/api/oauth/userinfo")),
-            device_authorization_endpoint: None,
+            device_authorization_endpoint: Some(format!("{issuer}/api/oauth/device_authorization")),
             end_session_endpoint: None,
             jwks_uri: Some(format!("{issuer}/.well-known/jwks.json")),
             discovery_endpoint: Some(format!("{issuer}/.well-known/openid-configuration")),
@@ -44,6 +44,7 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
             "authorization_code".to_string(),
             "refresh_token".to_string(),
             "client_credentials".to_string(),
+            "urn:ietf:params:oauth:grant-type:device_code".to_string(),
         ],
         subject_types_supported: vec!["public".to_string()],
         id_token_signing_alg_values_supported: vec!["RS256".to_string()],
@@ -118,6 +119,25 @@ mod tests {
         assert_eq!(
             meta.endpoints.jwks_uri.as_deref(),
             Some("https://auth.example.com/.well-known/jwks.json")
+        );
+    }
+
+    #[test]
+    fn advertises_the_device_flow() {
+        let meta = build_provider_metadata("https://auth.example.com/");
+
+        assert_eq!(
+            meta.endpoints.device_authorization_endpoint.as_deref(),
+            Some("https://auth.example.com/api/oauth/device_authorization")
+        );
+        assert!(
+            meta.grant_types_supported
+                .contains(&"urn:ietf:params:oauth:grant-type:device_code".to_string())
+        );
+        let json = serde_json::to_value(&meta).unwrap();
+        assert_eq!(
+            json["device_authorization_endpoint"],
+            "https://auth.example.com/api/oauth/device_authorization"
         );
     }
 

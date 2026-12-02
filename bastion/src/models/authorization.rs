@@ -4,6 +4,7 @@ use crate::models::AccountId;
 use crate::passwords::HashSecret as _;
 use std::time::Duration;
 
+use crate::scope::BastionScope as _;
 use jiff::Timestamp;
 use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,11 @@ pub struct OAuthClient {
     /// if it may not use that grant. Never holds a reserved scope.
     #[serde(default)]
     pub service_scopes: ScopeSet,
+
+    /// What an administrator allowed the client to do besides the authorization code
+    /// flow. Only [`Scope::BASTION_DEVICE`] (the device flow) exists. Never in a token.
+    #[serde(default)]
+    pub capabilities: ScopeSet,
 }
 
 impl OAuthClient {
@@ -179,6 +185,7 @@ impl OAuthClient {
             created_at: Timestamp::now(),
             client_secret: None,
             service_scopes: ScopeSet::new(),
+            capabilities: ScopeSet::new(),
         }
     }
 
@@ -198,6 +205,11 @@ impl OAuthClient {
     /// Whether `host` is one of the hostnames this client may be redirected to.
     pub fn allows_host(&self, host: &str) -> bool {
         self.domains.iter().any(|domain| domain == host)
+    }
+
+    /// Whether an administrator allowed this client to issue device codes (RFC 8628).
+    pub fn may_use_device_flow(&self) -> bool {
+        self.capabilities.has(&Scope::BASTION_DEVICE)
     }
 
     /// Whether this client authenticates with a secret.
@@ -284,6 +296,21 @@ mod tests {
         assert_eq!(auth.id, deserialized.id);
         assert_eq!(auth.account_id, deserialized.account_id);
         assert_eq!(auth.client_id, deserialized.client_id);
+    }
+
+    #[test]
+    fn a_client_may_not_use_the_device_flow_until_it_is_allowed() {
+        let mut client = OAuthClient::new("c".into(), "app.example.com".into(), "C".into());
+        assert!(!client.may_use_device_flow());
+
+        client.capabilities = "publish:library".parse().unwrap();
+        assert!(
+            !client.may_use_device_flow(),
+            "another scope is not the capability"
+        );
+
+        client.capabilities = "bastion:admin:device".parse().unwrap();
+        assert!(client.may_use_device_flow());
     }
 
     #[test]

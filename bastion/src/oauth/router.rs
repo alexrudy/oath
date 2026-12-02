@@ -16,19 +16,20 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use crate::server::AppState;
 
 use super::{
-    api, authorize_page, authorize_post, client_page, clients_page, edit_publisher,
-    edit_publisher_form, handlers, hx_delete_publisher, hx_revoke_client, metadata,
+    api, authorize_page, authorize_post, client_page, clients_page, device_page, device_post,
+    edit_publisher, edit_publisher_form, handlers, hx_delete_publisher, hx_revoke_client, metadata,
     register_client_form, register_client_page, register_publisher, register_publisher_form,
 };
 
 /// Create the OAuth API router
 ///
-/// The token, revocation, introspection and UserInfo endpoints, the trusted
+/// The token, device authorization, revocation, introspection and UserInfo endpoints, the trusted
 /// publishing audience, and client administration. Nest it under `/api`.
 pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         // OAuth2 protocol endpoints
         .routes(routes!(handlers::token))
+        .routes(routes!(handlers::device_authorization))
         .routes(routes!(handlers::revoke))
         .routes(routes!(handlers::introspect))
         // OIDC UserInfo endpoint
@@ -63,6 +64,8 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
 pub fn create_oauth_web_router() -> Router<AppState> {
     Router::new()
         .route("/authorize", get(authorize_page).post(authorize_post))
+        // The page a device's `verification_uri` names (RFC 8628)
+        .route("/device", get(device_page).post(device_post))
         // OAuth client management web pages
         .route("/clients", get(clients_page))
         .route(

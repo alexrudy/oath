@@ -37,6 +37,7 @@ struct OAuthErrorInfo {
     scope: Option<String>,
     state: Option<String>,
     context: Option<String>,
+    status: Option<StatusCode>,
     source: Option<Box<dyn StdError + Send + Sync + 'static>>,
     traces: Box<ErrorTrace>,
 }
@@ -49,6 +50,7 @@ impl Clone for OAuthErrorInfo {
             scope: self.scope.clone(),
             state: self.state.clone(),
             context: self.context.clone(),
+            status: self.status,
             source: self.source.as_ref().map(|e| e.to_string().into()),
             traces: Box::new(ErrorTrace::capture()),
         }
@@ -67,6 +69,7 @@ impl OAuthError {
                 scope: None,
                 state: None,
                 context: None,
+                status: None,
                 source: None,
                 traces: Box::new(ErrorTrace::capture()),
             }),
@@ -87,6 +90,7 @@ impl OAuthError {
                 scope: None,
                 state: None,
                 context: None,
+                status: None,
                 source: Some(source.into()),
                 traces: Box::new(ErrorTrace::capture()),
             }),
@@ -162,7 +166,7 @@ impl OAuthError {
 
     /// Convert to HTTP status code
     pub fn status_code(&self) -> StatusCode {
-        self.kind.status_code()
+        self.info.status.unwrap_or_else(|| self.kind.status_code())
     }
 }
 
@@ -247,6 +251,7 @@ pub struct OAuthErrorBuilder {
     scope: Option<String>,
     state: Option<String>,
     context: Option<String>,
+    status: Option<StatusCode>,
     source: Option<Box<dyn StdError + Send + Sync + 'static>>,
 }
 
@@ -259,6 +264,7 @@ impl OAuthErrorBuilder {
             scope: None,
             state: None,
             context: None,
+            status: None,
             source: None,
         }
     }
@@ -280,6 +286,14 @@ impl OAuthErrorBuilder {
 
     pub fn state(mut self, state: impl Into<String>) -> Self {
         self.state = Some(state.into());
+        self
+    }
+
+    /// Answer with this HTTP status instead of the one the error code usually has. For
+    /// protocols which use a code with another status: RFC 8628 answers `access_denied`
+    /// from the token endpoint with 400, not 403.
+    pub fn status(mut self, status: StatusCode) -> Self {
+        self.status = Some(status);
         self
     }
 
@@ -306,6 +320,7 @@ impl OAuthErrorBuilder {
                 scope: self.scope,
                 state: self.state,
                 context: self.context,
+                status: self.status,
                 source: self.source,
                 traces: Box::new(ErrorTrace::capture()),
             }),
@@ -322,6 +337,19 @@ mod tests {
         assert_eq!(OAuthErrorCode::InvalidClient.as_str(), "invalid_client");
         assert_eq!(OAuthErrorCode::InvalidGrant.as_str(), "invalid_grant");
         assert_eq!(OAuthErrorCode::ServerError.as_str(), "server_error");
+    }
+
+    #[test]
+    fn a_status_may_replace_the_codes_usual_one() {
+        let usual = OAuthError::new(OAuthErrorCode::AccessDenied);
+        assert_eq!(usual.status_code(), StatusCode::FORBIDDEN);
+
+        let replaced = OAuthError::builder(OAuthErrorCode::AccessDenied)
+            .status(StatusCode::BAD_REQUEST)
+            .build();
+        assert_eq!(replaced.status_code(), StatusCode::BAD_REQUEST);
+        assert_eq!(replaced.oauth_error_code(), "access_denied");
+        assert_eq!(replaced.clone().status_code(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

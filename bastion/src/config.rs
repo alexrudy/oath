@@ -351,6 +351,25 @@ pub struct OAuthConfig {
     #[serde(default = "default_authorization_code_ttl", with = "humantime_serde")]
     pub authorization_code_ttl: Duration,
 
+    /// How long a device code and its user code last (default: 15 minutes)
+    #[serde(default = "default_device_code_ttl", with = "humantime_serde")]
+    pub device_code_ttl: Duration,
+
+    /// The least time a device waits between polls of the token endpoint (default: 5
+    /// seconds). A device which polls sooner is told to slow down, and waits 5 seconds
+    /// longer from then on.
+    #[serde(default = "default_device_poll_interval", with = "humantime_serde")]
+    pub device_poll_interval: Duration,
+
+    /// How many wrong user codes an account may enter on the device page before it is
+    /// refused further tries (default: 5). `0` turns the limit off.
+    #[serde(default = "default_device_guess_limit")]
+    pub device_guess_limit: u32,
+
+    /// How long the wrong guesses count, from an account's first (default: 15 minutes)
+    #[serde(default = "default_device_guess_window", with = "humantime_serde")]
+    pub device_guess_window: Duration,
+
     /// ID token lifetime (default: 1 hour)
     #[serde(default = "default_id_token_ttl", with = "humantime_serde")]
     pub id_token_ttl: Duration,
@@ -376,6 +395,22 @@ fn default_authorization_code_ttl() -> Duration {
     Duration::from_mins(10)
 }
 
+fn default_device_code_ttl() -> Duration {
+    Duration::from_mins(15)
+}
+
+fn default_device_poll_interval() -> Duration {
+    Duration::from_secs(5)
+}
+
+fn default_device_guess_limit() -> u32 {
+    5
+}
+
+fn default_device_guess_window() -> Duration {
+    Duration::from_mins(15)
+}
+
 fn default_id_token_ttl() -> Duration {
     Duration::from_hours(1)
 }
@@ -395,6 +430,10 @@ impl Default for OAuthConfig {
             access_token_ttl: default_access_token_ttl(),
             refresh_token_ttl: default_refresh_token_ttl(),
             authorization_code_ttl: default_authorization_code_ttl(),
+            device_code_ttl: default_device_code_ttl(),
+            device_poll_interval: default_device_poll_interval(),
+            device_guess_limit: default_device_guess_limit(),
+            device_guess_window: default_device_guess_window(),
             id_token_ttl: default_id_token_ttl(),
             grant_token_ttl: default_grant_token_ttl(),
             registration_link_ttl: default_registration_link_ttl(),
@@ -838,6 +877,10 @@ mod tests {
         assert_eq!(config.server.port, 3000);
         assert_eq!(config.oauth.access_token_ttl.as_secs(), 43200);
         assert_eq!(config.oauth.refresh_token_ttl.as_secs(), 1209600);
+        assert_eq!(config.oauth.device_code_ttl.as_secs(), 900);
+        assert_eq!(config.oauth.device_poll_interval.as_secs(), 5);
+        assert_eq!(config.oauth.device_guess_limit, 5);
+        assert_eq!(config.oauth.device_guess_window.as_secs(), 900);
     }
 
     #[test]

@@ -73,6 +73,13 @@ Two scopes (and not one `bastion:admin`) so that a script can be given less than
 example, a deploy step that registers clients needs no power over accounts. Finer `read` and
 `write` splits (`bastion:admin:clients:read`) are possible later, and are not needed yet.
 
+### Client capabilities
+
+`bastion:admin:device` is not held by a token. An administrator gives it to a **client**, to let
+that client issue device codes (RFC 8628), in the client's `capabilities`. It lives in the
+reserved namespace so that the rules below keep it out of every token and every request: asking
+for it as a `scope` is refused with `invalid_scope`. It is never advertised.
+
 ### What keeps them reserved
 
 A single predicate (`BastionScope::is_reserved` in Bastion's `scope` module, an extension trait on `oath_types::Scope`: every scope in `bastion:admin:*`, and

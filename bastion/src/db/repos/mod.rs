@@ -12,6 +12,7 @@ mod accounts;
 mod api_tokens;
 mod authorizations;
 mod clients;
+mod device_grants;
 mod grants;
 mod keys;
 mod outbox;
@@ -25,6 +26,7 @@ pub use accounts::{Accounts, Administered};
 pub use api_tokens::ApiTokens;
 pub use authorizations::Authorizations;
 pub use clients::Clients;
+pub use device_grants::{Decided, Decision, DeviceGrants, Polled};
 pub use grants::Grants;
 pub use keys::{Keys, WebKeys};
 pub use outbox::Outbox;
@@ -43,6 +45,7 @@ impl Database {
     pub async fn purge_expired(&self) -> crate::error::Result<()> {
         self.sessions().delete_expired().await?;
         self.grants().delete_expired().await?;
+        self.device_grants().delete_expired().await?;
         self.registration_links().delete_expired().await?;
         self.trusted_tokens().delete_expired().await?;
         self.tokens().delete_expired().await?;
@@ -78,6 +81,11 @@ impl Database {
     /// OAuth authorization codes.
     pub fn grants(&self) -> Grants<'_> {
         Grants::new(self)
+    }
+
+    /// OAuth device authorization requests.
+    pub fn device_grants(&self) -> DeviceGrants<'_> {
+        DeviceGrants::new(self)
     }
 
     /// Signing and cookie keys.

@@ -439,6 +439,12 @@ pub enum OAuthErrorCode {
     /// **Action**: Retry after a delay
     AuthorizationPending,
 
+    /// The device code or user code (RFC 8628 §3.5) has expired
+    ///
+    /// **Retryable**: No - the device flow has to start again
+    /// **Action**: Start a new device authorization request
+    ExpiredToken,
+
     /// Too many requests have been made in a short period
     ///
     /// **Retryable**: Yes - indicates the server is temporarily unavailable
@@ -486,8 +492,9 @@ impl OAuthErrorCode {
             | OAuthErrorCode::UnsupportedGrantType
             | OAuthErrorCode::InvalidRequest
             | OAuthErrorCode::InvalidRedirect
+            | OAuthErrorCode::ExpiredToken
+            | OAuthErrorCode::SlowDown
             | OAuthErrorCode::AuthorizationPending => StatusCode::BAD_REQUEST,
-            OAuthErrorCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             OAuthErrorCode::AccessDenied => StatusCode::FORBIDDEN,
 
             OAuthErrorCode::JwtError | OAuthErrorCode::ServerError => {
@@ -555,6 +562,7 @@ oauth_error_codes! {
     ServerError => "server_error" | "server error",
     TemporarilyUnavailable => "temporarily_unavailable" | "temporarily unavailable",
     AuthorizationPending => "authorization_pending" | "authorization pending",
+    ExpiredToken => "expired_token" | "expired token",
     SlowDown => "slow_down" | "slow down",
 }
 
@@ -773,6 +781,26 @@ impl TokenSet {
 
 #[cfg(test)]
 mod tests {
+    use super::OAuthErrorCode;
+
+    #[test]
+    fn the_device_flow_error_codes_round_trip() {
+        for (code, name, status) in [
+            (
+                OAuthErrorCode::AuthorizationPending,
+                "authorization_pending",
+                400,
+            ),
+            (OAuthErrorCode::SlowDown, "slow_down", 400),
+            (OAuthErrorCode::ExpiredToken, "expired_token", 400),
+            (OAuthErrorCode::AccessDenied, "access_denied", 403),
+        ] {
+            assert_eq!(code.as_str(), name);
+            assert_eq!(OAuthErrorCode::from(name), code);
+            assert_eq!(code.status_code().as_u16(), status);
+            assert!(!code.is_server_fault());
+        }
+    }
 
     use crate::{PreserveFields, Scope};
 

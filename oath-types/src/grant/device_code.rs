@@ -13,15 +13,22 @@
 //! polling loop; the rest surface as `oath::Error::TokenError`.
 
 use secret::Secret;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::IntoFields;
+use crate::ScopeSet;
+
+use super::{ClientCredentials, IntoFields};
 
 /// Token-endpoint request using the device-code grant.
 #[derive(Debug, Clone)]
 pub struct DeviceCodeRequest {
     /// The device code returned by [`DeviceAuthorizationResponse`].
     pub device_code: Secret,
+
+    /// The client making the request, when a server reads it from the request. A
+    /// client that sends this request does not set it: the token endpoint adds the
+    /// client's credentials to every request it makes.
+    pub client_credentials: Option<ClientCredentials>,
 }
 
 impl DeviceCodeRequest {
@@ -30,6 +37,7 @@ impl DeviceCodeRequest {
     pub fn new(device_code: impl Into<Secret>) -> Self {
         Self {
             device_code: device_code.into(),
+            client_credentials: None,
         }
     }
 }
@@ -46,17 +54,38 @@ impl IntoFields for DeviceCodeRequest {
     }
 }
 
+/// Request to the device authorization endpoint (RFC 8628 §3.1), as a server reads it.
+///
+/// A client authenticates as it does at the token endpoint: with HTTP Basic, or with
+/// `client_id` and `client_secret` in the form.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct DeviceAuthorizationRequest {
+    /// Client ID.
+    pub client_id: Option<String>,
+
+    /// Client secret, for a confidential client that does not use HTTP Basic.
+    pub client_secret: Option<String>,
+
+    /// The scope the device asks for.
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub scope: Option<ScopeSet>,
+}
+
 /// Response from the device authorization endpoint (RFC 8628 §3.2).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct DeviceAuthorizationResponse {
     /// The device verification code (kept secret — used only for polling).
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub device_code: Secret,
     /// The end-user verification code, displayed to the user.
     pub user_code: String,
     /// The URL the user visits to enter their code.
     pub verification_uri: String,
     /// Optional URL that pre-fills the user code via a query string.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_uri_complete: Option<String>,
     /// Lifetime of the device + user code in seconds.
     pub expires_in: u64,

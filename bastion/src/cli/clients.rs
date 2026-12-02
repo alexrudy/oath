@@ -2,7 +2,10 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, OAuthError, Result};
 use crate::oauth::OAuth2Manager;
+use crate::oauth::flows::ClientScopes;
+use crate::scope::BastionScope as _;
 use clap::Subcommand;
+use oath_types::Scope;
 use oath_types::token::OAuthErrorCode;
 
 #[derive(Debug, Subcommand)]
@@ -16,6 +19,16 @@ pub enum ClientsCommand {
         /// Register a confidential client and generate a client secret
         #[arg(long)]
         confidential: bool,
+        /// Let the client issue device codes (RFC 8628)
+        #[arg(long)]
+        device: bool,
+    },
+    /// Allow or forbid a registered client to issue device codes (RFC 8628)
+    Device {
+        id: String,
+        /// Forbid it instead
+        #[arg(long)]
+        off: bool,
     },
     Revoke {
         id: String,
@@ -31,7 +44,21 @@ impl ClientsCommand {
                 name,
                 domains,
                 confidential,
-            } => handle_register_client(config, db, id, name, domains, confidential).await,
+                device,
+            } => handle_register_client(config, db, id, name, domains, confidential, device).await,
+            ClientsCommand::Device { id, off } => {
+                if !OAuth2Manager::new(config)
+                    .set_device_flow(db, &id, !off)
+                    .await?
+                {
+                    return Err(Error::invalid_request(format!("no client named '{id}'")));
+                }
+                println!(
+                    "Client {id} {} issue device codes",
+                    if off { "may no longer" } else { "may" }
+                );
+                Ok(())
+            }
             ClientsCommand::Revoke { id } => handle_revoke_client(config, db, &id).await,
             ClientsCommand::List => list_clients(db).await,
         }
@@ -45,9 +72,18 @@ async fn handle_register_client(
     name: String,
     domains: Vec<String>,
     confidential: bool,
+    device: bool,
 ) -> Result<()> {
+    let scopes = ClientScopes {
+        capabilities: if device {
+            [Scope::BASTION_DEVICE].into_iter().collect()
+        } else {
+            Default::default()
+        },
+        ..Default::default()
+    };
     let secret = OAuth2Manager::new(config)
-        .register_service_client(db, &id, &domains, &name, confidential, Default::default())
+        .register_service_client(db, &id, &domains, &name, confidential, scopes)
         .await?;
 
     println!("Registered client {name}");

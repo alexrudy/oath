@@ -91,6 +91,13 @@ async fn discovery() {
             &[StatusCode::UNAUTHORIZED],
         ),
         (
+            "device_authorization_endpoint",
+            Method::POST,
+            metadata.endpoints.device_authorization_endpoint.as_deref(),
+            // No client, no codes.
+            &[StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED],
+        ),
+        (
             "introspection_endpoint",
             Method::POST,
             metadata.endpoints.introspection_endpoint.as_deref(),
@@ -1443,11 +1450,7 @@ async fn the_token_endpoint_refuses_grants_it_does_not_offer() {
     let secret = idp.client_secret(CLIENT);
 
     let mut findings = Findings::default();
-    for grant in [
-        "password",
-        "implicit",
-        "urn:ietf:params:oauth:grant-type:device_code",
-    ] {
+    for grant in ["password", "implicit"] {
         let response = idp
             .post_form(
                 "/api/oauth/token",

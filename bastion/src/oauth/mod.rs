@@ -3,6 +3,7 @@
 pub mod access;
 pub mod api;
 pub mod flows;
+pub mod guesses;
 pub mod handlers;
 pub mod jwks;
 pub mod metadata;

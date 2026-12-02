@@ -27,6 +27,7 @@
 //!             name: "Web App".into(),
 //!             confidential: true,
 //!             service_scopes: Default::default(),
+//!             capabilities: Default::default(),
 //!         },
 //!     )
 //!     .await?;

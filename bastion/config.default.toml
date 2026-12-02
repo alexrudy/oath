@@ -36,6 +36,10 @@ issuer = "http://localhost:3000"
 access_token_ttl = "12h"
 refresh_token_ttl = "14days"
 authorization_code_ttl = "10m"
+device_code_ttl = "15m"
+device_poll_interval = "5s"
+device_guess_limit = 5
+device_guess_window = "15m"
 id_token_ttl = "1h"
 registration_link_ttl = "7days"
 

@@ -19,7 +19,7 @@ use secret::Secret;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
-use crate::oauth::flows::UpsertClient;
+use crate::oauth::flows::{ClientScopes, UpsertClient};
 use crate::oauth::trust::PublisherValues;
 use crate::{auth::access::ClientsAdmin, server::AppState};
 
@@ -244,7 +244,10 @@ pub async fn register_client(
             &req.domains,
             &req.name,
             req.confidential,
-            req.service_scopes,
+            ClientScopes {
+                service: req.service_scopes,
+                capabilities: req.capabilities,
+            },
         )
         .await?;
 
@@ -297,7 +300,10 @@ pub async fn register_client_idempotent(
             &req.domains,
             &req.name,
             req.confidential,
-            req.service_scopes,
+            ClientScopes {
+                service: req.service_scopes,
+                capabilities: req.capabilities,
+            },
         )
         .await?
     {

@@ -10,9 +10,9 @@ use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use jiff::Timestamp;
-use oath_types::ScopeSet;
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
+use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
@@ -20,14 +20,15 @@ use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{Error, Result};
 use crate::models::OAuthClient;
 use crate::models::TrustedPublisher;
-use crate::oauth::flows::GrantParameters;
+use crate::models::device::display_user_code;
+use crate::oauth::flows::{ClientScopes, DeviceAnswerError, DeviceLookup, GrantParameters};
 use crate::oauth::trust::PublisherValues;
-use crate::scope::BastionScopeSet;
+use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
 use crate::views::{
-    AuthorizeView, ClientSecretView, ClientView, ClientsView, EditPublisherView, ErrorView,
-    LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields, RegisterClientView, RegisterPublisherView,
-    ScopeInfo,
+    AuthorizeView, ClientSecretView, ClientView, ClientsView, DeviceDoneView, DeviceRequestInfo,
+    DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields,
+    RegisterClientView, RegisterPublisherView, ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -93,6 +94,7 @@ pub struct RegisterClientForm {
     domains: Vec<String>,
     name: String,
     confidential: bool,
+    device: bool,
     csrf: Option<String>,
 }
 
@@ -102,6 +104,7 @@ impl RegisterClientForm {
         let mut domains = Vec::new();
         let mut name = None;
         let mut confidential = false;
+        let mut device = false;
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
@@ -114,6 +117,8 @@ impl RegisterClientForm {
                         Error::invalid_request("confidential must be true or false")
                     })?;
                 }
+                // A checkbox sends `on` when checked and nothing when not.
+                "device" => device = matches!(value.as_str(), "on" | "true"),
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -126,6 +131,7 @@ impl RegisterClientForm {
             domains,
             name: name.ok_or_else(|| missing_value("name"))?,
             confidential,
+            device,
             csrf,
         })
     }
@@ -139,6 +145,11 @@ impl From<RegisterClientForm> for RegisterClientRequest {
             name: form.name,
             confidential: form.confidential,
             service_scopes: Default::default(),
+            capabilities: if form.device {
+                [Scope::BASTION_DEVICE].into_iter().collect()
+            } else {
+                Default::default()
+            },
         }
     }
 }
@@ -166,7 +177,10 @@ pub async fn register_client_form(
             &req.domains,
             &req.name,
             req.confidential,
-            req.service_scopes,
+            ClientScopes {
+                service: req.service_scopes,
+                capabilities: req.capabilities,
+            },
         )
         .await?;
 
@@ -765,6 +779,149 @@ pub async fn authorize_post(
         );
         Ok(Redirect::to(&error_url).into_response())
     }
+}
+
+// ============================================================================
+// Device page (RFC 8628 section 3.3)
+// ============================================================================
+
+/// What the device page is asked for: a `user_code`, which a person types or a device's
+/// `verification_uri_complete` fills in.
+#[derive(Debug, Deserialize)]
+pub struct DeviceQuery {
+    #[serde(default)]
+    user_code: Option<String>,
+}
+
+/// The device page: where a person enters the code their device shows, and then allows or
+/// refuses the device.
+///
+/// Nothing is granted by arriving here with a code. The person is shown who is asking and
+/// what for, and has to answer.
+pub async fn device_page(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    csrf: CsrfToken,
+    Query(query): Query<DeviceQuery>,
+) -> Result<Response> {
+    let Some(typed) = query
+        .user_code
+        .as_deref()
+        .filter(|code| !code.trim().is_empty())
+    else {
+        let html = state.templates.view(&DeviceView {
+            user: &user,
+            error: None,
+            request: None,
+            csrf: csrf.generate(),
+        })?;
+        return Ok(html.into_response());
+    };
+
+    match state
+        .oauth_manager
+        .device_request(&state.db, user.id, typed)
+        .await?
+    {
+        DeviceLookup::Found(request) => {
+            let html = state.templates.view(&DeviceView {
+                user: &user,
+                error: None,
+                request: Some(DeviceRequestInfo {
+                    user_code: display_user_code(&request.user_code),
+                    client_name: request.client.name,
+                    scopes: request
+                        .scope
+                        .iter()
+                        .flat_map(|scope| scope.iter().map(ScopeInfo::new))
+                        .collect(),
+                }),
+                csrf: csrf.generate(),
+            })?;
+            Ok(html.into_response())
+        }
+        DeviceLookup::Unknown => {
+            tracing::debug!(account_id = %user.id, "Unknown or spent device code");
+            let html = state.templates.view(&DeviceView {
+                user: &user,
+                error: Some(NOT_RIGHT),
+                request: None,
+                csrf: csrf.generate(),
+            })?;
+            Ok((StatusCode::BAD_REQUEST, html).into_response())
+        }
+        DeviceLookup::Locked => Ok(too_many_codes(&state, &user)?),
+    }
+}
+
+const NOT_RIGHT: &str = "That code is not right, or it has expired. Check the code on your device, or start again there.";
+
+/// The page for an account which has guessed wrong too often. It says nothing of whether a
+/// code was right, or the lock would tell a guesser what it keeps from them.
+fn too_many_codes(state: &AppState, user: &AuthenticatedUser) -> Result<Response> {
+    let html = state.templates.view(&ErrorView {
+        error: "Too many wrong codes".into(),
+        error_description: Some("Wait a few minutes, then try again.".into()),
+        user: Some(user),
+    })?;
+    Ok((StatusCode::TOO_MANY_REQUESTS, html).into_response())
+}
+
+/// The person's answer to a device's request.
+#[derive(Debug, Deserialize)]
+pub struct DeviceForm {
+    user_code: String,
+    action: AuthorizeAction,
+    csrf: String,
+}
+
+pub async fn device_post(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    csrf: CsrfToken,
+    Form(form): Form<DeviceForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    let request = match state
+        .oauth_manager
+        .device_request(&state.db, user.id, &form.user_code)
+        .await?
+    {
+        DeviceLookup::Found(request) => request,
+        DeviceLookup::Unknown => return invalid_device_code(&state, &user),
+        DeviceLookup::Locked => return too_many_codes(&state, &user),
+    };
+
+    let allowed = form.action == AuthorizeAction::Allow;
+    match state
+        .oauth_manager
+        .answer_device_request(&state.db, user.id, &form.user_code, allowed)
+        .await?
+    {
+        Ok(()) => {
+            let html = state.templates.view(&DeviceDoneView {
+                user: &user,
+                client_name: &request.client.name,
+                allowed,
+            })?;
+            Ok(html.into_response())
+        }
+        // Somebody else answered between the page and this form.
+        Err(DeviceAnswerError::Locked) => too_many_codes(&state, &user),
+        Err(_) => invalid_device_code(&state, &user),
+    }
+}
+
+fn invalid_device_code(state: &AppState, user: &AuthenticatedUser) -> Result<Response> {
+    let html = state.templates.view(&ErrorView {
+        error: "Invalid Request".into(),
+        error_description: Some(
+            "That code is not right, or it has expired or been used already".into(),
+        ),
+        user: Some(user),
+    })?;
+    Ok((StatusCode::BAD_REQUEST, html).into_response())
 }
 
 #[cfg(test)]

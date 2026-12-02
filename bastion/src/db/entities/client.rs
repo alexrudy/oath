@@ -21,4 +21,8 @@ pub struct OAuthClientRow {
     /// Space-separated scopes the client may get for itself with the client
     /// credentials grant. Empty if it may not use that grant.
     pub service_scopes: String,
+
+    /// Space-separated capabilities an administrator gave the client, such as
+    /// `bastion:admin:device`. Empty if it has none.
+    pub capabilities: String,
 }

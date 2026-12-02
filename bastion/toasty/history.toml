@@ -19,3 +19,13 @@ snapshot_name = "0002_snapshot.toml"
 id = 3151967329540191403
 name = "0003_tailscale_identities.sql"
 snapshot_name = "0003_snapshot.toml"
+
+[[migrations]]
+id = 8364914362155504479
+name = "0004_device_grants.sql"
+snapshot_name = "0004_snapshot.toml"
+
+[[migrations]]
+id = 516304893501303213
+name = "0005_client_capabilities.sql"
+snapshot_name = "0005_snapshot.toml"

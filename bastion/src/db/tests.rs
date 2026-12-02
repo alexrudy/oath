@@ -172,6 +172,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         name: "Public",
         created_at: time::now(),
         service_scopes: "",
+        capabilities: "",
     })
     .exec(&mut db)
     .await
@@ -185,6 +186,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         client_secret: hash.as_phc(),
         created_at: time::now(),
         service_scopes: "",
+        capabilities: "",
     })
     .exec(&mut db)
     .await

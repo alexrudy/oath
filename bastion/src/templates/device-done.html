@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Device {{ "connected" if allowed else "refused" }} - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <div class="card shadow">
+            <div class="card-body text-center">
+                {% if allowed %}
+                <h2 class="card-title mb-4">Device connected</h2>
+                <p class="lead">{{ client_name }} can now use your account.</p>
+                <p class="text-muted">You can go back to your device.</p>
+                {% else %}
+                <h2 class="card-title mb-4">Device refused</h2>
+                <p class="lead">{{ client_name }} was not given access.</p>
+                {% endif %}
+                <a href="/" class="btn btn-primary mt-3">Go Home</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
