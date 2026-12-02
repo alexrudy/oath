@@ -12,7 +12,6 @@ use axum::{
 };
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
-use jiff::Timestamp;
 use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
@@ -185,7 +184,9 @@ pub async fn post_login(
     match password.verify(&login.password) {
         Ok(()) => {
             // Create the session cookie (see `cookie` for how long it lasts)
-            let jar = jar.add(cookie(account.id)).remove(RETURN_TO_COOKIE);
+            let jar = jar
+                .add(cookie(account.id, state.db.clock().now()))
+                .remove(RETURN_TO_COOKIE);
 
             tracing::info!(
                 account_id = %account.id,
@@ -245,7 +246,7 @@ pub async fn register_page(
     let link = load_link(&state.db, token).await?;
 
     // Check if valid
-    if !link.is_valid() {
+    if !link.is_valid(state.db.clock().now()) {
         return invalid_link_page(&state, &link);
     }
 
@@ -438,7 +439,7 @@ pub async fn register_post(
         "Registration completed successfully"
     );
 
-    jar = jar.add(cookie(account.id));
+    jar = jar.add(cookie(account.id, state.db.clock().now()));
 
     let uri = relative_redirect(registration.return_to.as_deref(), "/account/@me");
     Ok((jar, Redirect::to(&uri)).into_response())
@@ -540,7 +541,7 @@ async fn api_tokens_section(
     user: &AuthenticatedUser,
 ) -> Result<Option<ApiTokensSection>> {
     let config = &state.config.api_tokens;
-    let now = Timestamp::now();
+    let now = state.db.clock().now();
     let mut tokens = state.db.api_tokens().list_for(user.id).await?;
     tokens.retain(|token| token.revoked_at.is_none() && now < token.expires_at);
     if !config.enabled && tokens.is_empty() {
@@ -551,7 +552,7 @@ async fn api_tokens_section(
     Ok(Some(ApiTokensSection {
         tokens,
         enabled: config.enabled,
-        signed_in_recently: user.signed_in_recently(),
+        signed_in_recently: user.signed_in_recently(state.db.clock().now()),
         default_ttl: format(api_tokens::DEFAULT_TTL.min(config.max_ttl)),
         max_ttl: format(config.max_ttl),
     }))

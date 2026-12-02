@@ -36,7 +36,7 @@ impl<'a> Outbox<'a> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let sent = time::now();
+        let sent = time::to_db(self.database.clock().now());
         for recipient in &message.to {
             MailOutboxRow::create()
                 .id(Uuid::now_v7())

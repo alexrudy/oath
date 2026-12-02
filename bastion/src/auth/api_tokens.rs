@@ -8,7 +8,6 @@
 use std::time::Duration;
 
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
-use jiff::Timestamp;
 use oath_types::{Scope, ScopeSet};
 use rand::TryRng as _;
 use rand::rngs::SysRng;
@@ -99,7 +98,7 @@ pub async fn issue(
     }
 
     let token = generate()?;
-    let created_at = Timestamp::now();
+    let created_at = db.clock().now();
     let info = ApiTokenInfo {
         id: TokenId::new(Uuid::now_v7()),
         account: new.account,
@@ -154,7 +153,7 @@ pub async fn authenticate(
     if info.revoked_at.is_some() {
         return Err(refused("revoked"));
     }
-    if Timestamp::now() >= info.expires_at {
+    if db.clock().now() >= info.expires_at {
         return Err(refused("expired"));
     }
     // Revocation already covers this. It is checked again in case an account changed

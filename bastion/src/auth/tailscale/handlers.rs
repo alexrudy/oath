@@ -109,7 +109,10 @@ pub async fn sign_in(
         email: account.email,
         return_to: relative_redirect(request.return_to.as_deref(), "/account/@me").into_owned(),
     };
-    Ok((jar.add(tailscale_cookie(account.id)), Json(response)))
+    Ok((
+        jar.add(tailscale_cookie(account.id, state.db.clock().now())),
+        Json(response),
+    ))
 }
 
 /// A Tailscale identity that signs in to an account

@@ -190,13 +190,13 @@ impl AuthenticatedUser {
 
     /// Whether the person signed in recently enough to do something that outlasts the
     /// session, such as create an API token.
-    pub fn signed_in_recently(&self) -> bool {
-        Timestamp::now().duration_since(self.signed_in_at) <= RECENT_SIGN_IN
+    pub fn signed_in_recently(&self, now: Timestamp) -> bool {
+        now.duration_since(self.signed_in_at) <= RECENT_SIGN_IN
     }
 
     pub fn logout(self) -> Option<LogoutUser> {
         self.jar.map(|jar| LogoutUser {
-            jar: jar.remove(cookie(self.id)),
+            jar: jar.remove(cookie(self.id, self.signed_in_at)),
         })
     }
 }
@@ -317,7 +317,7 @@ pub(super) async fn cookie_user(
         account: account_id,
         signed_in_at,
         method,
-    }) = read_session(&jar, Timestamp::now())
+    }) = read_session(&jar, state.db.clock().now())
     else {
         tracing::debug!("No usable session cookie available");
         return Ok(None);
@@ -630,13 +630,13 @@ fn read_session(jar: &PrivateCookieJar<Key>, now: Timestamp) -> Option<Session> 
 /// The session cookie for an account which has just signed in with its own credential.
 /// Sessions are keyed by account id, so one does not outlive its account, even if the
 /// email is later registered again.
-pub fn cookie(account_id: AccountId) -> Cookie<'static> {
-    cookie_signed_in_at(account_id, Timestamp::now())
+pub fn cookie(account_id: AccountId, now: Timestamp) -> Cookie<'static> {
+    cookie_signed_in_at(account_id, now)
 }
 
 /// The session cookie for a person who has just signed in with Tailscale.
-pub fn tailscale_cookie(account_id: AccountId) -> Cookie<'static> {
-    session_cookie(account_id, SignInMethod::Tailscale, Timestamp::now())
+pub fn tailscale_cookie(account_id: AccountId, now: Timestamp) -> Cookie<'static> {
+    session_cookie(account_id, SignInMethod::Tailscale, now)
 }
 
 /// [`cookie`], for a standard sign-in at a given time.
@@ -783,7 +783,7 @@ mod test {
 
     #[test]
     fn cookie_samesite_http_lax() {
-        let cookie = cookie(AccountId::generate());
+        let cookie = cookie(AccountId::generate(), Timestamp::now());
         assert_eq!(cookie.same_site(), Some(SameSite::Lax));
         assert!(cookie.http_only().unwrap());
         assert_eq!(cookie.path(), Some("/"));

@@ -236,6 +236,7 @@ impl OAuth2Manager {
             client_id,
             redirect_uri.to_string(),
             self.authorization_code_ttl,
+            db.clock().now(),
         );
         grant.scope = params.scope;
         grant.nonce = params.nonce;
@@ -273,7 +274,7 @@ impl OAuth2Manager {
         })?;
 
         // Validate the grant
-        if !grant.is_valid() {
+        if !grant.is_valid(db.clock().now()) {
             return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
                 .client_id(client_id)
                 .context("authorization code expired")
@@ -741,6 +742,7 @@ impl OAuth2Manager {
                 scope.clone(),
                 self.device_code_ttl,
                 self.device_poll_interval,
+                db.clock().now(),
             );
             if db.device_grants().create(&grant).await? {
                 tracing::info!(client_id, "Device authorization started");
@@ -875,7 +877,7 @@ impl OAuth2Manager {
             .poll(
                 &device::hash_device_code(device_code),
                 client_id,
-                jiff::Timestamp::now(),
+                db.clock().now(),
             )
             .await?;
 

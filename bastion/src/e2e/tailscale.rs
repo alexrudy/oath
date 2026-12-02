@@ -201,7 +201,8 @@ impl Fixture {
 
     /// A session of `account` with the account's own credential, as the server would set it.
     fn standard(&self, account: &Account) -> String {
-        let jar = PrivateCookieJar::new(self.app.state.cookie_key.clone()).add(cookie(account.id));
+        let jar = PrivateCookieJar::new(self.app.state.cookie_key.clone())
+            .add(cookie(account.id, jiff::Timestamp::now()));
         let response = jar.into_response();
         let set = response.headers()[header::SET_COOKIE].to_str().unwrap();
         let cookie = Cookie::parse(set.to_owned()).unwrap();

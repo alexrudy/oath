@@ -95,7 +95,7 @@ impl<'a> ApiTokens<'a> {
         };
         if row.revoked_at.is_none() {
             ApiTokenRow::update_by_id(row.id)
-                .revoked_at(Some(time::now()))
+                .revoked_at(Some(time::to_db(self.database.clock().now())))
                 .exec(&mut tx)
                 .await?;
         }

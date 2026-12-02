@@ -135,7 +135,7 @@ impl<'a> Sessions<'a> {
 
     /// Delete every ceremony of either kind that has expired.
     pub async fn delete_expired(&self) -> Result<()> {
-        let now = time::now();
+        let now = time::to_db(self.database.clock().now());
         let mut db = self.database.handle();
         AuthSessionRow::filter(AuthSessionRow::fields().expires_at().lt(now))
             .delete()
@@ -151,6 +151,7 @@ impl<'a> Sessions<'a> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
     use std::time::Duration;
 
     use super::*;
@@ -188,6 +189,7 @@ mod tests {
             "laptop".into(),
             Duration::from_secs(600),
             Some("/account".into()),
+            Timestamp::now(),
         );
         sessions
             .store_registration(token, &session, &state)
@@ -222,6 +224,7 @@ mod tests {
                 name.into(),
                 Duration::from_secs(600),
                 None,
+                Timestamp::now(),
             );
             sessions
                 .store_registration(token, &session, &registration_state())
@@ -239,7 +242,12 @@ mod tests {
         let sessions = database.sessions();
         let state = authentication_state();
         let account_id = AccountId::generate();
-        let session = AuthenticationSession::new(account_id, Duration::from_secs(600), None);
+        let session = AuthenticationSession::new(
+            account_id,
+            Duration::from_secs(600),
+            None,
+            Timestamp::now(),
+        );
         sessions
             .store_authentication(&session, &state)
             .await
@@ -275,11 +283,19 @@ mod tests {
         let database = database().await;
         let sessions = database.sessions();
 
-        let mut stale_auth =
-            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(600), None);
+        let mut stale_auth = AuthenticationSession::new(
+            AccountId::generate(),
+            Duration::from_secs(600),
+            None,
+            Timestamp::now(),
+        );
         stale_auth.expires_at = stale_auth.created_at - Duration::from_secs(60);
-        let live_auth =
-            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(600), None);
+        let live_auth = AuthenticationSession::new(
+            AccountId::generate(),
+            Duration::from_secs(600),
+            None,
+            Timestamp::now(),
+        );
         sessions
             .store_authentication(&stale_auth, &authentication_state())
             .await
@@ -296,6 +312,7 @@ mod tests {
             "k".into(),
             Duration::from_secs(600),
             None,
+            Timestamp::now(),
         );
         stale_reg.expires_at = stale_reg.created_at - Duration::from_secs(60);
         let live_reg = RegistrationSession::new(
@@ -303,6 +320,7 @@ mod tests {
             "k".into(),
             Duration::from_secs(600),
             None,
+            Timestamp::now(),
         );
         sessions
             .store_registration(stale_token, &stale_reg, &registration_state())

@@ -1060,6 +1060,7 @@ pub async fn userinfo(
 #[cfg(test)]
 mod tests {
     use crate::passwords::GenerateSecret as _;
+    use jiff::Timestamp;
     use std::time::Duration;
 
     use super::*;
@@ -1089,6 +1090,7 @@ mod tests {
             client_id.into(),
             "https://app.example.com/cb".into(),
             Duration::from_mins(10),
+            Timestamp::now(),
         )
     }
 

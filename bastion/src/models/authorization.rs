@@ -49,8 +49,8 @@ impl Authorization {
     }
 
     /// Update last used timestamp
-    pub fn touch(&mut self) {
-        self.last_used = Timestamp::now();
+    pub fn touch(&mut self, now: Timestamp) {
+        self.last_used = now;
     }
 }
 
@@ -110,8 +110,8 @@ impl AuthorizationGrant {
         client_id: String,
         redirect_uri: String,
         ttl: Duration,
+        now: Timestamp,
     ) -> Self {
-        let now = Timestamp::now();
         Self {
             code,
             account_id,
@@ -127,13 +127,13 @@ impl AuthorizationGrant {
     }
 
     /// Check if the grant is expired
-    pub fn is_expired(&self) -> bool {
-        Timestamp::now() > self.expires_at
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        now > self.expires_at
     }
 
     /// Check if the grant is valid (not expired and not used)
-    pub fn is_valid(&self) -> bool {
-        !self.is_expired()
+    pub fn is_valid(&self, now: Timestamp) -> bool {
+        !self.is_expired(now)
     }
 }
 
@@ -249,8 +249,7 @@ mod tests {
         let mut auth = Authorization::new(AccountId::generate(), "my-app".to_string());
         let original_last_used = auth.last_used;
 
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        auth.touch();
+        auth.touch(original_last_used + std::time::Duration::from_secs(1));
 
         assert!(auth.last_used > original_last_used);
     }
@@ -263,11 +262,12 @@ mod tests {
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
             Duration::from_mins(10),
+            Timestamp::now(),
         );
 
         assert_eq!(grant.code, "code123");
-        assert!(grant.is_valid());
-        assert!(!grant.is_expired());
+        assert!(grant.is_valid(Timestamp::now()));
+        assert!(!grant.is_expired(Timestamp::now()));
     }
 
     #[test]
@@ -278,13 +278,14 @@ mod tests {
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
             Duration::ZERO,
+            Timestamp::now(),
         );
 
         // Expired 1 minute ago
         grant.expires_at -= Duration::from_mins(1);
 
-        assert!(grant.is_expired());
-        assert!(!grant.is_valid());
+        assert!(grant.is_expired(Timestamp::now()));
+        assert!(!grant.is_valid(Timestamp::now()));
     }
 
     #[test]
@@ -345,6 +346,7 @@ mod tests {
             "c".into(),
             "https://app.example.com/cb".into(),
             Duration::from_mins(10),
+            Timestamp::now(),
         );
         assert!(grant.scope.is_none());
         assert!(grant.nonce.is_none());

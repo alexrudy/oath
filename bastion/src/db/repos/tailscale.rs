@@ -90,7 +90,7 @@ impl<'a> TailscaleIdentities<'a> {
             .tailnet(tailnet)
             .tailscale_user(user)
             .login_name(login_name)
-            .created_at(time::now())
+            .created_at(time::to_db(self.database.clock().now()))
             .exec(&mut tx)
             .await?;
         tx.commit().await?;

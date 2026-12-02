@@ -78,7 +78,7 @@ impl<'a> RegistrationLinks<'a> {
         };
 
         let mut link = link_from_row(&row)?;
-        if !link.is_valid() {
+        if !link.is_valid(self.database.clock().now()) {
             return Ok(Completion::Unusable(link));
         }
 
@@ -111,10 +111,14 @@ impl<'a> RegistrationLinks<'a> {
     /// Delete every link that has expired.
     pub async fn delete_expired(&self) -> Result<()> {
         let mut db = self.database.handle();
-        RegistrationLinkRow::filter(RegistrationLinkRow::fields().expires_at().lt(time::now()))
-            .delete()
-            .exec(&mut db)
-            .await?;
+        RegistrationLinkRow::filter(
+            RegistrationLinkRow::fields()
+                .expires_at()
+                .lt(time::to_db(self.database.clock().now())),
+        )
+        .delete()
+        .exec(&mut db)
+        .await?;
         Ok(())
     }
 }
@@ -144,6 +148,7 @@ fn link_from_row(row: &RegistrationLinkRow) -> Result<RegistrationLink> {
 mod tests {
     use crate::models::AccountId;
     use crate::passwords::{GenerateSecret as _, HashSecret as _};
+    use jiff::Timestamp;
     use std::time::Duration;
 
     use super::*;
@@ -158,7 +163,7 @@ mod tests {
     }
 
     fn new_link(email: &str) -> RegistrationLink {
-        RegistrationLink::new_insecure(email.into(), Duration::from_secs(3600))
+        RegistrationLink::new_insecure(email.into(), Duration::from_secs(3600), Timestamp::now())
     }
 
     /// The account a "new account" link creates.
@@ -181,14 +186,18 @@ mod tests {
         let links = database.registration_links();
 
         let hash = Passcode::generate().hash().unwrap();
-        let link =
-            RegistrationLink::new("alice@example.com".into(), hash, Duration::from_secs(3600));
+        let link = RegistrationLink::new(
+            "alice@example.com".into(),
+            hash,
+            Duration::from_secs(3600),
+            Timestamp::now(),
+        );
         links.save(&link).await.unwrap();
 
         let loaded = links.get(link.token).await.unwrap().unwrap();
         assert_eq!(loaded.new_account_email(), Some("alice@example.com"));
         assert_eq!(loaded.account_id(), link.account_id());
-        assert!(loaded.is_valid());
+        assert!(loaded.is_valid(Timestamp::now()));
         assert!(matches!(
             loaded.registration,
             RegistrationMode::NewAccount {
@@ -206,11 +215,16 @@ mod tests {
         let ttl = Duration::from_secs(60);
 
         let all = [
-            RegistrationLink::new_insecure("a@example.com".into(), ttl),
-            RegistrationLink::add_passkey(account, ttl),
-            RegistrationLink::reset_passkey(account, Passcode::generate().hash().unwrap(), ttl),
-            RegistrationLink::reset_password(account, None, ttl),
-            RegistrationLink::set_password(account, ttl),
+            RegistrationLink::new_insecure("a@example.com".into(), ttl, Timestamp::now()),
+            RegistrationLink::add_passkey(account, ttl, Timestamp::now()),
+            RegistrationLink::reset_passkey(
+                account,
+                Passcode::generate().hash().unwrap(),
+                ttl,
+                Timestamp::now(),
+            ),
+            RegistrationLink::reset_password(account, None, ttl, Timestamp::now()),
+            RegistrationLink::set_password(account, ttl, Timestamp::now()),
         ];
         for link in &all {
             links.save(link).await.unwrap();
@@ -341,7 +355,14 @@ mod tests {
                 .await
                 .unwrap()
         );
-        assert!(links.get(link.token).await.unwrap().unwrap().is_valid());
+        assert!(
+            links
+                .get(link.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_valid(Timestamp::now())
+        );
 
         // So the user can simply try again.
         let retry = links.complete(link.token, create_account).await.unwrap();
@@ -380,7 +401,14 @@ mod tests {
                 .await
                 .unwrap()
         );
-        assert!(links.get(link.token).await.unwrap().unwrap().is_valid());
+        assert!(
+            links
+                .get(link.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_valid(Timestamp::now())
+        );
     }
 
     #[tokio::test]
@@ -390,7 +418,8 @@ mod tests {
         let account = Account::new("alice@example.com".into());
         database.accounts().save(&account).await.unwrap();
 
-        let link = RegistrationLink::add_passkey(account.id, Duration::from_secs(60));
+        let link =
+            RegistrationLink::add_passkey(account.id, Duration::from_secs(60), Timestamp::now());
         links.save(&link).await.unwrap();
 
         let outcome = links
@@ -421,7 +450,7 @@ mod tests {
         let old = Account::new("alice@example.com".into());
         database.accounts().save(&old).await.unwrap();
 
-        let link = RegistrationLink::add_passkey(old.id, Duration::from_secs(60));
+        let link = RegistrationLink::add_passkey(old.id, Duration::from_secs(60), Timestamp::now());
         links.save(&link).await.unwrap();
 
         database.accounts().delete(old.id).await.unwrap();

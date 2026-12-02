@@ -38,8 +38,13 @@ impl SessionManager {
     ) -> Result<RegistrationSession> {
         tracing::debug!("Storing registration state");
 
-        let session =
-            RegistrationSession::new(account_id, passkey, self.session_timeout, return_to);
+        let session = RegistrationSession::new(
+            account_id,
+            passkey,
+            self.session_timeout,
+            return_to,
+            db.clock().now(),
+        );
         db.sessions()
             .store_registration(token, &session, state)
             .await?;
@@ -70,7 +75,7 @@ impl SessionManager {
             })?;
 
         // Check expiration
-        if session.is_expired() {
+        if session.is_expired(db.clock().now()) {
             db.sessions().delete_registration(token).await?;
             return Err(AuthError::builder(AuthErrorKind::SessionExpired)
                 .account_id(session.account_id)
@@ -102,7 +107,12 @@ impl SessionManager {
     ) -> Result<AuthenticationSession> {
         tracing::debug!("Storing authentication state");
 
-        let session = AuthenticationSession::new(account_id, self.session_timeout, return_to);
+        let session = AuthenticationSession::new(
+            account_id,
+            self.session_timeout,
+            return_to,
+            db.clock().now(),
+        );
         db.sessions().store_authentication(&session, state).await?;
 
         Ok(session)
@@ -131,7 +141,7 @@ impl SessionManager {
             })?;
 
         // Check expiration
-        if session.is_expired() {
+        if session.is_expired(db.clock().now()) {
             db.sessions().delete_authentication(session_id).await?;
             return Err(AuthError::builder(AuthErrorKind::SessionExpired)
                 .account_id(session.account_id)
@@ -158,6 +168,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::db::testing::{passkey, webauthn};
+    use jiff::Timestamp;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
@@ -227,8 +238,12 @@ mod tests {
             .start_passkey_authentication(&[passkey(b"credential")])
             .unwrap();
 
-        let mut expired =
-            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(60), None);
+        let mut expired = AuthenticationSession::new(
+            AccountId::generate(),
+            Duration::from_secs(60),
+            None,
+            Timestamp::now(),
+        );
         expired.expires_at = expired.created_at - Duration::from_secs(1);
         db.sessions()
             .store_authentication(&expired, &state)
@@ -255,8 +270,12 @@ mod tests {
         );
 
         // Sweeping removes expired sessions that nobody loaded.
-        let mut also_expired =
-            AuthenticationSession::new(AccountId::generate(), Duration::from_secs(60), None);
+        let mut also_expired = AuthenticationSession::new(
+            AccountId::generate(),
+            Duration::from_secs(60),
+            None,
+            Timestamp::now(),
+        );
         also_expired.expires_at = also_expired.created_at - Duration::from_secs(1);
         db.sessions()
             .store_authentication(&also_expired, &state)

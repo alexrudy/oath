@@ -211,11 +211,15 @@ impl RegistrationManager {
                 email.to_owned(),
                 password.hash.clone(),
                 self.config.new_account_ttl,
+                db.clock().now(),
             );
             (link, Some(password))
         } else if self.config.allow_insecure {
-            let link =
-                RegistrationLink::new_insecure(email.to_owned(), self.config.new_account_ttl);
+            let link = RegistrationLink::new_insecure(
+                email.to_owned(),
+                self.config.new_account_ttl,
+                db.clock().now(),
+            );
             (link, None)
         } else {
             let password = PasswordInfo::new()?;
@@ -224,6 +228,7 @@ impl RegistrationManager {
                 email.to_owned(),
                 password.hash.clone(),
                 self.config.new_account_ttl,
+                db.clock().now(),
             );
             (link, Some(password))
         };
@@ -272,6 +277,7 @@ impl RegistrationManager {
             account,
             code.as_ref().map(|p| p.hash()).transpose()?,
             self.config.password_reset_ttl,
+            db.clock().now(),
         );
 
         db.registration_links().save(&link).await?;
@@ -293,7 +299,11 @@ impl RegistrationManager {
 
         let email = existing_account(db, account).await?.email;
 
-        let link = RegistrationLink::set_password(account, self.config.password_reset_ttl);
+        let link = RegistrationLink::set_password(
+            account,
+            self.config.password_reset_ttl,
+            db.clock().now(),
+        );
 
         db.registration_links().save(&link).await?;
 
@@ -331,7 +341,7 @@ impl RegistrationManager {
 
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
-        if !link.is_valid() {
+        if !link.is_valid(db.clock().now()) {
             return Err(link_unusable(&link));
         }
 
@@ -368,8 +378,12 @@ impl RegistrationManager {
         let password = PasswordInfo::new()?;
 
         // Create registration link
-        let link =
-            RegistrationLink::reset_passkey(account, password.hash, self.config.reset_account_ttl);
+        let link = RegistrationLink::reset_passkey(
+            account,
+            password.hash,
+            self.config.reset_account_ttl,
+            db.clock().now(),
+        );
 
         // Save registration link
         db.registration_links().save(&link).await?;
@@ -385,7 +399,8 @@ impl RegistrationManager {
     pub async fn add_passkey(&self, db: &Database, account: AccountId) -> Result<RegistrationLink> {
         existing_account(db, account).await?;
 
-        let link = RegistrationLink::add_passkey(account, self.config.add_passkey_ttl);
+        let link =
+            RegistrationLink::add_passkey(account, self.config.add_passkey_ttl, db.clock().now());
 
         db.registration_links().save(&link).await?;
         Ok(link)
@@ -394,6 +409,7 @@ impl RegistrationManager {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
     use std::time::Duration;
 
     use super::*;
@@ -427,7 +443,8 @@ mod tests {
 
     #[test]
     fn a_new_account_link_creates_an_account_with_the_password() {
-        let link = RegistrationLink::new_insecure("Alice@Example.com".into(), TTL);
+        let link =
+            RegistrationLink::new_insecure("Alice@Example.com".into(), TTL, Timestamp::now());
 
         let account = account_with_password(&link, None, hash("hunter2")).unwrap();
         assert_eq!(account.email, "alice@example.com");
@@ -441,7 +458,8 @@ mod tests {
 
     #[test]
     fn a_new_account_link_refuses_an_existing_account() {
-        let link = RegistrationLink::new_insecure("alice@example.com".into(), TTL);
+        let link =
+            RegistrationLink::new_insecure("alice@example.com".into(), TTL, Timestamp::now());
         let existing = Account::new("alice@example.com".into());
 
         let error = account_with_password(&link, Some(existing), hash("x")).unwrap_err();
@@ -454,7 +472,7 @@ mod tests {
         account
             .set_password(&Password::from("old".to_string()))
             .unwrap();
-        let link = RegistrationLink::reset_password(account.id, None, TTL);
+        let link = RegistrationLink::reset_password(account.id, None, TTL, Timestamp::now());
 
         let reset = account_with_password(&link, Some(account.clone()), hash("new")).unwrap();
         assert_eq!(reset.id, account.id);
@@ -473,7 +491,7 @@ mod tests {
     #[test]
     fn a_reset_link_does_not_apply_to_a_different_account_with_the_same_email() {
         let old_owner = Account::new("alice@example.com".into());
-        let link = RegistrationLink::reset_password(old_owner.id, None, TTL);
+        let link = RegistrationLink::reset_password(old_owner.id, None, TTL, Timestamp::now());
 
         // The account was deleted and registered again: new id, same email.
         let new_owner = Account::new("alice@example.com".into());
@@ -488,8 +506,13 @@ mod tests {
     fn passkey_links_do_not_work_on_the_password_path() {
         let id = AccountId::generate();
         let links = [
-            RegistrationLink::add_passkey(id, TTL),
-            RegistrationLink::reset_passkey(id, Passcode::generate().hash().unwrap(), TTL),
+            RegistrationLink::add_passkey(id, TTL, Timestamp::now()),
+            RegistrationLink::reset_passkey(
+                id,
+                Passcode::generate().hash().unwrap(),
+                TTL,
+                Timestamp::now(),
+            ),
         ];
         for link in links {
             let error = account_with_password(&link, None, hash("x")).unwrap_err();
@@ -502,7 +525,12 @@ mod tests {
     #[test]
     fn the_registration_code_is_checked_when_the_link_needs_one() {
         let code = Passcode::generate();
-        let link = RegistrationLink::new("a@example.com".into(), code.hash().unwrap(), TTL);
+        let link = RegistrationLink::new(
+            "a@example.com".into(),
+            code.hash().unwrap(),
+            TTL,
+            Timestamp::now(),
+        );
 
         assert!(check_code(&link, Some(&code)).is_ok());
 
@@ -514,7 +542,7 @@ mod tests {
         assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
 
         // A link without a code accepts anything.
-        let open = RegistrationLink::new_insecure("a@example.com".into(), TTL);
+        let open = RegistrationLink::new_insecure("a@example.com".into(), TTL, Timestamp::now());
         assert!(check_code(&open, None).is_ok());
         assert!(check_code(&open, Some(&wrong)).is_ok());
     }
@@ -716,6 +744,11 @@ mod tests {
 
         assert_eq!(kind(&error), AuthErrorKind::PasswordsDisabled);
         assert!(!db.accounts().email_exists(email).await.unwrap());
-        assert!(load_link(&db, link.token).await.unwrap().is_valid());
+        assert!(
+            load_link(&db, link.token)
+                .await
+                .unwrap()
+                .is_valid(Timestamp::now())
+        );
     }
 }

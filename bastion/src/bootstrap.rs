@@ -99,9 +99,9 @@ struct Issued {
 }
 
 impl Issued {
-    fn is_older_than(&self, age: Duration) -> bool {
+    fn is_older_than(&self, age: Duration, now: Timestamp) -> bool {
         let (instant, wall) = self.at;
-        instant.elapsed() >= age || Timestamp::now() >= wall + age
+        instant.elapsed() >= age || now >= wall + age
     }
 }
 
@@ -173,7 +173,7 @@ impl BootstrapManager {
     /// Put a new token in the file. The one it replaces stays valid until
     /// [`revoke_ended`](Self::revoke_ended) finds its life is over.
     pub async fn rotate(&mut self, state: &AppState) -> Result<()> {
-        let at = (Instant::now(), Timestamp::now());
+        let at = (Instant::now(), state.db.clock().now());
         let (token, jti) = mint(&state.token_manager, &state.db, &self.scopes, self.ttl).await?;
 
         write_token(self.path.clone(), &token).await?;
@@ -186,10 +186,11 @@ impl BootstrapManager {
 
     /// Revoke the replaced tokens whose lifetime is over.
     pub async fn revoke_ended(&mut self, state: &AppState) -> Result<()> {
+        let now = state.db.clock().now();
         let ended: Vec<TokenId> = self
             .replaced
             .iter()
-            .filter(|token| token.is_older_than(self.ttl))
+            .filter(|token| token.is_older_than(self.ttl, now))
             .map(|token| token.jti)
             .collect();
         if ended.is_empty() {
@@ -227,10 +228,10 @@ impl BootstrapManager {
     }
 
     /// Whether the current token has lived half its life.
-    fn is_due(&self) -> bool {
+    fn is_due(&self, now: Timestamp) -> bool {
         self.current
             .as_ref()
-            .is_none_or(|current| current.is_older_than(self.ttl / 2))
+            .is_none_or(|current| current.is_older_than(self.ttl / 2, now))
     }
 
     /// Rotate when due until told to stop (or the sender is dropped), then retire.
@@ -242,7 +243,7 @@ impl BootstrapManager {
                 _ = tokio::time::sleep(tick) => {}
             }
             // A failure leaves the token due, so it is tried again next time.
-            if self.is_due()
+            if self.is_due(state.db.clock().now())
                 && let Err(error) = self.rotate(&state).await
             {
                 tracing::error!(%error, "Failed to rotate the local access token");
@@ -550,11 +551,9 @@ mod tests {
         assert_eq!(mode(&fx.path()), 0o600);
     }
 
-    /// Move the monotonic clock on, without waiting.
-    async fn pass(duration: Duration) {
-        tokio::time::pause();
-        tokio::time::advance(duration).await;
-        tokio::time::resume();
+    /// Move the server's clock on, without waiting.
+    fn pass(fx: &Fixture, duration: Duration) {
+        fx.app.state.db.clock().advance(duration);
     }
 
     #[tokio::test]
@@ -564,7 +563,7 @@ mod tests {
         manager.rotate(&fx.app.state).await.unwrap();
         let first = fx.token();
 
-        pass(Duration::from_secs(1800)).await;
+        pass(&fx, Duration::from_secs(1800));
         manager.rotate(&fx.app.state).await.unwrap();
         manager.revoke_ended(&fx.app.state).await.unwrap();
 
@@ -574,7 +573,7 @@ mod tests {
         assert_eq!(fx.status("/api/clients", &second).await, StatusCode::OK);
         assert_eq!(fx.files(), ["bastion.token"], "no temporary files are left");
 
-        pass(Duration::from_secs(1800)).await;
+        pass(&fx, Duration::from_secs(1800));
         manager.revoke_ended(&fx.app.state).await.unwrap();
 
         assert_eq!(
@@ -663,10 +662,12 @@ mod tests {
         tokio::task::yield_now().await;
         tokio::time::pause();
 
+        pass(&fx, Duration::from_secs(200));
         tokio::time::advance(Duration::from_secs(200)).await;
         tokio::task::yield_now().await;
         assert_eq!(fx.token(), first, "not due yet");
 
+        pass(&fx, Duration::from_secs(131));
         tokio::time::advance(Duration::from_secs(131)).await;
         tokio::time::resume();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -681,7 +682,7 @@ mod tests {
 
         // Give the task time to go back to sleep, then reach the first token's end.
         tokio::time::sleep(Duration::from_millis(100)).await;
-        pass(Duration::from_secs(270)).await;
+        pass(&fx, Duration::from_secs(270));
         tokio::time::timeout(Duration::from_secs(10), async {
             while fx.status("/api/clients", &first).await != StatusCode::UNAUTHORIZED {
                 tokio::time::sleep(Duration::from_millis(10)).await;

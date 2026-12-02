@@ -173,7 +173,11 @@ impl<C> TokenClaims<C> {
     /// Check if the token is not currently valid: either it has expired, or
     /// its not-before time has not yet been reached.
     pub fn is_expired(&self) -> bool {
-        let now = Timestamp::now();
+        self.is_expired_at(Timestamp::now())
+    }
+
+    /// Like [`is_expired`](Self::is_expired), as of `now`.
+    pub fn is_expired_at(&self, now: Timestamp) -> bool {
         now >= self.exp || self.nbf.is_some_and(|nbf| now < nbf)
     }
 

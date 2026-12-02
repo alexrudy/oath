@@ -180,7 +180,7 @@ pub async fn create_api_token_page(
 ) -> Result<Html<String>> {
     csrf.verify(&form.csrf)?;
     let account = own_account(&admin.user, &account)?;
-    if !admin.user.signed_in_recently() {
+    if !admin.user.signed_in_recently(state.db.clock().now()) {
         return Err(Error::reauthentication_required());
     }
 

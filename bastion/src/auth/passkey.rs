@@ -143,7 +143,7 @@ impl PasskeyManager {
         let link = load_link(db, token).await?;
 
         // Validate link
-        if !link.is_valid() {
+        if !link.is_valid(db.clock().now()) {
             let kind = if link.used {
                 AuthErrorKind::RegistrationLinkUsed
             } else {
@@ -253,7 +253,7 @@ impl PasskeyManager {
 
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
-        if !link.is_valid() {
+        if !link.is_valid(db.clock().now()) {
             return Err(link_unusable(&link));
         }
 
@@ -373,6 +373,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::passwords::{GenerateSecret as _, HashSecret as _};
+    use jiff::Timestamp;
 
     #[test]
     fn test_passkey_manager_creation() {
@@ -392,7 +393,8 @@ mod tests {
 
     #[test]
     fn a_new_account_link_creates_an_account_with_the_passkey() {
-        let link = RegistrationLink::new_insecure("Alice@Example.com".into(), TTL);
+        let link =
+            RegistrationLink::new_insecure("Alice@Example.com".into(), TTL, Timestamp::now());
 
         let account = account_with_passkey(
             &link,
@@ -410,7 +412,12 @@ mod tests {
     #[test]
     fn an_administrators_link_creates_an_administrator() {
         let hash = Passcode::generate().hash().unwrap();
-        let link = RegistrationLink::new_admin_account("root@example.com".into(), hash, TTL);
+        let link = RegistrationLink::new_admin_account(
+            "root@example.com".into(),
+            hash,
+            TTL,
+            Timestamp::now(),
+        );
 
         let account = account_with_passkey(
             &link,
@@ -425,7 +432,8 @@ mod tests {
 
     #[test]
     fn a_new_account_link_refuses_an_existing_account() {
-        let link = RegistrationLink::new_insecure("alice@example.com".into(), TTL);
+        let link =
+            RegistrationLink::new_insecure("alice@example.com".into(), TTL, Timestamp::now());
         let existing = Account::new("alice@example.com".into());
 
         let error = account_with_passkey(
@@ -442,8 +450,13 @@ mod tests {
     fn add_and_reset_links_add_a_passkey_to_the_account_they_were_issued_for() {
         let account = Account::new("alice@example.com".into());
         let links = [
-            RegistrationLink::add_passkey(account.id, TTL),
-            RegistrationLink::reset_passkey(account.id, Passcode::generate().hash().unwrap(), TTL),
+            RegistrationLink::add_passkey(account.id, TTL, Timestamp::now()),
+            RegistrationLink::reset_passkey(
+                account.id,
+                Passcode::generate().hash().unwrap(),
+                TTL,
+                Timestamp::now(),
+            ),
         ];
 
         for link in links {
@@ -462,7 +475,7 @@ mod tests {
     #[test]
     fn a_passkey_link_does_not_apply_to_a_different_account_with_the_same_email() {
         let old_owner = Account::new("alice@example.com".into());
-        let link = RegistrationLink::add_passkey(old_owner.id, TTL);
+        let link = RegistrationLink::add_passkey(old_owner.id, TTL, Timestamp::now());
 
         // The account was deleted and registered again: new id, same email.
         let new_owner = Account::new("alice@example.com".into());
@@ -480,7 +493,8 @@ mod tests {
 
     #[test]
     fn a_password_reset_link_does_not_work_on_the_passkey_path() {
-        let link = RegistrationLink::reset_password(AccountId::generate(), None, TTL);
+        let link =
+            RegistrationLink::reset_password(AccountId::generate(), None, TTL, Timestamp::now());
 
         let error = account_with_passkey(
             &link,

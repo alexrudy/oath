@@ -78,7 +78,7 @@ impl<'a> Keys<'a> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let now = time::now();
+        let now = time::to_db(self.database.clock().now());
         for (name, pem) in keys {
             SigningKeyRow::upsert_by_name(*name)
                 .pem(pem.pem.as_str())

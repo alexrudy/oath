@@ -123,7 +123,7 @@ impl<'a> Tokens<'a> {
             TokenRow::filter_by_jti(jti.uuid())
                 .filter(TokenRow::fields().revoked_at().is_none())
                 .update()
-                .revoked_at(Some(time::now()))
+                .revoked_at(Some(time::to_db(self.database.clock().now())))
                 .exec(&mut tx)
                 .await?;
         }
@@ -149,10 +149,14 @@ impl<'a> Tokens<'a> {
     /// Delete the record of every token which has expired.
     pub async fn delete_expired(&self) -> Result<()> {
         let mut db = self.database.handle();
-        TokenRow::filter(TokenRow::fields().expires_at().le(time::now()))
-            .delete()
-            .exec(&mut db)
-            .await?;
+        TokenRow::filter(
+            TokenRow::fields()
+                .expires_at()
+                .le(time::to_db(self.database.clock().now())),
+        )
+        .delete()
+        .exec(&mut db)
+        .await?;
         Ok(())
     }
 }

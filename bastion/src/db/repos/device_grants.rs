@@ -80,7 +80,7 @@ impl<'a> DeviceGrants<'a> {
             .exec(&mut tx)
             .await?
         {
-            if holder.expires_at >= time::now() {
+            if holder.expires_at >= time::to_db(self.database.clock().now()) {
                 return Ok(false);
             }
             // The code is free again, once its request is out of time.
@@ -115,7 +115,7 @@ impl<'a> DeviceGrants<'a> {
             return Ok(None);
         };
         let grant = from_row(&row)?;
-        Ok((!grant.is_expired()).then_some(grant))
+        Ok((!grant.is_expired(self.database.clock().now())).then_some(grant))
     }
 
     /// Record a person's answer to the request with this user code.
@@ -135,7 +135,7 @@ impl<'a> DeviceGrants<'a> {
         };
 
         let grant = from_row(&row)?;
-        if grant.is_expired() {
+        if grant.is_expired(self.database.clock().now()) {
             return Ok(Decided::Expired);
         }
         if grant.status != DeviceStatus::Pending {
@@ -232,10 +232,14 @@ impl<'a> DeviceGrants<'a> {
     /// Delete every request that has run out of time.
     pub async fn delete_expired(&self) -> Result<()> {
         let mut db = self.database.handle();
-        DeviceGrantRow::filter(DeviceGrantRow::fields().expires_at().lt(time::now()))
-            .delete()
-            .exec(&mut db)
-            .await?;
+        DeviceGrantRow::filter(
+            DeviceGrantRow::fields()
+                .expires_at()
+                .lt(time::to_db(self.database.clock().now())),
+        )
+        .delete()
+        .exec(&mut db)
+        .await?;
         Ok(())
     }
 }
@@ -317,6 +321,7 @@ mod tests {
             Some("openid email".parse().unwrap()),
             ttl,
             INTERVAL,
+            Timestamp::now(),
         )
     }
 

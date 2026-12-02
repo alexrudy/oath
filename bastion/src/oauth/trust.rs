@@ -299,7 +299,7 @@ impl TrustedPublisherManager {
         })?;
 
         let _fetching = entry.fetching.lock().await;
-        let now = Timestamp::now();
+        let now = self.db.clock().now();
         if skip(entry, now) {
             return Ok(false);
         }
@@ -423,7 +423,7 @@ impl TrustedPublisherManager {
         scope: Option<&ScopeSet>,
         request: RequestInfo,
     ) -> Result<MintedToken> {
-        let now = Timestamp::now();
+        let now = self.db.clock().now();
         let deny = |stage: &'static str, detail: &dyn fmt::Display| {
             reject_exchange(client_id, None, stage, detail)
         };

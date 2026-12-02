@@ -122,8 +122,8 @@ impl DeviceGrant {
         scope: Option<ScopeSet>,
         ttl: Duration,
         interval: Duration,
+        now: Timestamp,
     ) -> Self {
-        let now = Timestamp::now();
         Self {
             device_code_hash: hash_device_code(device_code),
             user_code,
@@ -138,8 +138,8 @@ impl DeviceGrant {
     }
 
     /// Whether the codes have run out.
-    pub fn is_expired(&self) -> bool {
-        Timestamp::now() > self.expires_at
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        now > self.expires_at
     }
 }
 
@@ -225,10 +225,11 @@ mod tests {
             None,
             Duration::from_secs(60),
             Duration::from_secs(5),
+            Timestamp::now(),
         );
         assert_eq!(grant.device_code_hash, hash);
         assert_eq!(grant.status, DeviceStatus::Pending);
-        assert!(!grant.is_expired());
+        assert!(!grant.is_expired(grant.created_at));
     }
 
     #[test]
@@ -240,8 +241,9 @@ mod tests {
             None,
             Duration::from_secs(60),
             Duration::from_secs(5),
+            Timestamp::now(),
         );
         grant.expires_at = grant.created_at - Duration::from_secs(1);
-        assert!(grant.is_expired());
+        assert!(grant.is_expired(grant.created_at));
     }
 }

@@ -333,7 +333,7 @@ pub async fn finish_authentication(
         .await?;
 
     // Create the session cookie (see `cookie` for how long it lasts)
-    let jar = jar.add(cookie(account.id));
+    let jar = jar.add(cookie(account.id, state.db.clock().now()));
 
     tracing::info!(
         account_id = %account.id,

@@ -540,7 +540,7 @@ impl FromRequestParts<AppState> for RecentAdmin {
             tracing::debug!(account = %user.id, "Session is not an administrator's");
             return Err(Error::forbidden());
         }
-        if !user.signed_in_recently() {
+        if !user.signed_in_recently(state.db.clock().now()) {
             tracing::debug!(account = %user.id, "Session did not sign in recently");
             return Err(Error::reauthentication_required());
         }

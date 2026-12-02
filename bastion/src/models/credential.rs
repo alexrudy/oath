@@ -46,8 +46,8 @@ impl RegistrationSession {
         passkey: String,
         ttl: Duration,
         return_to: Option<String>,
+        now: Timestamp,
     ) -> Self {
-        let now = Timestamp::now();
         Self {
             session_id: Uuid::now_v7(),
             account_id,
@@ -59,8 +59,8 @@ impl RegistrationSession {
     }
 
     /// Check if session is expired
-    pub fn is_expired(&self) -> bool {
-        Timestamp::now() > self.expires_at
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        now > self.expires_at
     }
 }
 
@@ -85,8 +85,12 @@ pub struct AuthenticationSession {
 
 impl AuthenticationSession {
     /// Create a new authentication session
-    pub fn new(account_id: AccountId, ttl: Duration, return_to: Option<String>) -> Self {
-        let now = Timestamp::now();
+    pub fn new(
+        account_id: AccountId,
+        ttl: Duration,
+        return_to: Option<String>,
+        now: Timestamp,
+    ) -> Self {
         Self {
             session_id: Uuid::now_v7(),
             account_id,
@@ -97,8 +101,8 @@ impl AuthenticationSession {
     }
 
     /// Check if session is expired
-    pub fn is_expired(&self) -> bool {
-        Timestamp::now() > self.expires_at
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        now > self.expires_at
     }
 }
 
@@ -114,17 +118,19 @@ mod tests {
             "Passkey".to_string(),
             Duration::from_mins(10),
             None,
+            Timestamp::now(),
         );
         assert_eq!(session.account_id, account_id);
-        assert!(!session.is_expired());
+        assert!(!session.is_expired(Timestamp::now()));
     }
 
     #[test]
     fn test_authentication_session() {
         let account_id = AccountId::generate();
-        let session = AuthenticationSession::new(account_id, Duration::from_mins(10), None);
+        let session =
+            AuthenticationSession::new(account_id, Duration::from_mins(10), None, Timestamp::now());
         assert_eq!(session.account_id, account_id);
-        assert!(!session.is_expired());
+        assert!(!session.is_expired(Timestamp::now()));
     }
 
     #[test]
@@ -134,10 +140,11 @@ mod tests {
             "Passkey".to_string(),
             Duration::ZERO,
             None,
+            Timestamp::now(),
         );
         // Expired 1 minute ago
         session.expires_at -= Duration::from_mins(1);
 
-        assert!(session.is_expired());
+        assert!(session.is_expired(Timestamp::now()));
     }
 }

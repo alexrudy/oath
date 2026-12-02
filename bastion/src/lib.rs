@@ -3,6 +3,7 @@
 mod auth;
 mod bootstrap;
 mod cli;
+pub mod clock;
 mod config;
 mod csrf;
 mod db;

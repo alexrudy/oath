@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::config::Config;
 use crate::db::Database;
 use crate::db::repos::Rotation;
@@ -71,6 +72,8 @@ pub struct TokenManager {
     properties: TokenPropertySet,
     signing_key: Arc<Identified<SigningWebKey>>,
     verifying_key: Arc<Identified<VerifyingWebKey>>,
+    /// Decides when tokens are issued and when they have expired.
+    clock: Clock,
 }
 
 impl TokenManager {
@@ -92,6 +95,7 @@ impl TokenManager {
             properties,
             signing_key,
             verifying_key,
+            clock: database.clock().clone(),
         })
     }
 
@@ -189,7 +193,7 @@ impl TokenManager {
         let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope, access_claims.jti);
 
         // Sign tokens
-        let now = Timestamp::now();
+        let now = self.clock.now();
         let access_claims = self.prepare_claims_at(TokenKind::AccessToken, access_claims, now);
         let refresh_claims = self.prepare_claims_at(TokenKind::RefreshToken, refresh_claims, now);
 
@@ -275,12 +279,12 @@ impl TokenManager {
     pub fn prepare_claims_with_ttl<C>(&self, claims: C, ttl: Duration) -> TokenClaims<C> {
         let properties =
             TokenProperties::new(self.properties.issuer.clone(), MAX_TOKEN_LIFETIME).with_ttl(ttl);
-        TokenClaims::new(claims, &properties)
+        TokenClaims::new_at(self.clock.now(), claims, &properties)
     }
 
     pub fn prepare_claims<C>(&self, kind: TokenKind, claims: C) -> TokenClaims<C> {
         let properties = self.properties.get(kind);
-        TokenClaims::new(claims, &properties)
+        TokenClaims::new_at(self.clock.now(), claims, &properties)
     }
 
     /// Verify and decode a token which Bastion issued and has not revoked
@@ -347,7 +351,7 @@ impl TokenManager {
             .clone();
 
         // Check expiration
-        if claims.is_expired() {
+        if claims.is_expired_at(self.clock.now()) {
             return Err(OAuthError::builder(OAuthErrorCode::JwtError)
                 .context("token expired")
                 .build()

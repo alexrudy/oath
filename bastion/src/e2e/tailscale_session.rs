@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::auth::middleware::{COOKIE_NAME, cookie, tailscale_cookie};
 use crate::models::Account;
 use crate::testing::TestApp;
+use jiff::Timestamp;
 
 struct Fixture {
     app: TestApp,
@@ -44,11 +45,11 @@ impl Fixture {
     }
 
     fn standard(&self) -> Cookie<'static> {
-        self.encrypted(cookie(self.admin.id))
+        self.encrypted(cookie(self.admin.id, Timestamp::now()))
     }
 
     fn tailscale(&self) -> Cookie<'static> {
-        self.encrypted(tailscale_cookie(self.admin.id))
+        self.encrypted(tailscale_cookie(self.admin.id, Timestamp::now()))
     }
 
     async fn get(&self, cookie: Cookie<'static>, path: &str) -> TestResponse {

@@ -95,8 +95,10 @@ impl Fixture {
         use axum::response::IntoResponse as _;
 
         let key: Key = self.app.state.cookie_key.clone();
-        let jar =
-            PrivateCookieJar::new(key).add(cookie_signed_in_at(account, Timestamp::now() - age));
+        let jar = PrivateCookieJar::new(key).add(cookie_signed_in_at(
+            account,
+            self.app.state.db.clock().now() - age,
+        ));
         let response = jar.into_response();
         let set = response.headers()[header::SET_COOKIE]
             .to_str()

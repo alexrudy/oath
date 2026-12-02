@@ -68,8 +68,7 @@ pub struct RegistrationLink {
 }
 
 impl RegistrationLink {
-    fn with_mode(registration: RegistrationMode, ttl: Duration) -> Self {
-        let now = Timestamp::now();
+    fn with_mode(registration: RegistrationMode, ttl: Duration, now: Timestamp) -> Self {
         Self {
             token: Uuid::new_v4(),
             registration,
@@ -81,7 +80,7 @@ impl RegistrationLink {
 
     /// Create a new registration link for an account that does not exist yet.
     /// The email is normalized; see [`normalize_email`].
-    pub fn new(email: String, password_hash: PasswordHash, ttl: Duration) -> Self {
+    pub fn new(email: String, password_hash: PasswordHash, ttl: Duration, now: Timestamp) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
                 account: AccountId::generate(),
@@ -90,10 +89,11 @@ impl RegistrationLink {
                 admin: false,
             },
             ttl,
+            now,
         )
     }
 
-    pub fn new_insecure(email: String, ttl: Duration) -> Self {
+    pub fn new_insecure(email: String, ttl: Duration, now: Timestamp) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
                 account: AccountId::generate(),
@@ -102,10 +102,16 @@ impl RegistrationLink {
                 admin: false,
             },
             ttl,
+            now,
         )
     }
 
-    pub fn new_admin_account(email: String, password_hash: PasswordHash, ttl: Duration) -> Self {
+    pub fn new_admin_account(
+        email: String,
+        password_hash: PasswordHash,
+        ttl: Duration,
+        now: Timestamp,
+    ) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
                 account: AccountId::generate(),
@@ -114,27 +120,42 @@ impl RegistrationLink {
                 admin: true,
             },
             ttl,
+            now,
         )
     }
 
-    pub fn add_passkey(account: AccountId, ttl: Duration) -> Self {
-        Self::with_mode(RegistrationMode::AddPasskey { account }, ttl)
+    pub fn add_passkey(account: AccountId, ttl: Duration, now: Timestamp) -> Self {
+        Self::with_mode(RegistrationMode::AddPasskey { account }, ttl, now)
     }
 
-    pub fn reset_passkey(account: AccountId, code_hash: PasswordHash, ttl: Duration) -> Self {
-        Self::with_mode(RegistrationMode::ResetPasskey { account, code_hash }, ttl)
+    pub fn reset_passkey(
+        account: AccountId,
+        code_hash: PasswordHash,
+        ttl: Duration,
+        now: Timestamp,
+    ) -> Self {
+        Self::with_mode(
+            RegistrationMode::ResetPasskey { account, code_hash },
+            ttl,
+            now,
+        )
     }
 
     pub fn reset_password(
         account: AccountId,
         code_hash: Option<PasswordHash>,
         ttl: Duration,
+        now: Timestamp,
     ) -> Self {
-        Self::with_mode(RegistrationMode::ResetPassword { account, code_hash }, ttl)
+        Self::with_mode(
+            RegistrationMode::ResetPassword { account, code_hash },
+            ttl,
+            now,
+        )
     }
 
-    pub fn set_password(account: AccountId, ttl: Duration) -> Self {
-        Self::with_mode(RegistrationMode::SetPassword { account }, ttl)
+    pub fn set_password(account: AccountId, ttl: Duration, now: Timestamp) -> Self {
+        Self::with_mode(RegistrationMode::SetPassword { account }, ttl, now)
     }
 
     /// The account this link creates or changes.
@@ -158,13 +179,13 @@ impl RegistrationLink {
     }
 
     /// Check if the link is expired
-    pub fn is_expired(&self) -> bool {
-        Timestamp::now() > self.expires_at
+    pub fn is_expired(&self, now: Timestamp) -> bool {
+        now > self.expires_at
     }
 
     /// Check if the link is valid (not used and not expired)
-    pub fn is_valid(&self) -> bool {
-        !self.used && !self.is_expired()
+    pub fn is_valid(&self, now: Timestamp) -> bool {
+        !self.used && !self.is_expired(now)
     }
 
     /// Mark the link as used
@@ -198,12 +219,13 @@ mod tests {
             "test@example.com".to_string(),
             "hashed_password".to_string().into(),
             Duration::from_hours(24 * 7),
+            Timestamp::now(),
         );
 
         assert_eq!(link.new_account_email(), Some("test@example.com"));
         assert!(!link.used);
-        assert!(link.is_valid());
-        assert!(!link.is_expired());
+        assert!(link.is_valid(Timestamp::now()));
+        assert!(!link.is_expired(Timestamp::now()));
     }
 
     #[test]
@@ -212,12 +234,13 @@ mod tests {
             "test@example.com".to_string(),
             "hashed_password".to_string().into(),
             Duration::ZERO,
+            Timestamp::now(),
         );
 
         link.expires_at -= Duration::from_hours(24); // Expired 1 day ago
 
-        assert!(link.is_expired());
-        assert!(!link.is_valid());
+        assert!(link.is_expired(Timestamp::now()));
+        assert!(!link.is_valid(Timestamp::now()));
     }
 
     #[test]
@@ -226,13 +249,14 @@ mod tests {
             "test@example.com".to_string(),
             "hashed_password".to_string().into(),
             Duration::from_hours(24 * 7),
+            Timestamp::now(),
         );
 
-        assert!(link.is_valid());
+        assert!(link.is_valid(Timestamp::now()));
 
         link.mark_used();
         assert!(link.used);
-        assert!(!link.is_valid());
+        assert!(!link.is_valid(Timestamp::now()));
     }
 
     #[test]
@@ -241,6 +265,7 @@ mod tests {
             "test@example.com".to_string(),
             "hashed_password".to_string().into(),
             Duration::from_hours(24 * 7),
+            Timestamp::now(),
         );
 
         let json = serde_json::to_string(&link).unwrap();
@@ -257,6 +282,7 @@ mod tests {
         let link = RegistrationLink::new_insecure(
             "  Alice@Example.COM ".to_string(),
             Duration::from_hours(1),
+            Timestamp::now(),
         );
         assert_eq!(link.new_account_email(), Some("alice@example.com"));
         assert_ne!(link.account_id(), AccountId::new(Uuid::nil()));
@@ -265,7 +291,8 @@ mod tests {
     #[test]
     fn a_link_for_an_existing_account_names_only_the_account() {
         let account = AccountId::generate();
-        let link = RegistrationLink::add_passkey(account, Duration::from_hours(1));
+        let link =
+            RegistrationLink::add_passkey(account, Duration::from_hours(1), Timestamp::now());
         assert_eq!(link.account_id(), account);
         assert_eq!(link.new_account_email(), None);
     }

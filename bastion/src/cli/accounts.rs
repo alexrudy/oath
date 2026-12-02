@@ -240,6 +240,7 @@ impl ResetPasskey {
             account.id,
             passcode_hash,
             Duration::from_mins(self.ttl_minutes),
+            db.clock().now(),
         );
 
         // Save registration link
@@ -288,6 +289,7 @@ impl ResetPassword {
             account.id,
             code.as_ref().map(|c| c.hash()).transpose()?,
             Duration::from_mins(self.ttl_minutes),
+            db.clock().now(),
         );
 
         // Save registration link

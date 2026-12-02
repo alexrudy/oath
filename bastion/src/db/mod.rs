@@ -9,6 +9,7 @@ use std::fmt;
 
 use toasty_core::driver::operation::TransactionMode;
 
+use crate::clock::Clock;
 use crate::config::DatabaseConfig;
 use crate::error::{Error, Result};
 
@@ -35,6 +36,7 @@ pub use toasty::migration::MigrationReport;
 #[derive(Clone)]
 pub struct Database {
     db: toasty::Db,
+    clock: Clock,
 }
 
 impl fmt::Debug for Database {
@@ -83,7 +85,15 @@ impl Database {
             .models(toasty::models!(crate::*))
             .build(driver)
             .await?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            clock: Clock::new(),
+        })
+    }
+
+    /// The clock which decides what has expired. Clones of the database share it.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// Apply any pending schema migrations. Safe to call on every startup.

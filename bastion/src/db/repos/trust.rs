@@ -149,7 +149,7 @@ impl<'a> TrustedTokens<'a> {
     }
 
     pub async fn delete_expired(&self) -> Result<()> {
-        let now = time::now();
+        let now = time::to_db(self.database.clock().now());
         let mut db = self.database.handle();
         TrustedTokenRow::filter(TrustedTokenRow::fields().expires_at().le(now))
             .delete()

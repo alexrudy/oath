@@ -61,10 +61,14 @@ impl<'a> Grants<'a> {
     /// Delete every grant that has expired.
     pub async fn delete_expired(&self) -> Result<()> {
         let mut db = self.database.handle();
-        AuthorizationGrantRow::filter(AuthorizationGrantRow::fields().expires_at().lt(time::now()))
-            .delete()
-            .exec(&mut db)
-            .await?;
+        AuthorizationGrantRow::filter(
+            AuthorizationGrantRow::fields()
+                .expires_at()
+                .lt(time::to_db(self.database.clock().now())),
+        )
+        .delete()
+        .exec(&mut db)
+        .await?;
         Ok(())
     }
 }
@@ -93,6 +97,7 @@ fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::Timestamp;
     use std::time::Duration;
 
     use super::*;
@@ -111,6 +116,7 @@ mod tests {
             "app".into(),
             "https://app.example.com/callback".into(),
             ttl,
+            Timestamp::now(),
         )
     }
 
@@ -134,7 +140,7 @@ mod tests {
         assert_eq!(taken.nonce.as_deref(), Some("nonce"));
         assert_eq!(taken.code_challenge.as_deref(), Some("challenge"));
         assert_eq!(taken.code_challenge_method.as_deref(), Some("S256"));
-        assert!(taken.is_valid());
+        assert!(taken.is_valid(Timestamp::now()));
 
         assert!(grants.take("code-1").await.unwrap().is_none());
         assert!(grants.take("never-issued").await.unwrap().is_none());
@@ -164,7 +170,7 @@ mod tests {
         database.grants().create(&expired).await.unwrap();
 
         let taken = database.grants().take("stale").await.unwrap().unwrap();
-        assert!(!taken.is_valid());
+        assert!(!taken.is_valid(Timestamp::now()));
         assert!(database.grants().take("stale").await.unwrap().is_none());
     }
 

@@ -13,6 +13,7 @@ use rsa::{PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::clock::Clock;
 use crate::config::Config;
 use crate::db::Database;
 use crate::db::entities::JWT_PRIVATE_KEY;
@@ -39,8 +40,7 @@ pub struct CSRFClaims {
 }
 
 impl CSRFClaims {
-    pub fn new(ttl: Duration) -> Self {
-        let now = Timestamp::now();
+    pub fn new(ttl: Duration, now: Timestamp) -> Self {
         Self {
             exp: (now + ttl),
             iat: now,
@@ -50,8 +50,7 @@ impl CSRFClaims {
     }
 
     /// Check if token is expired
-    pub fn is_expired(&self) -> bool {
-        let now = Timestamp::now();
+    pub fn is_expired(&self, now: Timestamp) -> bool {
         now >= self.exp
     }
 }
@@ -68,6 +67,7 @@ pub struct CsrfManager {
     token_ttl: Duration,
     signing_key: Arc<SigningKey<sha2::Sha256>>,
     verifying_key: Arc<rsa::pkcs1v15::VerifyingKey<sha2::Sha256>>,
+    clock: Clock,
 }
 
 impl CsrfManager {
@@ -92,11 +92,12 @@ impl CsrfManager {
             token_ttl: config.server.csrf_ttl,
             signing_key: Arc::new(signing_key),
             verifying_key: Arc::new(verifying_key),
+            clock: database.clock().clone(),
         })
     }
 
     pub fn generate_token(&self) -> String {
-        let claims = CSRFClaims::new(self.token_ttl);
+        let claims = CSRFClaims::new(self.token_ttl, self.clock.now());
         let token = Token::compact((), claims);
         let signed = token
             .sign::<_, rsa::pkcs1v15::Signature>(&*self.signing_key)
@@ -129,7 +130,7 @@ impl CsrfManager {
             .clone();
 
         // Check expiration
-        if claims.is_expired() {
+        if claims.is_expired(self.clock.now()) {
             return Err(Error::csrf("csrf has expired"));
         }
 
@@ -190,5 +191,23 @@ impl FromRequestParts<AppState> for CsrfHeader {
                 .map(|_| CsrfHeader { _private: () }),
             None => Err(Error::csrf("csrf token not found")),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::testing::TestApp;
+
+    #[tokio::test]
+    async fn a_token_expires_when_the_clock_passes_its_life() {
+        let app = TestApp::spawn().await;
+        let token = app.csrf();
+        app.state.csrf_manager.verify_token(&token).unwrap();
+
+        app.state.db.clock().advance(Duration::from_hours(24 * 365));
+
+        assert!(app.state.csrf_manager.verify_token(&token).is_err());
     }
 }

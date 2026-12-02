@@ -378,13 +378,13 @@ async fn polling_too_fast_is_told_to_slow_down() {
 async fn an_expired_request_is_expired() {
     let (app, _) = app_with(|config| {
         config.oauth.device_poll_interval = Duration::ZERO;
-        config.oauth.device_code_ttl = Duration::from_millis(1);
+        config.oauth.device_code_ttl = Duration::from_secs(60);
     })
     .await;
     app.login(EMAIL, PASSWORD).await;
     let codes = started(&app, "cli", None).await;
     let user_code = codes["user_code"].as_str().unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    app.state.db.clock().advance(Duration::from_secs(61));
 
     // The device is told as often as it asks.
     for _ in 0..2 {
@@ -763,11 +763,11 @@ async fn deleting_a_client_ends_its_requests() {
 async fn expired_requests_are_purged() {
     let (app, _) = app_with(|config| {
         config.oauth.device_poll_interval = Duration::ZERO;
-        config.oauth.device_code_ttl = Duration::from_millis(1);
+        config.oauth.device_code_ttl = Duration::from_secs(60);
     })
     .await;
     let codes = started(&app, "cli", None).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    app.state.db.clock().advance(Duration::from_secs(61));
 
     app.state.db.purge_expired().await.unwrap();
 
