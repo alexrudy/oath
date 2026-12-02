@@ -36,7 +36,7 @@ pub use api_token::ApiTokenRow;
 pub use authorization::AuthorizationRow;
 pub use client::OAuthClientRow;
 pub use grant::AuthorizationGrantRow;
-pub use key::{COOKIE_KEY, JWT_PRIVATE_KEY, SigningKeyRow, WebKeyRow};
+pub use key::{COOKIE_KEY, JWT_PRIVATE_KEY, KIND_COOKIE, KIND_PRIVATE, SigningKeyRow, WebKeyRow};
 pub use mail::MailOutboxRow;
 pub use passkey::PasskeyRow;
 pub use registration::RegistrationLinkRow;

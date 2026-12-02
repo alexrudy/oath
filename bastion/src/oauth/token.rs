@@ -4,8 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jaws::crypto::signature::Keypair;
-use jaws::key::{Identified, PublicWebKey, SigningWebKey, VerifyingWebKey};
+use jaws::key::{Identified, PublicWebKey};
 use jaws::{SignatureBytes, Token};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -15,6 +14,7 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::db::repos::Rotation;
 use crate::error::{OAuthError, Result};
+use crate::keyring::KeyRing;
 
 use oath_types::ScopeSet;
 use oath_types::token::{
@@ -69,30 +69,24 @@ impl SignedPair {
 #[derive(Debug)]
 pub struct TokenManager {
     properties: TokenPropertySet,
-    signing_key: Arc<Identified<SigningWebKey>>,
-    verifying_key: Arc<Identified<VerifyingWebKey>>,
+    keys: Arc<KeyRing>,
 }
 
 impl TokenManager {
     /// Create a new token manager
     pub async fn new(config: &Config, database: &Database) -> Result<Self> {
-        let signing_key = database.keys().get_signing_key().await?;
-        let verifying_key = Arc::new(Identified {
-            key: signing_key.key.verifying_key(),
-            id: signing_key.id.clone(),
-        });
+        Ok(Self::with_keys(config, KeyRing::load(database).await?))
+    }
 
+    /// Create a token manager which signs with `keys`, and follows their rotation.
+    pub fn with_keys(config: &Config, keys: Arc<KeyRing>) -> Self {
         let mut properties = TokenPropertySet::new(config.oauth.issuer.clone());
         properties.set(TokenKind::AccessToken, config.oauth.access_token_ttl);
         properties.set(TokenKind::RefreshToken, config.oauth.refresh_token_ttl);
         properties.set(TokenKind::IdToken, config.oauth.id_token_ttl);
         properties.set(TokenKind::Generic, config.oauth.grant_token_ttl);
 
-        Ok(Self {
-            properties,
-            signing_key,
-            verifying_key,
-        })
+        Self { properties, keys }
     }
 
     pub fn issuer(&self) -> &str {
@@ -240,10 +234,11 @@ impl TokenManager {
     pub fn sign_claims<C: serde::Serialize>(&self, claims: TokenClaims<C>) -> Result<String> {
         let mut token = Token::compact((), claims);
         *token.header_mut().r#type() = Some("JWT".to_string());
-        *token.header_mut().key_id() = self.signing_key.id.clone();
+        let signing_key = self.keys.signing();
+        *token.header_mut().key_id() = signing_key.id.clone();
 
         let signed = token
-            .sign::<_, SignatureBytes>(&self.signing_key.key)
+            .sign::<_, SignatureBytes>(&signing_key.key)
             .map_err(|e| {
                 OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("signing token")
@@ -326,9 +321,20 @@ impl TokenManager {
                     .build()
             })?;
 
-        // Verify signature
+        // Verify signature, with the key the token names: a token signed before a
+        // rotation names a key which is not the current one.
+        let kid = token.header().key_id().ok_or_else(|| {
+            OAuthError::builder(OAuthErrorCode::JwtError)
+                .context("token names no key")
+                .build()
+        })?;
+        let verifying_key = self.keys.find(kid).ok_or_else(|| {
+            OAuthError::builder(OAuthErrorCode::JwtError)
+                .context("token names an unknown key")
+                .build()
+        })?;
         let verified = token
-            .verify::<_, jaws::algorithms::SignatureBytes>(&self.verifying_key.key)
+            .verify::<_, jaws::algorithms::SignatureBytes>(&verifying_key.key)
             .map_err(|e| {
                 OAuthError::builder(OAuthErrorCode::JwtError)
                     .context("verifying token signature")
@@ -391,18 +397,11 @@ impl TokenManager {
         db.tokens().revoke_grant_of(jti).await
     }
 
-    /// Get the JSON Web Key for this token manager
-    pub fn get_jwk(&self) -> Identified<PublicWebKey> {
-        let key = self
-            .verifying_key
-            .key
-            .clone()
-            .try_into()
-            .expect("verifying key uses algorithm supported by public web key");
-        Identified {
-            id: self.verifying_key.id.clone(),
-            key,
-        }
+    /// The JSON Web Keys which verify the tokens this manager signs.
+    ///
+    /// These are the previous, current and next keys, with the current one first.
+    pub fn get_jwks(&self) -> Vec<Identified<PublicWebKey>> {
+        self.keys.jwks()
     }
 }
 
@@ -602,5 +601,45 @@ mod tests {
             .await
             .unwrap();
         assert!(!is_active);
+    }
+
+    #[tokio::test]
+    async fn tokens_signed_before_a_rotation_still_verify_until_their_key_is_dropped() {
+        use crate::config::KeysConfig;
+
+        let config = Config::default();
+        let database = Database::in_memory().await.unwrap();
+        database.migrate().await.unwrap();
+        let keys = KeysConfig {
+            bits: 1024,
+            rotation_interval: Duration::from_millis(5),
+            ..KeysConfig::default()
+        };
+        crate::keystore::ensure_keys(&keys, &database)
+            .await
+            .unwrap();
+
+        let ring = KeyRing::load(&database).await.unwrap();
+        let manager = TokenManager::with_keys(&config, ring.clone());
+        let claims = OAuthClaims::access_token("user-123".into(), "my-app".into(), None);
+        let token = manager.sign_token(TokenKind::AccessToken, claims).unwrap();
+
+        // One rotation leaves the key which signed the token as the previous key.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            crate::keyring::rotate_if_due(&database, &ring, &keys)
+                .await
+                .unwrap()
+        );
+        manager.decode_token::<OAuthClaims>(&token).unwrap();
+
+        // A second drops that key.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            crate::keyring::rotate_if_due(&database, &ring, &keys)
+                .await
+                .unwrap()
+        );
+        manager.decode_token::<OAuthClaims>(&token).unwrap_err();
     }
 }

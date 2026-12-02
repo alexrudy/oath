@@ -26,7 +26,7 @@ pub use api_tokens::ApiTokens;
 pub use authorizations::Authorizations;
 pub use clients::Clients;
 pub use grants::Grants;
-pub use keys::{Keys, WebKeys};
+pub use keys::{Keys, SigningKeyEntry, WebKeys};
 pub use outbox::Outbox;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;

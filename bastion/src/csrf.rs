@@ -3,20 +3,15 @@ use std::time::Duration;
 
 use axum::extract::FromRequestParts;
 use http::request::Parts;
+use jaws::SignatureBytes;
 use jaws::Token;
-use jaws::crypto::rsa;
-use jaws::crypto::sha2;
 use jiff::Timestamp;
-use rsa::pkcs1v15::SigningKey;
-use rsa::pkcs8::DecodePrivateKey;
-use rsa::{PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::config::Config;
-use crate::db::Database;
-use crate::db::entities::JWT_PRIVATE_KEY;
 use crate::error::{Error, Result};
+use crate::keyring::KeyRing;
 use crate::server::AppState;
 
 /// JWT token claims
@@ -66,40 +61,26 @@ pub enum TokenType {
 #[derive(Debug, Clone)]
 pub struct CsrfManager {
     token_ttl: Duration,
-    signing_key: Arc<SigningKey<sha2::Sha256>>,
-    verifying_key: Arc<rsa::pkcs1v15::VerifyingKey<sha2::Sha256>>,
+    keys: Arc<KeyRing>,
 }
 
 impl CsrfManager {
-    /// Create a new CSRF token manager
-    pub async fn new(config: &Config, database: &Database) -> Result<Self> {
-        // Load private key
-        let private_pem = database.keys().get(JWT_PRIVATE_KEY).await?.ok_or_else(|| {
-            Error::config("Private key not found. Run 'bastion keys generate' first.")
-        })?;
-
-        let private_key = PrivateKey::from_pkcs8_pem(&private_pem.pem)
-            .map_err(|e| Error::config(format!("Failed to parse private key: {}", e)))?;
-
-        let public_key: PublicKey = private_key.to_public_key();
-
-        // Create signing and verifying keys
-        let signing_key = SigningKey::<sha2::Sha256>::new(private_key);
-        let verifying_key = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(public_key);
-
+    /// Create a CSRF token manager which signs with the current signing key.
+    pub fn new(config: &Config, keys: Arc<KeyRing>) -> Self {
         tracing::debug!(ttl=?config.server.csrf_ttl, "new csrf token manager");
-        Ok(Self {
+        Self {
             token_ttl: config.server.csrf_ttl,
-            signing_key: Arc::new(signing_key),
-            verifying_key: Arc::new(verifying_key),
-        })
+            keys,
+        }
     }
 
     pub fn generate_token(&self) -> String {
         let claims = CSRFClaims::new(self.token_ttl);
-        let token = Token::compact((), claims);
+        let signing_key = self.keys.signing();
+        let mut token = Token::compact((), claims);
+        *token.header_mut().key_id() = signing_key.id.clone();
         let signed = token
-            .sign::<_, rsa::pkcs1v15::Signature>(&*self.signing_key)
+            .sign::<_, SignatureBytes>(&signing_key.key)
             .expect("error signing csrf token");
 
         signed.rendered().expect("error rendering csrf token")
@@ -114,11 +95,24 @@ impl CsrfManager {
                 Error::csrf("error parsing csrf token")
             })?;
 
+        // A token names the key which signed it. A token made before keys carried
+        // names, and still live, names none, and is checked against each key.
+        let candidates = match token.header().key_id() {
+            Some(kid) => self.keys.find(kid).into_iter().collect(),
+            None => self.keys.verifying(),
+        };
+
         // Verify signature
-        let verified = token
-            .verify::<_, jaws::algorithms::SignatureBytes>(&*self.verifying_key)
-            .map_err(|error| {
-                tracing::debug!(%error, "csrf token verify error");
+        let verified = candidates
+            .iter()
+            .find_map(|key| {
+                let token = token_str.parse().ok()?;
+                let token: Token<CSRFClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
+                    token;
+                token.verify::<_, SignatureBytes>(&key.key).ok()
+            })
+            .ok_or_else(|| {
+                tracing::debug!("csrf token verify error");
                 Error::csrf("error verifying csrf token")
             })?;
 

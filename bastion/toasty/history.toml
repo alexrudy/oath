@@ -19,3 +19,8 @@ snapshot_name = "0002_snapshot.toml"
 id = 3151967329540191403
 name = "0003_tailscale_identities.sql"
 snapshot_name = "0003_snapshot.toml"
+
+[[migrations]]
+id = 6245110141914409989
+name = "0004_signing_key_metadata.sql"
+snapshot_name = "0004_snapshot.toml"

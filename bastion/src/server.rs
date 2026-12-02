@@ -30,6 +30,7 @@ use crate::csrf::CsrfManager;
 use crate::db::Database;
 use crate::error::Result;
 use crate::handlers::create_general_router;
+use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
 use crate::oauth::{
@@ -57,6 +58,7 @@ pub struct AppStateInner {
     pub registration_manager: RegistrationManager,
     pub mail_manager: MailManager,
     pub csrf_manager: CsrfManager,
+    pub key_ring: Arc<KeyRing>,
     pub local_policy: LocalPolicy,
     /// `None` unless signing in with Tailscale is enabled.
     pub tailscale: Option<Tailscale>,
@@ -87,10 +89,11 @@ impl AppState {
         let passkey_manager = PasskeyManager::new(&config)?;
         let session_manager = SessionManager::new(&config);
         let oauth_manager = OAuth2Manager::new(&config);
-        let token_manager = TokenManager::new(&config, &db).await?;
+        let key_ring = KeyRing::load(&db).await?;
+        let token_manager = TokenManager::with_keys(&config, key_ring.clone());
         let trusted_publisher_manager = TrustedPublisherManager::new(&config, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
-        let csrf_manager = CsrfManager::new(&config, &db).await?;
+        let csrf_manager = CsrfManager::new(&config, key_ring.clone());
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
         let mailer = config.mail.backend.build(&db).await?;
@@ -111,6 +114,7 @@ impl AppState {
                 registration_manager,
                 mail_manager,
                 csrf_manager,
+                key_ring,
                 local_policy,
                 tailscale,
                 cookie_key,
@@ -385,6 +389,11 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
 
     let state = AppState::new(config, db).await?;
     let _key_refresh = state.trusted_publisher_manager.spawn_refresh();
+    let _key_rotation = crate::keyring::spawn_rotation(
+        state.key_ring.clone(),
+        state.db.clone(),
+        state.config.keys.clone(),
+    );
     let app = create_router(state.clone());
 
     let listeners = listen::bind(&state.config.server).await?;

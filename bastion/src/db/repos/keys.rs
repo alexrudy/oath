@@ -1,14 +1,9 @@
 use std::sync::Arc;
+use std::time::Duration;
 
-use jaws::crypto::rsa;
-use jaws::crypto::rsa::PrivateKey;
-use jaws::crypto::rsa::pkcs8::DecodePrivateKey as _;
-use jaws::key::Identified;
-use jaws::key::SigningWebKey;
-
-use crate::db::entities::JWT_PRIVATE_KEY;
 use crate::db::entities::SigningKeyRow;
 use crate::db::entities::WebKeyRow;
+use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY, KIND_COOKIE, KIND_PRIVATE};
 use crate::db::{Database, time};
 use crate::error::Error;
 use crate::error::Result;
@@ -43,25 +38,81 @@ impl<'a> Keys<'a> {
         }))
     }
 
-    /// The signing key used for all JWT signing operations in Bastion.
-    pub async fn get_signing_key(&self) -> Result<Arc<Identified<SigningWebKey>>> {
-        // Load private key
-        let private_pem = self.get(JWT_PRIVATE_KEY).await?.ok_or_else(|| {
-            Error::config("Private key not found. Run 'bastion keys generate' first.")
-        })?;
+    /// The JWT signing keys, oldest first.
+    ///
+    /// Ties in `created_at` are broken by key id, so every reader agrees on the order.
+    pub async fn signing_keys(&self) -> Result<Vec<SigningKeyEntry>> {
+        let mut db = self.database.handle();
+        let rows = SigningKeyRow::all().exec(&mut db).await?;
+        Ok(signing_entries(rows))
+    }
 
-        let private_key = PrivateKey::from_pkcs8_pem(&private_pem.pem)
-            .map_err(|e| Error::config(format!("Failed to parse private key: {}", e)))?;
+    /// Store signing keys with the creation times given, which fix their order.
+    pub async fn put_signing_keys(&self, keys: &[SigningKeyEntry]) -> Result<()> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        for entry in keys {
+            insert_signing_key(&mut tx, entry).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
 
-        // Create signing and verifying keys
-        let signing_key = Arc::new(
-            Identified::unidentified(
-                rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(private_key).into(),
-            )
-            .with_id(private_pem.id.to_string()),
-        );
+    /// Replace every signing key with `keys`.
+    pub async fn replace_signing_keys(&self, keys: &[SigningKeyEntry]) -> Result<()> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        for row in SigningKeyRow::all().exec(&mut tx).await? {
+            if row.kind.as_deref() == Some(KIND_PRIVATE) {
+                row.delete().exec(&mut tx).await?;
+            }
+        }
+        for entry in keys {
+            insert_signing_key(&mut tx, entry).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
 
-        Ok(signing_key)
+    /// Add `key` as the newest signing key, if the newest one is at least `interval` old.
+    ///
+    /// The oldest keys beyond `keep` are deleted. Returns whether a key was added.
+    /// The age is checked inside the write transaction, so two processes sharing a
+    /// database never both rotate for the same period.
+    pub async fn rotate_signing_key(
+        &self,
+        key: PEMKey,
+        interval: Duration,
+        keep: usize,
+    ) -> Result<bool> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        let now = time::now();
+        let rows = SigningKeyRow::all().exec(&mut tx).await?;
+        let mut entries = signing_entries(rows);
+        let due = match entries.last() {
+            Some(newest) => newest.created_at.saturating_add(interval_millis(interval)) <= now,
+            None => true,
+        };
+        if !due {
+            return Ok(false);
+        }
+
+        let added = SigningKeyEntry::new(key, now);
+        insert_signing_key(&mut tx, &added).await?;
+        entries.push(added);
+
+        let excess = entries.len().saturating_sub(keep);
+        for old in entries.drain(..excess) {
+            SigningKeyRow::filter_by_name(&old.name)
+                .delete()
+                .exec(&mut tx)
+                .await?;
+        }
+
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// Whether a key is stored under `name`.
@@ -80,9 +131,16 @@ impl<'a> Keys<'a> {
 
         let now = time::now();
         for (name, pem) in keys {
+            let (kind, algorithm) = match *name {
+                JWT_PRIVATE_KEY => (Some(KIND_PRIVATE), Some("RS256")),
+                COOKIE_KEY => (Some(KIND_COOKIE), None),
+                _ => (None, None),
+            };
             SigningKeyRow::upsert_by_name(*name)
                 .pem(pem.pem.as_str())
                 .kid(pem.id)
+                .kind(kind.map(str::to_owned))
+                .algorithm(algorithm.map(str::to_owned))
                 .created_at(now)
                 .exec(&mut tx)
                 .await?;
@@ -91,6 +149,60 @@ impl<'a> Keys<'a> {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// A JWT signing key and when it was created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SigningKeyEntry {
+    /// The row name. The first key keeps its well-known name, and later ones are
+    /// `jwt:{kid}`.
+    name: String,
+    pub key: PEMKey,
+    /// Unix milliseconds. Orders the keys: the newest is the next to sign.
+    pub created_at: i64,
+}
+
+impl SigningKeyEntry {
+    pub fn new(key: PEMKey, created_at: i64) -> Self {
+        Self {
+            name: format!("jwt:{}", key.id),
+            key,
+            created_at,
+        }
+    }
+}
+
+fn interval_millis(interval: Duration) -> i64 {
+    i64::try_from(interval.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn signing_entries(rows: Vec<SigningKeyRow>) -> Vec<SigningKeyEntry> {
+    let mut entries: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.kind.as_deref() == Some(KIND_PRIVATE))
+        .map(|row| SigningKeyEntry {
+            name: row.name,
+            key: PEMKey {
+                pem: row.pem.into(),
+                id: row.kid,
+            },
+            created_at: row.created_at,
+        })
+        .collect();
+    entries.sort_by_key(|entry| (entry.created_at, entry.key.id));
+    entries
+}
+
+async fn insert_signing_key(db: &mut impl toasty::Executor, entry: &SigningKeyEntry) -> Result<()> {
+    SigningKeyRow::upsert_by_name(&entry.name)
+        .pem(entry.key.pem.as_str())
+        .kid(entry.key.id)
+        .kind(Some(KIND_PRIVATE.to_owned()))
+        .algorithm(Some("RS256".to_owned()))
+        .created_at(entry.created_at)
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 /// JWK Sets as already fetched from the JWKS endpoint.

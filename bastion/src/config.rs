@@ -171,6 +171,14 @@ pub struct KeysConfig {
 
     /// RSA key size in bits for generated signing keys.
     pub bits: usize,
+
+    /// How long a signing key stays the newest one before a new one is made.
+    ///
+    /// Bastion keeps three signing keys: the previous, current and next. Each rotation
+    /// makes a new next key and drops the oldest, so a key signs tokens for one
+    /// interval and stays published for two more. `0s` turns rotation off.
+    #[serde(with = "humantime_serde")]
+    pub rotation_interval: Duration,
 }
 
 impl Default for KeysConfig {
@@ -178,6 +186,7 @@ impl Default for KeysConfig {
         Self {
             storage: None,
             bits: 2048,
+            rotation_interval: Duration::from_secs(30 * 24 * 60 * 60),
         }
     }
 }
