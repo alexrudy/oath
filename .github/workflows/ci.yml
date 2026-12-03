@@ -191,11 +191,12 @@ jobs:
           path: dist
       # Artifacts don't keep the executable bit.
       - run: chmod +x dist/bastion
-      - uses: alexrudy/bintainer-publisher@v1
+      - uses: alexrudy/bintainer-publisher@main
         with:
           bintainer-url: https://bin.alexrudy.net
           bastion-url: https://bastion.alexrudy.net
           client-id: bintainer-ci
           platform: x86_64-unknown-linux-gnu
+          package: bastion
           binaries: |
             dist/bastion
