@@ -84,9 +84,21 @@ test:
     just test-build
     just test-run --no-fail-fast
 
-# Generate the RSA keys which tests load from disk instead of making their own.
+# Generate the RSA keys which tests load from disk. This is optional: without
+# openssl, the tests generate their own keys.
 test-keys:
-    cargo +{{ rust }} run -p oath-testing --features {{ tls }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v openssl >/dev/null; then
+        echo "openssl not found; tests will generate their own keys"
+        exit 0
+    fi
+    for name in shared other previous next; do
+        # Show openssl's progress output only on failure. LibreSSL has no -quiet.
+        log=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
+            -out "{{ justfile_directory() }}/oath-testing/keys/$name.pem" 2>&1) \
+            || { echo "$log" >&2; exit 1; }
+    done
 
 test-run *args:
     cargo +{{ rust }} nextest run --workspace --features {{ features }} {{ args }}
