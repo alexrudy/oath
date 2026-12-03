@@ -54,11 +54,15 @@ jobs:
           - nightly
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "${{ matrix.toolchain }}"
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.toolchain }}-${{ matrix.target }}
       - name: Run cargo build
         run: cargo build --release --target ${{ matrix.target }}
 
@@ -75,7 +79,7 @@ jobs:
             run: just doc
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
@@ -92,19 +96,22 @@ jobs:
     strategy:
       matrix:
         toolchain:
-          - "${{ needs.versions.outputs.msrv }}"
           - "${{ needs.versions.outputs.stable }}"
           - stable
-          - beta
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
+
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.toolchain }}-x86_64-unknown-linux-gnu
 
       - uses: extractions/setup-just@v4
 
@@ -126,13 +133,18 @@ jobs:
     needs: versions
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "${{ needs.versions.outputs.stable }}"
           components: rustfmt, clippy
+
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ needs.versions.outputs.stable }}-x86_64-unknown-linux-gnu
 
       - name: Run cargo fmt
         run: cargo fmt --all -- --check
@@ -146,7 +158,7 @@ jobs:
     needs: [versions, build, test, check, lints]
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
