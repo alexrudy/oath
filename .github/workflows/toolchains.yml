@@ -29,7 +29,7 @@ jobs:
         with:
           key: ${{ matrix.toolchain }}
       - name: Run cargo build
-        run: cargo build --release
+        run: cargo build --release --workspace --exclude oath-interop
 
   tls:
     name: Tests with both TLS backends

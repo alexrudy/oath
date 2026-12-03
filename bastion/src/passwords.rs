@@ -22,8 +22,18 @@ impl fmt::Debug for PasswordHash {
     }
 }
 
+/// Set up password hashing now, rather than when a password is first hashed or
+/// verified, so that a warning about weak parameters is logged at startup.
+pub(crate) fn init() {
+    LazyLock::force(&ARGON2);
+}
+
 static ARGON2: LazyLock<Argon2<'static>> = LazyLock::new(|| {
     if cfg!(any(test, feature = "testing")) {
+        tracing::warn!(
+            "Using weak Argon2 parameters for password hashing, because this is a testing \
+             build. Never use it with real passwords."
+        );
         let params = Params::new(
             8, // memory cost in KiB
             1, // iterations

@@ -1,5 +1,14 @@
 //! Bastion is a simple OAuth2 Identity provider with Webauthn support
 
+// `testing` weakens password hashing and exposes test helpers, so it must never
+// reach a deployed binary. A release build is recognized by its lack of debug
+// assertions.
+#[cfg(all(feature = "testing", not(debug_assertions)))]
+compile_error!(
+    "bastion's `testing` feature can't be used in release builds. \
+     For the whole workspace, add `--exclude oath-interop`, which enables it."
+);
+
 mod auth;
 mod bootstrap;
 mod cli;

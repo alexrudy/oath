@@ -388,6 +388,7 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
 
     let _cleanup = launch_cleanup_task(&config, &db).await;
 
+    crate::passwords::init();
     let state = AppState::new(config, db).await?;
     let _key_refresh = state.trusted_publisher_manager.spawn_refresh();
     let _key_rotation = crate::keyring::spawn_rotation(
