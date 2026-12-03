@@ -20,6 +20,13 @@ mod tests;
 /// Uncommitted changes are not reflected in the commit hash.
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
 
+/// How this program identifies itself in exported traces.
+const SERVICE: otool::telemetry::Service = otool::telemetry::Service {
+    name: "otunnel",
+    version: env!("CARGO_PKG_VERSION"),
+    revision: env!("VERGEN_GIT_SHA"),
+};
+
 #[derive(Debug, clap::Parser)]
 #[command(version = VERSION)]
 struct Cli {
@@ -36,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Cli::parse();
 
     let config = Config::load(args.config.as_deref())?;
-    let _tracing = otool::telemetry::init(&config.tracing)?;
+    let _tracing = otool::telemetry::init(&config.tracing, SERVICE)?;
     tracing::info!(version = VERSION, "Starting otunnel");
 
     tracing::debug!(?config, "loaded configuration");

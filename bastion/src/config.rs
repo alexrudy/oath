@@ -72,7 +72,7 @@ impl Config {
     /// exit so file output is flushed.
     pub fn init_tracing(&self) -> Result<oath_tracing::TracingGuard> {
         self.tracing
-            .init()
+            .init(crate::cli::SERVICE)
             .map_err(|e| Error::config(e.to_string()))
     }
 

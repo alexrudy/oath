@@ -40,6 +40,13 @@ struct StaticAssets;
 /// Uncommitted changes are not reflected in the commit hash.
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
 
+/// How this program identifies itself in exported traces.
+const SERVICE: otool::telemetry::Service = otool::telemetry::Service {
+    name: "ott",
+    version: env!("CARGO_PKG_VERSION"),
+    revision: env!("VERGEN_GIT_SHA"),
+};
+
 #[derive(Debug, Parser)]
 #[command(version = VERSION)]
 struct Cli {
@@ -53,7 +60,8 @@ struct Cli {
 async fn main() -> eyre::Result<()> {
     let args = Cli::parse();
     let config = Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
-    let _tracing = otool::telemetry::init(&config.tracing).wrap_err("initializing tracing")?;
+    let _tracing =
+        otool::telemetry::init(&config.tracing, SERVICE).wrap_err("initializing tracing")?;
     tracing::info!(version = VERSION, "Starting ott");
     tracing::debug!(?config, "loaded configuration");
 

@@ -1,5 +1,5 @@
 //! Serde-compatible configuration for `tracing`, with separate filters for
-//! console and file output, and a rotating log file.
+//! console and file output, a rotating log file, and OpenTelemetry trace export.
 //!
 //! ```toml
 //! [tracing]
@@ -10,10 +10,20 @@
 //! directory = "/var/log/app"
 //! name = "app.log"
 //! rotation = "daily"
+//!
+//! [tracing.opentelemetry]
+//! endpoint = "http://localhost:4318/v1/traces"
+//! filter = "info"
 //! ```
+//!
+//! Traces are sent with OTLP over HTTP. TLS is not supported, so point this at a
+//! collector reachable over plain `http`.
 
 use std::path::PathBuf;
 
+use opentelemetry::{KeyValue, trace::TracerProvider as _};
+use opentelemetry_otlp::{SpanExporter, WithExportConfig as _};
+use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
 use serde::{Deserialize, Serialize};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation as AppenderRotation};
@@ -35,6 +45,10 @@ pub enum Error {
     /// The log file could not be set up.
     #[error("creating log file appender: {0}")]
     Appender(#[from] tracing_appender::rolling::InitError),
+
+    /// The OpenTelemetry exporter could not be set up.
+    #[error("creating OpenTelemetry exporter: {0}")]
+    Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
 
     /// A global subscriber was already installed.
     #[error("installing tracing subscriber: {0}")]
@@ -124,7 +138,56 @@ impl Default for FileConfig {
     }
 }
 
-/// Tracing configuration. File output is off unless `[tracing.file]` is set.
+/// OpenTelemetry trace export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenTelemetryConfig {
+    /// An `EnvFilter` directive string for exported spans and events.
+    pub filter: String,
+
+    /// The full URL to send traces to. When unset, the standard
+    /// `OTEL_EXPORTER_OTLP_*` environment variables apply, and then
+    /// `http://localhost:4318/v1/traces`.
+    pub endpoint: Option<String>,
+}
+
+impl Default for OpenTelemetryConfig {
+    fn default() -> Self {
+        Self {
+            filter: "info".into(),
+            endpoint: None,
+        }
+    }
+}
+
+/// The program being traced, as reported to OpenTelemetry.
+#[derive(Debug, Clone, Copy)]
+pub struct Service {
+    /// Reported as `service.name`.
+    pub name: &'static str,
+
+    /// Reported as `service.version`.
+    pub version: &'static str,
+
+    /// The git commit the program was built from, reported as
+    /// `vcs.ref.head.revision`.
+    pub revision: &'static str,
+}
+
+impl Service {
+    fn resource(&self) -> Resource {
+        Resource::builder()
+            .with_service_name(self.name)
+            .with_attributes([
+                KeyValue::new("service.version", self.version),
+                KeyValue::new("vcs.ref.head.revision", self.revision),
+            ])
+            .build()
+    }
+}
+
+/// Tracing configuration. File output is off unless `[tracing.file]` is set, and
+/// OpenTelemetry export is off unless `[tracing.opentelemetry]` is set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TracingConfig {
@@ -133,18 +196,34 @@ pub struct TracingConfig {
 
     /// File output, if any.
     pub file: Option<FileConfig>,
+
+    /// OpenTelemetry trace export, if any.
+    pub opentelemetry: Option<OpenTelemetryConfig>,
 }
 
-/// Flushes buffered file output on drop. Keep it alive until exit.
-#[must_use = "dropping the guard stops file logging"]
+/// Flushes buffered file output and unsent traces on drop. Keep it alive until exit.
+#[must_use = "dropping the guard stops file logging and trace export"]
 pub struct TracingGuard {
     _file: Option<WorkerGuard>,
+    traces: Option<SdkTracerProvider>,
+}
+
+impl Drop for TracingGuard {
+    fn drop(&mut self) {
+        if let Some(provider) = self.traces.take()
+            && let Err(error) = provider.shutdown()
+        {
+            // The subscriber may be unable to report this, so use stderr directly.
+            eprintln!("failed to flush OpenTelemetry traces: {error}");
+        }
+    }
 }
 
 impl std::fmt::Debug for TracingGuard {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TracingGuard")
             .field("file", &self._file.is_some())
+            .field("opentelemetry", &self.traces.is_some())
             .finish()
     }
 }
@@ -165,11 +244,12 @@ impl TracingConfig {
                 ..ConsoleConfig::default()
             },
             file: None,
+            opentelemetry: None,
         }
     }
 
     /// Install this configuration as the global subscriber.
-    pub fn init(&self) -> Result<TracingGuard, Error> {
+    pub fn init(&self, service: Service) -> Result<TracingGuard, Error> {
         let console_filter = match EnvFilter::try_from_default_env() {
             Ok(filter) => filter,
             Err(_) => parse(&self.console.filter)?,
@@ -203,11 +283,38 @@ impl TracingConfig {
             None => None,
         };
 
+        let mut traces = None;
+        let opentelemetry = match &self.opentelemetry {
+            Some(config) => {
+                let filter = parse(&config.filter)?;
+                let mut exporter = SpanExporter::builder().with_http();
+                if let Some(endpoint) = &config.endpoint {
+                    exporter = exporter.with_endpoint(endpoint);
+                }
+                let provider = SdkTracerProvider::builder()
+                    .with_resource(service.resource())
+                    .with_batch_exporter(exporter.build()?)
+                    .build();
+                let tracer = provider.tracer(service.name);
+                traces = Some(provider);
+                Some(
+                    tracing_opentelemetry::layer()
+                        .with_tracer(tracer)
+                        .with_filter(filter),
+                )
+            }
+            None => None,
+        };
+
         tracing_subscriber::registry()
             .with(console)
             .with(file)
+            .with(opentelemetry)
             .try_init()?;
-        Ok(TracingGuard { _file: guard })
+        Ok(TracingGuard {
+            _file: guard,
+            traces,
+        })
     }
 }
 
@@ -261,8 +368,15 @@ mod tests {
                 rotation: Rotation::Never,
                 ..Default::default()
             }),
+            opentelemetry: None,
         };
-        let guard = config.init().unwrap();
+        let guard = config
+            .init(Service {
+                name: "test",
+                version: "0.0.0",
+                revision: "abc1234",
+            })
+            .unwrap();
         tracing::info!("hello file");
         drop(guard);
         let content = std::fs::read_to_string(dir.path().join("t.log")).unwrap();

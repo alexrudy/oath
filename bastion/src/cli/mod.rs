@@ -18,6 +18,13 @@ use clap::{Parser, Subcommand};
 /// Uncommitted changes are not reflected in the commit hash.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
 
+/// How Bastion identifies itself in exported traces.
+pub const SERVICE: oath_tracing::Service = oath_tracing::Service {
+    name: "bastion",
+    version: env!("CARGO_PKG_VERSION"),
+    revision: env!("VERGEN_GIT_SHA"),
+};
+
 /// Bastion OAuth2 Provider
 #[derive(Debug, Parser)]
 #[command(name = "bastion", version = VERSION)]

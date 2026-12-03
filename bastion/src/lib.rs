@@ -30,7 +30,7 @@ mod e2e;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use self::cli::{Cli, Commands};
+pub use self::cli::{Cli, Commands, SERVICE};
 pub use self::config::Config;
 pub use self::db::Database;
 pub use bastion_api::AccountId;

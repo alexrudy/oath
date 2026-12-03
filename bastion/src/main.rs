@@ -11,7 +11,7 @@ async fn main() -> bastion::error::Result<()> {
     let cli = Cli::parse();
 
     if let Commands::Config(cmd) = cli.command {
-        let _ = oath_tracing::TracingConfig::default().init();
+        let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
         cmd.execute().await?;
         return Ok(());
     }
