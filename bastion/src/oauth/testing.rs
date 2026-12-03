@@ -11,9 +11,10 @@ use crate::models::{TrustedIssuer, TrustedPublisher};
 
 pub(crate) use crate::testing::trust_keys;
 
-/// Key generation is slow, so the two keys are made once for the whole test run.
-static TRUSTED: LazyKeySet = LazyKeySet::new("shared.pem");
-static OTHER: LazyKeySet = LazyKeySet::new("other.pem");
+/// Key generation is slow, so the keys are read from disk when `just test-keys` has
+/// made them. Otherwise each test process generates the ones it uses.
+static TRUSTED: LazyKeySet = LazyKeySet::new("shared");
+static OTHER: LazyKeySet = LazyKeySet::new("other");
 
 pub trait TrustedKeySet {
     fn trusted() -> &'static Self;

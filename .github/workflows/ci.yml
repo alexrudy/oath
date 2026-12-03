@@ -41,7 +41,6 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     needs: versions
-    continue-on-error: ${{ contains(fromJSON('["stable", "nightly", "beta"]'), matrix.toolchain) }}
     strategy:
       matrix:
         target:
@@ -49,9 +48,6 @@ jobs:
         toolchain:
           - "${{ needs.versions.outputs.msrv }}"
           - "${{ needs.versions.outputs.stable }}"
-          - stable
-          - beta
-          - nightly
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -84,6 +80,10 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "${{ needs.versions.outputs.stable }}"
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ needs.versions.outputs.stable }}-${{ matrix.steps.name }}
       - uses: extractions/setup-just@v4
       - name: ${{ matrix.steps.name }}
         run: ${{ matrix.steps.run }}
@@ -92,13 +92,6 @@ jobs:
     name: Tests
     needs: versions
     runs-on: ubuntu-latest
-    continue-on-error: ${{ contains(fromJSON('["stable", "nightly", "beta"]'), matrix.toolchain) }}
-    strategy:
-      matrix:
-        toolchain:
-          - "${{ needs.versions.outputs.stable }}"
-          - stable
-
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -106,12 +99,12 @@ jobs:
       - name: Install rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: ${{ matrix.toolchain }}
+          toolchain: "${{ needs.versions.outputs.stable }}"
 
       - name: Cache builds
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.toolchain }}-x86_64-unknown-linux-gnu
+          key: ${{ needs.versions.outputs.stable }}-x86_64-unknown-linux-gnu
 
       - uses: extractions/setup-just@v4
 
@@ -120,6 +113,9 @@ jobs:
         with:
           crate: cargo-nextest
           locked: true
+
+      - name: Generate test keys
+        run: just test-keys
 
       - name: Build cargo tests
         run: just test-build

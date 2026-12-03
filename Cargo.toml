@@ -138,3 +138,15 @@ features = ["env-filter", "json", "fmt", "ansi", "std"]
 unsafe_code = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
+
+# RSA key generation and signing take seconds per operation without
+# optimization, which dominated the test run. Optimize just the crates which do
+# that arithmetic, so that everything else still builds quickly and debuggably.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.crypto-primes]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

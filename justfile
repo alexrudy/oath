@@ -80,8 +80,13 @@ alias t := test
 
 # Run the test suite with one TLS backend (see `tls`); args filter by test name.
 test:
+    just test-keys
     just test-build
     just test-run --no-fail-fast
+
+# Generate the RSA keys which tests load from disk instead of making their own.
+test-keys:
+    cargo +{{ rust }} run -p oath-testing --features {{ tls }}
 
 test-run *args:
     cargo +{{ rust }} nextest run --workspace --features {{ features }} {{ args }}

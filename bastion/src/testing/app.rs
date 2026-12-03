@@ -6,7 +6,7 @@ use axum::Router;
 use axum_extra::extract::cookie::{Cookie, Key};
 use jaws::key::{JwkSet, PublicWebKey};
 use jiff::Timestamp;
-use oath_testing::jwt::KeySet;
+use oath_testing::jwt::{KeySet, LazyKeySet};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
@@ -15,6 +15,7 @@ use crate::auth::middleware::cookie_key_to_pem;
 use crate::config::{Config, GITHUB_ISS, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+use crate::db::repos::SigningKeyEntry;
 use crate::listen::Peer;
 use crate::models::keys::PEMKey;
 use crate::models::{Account, TrustedIssuer, WebKeySet};
@@ -23,6 +24,11 @@ use crate::server::{AppState, create_router};
 
 /// Cookie key generated once, since it is cheap to share and never inspected.
 static TEST_COOKIE_KEY: LazyLock<Key> = LazyLock::new(Key::generate);
+
+/// The keys published around the signing key. Without them, Bastion would generate
+/// two new keys for every application it starts.
+static PREVIOUS_KEY: LazyKeySet = LazyKeySet::new("previous");
+static NEXT_KEY: LazyKeySet = LazyKeySet::new("next");
 
 /// A test application instance, for making requests and seeding data.
 ///
@@ -377,6 +383,22 @@ async fn seed_keys(database: &Database, signing_key: &KeySet) {
         ])
         .await
         .expect("store keys");
+
+    // The signing key has to be the middle one by age to be the current key.
+    let entries = database.keys().signing_keys().await.expect("read keys");
+    let current = entries.first().expect("signing key stored").created_at;
+    let neighbor = |keys: &LazyKeySet, created_at| {
+        let pem = keys.get().to_pem();
+        SigningKeyEntry::new(PEMKey::new(pem.into()), created_at)
+    };
+    database
+        .keys()
+        .put_signing_keys(&[
+            neighbor(&PREVIOUS_KEY, current - 1),
+            neighbor(&NEXT_KEY, current + 1),
+        ])
+        .await
+        .expect("store neighboring keys");
 }
 
 /// Trust the GitHub issuer: add it to the configuration, and store its keys.
