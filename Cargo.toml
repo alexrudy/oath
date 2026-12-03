@@ -32,7 +32,7 @@ argon2 = "0.6"
 async-trait = "0.1"
 axum = { version = "0.8" }
 axum-extra = { version = "0.12.6" }
-axum-test = "17"
+axum-test = "21"
 base64 = "0.23"
 base64urlsafedata = "0.5"
 bytes = "1"
