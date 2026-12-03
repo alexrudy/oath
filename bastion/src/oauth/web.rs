@@ -1,6 +1,7 @@
 //! HTML page and HTMX handlers for the consent page and OAuth client management
 use crate::models::PublisherId;
 use bastion_api::{ClaimRule, RegisterClientRequest};
+use secret::Secret;
 use std::time::Duration;
 
 use axum::Form;
@@ -653,7 +654,7 @@ pub async fn authorize_page(
             )
             .await?;
 
-        let redirect_url = params.build_response_url(&code);
+        let redirect_url = params.build_response_url(code.reveal());
         return Ok(Redirect::to(&redirect_url).into_response());
     }
 
@@ -762,7 +763,8 @@ pub async fn authorize_post(
                     )
                     .await?;
 
-                let redirect_url = AuthorizationRequest::from(authorize).build_response_url(&code);
+                let redirect_url =
+                    AuthorizationRequest::from(authorize).build_response_url(code.reveal());
                 Ok(Redirect::to(&redirect_url).into_response())
             }
             Err(error) => {
@@ -790,7 +792,7 @@ pub async fn authorize_post(
 #[derive(Debug, Deserialize)]
 pub struct DeviceQuery {
     #[serde(default)]
-    user_code: Option<String>,
+    user_code: Option<Secret>,
 }
 
 /// The device page: where a person enters the code their device shows, and then allows or
@@ -806,7 +808,8 @@ pub async fn device_page(
 ) -> Result<Response> {
     let Some(typed) = query
         .user_code
-        .as_deref()
+        .as_ref()
+        .map(Secret::revealed)
         .filter(|code| !code.trim().is_empty())
     else {
         let html = state.templates.view(&DeviceView {
@@ -828,7 +831,7 @@ pub async fn device_page(
                 user: &user,
                 error: None,
                 request: Some(DeviceRequestInfo {
-                    user_code: display_user_code(&request.user_code),
+                    user_code: display_user_code(&request.user_code).into(),
                     client_name: request.client.name,
                     scopes: request
                         .scope
@@ -870,7 +873,7 @@ fn too_many_codes(state: &AppState, user: &AuthenticatedUser) -> Result<Response
 /// The person's answer to a device's request.
 #[derive(Debug, Deserialize)]
 pub struct DeviceForm {
-    user_code: String,
+    user_code: Secret,
     action: AuthorizeAction,
     csrf: String,
 }
@@ -885,7 +888,7 @@ pub async fn device_post(
 
     let request = match state
         .oauth_manager
-        .device_request(&state.db, user.id, &form.user_code)
+        .device_request(&state.db, user.id, form.user_code.revealed())
         .await?
     {
         DeviceLookup::Found(request) => request,
@@ -896,7 +899,7 @@ pub async fn device_post(
     let allowed = form.action == AuthorizeAction::Allow;
     match state
         .oauth_manager
-        .answer_device_request(&state.db, user.id, &form.user_code, allowed)
+        .answer_device_request(&state.db, user.id, form.user_code.revealed(), allowed)
         .await?
     {
         Ok(()) => {

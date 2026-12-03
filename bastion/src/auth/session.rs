@@ -1,6 +1,7 @@
 //! Session management for WebAuthn ceremonies and user sessions
 
 use crate::models::AccountId;
+use crate::models::{RegistrationToken, SessionId};
 use std::time::Duration;
 
 use crate::config::Config;
@@ -8,7 +9,6 @@ use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::{AuthenticationSession, RegistrationSession};
 
-use uuid::Uuid;
 use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
 
 /// Manages WebAuthn ceremony sessions and user sessions
@@ -30,7 +30,7 @@ impl SessionManager {
     pub async fn store_registration_state(
         &self,
         db: &Database,
-        token: Uuid,
+        token: RegistrationToken,
         account_id: AccountId,
         passkey: String,
         return_to: Option<String>,
@@ -57,7 +57,7 @@ impl SessionManager {
     pub async fn load_registration_state(
         &self,
         db: &Database,
-        token: Uuid,
+        token: RegistrationToken,
     ) -> Result<(RegistrationSession, PasskeyRegistration)> {
         tracing::debug!("Loading registration state");
 
@@ -90,7 +90,11 @@ impl SessionManager {
 
     /// Delete registration ceremony state
     #[tracing::instrument(skip_all)]
-    pub async fn delete_registration_state(&self, db: &Database, token: Uuid) -> Result<()> {
+    pub async fn delete_registration_state(
+        &self,
+        db: &Database,
+        token: RegistrationToken,
+    ) -> Result<()> {
         tracing::debug!("Deleting registration state");
 
         db.sessions().delete_registration(token).await
@@ -123,7 +127,7 @@ impl SessionManager {
     pub async fn load_authentication_state(
         &self,
         db: &Database,
-        session_id: Uuid,
+        session_id: SessionId,
     ) -> Result<(AuthenticationSession, PasskeyAuthentication)> {
         tracing::debug!("Loading authentication state");
 
@@ -156,7 +160,11 @@ impl SessionManager {
 
     /// Delete authentication ceremony state
     #[tracing::instrument(skip_all)]
-    pub async fn delete_authentication_state(&self, db: &Database, session_id: Uuid) -> Result<()> {
+    pub async fn delete_authentication_state(
+        &self,
+        db: &Database,
+        session_id: SessionId,
+    ) -> Result<()> {
         tracing::debug!("Deleting authentication state");
 
         db.sessions().delete_authentication(session_id).await
@@ -169,6 +177,7 @@ mod tests {
     use crate::config::Config;
     use crate::db::testing::{passkey, webauthn};
     use jiff::Timestamp;
+    use uuid::Uuid;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
@@ -188,11 +197,15 @@ mod tests {
         let manager = SessionManager::new(&config);
         let db = database().await;
 
-        let result = manager.load_authentication_state(&db, Uuid::now_v7()).await;
+        let result = manager
+            .load_authentication_state(&db, Uuid::now_v7().into())
+            .await;
 
         assert!(result.is_err());
 
-        let result = manager.load_registration_state(&db, Uuid::now_v7()).await;
+        let result = manager
+            .load_registration_state(&db, Uuid::now_v7().into())
+            .await;
         assert!(result.is_err());
     }
 

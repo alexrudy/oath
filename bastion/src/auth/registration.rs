@@ -1,8 +1,8 @@
 //! Registration token manager
 
 use crate::models::AccountId;
+use crate::models::RegistrationToken;
 use bastion_api::RegistrationLinkInfo;
-use uuid::Uuid;
 
 use crate::auth::account::account_not_found;
 use crate::config::{Config, RegistrationConfig};
@@ -38,7 +38,7 @@ pub(crate) fn link_unusable(link: &RegistrationLink) -> Error {
 }
 
 /// Load a registration link, or fail as an invalid link if there is no such link.
-pub async fn load_link(db: &Database, token: Uuid) -> Result<RegistrationLink> {
+pub async fn load_link(db: &Database, token: RegistrationToken) -> Result<RegistrationLink> {
     db.registration_links()
         .get(token)
         .await?
@@ -323,7 +323,7 @@ impl RegistrationManager {
     pub async fn finish_password_registration(
         &self,
         db: &Database,
-        token: Uuid,
+        token: RegistrationToken,
         code: Option<&Passcode>,
         password: &Password,
     ) -> Result<Account> {
@@ -414,6 +414,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
+    use uuid::Uuid;
 
     const TTL: Duration = Duration::from_secs(3600);
 
@@ -694,7 +695,7 @@ mod tests {
         let error = insecure_manager()
             .finish_password_registration(
                 &db,
-                Uuid::now_v7(),
+                Uuid::now_v7().into(),
                 None,
                 &Password::from("x".to_string()),
             )

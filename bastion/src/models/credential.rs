@@ -3,12 +3,11 @@
 //! Since WebAuthn state objects implement serde, we can serialize them directly.
 //! However, we wrap them in our own types to add metadata.
 
-use crate::models::AccountId;
+use crate::models::{AccountId, SessionId};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 // Note: We don't import the WebAuthn types here directly since they're generic.
 // Instead, we'll use them via the auth module when needed.
@@ -20,7 +19,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistrationSession {
     /// Session ID
-    pub session_id: Uuid,
+    pub session_id: SessionId,
 
     /// The account being created, or changed, by this ceremony
     pub account_id: AccountId,
@@ -49,7 +48,7 @@ impl RegistrationSession {
         now: Timestamp,
     ) -> Self {
         Self {
-            session_id: Uuid::now_v7(),
+            session_id: SessionId::generate(),
             account_id,
             created_at: now,
             expires_at: now + ttl,
@@ -68,7 +67,7 @@ impl RegistrationSession {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthenticationSession {
     /// Session ID
-    pub session_id: Uuid,
+    pub session_id: SessionId,
 
     /// The account being authenticated
     pub account_id: AccountId,
@@ -92,7 +91,7 @@ impl AuthenticationSession {
         now: Timestamp,
     ) -> Self {
         Self {
-            session_id: Uuid::now_v7(),
+            session_id: SessionId::generate(),
             account_id,
             created_at: now,
             expires_at: now + ttl,

@@ -1,6 +1,7 @@
 //! Authentication-related HTML page handlers
 
 use crate::models::AccountId;
+use crate::models::RegistrationToken;
 use std::borrow::Cow;
 
 use axum::Form;
@@ -15,7 +16,6 @@ use axum_extra::extract::cookie::Key;
 use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::auth::api_tokens;
 use crate::auth::middleware::{AdminUser, AuthenticatedUser, SignInMethod, StandardUser, cookie};
@@ -239,7 +239,7 @@ pub struct RegisterQuery {
 pub async fn register_page(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    Path(token): Path<uuid::Uuid>,
+    Path(token): Path<RegistrationToken>,
     Query(query): Query<RegisterQuery>,
 ) -> Result<Response> {
     // Load registration link
@@ -343,7 +343,7 @@ pub struct RegistrationForm {
     pub registration_code: Option<Passcode>,
     pub password: Password,
     pub password_confirm: Password,
-    pub token: Uuid,
+    pub token: RegistrationToken,
     pub via: String,
     pub return_to: Option<String>,
     pub csrf: String,
@@ -373,7 +373,7 @@ pub async fn register_post(
     State(state): State<AppState>,
     mut jar: PrivateCookieJar<Key>,
     csrf: CsrfToken,
-    Path(token): Path<Uuid>,
+    Path(token): Path<RegistrationToken>,
     Form(registration): Form<RegistrationForm>,
 ) -> Result<Response> {
     // Load registration link
@@ -449,7 +449,7 @@ pub async fn register_post(
 fn register_error_page(
     state: &AppState,
     registration: &RegistrationForm,
-    token: Uuid,
+    token: RegistrationToken,
     needs_password: bool,
     error: &'static str,
     csrf: String,

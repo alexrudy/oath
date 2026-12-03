@@ -1,11 +1,10 @@
 //! Registration link model for account creation
 
-use crate::models::AccountId;
+use crate::models::{AccountId, RegistrationToken};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::models::account::normalize_email;
 use crate::passwords::PasswordHash;
@@ -52,7 +51,7 @@ pub enum RegistrationMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegistrationLink {
     /// Unique token for this registration link
-    pub token: Uuid,
+    pub token: RegistrationToken,
 
     /// How this registration link/token should be used
     pub registration: RegistrationMode,
@@ -70,7 +69,7 @@ pub struct RegistrationLink {
 impl RegistrationLink {
     fn with_mode(registration: RegistrationMode, ttl: Duration, now: Timestamp) -> Self {
         Self {
-            token: Uuid::new_v4(),
+            token: RegistrationToken::generate(),
             registration,
             used: false,
             created_at: now,
@@ -212,6 +211,7 @@ impl RegistrationLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
 
     #[test]
     fn test_new_registration_link() {

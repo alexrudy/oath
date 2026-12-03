@@ -1,6 +1,7 @@
 //! Authorization model for OAuth2 grants
 
 use crate::models::AccountId;
+use crate::models::AuthorizationCode;
 use crate::passwords::HashSecret as _;
 use std::time::Duration;
 
@@ -68,7 +69,7 @@ pub struct AuthorizationInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizationGrant {
     /// The authorization code
-    pub code: String,
+    pub code: AuthorizationCode,
 
     /// The account the code was issued to
     pub account_id: AccountId,
@@ -105,7 +106,7 @@ pub struct AuthorizationGrant {
 impl AuthorizationGrant {
     /// Create a new authorization grant
     pub fn new(
-        code: String,
+        code: AuthorizationCode,
         account_id: AccountId,
         client_id: String,
         redirect_uri: String,
@@ -257,7 +258,7 @@ mod tests {
     #[test]
     fn test_authorization_grant() {
         let grant = AuthorizationGrant::new(
-            "code123".to_string(),
+            "code123".to_string().into(),
             AccountId::generate(),
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
@@ -265,7 +266,7 @@ mod tests {
             Timestamp::now(),
         );
 
-        assert_eq!(grant.code, "code123");
+        assert_eq!(grant.code.reveal(), "code123");
         assert!(grant.is_valid(Timestamp::now()));
         assert!(!grant.is_expired(Timestamp::now()));
     }
@@ -273,7 +274,7 @@ mod tests {
     #[test]
     fn test_authorization_grant_expiry() {
         let mut grant = AuthorizationGrant::new(
-            "code123".to_string(),
+            "code123".to_string().into(),
             AccountId::generate(),
             "my-app".to_string(),
             "https://app.example.com/callback".to_string(),
@@ -341,7 +342,7 @@ mod tests {
     #[test]
     fn test_grant_oidc_fields_default_none() {
         let grant = AuthorizationGrant::new(
-            "code".into(),
+            "code".to_string().into(),
             AccountId::generate(),
             "c".into(),
             "https://app.example.com/cb".into(),

@@ -12,11 +12,12 @@
 //! [`Err`](crate::error::Error). Unexpected/terminal errors return `Err` and are
 //! rendered by the middleware in [`crate::server`].
 
+use crate::models::RegistrationToken;
+use secret::Secret;
 use std::borrow::Cow;
 
 use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
-use uuid::Uuid;
 
 use bastion_api::{ClaimRule, RegistrationLinkInfo};
 
@@ -99,7 +100,7 @@ pub struct RegisterView<'a> {
     pub mode: &'a str,
     pub needs_password: bool,
     pub email: &'a str,
-    pub token: Uuid,
+    pub token: RegistrationToken,
     pub error: Option<Cow<'a, str>>,
     pub csrf: String,
     pub return_to: Option<&'a str>,
@@ -270,7 +271,7 @@ impl View for AuthorizeView<'_> {
 #[derive(Debug, Serialize)]
 pub struct DeviceRequestInfo {
     /// The code, as the device shows it
-    pub user_code: String,
+    pub user_code: Secret,
     pub client_name: String,
     pub scopes: Vec<ScopeInfo>,
 }

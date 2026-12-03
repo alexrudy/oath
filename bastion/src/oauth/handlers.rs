@@ -299,7 +299,7 @@ async fn handle_authorization_code_grant(
     // Exchange authorization code for grant
     let grant = state
         .oauth_manager
-        .exchange_authorization_code(&state.db, req.code.revealed(), &client_creds.client_id)
+        .exchange_authorization_code(&state.db, &req.code.clone().into(), &client_creds.client_id)
         .await?;
 
     // Verify redirect_uri matches
@@ -452,7 +452,7 @@ pub async fn device_authorization(
     let verification_uri = format!("{}/device", state.config.oauth.issuer.trim_end_matches('/'));
     let user_code = display_user_code(&started.user_code);
     Ok(no_store(Json(DeviceAuthorizationResponse {
-        device_code: started.device_code.into(),
+        device_code: started.device_code.reveal().to_owned().into(),
         verification_uri_complete: Some(format!("{verification_uri}?user_code={user_code}")),
         user_code,
         verification_uri,
@@ -500,7 +500,11 @@ async fn handle_device_code_grant(
 
     let grant = state
         .oauth_manager
-        .poll_device_request(&state.db, req.device_code.revealed(), &client.client_id)
+        .poll_device_request(
+            &state.db,
+            &req.device_code.clone().into(),
+            &client.client_id,
+        )
         .await?;
     let DeviceStatus::Approved(account_id) = grant.status else {
         return Err(Error::internal("a collected device grant was not approved"));
@@ -1097,7 +1101,7 @@ mod tests {
 
     fn grant_for(client_id: &str) -> AuthorizationGrant {
         AuthorizationGrant::new(
-            "code".into(),
+            "code".to_string().into(),
             AccountId::generate(),
             client_id.into(),
             "https://app.example.com/cb".into(),

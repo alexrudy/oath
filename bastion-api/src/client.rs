@@ -47,11 +47,10 @@ use secret::Secret;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tower::ServiceExt as _;
-use uuid::Uuid;
 
 use crate::{
     CreateAccountRequest, LinkResponse, PutClientRequest, RegisterClientResponse,
-    RegistrationRequest, RegistrationResponse,
+    RegistrationRequest, RegistrationResponse, RegistrationToken,
 };
 
 /// What is not escaped in a path segment: the unreserved characters of RFC 3986.
@@ -279,10 +278,10 @@ where
     /// The link is the credential, so no bearer token is sent.
     pub async fn complete_registration(
         &self,
-        link: Uuid,
+        link: RegistrationToken,
         request: &RegistrationRequest,
     ) -> Result<RegistrationResponse, Error> {
-        let path = format!("/api/register/{link}");
+        let path = format!("/api/register/{}", link.reveal());
         let (status, body) = self.send(Method::POST, &path, None, request).await?;
         decode(status, &body)
     }

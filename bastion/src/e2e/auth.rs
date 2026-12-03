@@ -1,5 +1,6 @@
 //! End-to-end tests for the password authentication and registration flows.
 
+use crate::models::RegistrationToken;
 use axum::http::{StatusCode, header};
 use http::Uri;
 use serde::Serialize;
@@ -108,12 +109,12 @@ async fn password_registration_via_link_creates_account() {
     let csrf = app.csrf();
     let resp = app
         .server
-        .post(&format!("/register/{}", link.token))
+        .post(&format!("/register/{}", link.token.reveal()))
         .form(&RegisterBody {
             email: "carol@example.com",
             password: "a-good-password",
             password_confirm: "a-good-password",
-            token: link.token.to_string(),
+            token: link.token.reveal().to_string(),
             via: "password",
             csrf: &csrf,
         })
@@ -323,7 +324,7 @@ async fn disabling_an_account_ends_its_existing_sessions() {
 /// Submit the password registration form for `token`.
 async fn submit_registration(
     app: &TestApp,
-    token: uuid::Uuid,
+    token: RegistrationToken,
     email: &str,
     password: &str,
 ) -> axum_test::TestResponse {
@@ -340,12 +341,12 @@ async fn submit_registration(
 
     let csrf = app.csrf();
     app.server
-        .post(&format!("/register/{token}"))
+        .post(&format!("/register/{}", token.reveal()))
         .form(&RegisterBody {
             email,
             password,
             password_confirm: password,
-            token: token.to_string(),
+            token: token.reveal().to_string(),
             via: "password",
             csrf: &csrf,
         })

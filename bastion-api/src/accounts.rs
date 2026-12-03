@@ -1,9 +1,9 @@
 //! Account administration and registration: `/api/accounts` and `/api/register/{token}`.
 
+use crate::RegistrationToken;
 use base64urlsafedata::HumanBinaryData;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::ids::AccountId;
 use crate::passwords::{Passcode, Password};
@@ -121,7 +121,8 @@ pub struct RegistrationLinkInfo {
     /// account's current one.
     pub email: String,
     /// What identifies the link, and the credential for completing it.
-    pub token: Uuid,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Uuid))]
+    pub token: RegistrationToken,
     /// What must be entered along with the link, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]

@@ -15,6 +15,7 @@ mod ids;
 mod passwords;
 mod publishers;
 mod self_service;
+mod tokens;
 mod trust;
 
 pub use self::accounts::{
@@ -35,4 +36,5 @@ pub use self::self_service::{
     AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
     RevokeAuthorizationRequest, RevokeAuthorizationResponse,
 };
+pub use self::tokens::RegistrationToken;
 pub use self::trust::{InvalidIssuerName, TrustedIssuer};

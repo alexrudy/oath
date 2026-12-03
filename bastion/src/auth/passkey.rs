@@ -5,10 +5,10 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::AccountId;
+use crate::models::RegistrationToken;
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::{Passcode, PasswordError};
-use uuid::Uuid;
 use webauthn_rs::prelude::*;
 
 /// What using `link` on the passkey path does to the account: the new account
@@ -134,7 +134,7 @@ impl PasskeyManager {
     pub async fn start_token_registration(
         &self,
         db: &Database,
-        token: Uuid,
+        token: RegistrationToken,
         registration_code: Option<&Passcode>,
     ) -> Result<(AccountId, CreationChallengeResponse, PasskeyRegistration)> {
         tracing::info!("Starting passkey registration");
@@ -244,7 +244,7 @@ impl PasskeyManager {
     pub async fn finish_token_registration(
         &self,
         db: &Database,
-        token: Uuid,
+        token: RegistrationToken,
         reg: &RegisterPublicKeyCredential,
         state: PasskeyRegistration,
         name: &str,
@@ -514,7 +514,7 @@ mod tests {
         db.migrate().await.unwrap();
 
         let result = manager
-            .start_token_registration(&db, Uuid::now_v7(), Some(&Passcode::generate()))
+            .start_token_registration(&db, Uuid::now_v7().into(), Some(&Passcode::generate()))
             .await;
 
         // Should fail because registration link doesn't exist

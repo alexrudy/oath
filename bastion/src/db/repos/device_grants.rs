@@ -1,3 +1,4 @@
+use crate::models::UserCode;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -75,7 +76,7 @@ impl<'a> DeviceGrants<'a> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        if let Some(holder) = DeviceGrantRow::filter_by_user_code(&grant.user_code)
+        if let Some(holder) = DeviceGrantRow::filter_by_user_code(grant.user_code.reveal())
             .first()
             .exec(&mut tx)
             .await?
@@ -89,7 +90,7 @@ impl<'a> DeviceGrants<'a> {
 
         DeviceGrantRow::create()
             .device_code_hash(&grant.device_code_hash)
-            .user_code(&grant.user_code)
+            .user_code(grant.user_code.reveal())
             .client_id(&grant.client_id)
             .scope(grant.scope.clone().map(|s| s.to_string()))
             .status(status_name(grant.status))
@@ -105,9 +106,9 @@ impl<'a> DeviceGrants<'a> {
     }
 
     /// The request with this user code, as long as it has not run out of time.
-    pub async fn find_by_user_code(&self, user_code: &str) -> Result<Option<DeviceGrant>> {
+    pub async fn find_by_user_code(&self, user_code: &UserCode) -> Result<Option<DeviceGrant>> {
         let mut db = self.database.handle();
-        let row = DeviceGrantRow::filter_by_user_code(user_code)
+        let row = DeviceGrantRow::filter_by_user_code(user_code.reveal())
             .first()
             .exec(&mut db)
             .await?;
@@ -122,11 +123,11 @@ impl<'a> DeviceGrants<'a> {
     ///
     /// The check and the write are one transaction, so a request is answered once even
     /// when two answers race.
-    pub async fn decide(&self, user_code: &str, decision: Decision) -> Result<Decided> {
+    pub async fn decide(&self, user_code: &UserCode, decision: Decision) -> Result<Decided> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let Some(row) = DeviceGrantRow::filter_by_user_code(user_code)
+        let Some(row) = DeviceGrantRow::filter_by_user_code(user_code.reveal())
             .first()
             .exec(&mut tx)
             .await?
@@ -276,7 +277,7 @@ fn from_row(row: &DeviceGrantRow) -> Result<DeviceGrant> {
     };
     Ok(DeviceGrant {
         device_code_hash: row.device_code_hash.clone(),
-        user_code: row.user_code.clone(),
+        user_code: row.user_code.clone().into(),
         client_id: row.client_id.clone(),
         scope: row
             .scope
@@ -297,6 +298,7 @@ fn from_row(row: &DeviceGrantRow) -> Result<DeviceGrant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::DeviceCode;
     use crate::models::device::hash_device_code;
     use uuid::Uuid;
 
@@ -313,10 +315,18 @@ mod tests {
         database
     }
 
+    fn user(code: &str) -> UserCode {
+        UserCode::from(code.to_owned())
+    }
+
+    fn hash(code: &str) -> String {
+        hash_device_code(&DeviceCode::from(code.to_owned()))
+    }
+
     fn grant(device_code: &str, user_code: &str, ttl: Duration) -> DeviceGrant {
         DeviceGrant::new(
-            device_code,
-            user_code.into(),
+            &DeviceCode::from(device_code.to_owned()),
+            UserCode::from(user_code.to_owned()),
             CLIENT.into(),
             Some("openid email".parse().unwrap()),
             ttl,
@@ -342,11 +352,11 @@ mod tests {
 
         let found = database
             .device_grants()
-            .find_by_user_code("BCDFGHJK")
+            .find_by_user_code(&user("BCDFGHJK"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(found.device_code_hash, hash_device_code("dev"));
+        assert_eq!(found.device_code_hash, hash("dev"));
         assert_eq!(found.client_id, CLIENT);
         assert_eq!(found.scope, original.scope);
         assert_eq!(found.status, DeviceStatus::Pending);
@@ -360,7 +370,7 @@ mod tests {
         assert!(
             database
                 .device_grants()
-                .find_by_user_code("WXYZWXYZ")
+                .find_by_user_code(&user("WXYZWXYZ"))
                 .await
                 .unwrap()
                 .is_none()
@@ -376,7 +386,7 @@ mod tests {
 
         let found = database
             .device_grants()
-            .find_by_user_code("BCDFGHJK")
+            .find_by_user_code(&user("BCDFGHJK"))
             .await
             .unwrap()
             .unwrap();
@@ -393,7 +403,7 @@ mod tests {
         assert!(
             database
                 .device_grants()
-                .find_by_user_code("BCDFGHJK")
+                .find_by_user_code(&user("BCDFGHJK"))
                 .await
                 .unwrap()
                 .is_none()
@@ -409,7 +419,7 @@ mod tests {
 
         // The second request was not stored.
         let polled = grants
-            .poll(&hash_device_code("two"), CLIENT, Timestamp::now())
+            .poll(&hash("two"), CLIENT, Timestamp::now())
             .await
             .unwrap();
         assert!(matches!(polled, Polled::Unknown), "{polled:?}");
@@ -424,8 +434,12 @@ mod tests {
         grants.create(&stale).await.unwrap();
 
         assert!(grants.create(&live("new", "BCDFGHJK")).await.unwrap());
-        let found = grants.find_by_user_code("BCDFGHJK").await.unwrap().unwrap();
-        assert_eq!(found.device_code_hash, hash_device_code("new"));
+        let found = grants
+            .find_by_user_code(&user("BCDFGHJK"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.device_code_hash, hash("new"));
     }
 
     #[tokio::test]
@@ -436,7 +450,7 @@ mod tests {
 
         let polled = database
             .device_grants()
-            .poll(&hash_device_code("dev"), CLIENT, after(&request, 10))
+            .poll(&hash("dev"), CLIENT, after(&request, 10))
             .await
             .unwrap();
         assert!(matches!(polled, Polled::Pending), "{polled:?}");
@@ -447,7 +461,7 @@ mod tests {
         let database = database().await;
         let polled = database
             .device_grants()
-            .poll(&hash_device_code("never"), CLIENT, Timestamp::now())
+            .poll(&hash("never"), CLIENT, Timestamp::now())
             .await
             .unwrap();
         assert!(matches!(polled, Polled::Unknown), "{polled:?}");
@@ -461,13 +475,13 @@ mod tests {
         grants.create(&request).await.unwrap();
 
         let decided = grants
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
         assert!(matches!(decided, Decided::Recorded(_)), "{decided:?}");
 
         let polled = grants
-            .poll(&hash_device_code("dev"), CLIENT, after(&request, 10))
+            .poll(&hash("dev"), CLIENT, after(&request, 10))
             .await
             .unwrap();
         let Polled::Approved(approved) = polled else {
@@ -477,13 +491,13 @@ mod tests {
         assert_eq!(approved.scope, request.scope);
 
         let again = grants
-            .poll(&hash_device_code("dev"), CLIENT, after(&request, 20))
+            .poll(&hash("dev"), CLIENT, after(&request, 20))
             .await
             .unwrap();
         assert!(matches!(again, Polled::Unknown), "{again:?}");
         assert!(
             grants
-                .find_by_user_code("BCDFGHJK")
+                .find_by_user_code(&user("BCDFGHJK"))
                 .await
                 .unwrap()
                 .is_none()
@@ -496,15 +510,18 @@ mod tests {
         let grants = database.device_grants();
         let request = live("dev", "BCDFGHJK");
         grants.create(&request).await.unwrap();
-        grants.decide("BCDFGHJK", Decision::Deny).await.unwrap();
+        grants
+            .decide(&user("BCDFGHJK"), Decision::Deny)
+            .await
+            .unwrap();
 
         let polled = grants
-            .poll(&hash_device_code("dev"), CLIENT, after(&request, 10))
+            .poll(&hash("dev"), CLIENT, after(&request, 10))
             .await
             .unwrap();
         assert!(matches!(polled, Polled::Denied), "{polled:?}");
         let again = grants
-            .poll(&hash_device_code("dev"), CLIENT, after(&request, 20))
+            .poll(&hash("dev"), CLIENT, after(&request, 20))
             .await
             .unwrap();
         assert!(matches!(again, Polled::Unknown), "{again:?}");
@@ -516,9 +533,12 @@ mod tests {
         let grants = database.device_grants();
         grants.create(&live("dev", "BCDFGHJK")).await.unwrap();
 
-        grants.decide("BCDFGHJK", Decision::Deny).await.unwrap();
+        grants
+            .decide(&user("BCDFGHJK"), Decision::Deny)
+            .await
+            .unwrap();
         for decision in [Decision::Deny, Decision::Approve(account())] {
-            let decided = grants.decide("BCDFGHJK", decision).await.unwrap();
+            let decided = grants.decide(&user("BCDFGHJK"), decision).await.unwrap();
             assert!(matches!(decided, Decided::Answered), "{decided:?}");
         }
     }
@@ -528,14 +548,17 @@ mod tests {
         let database = database().await;
         let grants = database.device_grants();
 
-        let decided = grants.decide("BCDFGHJK", Decision::Deny).await.unwrap();
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Deny)
+            .await
+            .unwrap();
         assert!(matches!(decided, Decided::Unknown), "{decided:?}");
 
         let mut stale = live("dev", "BCDFGHJK");
         stale.expires_at = stale.created_at - Duration::from_secs(1);
         grants.create(&stale).await.unwrap();
         let decided = grants
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
         assert!(matches!(decided, Decided::Expired), "{decided:?}");
@@ -549,13 +572,13 @@ mod tests {
         grants.create(&request).await.unwrap();
         // Approval after the fact changes nothing: it came too late.
         grants
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
 
         for seconds in [61, 120, 300] {
             let polled = grants
-                .poll(&hash_device_code("dev"), CLIENT, after(&request, seconds))
+                .poll(&hash("dev"), CLIENT, after(&request, seconds))
                 .await
                 .unwrap();
             assert!(matches!(polled, Polled::Expired), "{polled:?}");
@@ -568,7 +591,7 @@ mod tests {
         let grants = database.device_grants();
         let request = live("dev", "BCDFGHJK");
         grants.create(&request).await.unwrap();
-        let hash = hash_device_code("dev");
+        let hash = hash("dev");
 
         let first = grants
             .poll(&hash, CLIENT, after(&request, 10))
@@ -597,7 +620,11 @@ mod tests {
             .unwrap();
         assert!(matches!(patient, Polled::Pending), "{patient:?}");
 
-        let stored = grants.find_by_user_code("BCDFGHJK").await.unwrap().unwrap();
+        let stored = grants
+            .find_by_user_code(&user("BCDFGHJK"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.interval, INTERVAL + SLOW_DOWN_STEP * 2);
     }
 
@@ -607,7 +634,7 @@ mod tests {
         let grants = database.device_grants();
         let request = live("dev", "BCDFGHJK");
         grants.create(&request).await.unwrap();
-        let hash = hash_device_code("dev");
+        let hash = hash("dev");
 
         for seconds in [5, 10, 15, 20] {
             let polled = grants
@@ -616,7 +643,11 @@ mod tests {
                 .unwrap();
             assert!(matches!(polled, Polled::Pending), "{seconds}: {polled:?}");
         }
-        let stored = grants.find_by_user_code("BCDFGHJK").await.unwrap().unwrap();
+        let stored = grants
+            .find_by_user_code(&user("BCDFGHJK"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.interval, INTERVAL);
     }
 
@@ -626,7 +657,7 @@ mod tests {
         let grants = database.device_grants();
         let request = live("dev", "BCDFGHJK");
         grants.create(&request).await.unwrap();
-        let hash = hash_device_code("dev");
+        let hash = hash("dev");
 
         grants
             .poll(&hash, CLIENT, after(&request, 1))
@@ -638,7 +669,7 @@ mod tests {
             .unwrap();
         assert!(matches!(early, Polled::SlowDown));
         grants
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
 
@@ -662,10 +693,10 @@ mod tests {
         let request = live("dev", "BCDFGHJK");
         grants.create(&request).await.unwrap();
         grants
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
-        let hash = hash_device_code("dev");
+        let hash = hash("dev");
 
         let other = grants
             .poll(&hash, "other", after(&request, 10))
@@ -692,13 +723,13 @@ mod tests {
         grants.delete_expired().await.unwrap();
 
         let old = grants
-            .poll(&hash_device_code("old"), CLIENT, Timestamp::now())
+            .poll(&hash("old"), CLIENT, Timestamp::now())
             .await
             .unwrap();
         assert!(matches!(old, Polled::Unknown), "{old:?}");
         assert!(
             grants
-                .find_by_user_code("WXYZWXYZ")
+                .find_by_user_code(&user("WXYZWXYZ"))
                 .await
                 .unwrap()
                 .is_some()
@@ -716,7 +747,7 @@ mod tests {
 
         let polled = database
             .device_grants()
-            .poll(&hash_device_code("old"), CLIENT, Timestamp::now())
+            .poll(&hash("old"), CLIENT, Timestamp::now())
             .await
             .unwrap();
         assert!(matches!(polled, Polled::Unknown), "{polled:?}");
@@ -736,7 +767,7 @@ mod tests {
         database.device_grants().create(&request).await.unwrap();
         database
             .device_grants()
-            .decide("BCDFGHJK", Decision::Approve(account()))
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
             .await
             .unwrap();
 
@@ -747,7 +778,7 @@ mod tests {
             tasks.push(tokio::spawn(async move {
                 database
                     .device_grants()
-                    .poll(&hash_device_code("dev"), CLIENT, now)
+                    .poll(&hash("dev"), CLIENT, now)
                     .await
                     .unwrap()
             }));
@@ -782,7 +813,7 @@ mod tests {
             tasks.push(tokio::spawn(async move {
                 database
                     .device_grants()
-                    .decide("BCDFGHJK", Decision::Approve(account()))
+                    .decide(&user("BCDFGHJK"), Decision::Approve(account()))
                     .await
                     .unwrap()
             }));

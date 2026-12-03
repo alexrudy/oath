@@ -1,4 +1,4 @@
-use uuid::Uuid;
+use crate::models::RegistrationToken;
 
 use super::accounts::{find_account_by_email, find_account_by_id, save_account};
 use super::api_tokens;
@@ -31,9 +31,9 @@ impl<'a> RegistrationLinks<'a> {
     }
 
     /// The link with this token, if any.
-    pub async fn get(&self, token: Uuid) -> Result<Option<RegistrationLink>> {
+    pub async fn get(&self, token: RegistrationToken) -> Result<Option<RegistrationLink>> {
         let mut db = self.database.handle();
-        let row = RegistrationLinkRow::filter_by_token(token)
+        let row = RegistrationLinkRow::filter_by_token(token.reveal())
             .first()
             .exec(&mut db)
             .await?;
@@ -62,14 +62,14 @@ impl<'a> RegistrationLinks<'a> {
     /// `apply` runs while SQLite's write lock is held, so it should be quick:
     /// do password hashing, WebAuthn verification and the like beforehand and
     /// pass the results in.
-    pub async fn complete<F>(&self, token: Uuid, apply: F) -> Result<Completion>
+    pub async fn complete<F>(&self, token: RegistrationToken, apply: F) -> Result<Completion>
     where
         F: FnOnce(&RegistrationLink, Option<Account>) -> Result<Account> + Send,
     {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let Some(row) = RegistrationLinkRow::filter_by_token(token)
+        let Some(row) = RegistrationLinkRow::filter_by_token(token.reveal())
             .first()
             .exec(&mut tx)
             .await?
@@ -124,7 +124,7 @@ impl<'a> RegistrationLinks<'a> {
 }
 
 async fn save_link(db: &mut dyn toasty::Executor, link: &RegistrationLink) -> Result<()> {
-    RegistrationLinkRow::upsert_by_token(link.token)
+    RegistrationLinkRow::upsert_by_token(link.token.reveal())
         .registration(link.registration.clone())
         .used(link.used)
         .created_at(time::to_db(link.created_at))
@@ -136,7 +136,7 @@ async fn save_link(db: &mut dyn toasty::Executor, link: &RegistrationLink) -> Re
 
 fn link_from_row(row: &RegistrationLinkRow) -> Result<RegistrationLink> {
     Ok(RegistrationLink {
-        token: row.token,
+        token: row.token.into(),
         registration: (*row.registration).clone(),
         used: row.used,
         created_at: time::from_db(row.created_at)?,
@@ -155,6 +155,7 @@ mod tests {
     use crate::db::testing::passkey;
     use crate::error::Error;
     use crate::passwords::Passcode;
+    use uuid::Uuid;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
@@ -244,7 +245,7 @@ mod tests {
         assert!(
             database
                 .registration_links()
-                .get(Uuid::now_v7())
+                .get(Uuid::now_v7().into())
                 .await
                 .unwrap()
                 .is_none()
@@ -330,7 +331,7 @@ mod tests {
         );
 
         let outcome = links
-            .complete(Uuid::now_v7(), create_account)
+            .complete(Uuid::now_v7().into(), create_account)
             .await
             .unwrap();
         assert!(matches!(outcome, Completion::NotFound));

@@ -127,7 +127,7 @@ async fn an_account_is_created_and_its_registration_completed() {
         .await
         .expect("create account");
     assert_eq!(link.link.email, EMAIL);
-    assert!(link.url.ends_with(&link.link.token.to_string()));
+    assert!(link.url.ends_with(&link.link.token.reveal().to_string()));
 
     // The link is the credential: a token which cannot be read does not matter.
     let anonymous = client(&app, TokenSource::file("/nonexistent/token"));

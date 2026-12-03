@@ -1,6 +1,7 @@
 //! OAuth2 authorization code flow implementation
 
 use crate::models::AccountId;
+use crate::models::{AuthorizationCode, DeviceCode, UserCode};
 use crate::passwords::{GenerateSecret as _, HashSecret as _};
 use std::time::Duration;
 
@@ -202,7 +203,7 @@ impl OAuth2Manager {
         client_id: String,
         redirect_uri: Uri,
         params: GrantParameters,
-    ) -> Result<String> {
+    ) -> Result<AuthorizationCode> {
         let client = self.get_client(db, &client_id).await?;
 
         check_redirect(&client, &redirect_uri)?;
@@ -260,7 +261,7 @@ impl OAuth2Manager {
     pub async fn exchange_authorization_code(
         &self,
         db: &Database,
-        code: &str,
+        code: &AuthorizationCode,
         client_id: &str,
     ) -> Result<AuthorizationGrant> {
         // Validate the client
@@ -636,10 +637,10 @@ impl OAuth2Manager {
 #[derive(Debug, Clone)]
 pub struct DeviceAuthorization {
     /// What the device polls with. Not stored: only its hash is.
-    pub device_code: String,
+    pub device_code: DeviceCode,
 
     /// What the person types, as stored. Show it with [`device::display_user_code`].
-    pub user_code: String,
+    pub user_code: UserCode,
 
     /// How long both codes work.
     pub expires_in: Duration,
@@ -652,7 +653,7 @@ pub struct DeviceAuthorization {
 #[derive(Debug, Clone)]
 pub struct DeviceRequest {
     /// The user code, as stored
-    pub user_code: String,
+    pub user_code: UserCode,
 
     /// The client the device runs
     pub client: OAuthClient,
@@ -871,7 +872,7 @@ impl OAuth2Manager {
     pub async fn poll_device_request(
         &self,
         db: &Database,
-        device_code: &str,
+        device_code: &DeviceCode,
         client_id: &str,
     ) -> Result<DeviceGrant> {
         let polled = db
@@ -964,7 +965,7 @@ fn check_redirect(client: &OAuthClient, redirect_uri: &Uri) -> Result<()> {
     }
 }
 
-fn generate_authorization_code() -> String {
+fn generate_authorization_code() -> AuthorizationCode {
     const CHARSET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     const CODE_LEN: usize = 32;
 
@@ -974,7 +975,8 @@ fn generate_authorization_code() -> String {
             let idx = rng.random_range(0..CHARSET.len());
             CHARSET[idx] as char
         })
-        .collect()
+        .collect::<String>()
+        .into()
 }
 
 #[cfg(test)]
@@ -1006,7 +1008,11 @@ mod tests {
         (manager, db, client)
     }
 
-    async fn issue_code(manager: &OAuth2Manager, db: &Database, client: &OAuthClient) -> String {
+    async fn issue_code(
+        manager: &OAuth2Manager,
+        db: &Database,
+        client: &OAuthClient,
+    ) -> AuthorizationCode {
         manager
             .create_authorization_code(
                 db,
@@ -1022,6 +1028,7 @@ mod tests {
     #[test]
     fn test_generate_authorization_code() {
         let code = generate_authorization_code();
+        let code = code.reveal();
         assert_eq!(code.len(), 32);
         assert!(code.chars().all(|c| c.is_alphanumeric()));
     }
@@ -1031,7 +1038,7 @@ mod tests {
         let (manager, db, client) = setup().await;
 
         let code = issue_code(&manager, &db, &client).await;
-        assert_eq!(code.len(), 32);
+        assert_eq!(code.reveal().len(), 32);
 
         // Exchange code
         let grant = manager
@@ -1055,7 +1062,7 @@ mod tests {
         let (manager, db, client) = setup().await;
 
         let error = manager
-            .exchange_authorization_code(&db, "not-a-code", &client.client_id)
+            .exchange_authorization_code(&db, &"not-a-code".to_string().into(), &client.client_id)
             .await
             .unwrap_err();
         assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidGrant);
@@ -1211,7 +1218,7 @@ mod tests {
 
         // Approving records the authorization, as the consent page does.
         let answered = manager
-            .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+            .answer_device_request(&db, ACCOUNT, started.user_code.reveal(), true)
             .await
             .unwrap();
         assert_eq!(answered, Ok(()));
@@ -1238,8 +1245,8 @@ mod tests {
             .start_device_authorization(&db, id, None)
             .await
             .unwrap();
-        let polled = |code: &str| {
-            let (manager, db, code) = (manager.clone(), db.clone(), code.to_string());
+        let polled = |code: &DeviceCode| {
+            let (manager, db, code) = (manager.clone(), db.clone(), code.clone());
             async move { manager.poll_device_request(&db, &code, id).await }
         };
 
@@ -1250,7 +1257,9 @@ mod tests {
         let early = polled(&started.device_code).await.unwrap_err();
         assert_eq!(error_code(early), OAuthErrorCode::SlowDown);
 
-        let unknown = polled("never-issued").await.unwrap_err();
+        let unknown = polled(&"never-issued".to_string().into())
+            .await
+            .unwrap_err();
         assert_eq!(error_code(unknown), OAuthErrorCode::InvalidGrant);
     }
 
@@ -1264,7 +1273,7 @@ mod tests {
             .unwrap();
 
         let answered = manager
-            .answer_device_request(&db, ACCOUNT, &started.user_code, false)
+            .answer_device_request(&db, ACCOUNT, started.user_code.reveal(), false)
             .await
             .unwrap();
         assert_eq!(answered, Ok(()));
@@ -1307,21 +1316,21 @@ mod tests {
         );
 
         manager
-            .answer_device_request(&db, ACCOUNT, &started.user_code, false)
+            .answer_device_request(&db, ACCOUNT, started.user_code.reveal(), false)
             .await
             .unwrap()
             .unwrap();
         // Once answered, a request is not shown to anyone, and so not answered again.
         assert!(matches!(
             manager
-                .device_request(&db, ACCOUNT, &started.user_code)
+                .device_request(&db, ACCOUNT, started.user_code.reveal())
                 .await
                 .unwrap(),
             DeviceLookup::Unknown
         ));
         assert_eq!(
             manager
-                .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+                .answer_device_request(&db, ACCOUNT, started.user_code.reveal(), true)
                 .await
                 .unwrap(),
             Err(DeviceAnswerError::Unknown)
@@ -1350,7 +1359,7 @@ mod tests {
         assert_eq!(error_code(refused), OAuthErrorCode::UnauthorizedClient);
         assert!(matches!(
             manager
-                .device_request(&db, ACCOUNT, &started.user_code)
+                .device_request(&db, ACCOUNT, started.user_code.reveal())
                 .await
                 .unwrap(),
             DeviceLookup::Unknown
@@ -1363,7 +1372,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             manager
-                .device_request(&db, ACCOUNT, &started.user_code)
+                .device_request(&db, ACCOUNT, started.user_code.reveal())
                 .await
                 .unwrap(),
             DeviceLookup::Found(_)
@@ -1447,12 +1456,12 @@ mod tests {
 
         // Even the right code is refused now, and says nothing of being right.
         let lookup = manager
-            .device_request(&db, ACCOUNT, &started.user_code)
+            .device_request(&db, ACCOUNT, started.user_code.reveal())
             .await
             .unwrap();
         assert!(matches!(lookup, DeviceLookup::Locked), "{lookup:?}");
         let answered = manager
-            .answer_device_request(&db, ACCOUNT, &started.user_code, true)
+            .answer_device_request(&db, ACCOUNT, started.user_code.reveal(), true)
             .await
             .unwrap();
         assert_eq!(answered, Err(DeviceAnswerError::Locked));
@@ -1461,7 +1470,7 @@ mod tests {
         let other = AccountId::generate();
         assert!(matches!(
             manager
-                .device_request(&db, other, &started.user_code)
+                .device_request(&db, other, started.user_code.reveal())
                 .await
                 .unwrap(),
             DeviceLookup::Found(_)

@@ -79,7 +79,7 @@ async fn secrets_and_emails_are_not_traced() {
         .new_account(&app.state.db, NEW_EMAIL)
         .await
         .expect("create registration link");
-    let token = link.token.to_string();
+    let token = link.token.reveal().to_string();
     let csrf = app.csrf();
     app.server
         .get(&format!("/register/{token}"))

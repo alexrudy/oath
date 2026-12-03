@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::account::{AccountInfo, normalize_email};
 use crate::models::{Account, AccountId, AccountStatus};
+use crate::models::{RegistrationToken, SessionId};
 use crate::passwords::Passcode;
 use crate::server::AppState;
 use axum::extract::Path;
@@ -25,7 +26,6 @@ use oath_types::token::OAuthErrorResponse;
 use http::StatusCode;
 use oath_redirect::{self, relative_redirect};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 use webauthn_rs::prelude::*;
 
 // ============================================================================
@@ -37,7 +37,8 @@ use webauthn_rs::prelude::*;
 #[serde(rename_all = "camelCase")]
 pub struct BeginRegistrationRequest {
     /// Registration token from the invitation link
-    pub token: Uuid,
+    #[schema(value_type = Uuid)]
+    pub token: RegistrationToken,
     /// Temporary password from the invitation, for links that have one
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
@@ -99,7 +100,6 @@ pub async fn begin_registration(
         .await?;
 
     tracing::info!(
-        session_id = %session.session_id,
         account_id = %session.account_id,
         "Registration challenge created"
     );
@@ -111,7 +111,8 @@ pub async fn begin_registration(
 #[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct FinishRegistrationRequest {
     /// Registration token
-    pub token: Uuid,
+    #[schema(value_type = Uuid)]
+    pub token: RegistrationToken,
     /// WebAuthn registration credential from the authenticator
     #[schema(value_type = Object)]
     pub credential: RegisterPublicKeyCredential,
@@ -215,7 +216,8 @@ pub struct BeginAuthenticationResponse {
     #[schema(value_type = Object)]
     pub options: RequestChallengeResponse,
     /// Session ID for the finish step
-    pub session_id: Uuid,
+    #[schema(value_type = Uuid)]
+    pub session_id: SessionId,
 }
 
 /// Begin passkey authentication
@@ -268,7 +270,8 @@ pub async fn begin_authentication(
 #[serde(rename_all = "camelCase")]
 pub struct FinishAuthenticationRequest {
     /// Session ID from the begin step
-    pub session_id: Uuid,
+    #[schema(value_type = Uuid)]
+    pub session_id: SessionId,
     /// WebAuthn authentication credential from the authenticator
     #[schema(value_type = Object)]
     pub credential: PublicKeyCredential,
@@ -392,7 +395,7 @@ pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
 #[tracing::instrument(skip_all)]
 pub async fn register(
     State(state): State<AppState>,
-    path: Result<Path<Uuid>, PathRejection>,
+    path: Result<Path<RegistrationToken>, PathRejection>,
     body: Result<Json<RegistrationRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<RegistrationResponse>)> {
     let token = path_params(path)?;
@@ -438,7 +441,11 @@ pub async fn register(
 
 /// A registration link, with the address where it is completed.
 fn link_response(state: &AppState, link: RegistrationLinkInfo) -> LinkResponse {
-    let url = format!("{}/register/{}", state.config.server.origin, link.token);
+    let url = format!(
+        "{}/register/{}",
+        state.config.server.origin,
+        link.token.reveal()
+    );
     LinkResponse { link, url }
 }
 
@@ -792,11 +799,12 @@ mod tests {
     use axum_test::{TestRequest, TestResponse, TestServer};
     use http::Method;
     use serde_json::{Value, json};
+    use uuid::Uuid;
 
     #[test]
     fn test_request_serialization() {
         let req = BeginRegistrationRequest {
-            token: Uuid::now_v7(),
+            token: Uuid::now_v7().into(),
             code: Some(Passcode::generate()),
             passkey: "my passkey".to_string(),
             return_to: None,
@@ -835,7 +843,7 @@ mod tests {
             .new_account(&app.state.db, email)
             .await
             .expect("create registration link");
-        let path = format!("/api/register/{}", link.token);
+        let path = format!("/api/register/{}", link.token.reveal());
         let code = link.code.expect("a code");
         let mut body = json!({ "email": email, "password": "a-good-password" });
 
@@ -869,7 +877,7 @@ mod tests {
             .expect("create registration link");
 
         let response = server
-            .post(&format!("/api/register/{}", link.token))
+            .post(&format!("/api/register/{}", link.token.reveal()))
             .json(&json!({ "email": email, "password": "a-good-password" }))
             .await;
 
@@ -957,7 +965,7 @@ mod tests {
                 .registration_manager
                 .finish_password_registration(
                     &self.app.state.db,
-                    token.parse().expect("a uuid"),
+                    token.parse::<Uuid>().expect("a uuid").into(),
                     code.as_ref(),
                     &Password::from(password.to_string()),
                 )
@@ -1520,7 +1528,7 @@ mod tests {
         let email = "carol@example.com";
         let manager = &fx.app.state.registration_manager;
         let link = manager.new_account(&fx.app.state.db, email).await.unwrap();
-        let path = format!("/api/register/{}", link.token);
+        let path = format!("/api/register/{}", link.token.reveal());
         let body = json!({ "email": email, "password": PASSWORD });
 
         let response = fx.server.post(&path).json(&body).await;

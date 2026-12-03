@@ -1,11 +1,10 @@
 use crate::models::AccountId;
-use uuid::Uuid;
 use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
 
 use crate::db::entities::{AuthSessionRow, RegistrationSessionRow};
 use crate::db::{Database, time};
 use crate::error::Result;
-use crate::models::{AuthenticationSession, RegistrationSession};
+use crate::models::{AuthenticationSession, RegistrationSession, RegistrationToken, SessionId};
 
 /// In-flight WebAuthn ceremonies.
 ///
@@ -28,13 +27,13 @@ impl<'a> Sessions<'a> {
     /// (a user who restarts the ceremony starts it afresh).
     pub async fn store_registration(
         &self,
-        token: Uuid,
+        token: RegistrationToken,
         session: &RegistrationSession,
         state: &PasskeyRegistration,
     ) -> Result<()> {
         let mut db = self.database.handle();
-        RegistrationSessionRow::upsert_by_token(token)
-            .session_id(session.session_id)
+        RegistrationSessionRow::upsert_by_token(token.reveal())
+            .session_id(session.session_id.reveal())
             .account_id(session.account_id.uuid())
             .passkey_name(&session.passkey)
             .return_to(session.return_to.clone())
@@ -49,16 +48,16 @@ impl<'a> Sessions<'a> {
     /// The registration ceremony for this token, if any.
     pub async fn load_registration(
         &self,
-        token: Uuid,
+        token: RegistrationToken,
     ) -> Result<Option<(RegistrationSession, PasskeyRegistration)>> {
         let mut db = self.database.handle();
-        let row = RegistrationSessionRow::filter_by_token(token)
+        let row = RegistrationSessionRow::filter_by_token(token.reveal())
             .first()
             .exec(&mut db)
             .await?;
         row.map(|row| {
             let session = RegistrationSession {
-                session_id: row.session_id,
+                session_id: row.session_id.into(),
                 account_id: AccountId::new(row.account_id),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
@@ -72,9 +71,9 @@ impl<'a> Sessions<'a> {
 
     /// Forget the registration ceremony for this token. Not an error if there
     /// is none.
-    pub async fn delete_registration(&self, token: Uuid) -> Result<()> {
+    pub async fn delete_registration(&self, token: RegistrationToken) -> Result<()> {
         let mut db = self.database.handle();
-        RegistrationSessionRow::filter_by_token(token)
+        RegistrationSessionRow::filter_by_token(token.reveal())
             .delete()
             .exec(&mut db)
             .await?;
@@ -88,7 +87,7 @@ impl<'a> Sessions<'a> {
         state: &PasskeyAuthentication,
     ) -> Result<()> {
         let mut db = self.database.handle();
-        AuthSessionRow::upsert_by_id(session.session_id)
+        AuthSessionRow::upsert_by_id(session.session_id.reveal())
             .account_id(session.account_id.uuid())
             .return_to(session.return_to.clone())
             .state(state.clone())
@@ -102,16 +101,16 @@ impl<'a> Sessions<'a> {
     /// The authentication ceremony with this session id, if any.
     pub async fn load_authentication(
         &self,
-        session_id: Uuid,
+        session_id: SessionId,
     ) -> Result<Option<(AuthenticationSession, PasskeyAuthentication)>> {
         let mut db = self.database.handle();
-        let row = AuthSessionRow::filter_by_id(session_id)
+        let row = AuthSessionRow::filter_by_id(session_id.reveal())
             .first()
             .exec(&mut db)
             .await?;
         row.map(|row| {
             let session = AuthenticationSession {
-                session_id: row.id,
+                session_id: row.id.into(),
                 account_id: AccountId::new(row.account_id),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
@@ -124,9 +123,9 @@ impl<'a> Sessions<'a> {
 
     /// Forget the authentication ceremony with this session id. Not an error if
     /// there is none.
-    pub async fn delete_authentication(&self, session_id: Uuid) -> Result<()> {
+    pub async fn delete_authentication(&self, session_id: SessionId) -> Result<()> {
         let mut db = self.database.handle();
-        AuthSessionRow::filter_by_id(session_id)
+        AuthSessionRow::filter_by_id(session_id.reveal())
             .delete()
             .exec(&mut db)
             .await?;
@@ -156,6 +155,7 @@ mod tests {
 
     use super::*;
     use crate::db::testing::{passkey, webauthn};
+    use uuid::Uuid;
 
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
@@ -181,7 +181,7 @@ mod tests {
     async fn registration_ceremony_round_trips() {
         let database = database().await;
         let sessions = database.sessions();
-        let token = Uuid::now_v7();
+        let token = RegistrationToken::generate();
         let state = registration_state();
         let account_id = AccountId::generate();
         let session = RegistrationSession::new(
@@ -216,7 +216,7 @@ mod tests {
     async fn restarting_a_registration_replaces_it() {
         let database = database().await;
         let sessions = database.sessions();
-        let token = Uuid::now_v7();
+        let token = RegistrationToken::generate();
 
         for name in ["first", "second"] {
             let session = RegistrationSession::new(
@@ -305,8 +305,8 @@ mod tests {
             .await
             .unwrap();
 
-        let stale_token = Uuid::now_v7();
-        let live_token = Uuid::now_v7();
+        let stale_token = RegistrationToken::generate();
+        let live_token = RegistrationToken::generate();
         let mut stale_reg = RegistrationSession::new(
             AccountId::generate(),
             "k".into(),

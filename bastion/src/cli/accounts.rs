@@ -47,7 +47,8 @@ impl NewAccountCommand {
         println!("Email: {}", link.email);
         println!(
             "Registration URL: {}/register/{}",
-            config.server.origin, link.token
+            config.server.origin,
+            link.token.reveal()
         );
 
         if let Some(code) = link.code {
@@ -252,7 +253,8 @@ impl ResetPasskey {
         println!("Account: {} ({})", account.email, account.id);
         println!(
             "Reset URL: {}/register/{}",
-            config.server.origin, link.token
+            config.server.origin,
+            link.token.reveal()
         );
         println!("Registration code: {}", passcode);
         println!();
@@ -301,7 +303,8 @@ impl ResetPassword {
         println!("Account: {} ({})", account.email, account.id);
         println!(
             "Reset URL: {}/register/{}",
-            config.server.origin, link.token
+            config.server.origin,
+            link.token.reveal()
         );
         if let Some(code) = code {
             println!("Reset Code: {}", code);

@@ -2,6 +2,7 @@ use crate::db::entities::AuthorizationGrantRow;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
 use crate::models::AccountId;
+use crate::models::AuthorizationCode;
 use crate::models::AuthorizationGrant;
 
 /// OAuth authorization codes: short-lived, single-use grants.
@@ -19,7 +20,7 @@ impl<'a> Grants<'a> {
     pub async fn create(&self, grant: &AuthorizationGrant) -> Result<()> {
         let mut db = self.database.handle();
         AuthorizationGrantRow::create()
-            .code(&grant.code)
+            .code(grant.code.reveal())
             .account_id(grant.account_id.uuid())
             .client_id(&grant.client_id)
             .redirect_uri(&grant.redirect_uri)
@@ -40,11 +41,11 @@ impl<'a> Grants<'a> {
     /// requests race with the same code exactly one gets the grant. The grant is
     /// returned even if it has expired; deciding that is the caller's job, and
     /// either way the code is spent.
-    pub async fn take(&self, code: &str) -> Result<Option<AuthorizationGrant>> {
+    pub async fn take(&self, code: &AuthorizationCode) -> Result<Option<AuthorizationGrant>> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let Some(row) = AuthorizationGrantRow::filter_by_code(code)
+        let Some(row) = AuthorizationGrantRow::filter_by_code(code.reveal())
             .first()
             .exec(&mut tx)
             .await?
@@ -75,7 +76,7 @@ impl<'a> Grants<'a> {
 
 fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
     Ok(AuthorizationGrant {
-        code: row.code.clone(),
+        code: row.code.clone().into(),
         account_id: AccountId::new(row.account_id),
         client_id: row.client_id.clone(),
         redirect_uri: row.redirect_uri.clone(),
@@ -111,7 +112,7 @@ mod tests {
 
     fn grant(code: &str, ttl: Duration) -> AuthorizationGrant {
         AuthorizationGrant::new(
-            code.into(),
+            AuthorizationCode::from(code.to_owned()),
             AccountId::new(Uuid::from_u128(1)),
             "app".into(),
             "https://app.example.com/callback".into(),
@@ -132,7 +133,11 @@ mod tests {
         original.code_challenge_method = Some("S256".into());
         grants.create(&original).await.unwrap();
 
-        let taken = grants.take("code-1").await.unwrap().unwrap();
+        let taken = grants
+            .take(&AuthorizationCode::from("code-1".to_owned()))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(taken.account_id, AccountId::new(Uuid::from_u128(1)));
         assert_eq!(taken.client_id, "app");
         assert_eq!(taken.redirect_uri, "https://app.example.com/callback");
@@ -142,8 +147,20 @@ mod tests {
         assert_eq!(taken.code_challenge_method.as_deref(), Some("S256"));
         assert!(taken.is_valid(Timestamp::now()));
 
-        assert!(grants.take("code-1").await.unwrap().is_none());
-        assert!(grants.take("never-issued").await.unwrap().is_none());
+        assert!(
+            grants
+                .take(&AuthorizationCode::from("code-1".to_owned()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            grants
+                .take(&AuthorizationCode::from("never-issued".to_owned()))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -155,7 +172,12 @@ mod tests {
             .await
             .unwrap();
 
-        let taken = database.grants().take("plain").await.unwrap().unwrap();
+        let taken = database
+            .grants()
+            .take(&AuthorizationCode::from("plain".to_owned()))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(taken.scope, None);
         assert_eq!(taken.nonce, None);
         assert_eq!(taken.code_challenge, None);
@@ -169,9 +191,21 @@ mod tests {
         expired.expires_at = expired.created_at - Duration::from_secs(60);
         database.grants().create(&expired).await.unwrap();
 
-        let taken = database.grants().take("stale").await.unwrap().unwrap();
+        let taken = database
+            .grants()
+            .take(&AuthorizationCode::from("stale".to_owned()))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(!taken.is_valid(Timestamp::now()));
-        assert!(database.grants().take("stale").await.unwrap().is_none());
+        assert!(
+            database
+                .grants()
+                .take(&AuthorizationCode::from("stale".to_owned()))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -189,8 +223,20 @@ mod tests {
 
         grants.delete_expired().await.unwrap();
 
-        assert!(grants.take("stale").await.unwrap().is_none());
-        assert!(grants.take("live").await.unwrap().is_some());
+        assert!(
+            grants
+                .take(&AuthorizationCode::from("stale".to_owned()))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            grants
+                .take(&AuthorizationCode::from("live".to_owned()))
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     /// An authorization code must work for exactly one of several racing token
@@ -213,7 +259,12 @@ mod tests {
         for _ in 0..6 {
             let database = database.clone();
             tasks.push(tokio::spawn(async move {
-                database.grants().take("contested").await.unwrap().is_some()
+                database
+                    .grants()
+                    .take(&AuthorizationCode::from("contested".to_owned()))
+                    .await
+                    .unwrap()
+                    .is_some()
             }));
         }
         let mut winners = 0;

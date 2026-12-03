@@ -4,6 +4,7 @@ pub mod credential;
 pub mod device;
 pub mod keys;
 pub mod registration;
+pub mod secrets;
 pub mod tailscale;
 pub mod trust;
 
@@ -15,5 +16,6 @@ pub use credential::{AuthenticationSession, RegistrationSession};
 pub use device::{DeviceGrant, DeviceStatus};
 pub use keys::WebKeySet;
 pub use registration::RegistrationLink;
+pub use secrets::{AuthorizationCode, DeviceCode, RegistrationToken, SessionId, UserCode};
 pub use tailscale::TailscaleLink;
 pub use trust::{TrustedPublisher, TrustedToken};
