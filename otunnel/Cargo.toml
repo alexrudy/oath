@@ -31,6 +31,9 @@ tower-http = { workspace = true, features = ["request-id"] }
 tracing.workspace = true
 uuid.workspace = true
 
+[build-dependencies]
+vergen-gitcl.workspace = true
+
 [dev-dependencies]
 hyperdriver = { workspace = true, features = ["tls-ring"] }
 oath-testing.workspace = true

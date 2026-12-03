@@ -35,7 +35,13 @@ use self::user::AppUser;
 #[folder = "static/"]
 struct StaticAssets;
 
+/// The package version and the git commit it was built from.
+///
+/// Uncommitted changes are not reflected in the commit hash.
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
+
 #[derive(Debug, Parser)]
+#[command(version = VERSION)]
 struct Cli {
     /// Path to a configuration file. Without one, ott is configured from
     /// `OTT_*` environment variables alone.
@@ -48,6 +54,7 @@ async fn main() -> eyre::Result<()> {
     let args = Cli::parse();
     let config = Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
     let _tracing = otool::telemetry::init(&config.tracing).wrap_err("initializing tracing")?;
+    tracing::info!(version = VERSION, "Starting ott");
     tracing::debug!(?config, "loaded configuration");
 
     let state = OtoolState::<AppUser>::new(config.oath, config.providers, config.sessions)

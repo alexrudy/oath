@@ -29,7 +29,13 @@ use self::config::Config;
 
 mod config;
 
+/// The package version and the git commit it was built from.
+///
+/// Uncommitted changes are not reflected in the commit hash.
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
+
 #[derive(Debug, Parser)]
+#[command(version = VERSION)]
 struct Cli {
     /// Path to a configuration file
     #[clap(long)]
@@ -46,6 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let config = Config::load(args.config.as_deref())?;
     let _tracing = otool::telemetry::init(&config.tracing)?;
+    tracing::info!(version = VERSION, "Starting ogateway");
 
     for provider in config.check_origins()? {
         tracing::warn!(

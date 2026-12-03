@@ -2930,6 +2930,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "vergen-gitcl",
 ]
 
 [[package]]
@@ -3086,6 +3087,7 @@ dependencies = [
  "tower",
  "tower-embed",
  "tracing",
+ "vergen-gitcl",
 ]
 
 [[package]]
@@ -3109,6 +3111,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "uuid",
+ "vergen-gitcl",
 ]
 
 [[package]]
