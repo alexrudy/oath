@@ -2971,7 +2971,7 @@ dependencies = [
  "async-trait",
  "jiff 1.0.3",
  "oath",
- "parking_lot 0.12.5",
+ "parking_lot 0.13.0",
  "rusqlite",
  "serde",
  "serde_json",
