@@ -282,10 +282,7 @@ fn validate_claims(
             .as_deref()
             .is_some_and(|recieved| n.verify(recieved))
     }) {
-        tracing::trace!(
-            "nonce mismatch: expected {nonce:?}, got {}",
-            claims.nonce.as_deref().unwrap_or_default()
-        );
+        tracing::trace!("nonce mismatch");
         return Err(OIDCTokenError::NonceMismatch {
             expected: nonce.map(|n| n.revealed()).unwrap_or_default().to_owned(),
             actual: claims.nonce.clone().unwrap_or_default(),

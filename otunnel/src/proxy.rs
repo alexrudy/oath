@@ -71,7 +71,7 @@ where
 
             if let Some(user) = user {
                 //TODO: Do we need to do host translation here?
-                tracing::trace!(%user, "Processing request");
+                tracing::trace!(provider = %user.provider, "Processing request");
 
                 let req = Request::from_parts(parts, body);
                 return connections
@@ -83,7 +83,7 @@ where
             let router_config = &state.inner.oauth_router;
             let return_to = parts.uri.path_and_query().map(|p| p.as_str());
             let location = router_config.with_return_to(&router_config.login_path(), return_to);
-            tracing::trace!(?return_to, %location, "Redirecting to login path");
+            tracing::trace!("Redirecting to login path");
 
             Ok(Redirect::to(&location).into_response())
         })

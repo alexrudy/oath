@@ -292,9 +292,6 @@ impl fmt::Debug for AuthError {
         let mut debug = f.debug_struct("AuthError");
         debug.field("kind", &self.kind);
 
-        if let Some(ref email) = self.email {
-            debug.field("email", email);
-        }
         if let Some(account_id) = self.account_id {
             debug.field("account_id", &account_id);
         }
@@ -319,9 +316,6 @@ impl fmt::Display for AuthError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Authentication error [{}]", self.kind)?;
 
-        if let Some(ref email) = self.email {
-            write!(f, " (email: {})", email)?;
-        }
         if let Some(account_id) = self.account_id {
             write!(f, " (account: {})", account_id)?;
         }
@@ -517,7 +511,8 @@ mod tests {
 
         let display = error.to_string();
         assert!(display.contains("account not found"));
-        assert!(display.contains("test@example.com"));
+        // Errors are logged, so they leave out the email.
+        assert!(!display.contains("test@example.com"));
         assert!(display.contains("account lookup"));
     }
 

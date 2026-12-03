@@ -86,7 +86,7 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
         (status = 200, description = "The metadata", body = ProviderMetadata),
     ),
 )]
-#[tracing::instrument(skip(state))]
+#[tracing::instrument(skip_all)]
 pub async fn openid_configuration(State(state): State<AppState>) -> Json<ProviderMetadata> {
     Json(build_provider_metadata(&state.config.oauth.issuer))
 }

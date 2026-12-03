@@ -304,7 +304,6 @@ impl TokenEndpoint {
         }
 
         let body = oath_types::uri::serialize_form(fields.into_iter());
-        tracing::trace!("form body: {body}");
         let request = builder
             .body(Body::from(body))
             .expect("OAuth2 form request must build");

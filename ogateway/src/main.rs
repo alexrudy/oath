@@ -116,7 +116,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 async fn handle_verify(OptionalCurrentUser(user): OptionalCurrentUser) -> impl IntoResponse {
     if let Some(user) = user {
-        tracing::debug!(%user, "verify");
+        tracing::debug!(provider = %user.provider, "verify");
         StatusCode::NO_CONTENT.into_response()
     } else {
         StatusCode::FORBIDDEN.into_response()

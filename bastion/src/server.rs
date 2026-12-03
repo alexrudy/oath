@@ -1,6 +1,7 @@
 //! Web server setup and routing
 
 use axum::Router;
+use axum::extract::MatchedPath;
 use axum::extract::{FromRef, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -154,8 +155,8 @@ pub fn create_router(state: AppState) -> Router {
         // Add state and tracing layer
         .with_state(state)
         .layer(TraceLayer::new_for_http()
-            .make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), uri=%req.uri().path(), version=?req.version()))
-            .on_request(|req: &'_ Request<axum::body::Body>, _: &'_ Span| tracing::debug!("processing request for {}", req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or_default()))
+            .make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), route=route(req), version=?req.version()))
+            .on_request(|_: &'_ Request<axum::body::Body>, _: &'_ Span| tracing::debug!("processing request"))
             .on_response(DefaultOnResponse::new().level(Level::INFO)))
 }
 
@@ -408,6 +409,15 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
         bootstrap.shutdown().await;
     }
     served
+}
+
+/// The route template a request matched, such as `/register/{token}`.
+///
+/// Telemetry gets this rather than the path or query, which can carry secrets.
+fn route(req: &Request<axum::body::Body>) -> &str {
+    req.extensions()
+        .get::<MatchedPath>()
+        .map_or("<unmatched>", MatchedPath::as_str)
 }
 
 /// Resolves when the process is asked to stop, by Ctrl-C or (on unix) `SIGTERM`.

@@ -7,7 +7,7 @@ use super::Audience;
 
 /// Query parameters for the token introspection request.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TokenQuery {
     /// The token to introspect.
     pub token: String,

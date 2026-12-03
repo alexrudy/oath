@@ -1,6 +1,7 @@
 //! RFC 6749 §4.1.3 — Authorization Code grant (with optional PKCE).
 
 use http::Uri;
+use secret::Secret;
 
 use oath_pkce::PkceVerifier;
 
@@ -14,7 +15,7 @@ use super::{IntoFields, client_credentials::ClientCredentials};
 #[derive(Debug, Clone)]
 pub struct AuthorizationCodeRequest {
     /// The authorization code received from the authorization server.
-    pub code: String,
+    pub code: Secret,
 
     /// The PKCE verifier used to verify the code challenge.
     pub code_verifier: Option<PkceVerifier>,
@@ -30,7 +31,7 @@ impl AuthorizationCodeRequest {
     /// Build a new request for the given authorization code.
     pub fn new(code: impl Into<String>) -> Self {
         Self {
-            code: code.into(),
+            code: code.into().into(),
             code_verifier: None,
             redirect_uri: None,
             client_credentials: None,
@@ -62,7 +63,7 @@ impl IntoFields for AuthorizationCodeRequest {
     fn into_fields(self) -> Vec<(&'static str, String)> {
         let mut fields = Vec::with_capacity(3);
         fields.push(("grant_type", "authorization_code".to_owned()));
-        fields.push(("code", self.code));
+        fields.push(("code", self.code.revealed().to_owned()));
         if let Some(verifier) = self.code_verifier {
             fields.push(("code_verifier", verifier.revealed().to_owned()));
         }
@@ -70,7 +71,7 @@ impl IntoFields for AuthorizationCodeRequest {
         if let Some(credentials) = self.client_credentials {
             fields.push(("client_id", credentials.client_id));
             if let Some(secret) = credentials.client_secret {
-                fields.push(("client_secret", secret));
+                fields.push(("client_secret", secret.revealed().to_owned()));
             }
         }
 
@@ -91,7 +92,11 @@ mod tests {
         headers: &HeaderMap,
     ) -> Result<Option<String>, InvalidClientCredentials> {
         creds
-            .and_then(|c| c.extract(headers).map(|r| r.client_secret).transpose())
+            .and_then(|c| {
+                c.extract(headers)
+                    .map(|r| r.client_secret.map(|s| s.revealed().to_owned()))
+                    .transpose()
+            })
             .transpose()
     }
 
@@ -158,6 +163,13 @@ mod tests {
         request.body(()).unwrap().into_parts().0
     }
 
+    fn parts_of(credentials: Option<ClientCredentials>) -> Option<(String, Option<String>)> {
+        credentials.map(|c| {
+            let secret = c.client_secret.map(|s| s.revealed().to_owned());
+            (c.client_id, secret)
+        })
+    }
+
     fn basic(header: &str) -> Result<Option<ClientCredentials>, InvalidClientCredentials> {
         ClientCredentials::extract_any(&parts(Some(header)).headers)
     }
@@ -173,18 +185,12 @@ mod tests {
     #[test]
     fn basic_credentials_are_a_client_id_and_secret() {
         assert_eq!(
-            basic(&encoded("rs:s3cret")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: Some("s3cret".into()),
-            })
+            parts_of(basic(&encoded("rs:s3cret")).unwrap()),
+            Some(("rs".into(), Some("s3cret".into())))
         );
         assert_eq!(
-            basic(&encoded("rs:s3cret").replace("Basic", "basic")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: Some("s3cret".into()),
-            })
+            parts_of(basic(&encoded("rs:s3cret").replace("Basic", "basic")).unwrap()),
+            Some(("rs".into(), Some("s3cret".into())))
         );
     }
 
@@ -192,29 +198,24 @@ mod tests {
     fn basic_credentials_are_form_url_decoded() {
         // RFC 6749 §2.3.1: a colon or space in either part is encoded.
         assert_eq!(
-            basic(&encoded("a%3Ab:p%40ss%20word")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "a:b".into(),
-                client_secret: Some("p@ss word".into()),
-            })
+            parts_of(basic(&encoded("a%3Ab:p%40ss%20word")).unwrap()),
+            Some(("a:b".into(), Some("p@ss word".into())))
         );
         // The first colon separates them, so the secret may be empty.
         assert_eq!(
-            basic(&encoded("rs:")).unwrap(),
-            Some(ClientCredentials {
-                client_id: "rs".into(),
-                client_secret: None,
-            })
+            parts_of(basic(&encoded("rs:")).unwrap()),
+            Some(("rs".into(), None))
         );
     }
 
     #[test]
     fn another_scheme_is_not_basic_credentials() {
-        assert_eq!(
-            ClientCredentials::extract_any(&parts(None).headers).unwrap(),
-            None
+        assert!(
+            ClientCredentials::extract_any(&parts(None).headers)
+                .unwrap()
+                .is_none()
         );
-        assert_eq!(basic("Bearer abc").unwrap(), None);
+        assert!(basic("Bearer abc").unwrap().is_none());
     }
 
     #[test]

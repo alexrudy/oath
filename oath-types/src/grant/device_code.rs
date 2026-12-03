@@ -66,7 +66,8 @@ pub struct DeviceAuthorizationRequest {
     pub client_id: Option<String>,
 
     /// Client secret, for a confidential client that does not use HTTP Basic.
-    pub client_secret: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub client_secret: Option<Secret>,
 
     /// The scope the device asks for.
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]

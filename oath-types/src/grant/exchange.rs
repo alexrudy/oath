@@ -1,4 +1,5 @@
 use crate::{ScopeSet, token::TokenKind};
+use secret::Secret;
 
 use super::IntoFields;
 
@@ -15,7 +16,7 @@ pub struct TokenExchangeGrantRequest {
     pub scope: Option<ScopeSet>,
 
     /// Subject token for the token exchange grant request.
-    pub subject_token: String,
+    pub subject_token: Secret,
 
     /// Subject token type for the token exchange grant request.
     pub subject_token_type: TokenKind,
@@ -33,7 +34,7 @@ impl IntoFields for TokenExchangeGrantRequest {
             fields.push(("scope", scope.to_string()));
         }
 
-        fields.push(("subject_token", self.subject_token));
+        fields.push(("subject_token", self.subject_token.revealed().to_owned()));
         fields.push(("subject_token_type", self.subject_token_type.to_string()));
 
         fields

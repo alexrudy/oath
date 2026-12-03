@@ -197,7 +197,7 @@ where
                 for (k, v) in form_urlencoded::parse(&bytes) {
                     match k.as_ref() {
                         "client_id" => client_id = Some(v.into_owned()),
-                        "client_secret" => client_secret = Some(v.into_owned()),
+                        "client_secret" => client_secret = Some(v.into_owned().into()),
                         _ => {}
                     }
                 }

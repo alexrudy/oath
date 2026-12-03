@@ -92,10 +92,9 @@ impl<'a> Accounts<'a> {
 
         let mut accounts = Vec::with_capacity(rows.len());
         for row in rows {
-            let email = row.email.clone();
             match account_from_row(row) {
                 Ok(account) => accounts.push(account),
-                Err(error) => tracing::warn!(%email, %error, "Failed to decode account"),
+                Err(error) => tracing::warn!(%error, "Failed to decode account"),
             }
         }
         accounts.sort_by(|a, b| a.email.cmp(&b.email));

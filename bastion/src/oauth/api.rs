@@ -228,10 +228,10 @@ pub async fn rotate_client_secret(
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, body))]
+#[tracing::instrument(skip_all)]
 pub async fn register_client(
     State(state): State<AppState>,
-    actor: ClientsAdmin,
+    _actor: ClientsAdmin,
     body: Result<Json<RegisterClientRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<RegisterClientResponse>)> {
     let req = json_body(body)?;
@@ -279,10 +279,10 @@ pub async fn register_client(
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, body))]
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn register_client_idempotent(
     State(state): State<AppState>,
-    actor: ClientsAdmin,
+    _actor: ClientsAdmin,
     Path(client_id): Path<String>,
     body: Result<Json<PutClientRequest>, JsonRejection>,
 ) -> Result<Response> {

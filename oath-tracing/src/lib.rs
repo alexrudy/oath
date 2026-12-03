@@ -27,7 +27,9 @@ use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
 use serde::{Deserialize, Serialize};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation as AppenderRotation};
-use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{
+    EnvFilter, Layer, filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 /// Errors setting up tracing.
 #[derive(Debug, thiserror::Error)]
@@ -228,6 +230,13 @@ impl std::fmt::Debug for TracingGuard {
     }
 }
 
+/// Whether an event may be recorded at all, whatever the configured filters say.
+///
+/// `toasty` writes whole database rows, keys and other secrets included, at `TRACE`.
+pub fn is_safe_to_record(metadata: &tracing::Metadata<'_>) -> bool {
+    !(metadata.target().starts_with("toasty") && *metadata.level() == tracing::Level::TRACE)
+}
+
 fn parse(filter: &str) -> Result<EnvFilter, Error> {
     EnvFilter::try_new(filter).map_err(|source| Error::Filter {
         filter: filter.into(),
@@ -307,6 +316,7 @@ impl TracingConfig {
         };
 
         tracing_subscriber::registry()
+            .with(filter_fn(is_safe_to_record))
             .with(console)
             .with(file)
             .with(opentelemetry)

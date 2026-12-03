@@ -56,7 +56,11 @@ impl IntoFields for RefreshRequest {
         }
         if let Some(client_credentials) = self.client_credentials {
             fields.push(("client_id", client_credentials.client_id.to_string()));
-            if let Some(client_secret) = client_credentials.client_secret.as_deref() {
+            if let Some(client_secret) = client_credentials
+                .client_secret
+                .as_ref()
+                .map(Secret::revealed)
+            {
                 fields.push(("client_secret", client_secret.to_string()));
             }
         }

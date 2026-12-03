@@ -1,5 +1,6 @@
 //! OAuth2 grant request/response types
 
+use secret::Secret;
 use std::fmt;
 
 use http::Uri;
@@ -38,7 +39,8 @@ pub trait IntoFields {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct TokenRequest {
     /// Authorization code for the authorization code grant type.
-    pub code: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub code: Option<Secret>,
 
     /// Code verifier for the PKCE flow.
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
@@ -48,10 +50,12 @@ pub struct TokenRequest {
     pub redirect_uri: Option<String>,
 
     /// Refresh token for the refresh token grant type.
-    pub refresh_token: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub refresh_token: Option<Secret>,
 
     /// Device code for the device authorization grant type (RFC 8628 §3.4).
-    pub device_code: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub device_code: Option<Secret>,
 
     /// Grant type for the token request.
     pub grant_type: String,
@@ -67,13 +71,15 @@ pub struct TokenRequest {
     pub scope: Option<ScopeSet>,
 
     /// Subject token for the token request.
-    pub subject_token: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub subject_token: Option<Secret>,
 
     /// Subject token type for the token request.
     pub subject_token_type: Option<String>,
 
     /// Actor token for the token request.
-    pub actor_token: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub actor_token: Option<Secret>,
 
     /// Actor token type for the token request.
     pub actor_token_type: Option<String>,
@@ -82,7 +88,8 @@ pub struct TokenRequest {
     pub client_id: Option<String>,
 
     /// Client secret for the token request.
-    pub client_secret: Option<String>,
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub client_secret: Option<Secret>,
 }
 
 impl TokenRequest {
@@ -118,8 +125,7 @@ impl TokenRequest {
             "refresh_token" => Ok(GrantRequest::Refresh(RefreshRequest {
                 refresh_token: self
                     .refresh_token
-                    .ok_or("refresh_token: refresh_token is required")?
-                    .into(),
+                    .ok_or("refresh_token: refresh_token is required")?,
                 scope: self.scope,
                 client_credentials: self.client_id.map(|cid| ClientCredentials {
                     client_id: cid,
@@ -130,8 +136,7 @@ impl TokenRequest {
                 Ok(GrantRequest::DeviceCode(DeviceCodeRequest {
                     device_code: self
                         .device_code
-                        .ok_or("device_code: device_code is required")?
-                        .into(),
+                        .ok_or("device_code: device_code is required")?,
                     client_credentials: self.client_id.map(|client_id| ClientCredentials {
                         client_id,
                         client_secret: self.client_secret,
@@ -449,7 +454,7 @@ mod tests {
         assert_eq!(request.device_code.revealed(), "dev-abc");
         let credentials = request.client_credentials.unwrap();
         assert_eq!(credentials.client_id, "cli");
-        assert_eq!(credentials.client_secret, None);
+        assert!(credentials.client_secret.is_none());
     }
 
     /// RFC 8628 names the grant by its URN alone.
@@ -571,7 +576,7 @@ mod tests {
         // Valid authorization_code request
         let valid_req = TokenRequest {
             grant_type: "authorization_code".to_string(),
-            code: Some("code123".to_string()),
+            code: Some("code123".into()),
             redirect_uri: Some("https://app.example.com/callback".to_string()),
             refresh_token: None,
             code_verifier: None,
@@ -587,7 +592,7 @@ mod tests {
             grant_type: "refresh_token".to_string(),
             code: None,
             redirect_uri: None,
-            refresh_token: Some("refresh123".to_string()),
+            refresh_token: Some("refresh123".into()),
             code_verifier: None,
             client_id: Some("my-app".to_string()),
             client_secret: None,

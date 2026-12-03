@@ -33,6 +33,7 @@ use oath_types::token::{
 };
 use oath_types::token::{OAuthClaims, OAuthErrorResponse};
 use oath_types::{Scope, ScopeSet};
+use secret::Secret;
 
 use serde::{Deserialize, Serialize};
 
@@ -144,7 +145,7 @@ async fn token_response(
 
     let presented_secret = credentials
         .as_ref()
-        .and_then(|c| c.client_secret.as_deref());
+        .and_then(|c| c.client_secret.as_ref().map(Secret::revealed));
 
     match grant_request {
         GrantRequest::AuthorizationCode(mut auth) => {
@@ -270,7 +271,7 @@ async fn handle_authorization_code_grant(
     req: AuthorizationCodeRequest,
     presented_secret: Option<&str>,
 ) -> Result<Json<TokenResponse>> {
-    if req.code.is_empty() {
+    if req.code.revealed().is_empty() {
         return Err(Error::invalid_request(
             "code is required for authorization_code grant",
         ));
@@ -298,7 +299,7 @@ async fn handle_authorization_code_grant(
     // Exchange authorization code for grant
     let grant = state
         .oauth_manager
-        .exchange_authorization_code(&state.db, &req.code, &client_creds.client_id)
+        .exchange_authorization_code(&state.db, req.code.revealed(), &client_creds.client_id)
         .await?;
 
     // Verify redirect_uri matches
@@ -438,7 +439,10 @@ pub async fn device_authorization(
         .oauth_manager
         .client(&state.db, &credentials.client_id)
         .await?;
-    authenticate_client(&client, credentials.client_secret.as_deref())?;
+    authenticate_client(
+        &client,
+        credentials.client_secret.as_ref().map(Secret::revealed),
+    )?;
 
     let started = state
         .oauth_manager
@@ -481,7 +485,10 @@ async fn handle_device_code_grant(
         .oauth_manager
         .client(&state.db, &credentials.client_id)
         .await?;
-    authenticate_client(&client, credentials.client_secret.as_deref())?;
+    authenticate_client(
+        &client,
+        credentials.client_secret.as_ref().map(Secret::revealed),
+    )?;
     // Permission may have been taken away since the codes were issued.
     if !client.may_use_device_flow() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -581,7 +588,10 @@ async fn handle_client_credentials_grant(
             .build()
             .into());
     }
-    authenticate_client(&client, credentials.client_secret.as_deref())?;
+    authenticate_client(
+        &client,
+        credentials.client_secret.as_ref().map(Secret::revealed),
+    )?;
 
     if client.service_scopes.is_empty() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -759,7 +769,7 @@ async fn handle_token_exchange_grant(
     request: RequestInfo,
     exchange: TokenExchangeGrantRequest,
 ) -> Result<Json<TokenResponse>> {
-    if exchange.subject_token.is_empty() {
+    if exchange.subject_token.revealed().is_empty() {
         return Err(Error::invalid_request("subject_token is required"));
     }
 
@@ -782,7 +792,7 @@ async fn handle_token_exchange_grant(
             &state.db,
             &state.token_manager,
             resource,
-            &exchange.subject_token,
+            exchange.subject_token.revealed(),
             exchange.audience.as_deref(),
             exchange.scope.as_ref(),
             request,
@@ -808,7 +818,8 @@ async fn handle_token_exchange_grant(
 #[derive(utoipa::ToSchema, Debug, Deserialize)]
 pub struct RevokeRequest {
     /// Token to revoke
-    pub token: String,
+    #[schema(value_type = String)]
+    pub token: Secret,
     /// Token type hint (access_token or refresh_token)
     #[serde(default)]
     #[allow(dead_code)]
@@ -832,7 +843,7 @@ pub struct RevokeRequest {
         (status = 401, description = "The client is not accepted", body = OAuthErrorResponse),
     ),
 )]
-#[tracing::instrument(skip(state, req))]
+#[tracing::instrument(skip_all, fields(client_id = %client.client_id))]
 pub async fn revoke(
     State(state): State<AppState>,
     ValidatedOAuthClient(client, req): ValidatedOAuthClient<RevokeRequest>,
@@ -842,7 +853,7 @@ pub async fn revoke(
     // Verify the token to extract claims
     match state
         .token_manager
-        .verify_token::<OAuthClaims>(&req.token, &state.db)
+        .verify_token::<OAuthClaims>(req.token.revealed(), &state.db)
         .await
     {
         Ok(claims) if claims.aud != client.client_id => {
@@ -1002,7 +1013,7 @@ pub struct JwksResponse {
         (status = 200, description = "The keys", body = JwksResponse),
     ),
 )]
-#[tracing::instrument(skip(state))]
+#[tracing::instrument(skip_all)]
 pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
     Ok(Json(JwksResponse {
         keys: state.token_manager.get_jwks(),
@@ -1029,7 +1040,7 @@ pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
         (status = 403, description = "The token lacks the `openid` scope", body = OAuthErrorResponse),
     ),
 )]
-#[tracing::instrument(skip(state, actor))]
+#[tracing::instrument(skip_all)]
 pub async fn userinfo(
     State(state): State<AppState>,
     AuthenticatedOAuthActor(actor, _): AuthenticatedOAuthActor<()>,
@@ -1164,7 +1175,7 @@ mod tests {
     fn test_revoke_request_deserialization() {
         let json = r#"{"token":"abc123"}"#;
         let req: RevokeRequest = serde_json::from_str(json).unwrap();
-        assert_eq!(req.token, "abc123");
+        assert_eq!(req.token.revealed(), "abc123");
         assert!(req.token_type_hint.is_none());
     }
 }

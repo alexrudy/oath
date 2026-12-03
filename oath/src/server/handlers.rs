@@ -139,8 +139,7 @@ where
 
     tracing::debug!(
         provider = %provider.id(),
-        "redirecting to oauth provider {url}",
-        url = url.to_string()
+        "redirecting to oauth provider"
     );
     let mut headers = HeaderMap::new();
     headers.append(SET_COOKIE, cookie);
@@ -262,8 +261,6 @@ where
         })
         .await
         .map_err(ServerError::session_store)?;
-
-    tracing::trace!("Session created: {}", session_id.as_str());
     let session_cookie = build_signed_cookie(
         &state.cookie_key,
         &state.config.cookies.session,

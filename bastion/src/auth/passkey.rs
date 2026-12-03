@@ -130,7 +130,7 @@ impl PasskeyManager {
     /// Validates the registration link and temporary password, then initiates
     /// the WebAuthn registration ceremony. Returns the id of the account the
     /// ceremony is for, which is also its WebAuthn user handle.
-    #[tracing::instrument(skip(self, db, registration_code))]
+    #[tracing::instrument(skip_all)]
     pub async fn start_token_registration(
         &self,
         db: &Database,
@@ -240,7 +240,7 @@ impl PasskeyManager {
     /// Finish passkey registration ceremony
     ///
     /// Verifies the credential from the browser and creates the account.
-    #[tracing::instrument(skip(self, db, reg))]
+    #[tracing::instrument(skip_all)]
     pub async fn finish_token_registration(
         &self,
         db: &Database,
@@ -282,13 +282,13 @@ impl PasskeyManager {
     /// Initiates WebAuthn authentication for the account with this email: the
     /// email is only how a person says who they are. Returns the id of the
     /// account, which the rest of the ceremony uses.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn start_authentication(
         &self,
         db: &Database,
         email: &str,
     ) -> Result<(AccountId, RequestChallengeResponse, PasskeyAuthentication)> {
-        tracing::info!(email = %email, "Starting passkey authentication");
+        tracing::info!("Starting passkey authentication");
 
         // Load account
         let account: Account = db.accounts().get_by_email(email).await?.ok_or_else(|| {
@@ -327,7 +327,7 @@ impl PasskeyManager {
     /// Finish passkey authentication ceremony
     ///
     /// Verifies the authentication assertion and updates the account.
-    #[tracing::instrument(skip(self, db, state, auth))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn finish_authentication(
         &self,
         db: &Database,

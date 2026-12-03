@@ -25,7 +25,7 @@ impl AccountManager {
     }
 
     /// Load an account by id
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn load_account(&self, db: &Database, account_id: AccountId) -> Result<Account> {
         tracing::info!("Loading account");
 
@@ -36,7 +36,7 @@ impl AccountManager {
     }
 
     /// Load an account by email, for turning a typed address into an account.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn load_account_by_email(&self, db: &Database, email: &str) -> Result<Account> {
         tracing::info!("Loading account by email");
 
@@ -54,7 +54,7 @@ impl AccountManager {
     /// Creates the account if it does not exist. Prefer the targeted methods
     /// below for changing an existing account: this overwrites every field with
     /// the caller's copy.
-    #[tracing::instrument(skip(self, db, account), fields(account_id = %account.id))]
+    #[tracing::instrument(skip_all, fields(account_id = %account.id))]
     pub async fn save_account(&self, db: &Database, account: &Account) -> Result<()> {
         tracing::debug!("Saving account");
 
@@ -65,7 +65,7 @@ impl AccountManager {
     }
 
     /// Check if an account exists
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn account_exists(&self, db: &Database, account_id: AccountId) -> Result<bool> {
         tracing::debug!("Checking if account exists");
 
@@ -73,7 +73,7 @@ impl AccountManager {
     }
 
     /// List all accounts in the system
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn list_accounts(&self, db: &Database) -> Result<Vec<Account>> {
         tracing::info!("Listing all accounts");
 
@@ -86,7 +86,7 @@ impl AccountManager {
     /// Delete an account and all related data
     ///
     /// The database removes the account's passkeys and authorizations with it.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn delete_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!("Deleting account");
 
@@ -102,7 +102,7 @@ impl AccountManager {
     }
 
     /// Add a passkey to an account
-    #[tracing::instrument(skip(self, db, passkey))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn add_passkey(
         &self,
         db: &Database,
@@ -110,7 +110,7 @@ impl AccountManager {
         passkey: Passkey,
         name: String,
     ) -> Result<()> {
-        tracing::info!(%account_id, name = %name, "Adding passkey to account");
+        tracing::info!(%account_id, "Adding passkey to account");
 
         self.modify(
             db,
@@ -128,7 +128,7 @@ impl AccountManager {
     }
 
     /// Remove a passkey from an account
-    #[tracing::instrument(skip(self, db, credential_id))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn remove_passkey(
         &self,
         db: &Database,
@@ -165,7 +165,7 @@ impl AccountManager {
     }
 
     /// Disable an account (prevent authentication)
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn disable_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Disabling account");
 
@@ -180,7 +180,7 @@ impl AccountManager {
     }
 
     /// Enable a previously disabled account
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn enable_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Enabling account");
 
@@ -195,7 +195,7 @@ impl AccountManager {
     }
 
     /// Promote an account to admin status
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn promote_to_admin(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Promoting account to admin");
 
@@ -210,7 +210,7 @@ impl AccountManager {
     }
 
     /// Demote an account from admin status
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn demote_from_admin(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Demoting account from admin");
 
@@ -225,7 +225,7 @@ impl AccountManager {
     }
 
     /// Revoke the password of an account
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn revoke_password(&self, db: &Database, account_id: AccountId) -> Result<()> {
         tracing::info!(%account_id, "Revoking password");
 

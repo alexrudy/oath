@@ -97,7 +97,6 @@ pub async fn sign_in(
     .ok_or_else(|| {
         tracing::info!(
             tailnet = %identity.tailnet,
-            user = identity.user,
             "Tailscale sign-in refused: no active account is linked"
         );
         Error::unauthorized()
@@ -155,7 +154,7 @@ impl From<TailscaleLink> for TailscaleLinkInfo {
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, caller))]
+#[tracing::instrument(skip_all)]
 pub async fn list_links(
     State(state): State<AppState>,
     caller: SelfService,

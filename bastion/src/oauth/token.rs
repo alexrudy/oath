@@ -105,7 +105,7 @@ impl TokenManager {
     }
 
     /// Issue an access and refresh token pair, as a new grant.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope))]
     pub async fn generate_token_pair(
         &self,
         db: &Database,
@@ -120,7 +120,7 @@ impl TokenManager {
 
     /// Issue a token pair for a client to act for `account`, or `None` if the
     /// account does not (or does no longer) authorize the client.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope))]
     pub async fn generate_authorized_token_pair(
         &self,
         db: &Database,
@@ -141,7 +141,7 @@ impl TokenManager {
     /// The caller has verified the signature and claims of `spent`, and that the
     /// client presenting it may. A spent token which is presented again ends the
     /// whole grant, and is refused with `invalid_grant`.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, scope = ?scope))]
     pub async fn rotate_token_pair(
         &self,
         db: &Database,
@@ -214,7 +214,7 @@ impl TokenManager {
     }
 
     /// Generate a signed OpenID Connect ID token.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
     pub fn generate_id_token(
         &self,
         sub: String,
@@ -290,7 +290,7 @@ impl TokenManager {
     }
 
     /// Verify and decode a token which Bastion issued and has not revoked
-    #[tracing::instrument(skip(self, token_str, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn verify_token<C>(&self, token_str: &str, db: &Database) -> Result<TokenClaims<C>>
     where
         C: DeserializeOwned + Clone + Send + 'static,
@@ -387,13 +387,13 @@ impl TokenManager {
     }
 
     /// Revoke a token by its JTI
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(jti = %jti))]
     pub async fn revoke_token(&self, db: &Database, jti: TokenId) -> Result<()> {
         self.revoke_tokens(db, &[jti]).await
     }
 
     /// Revoke several tokens by their JTI
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(jtis = ?jtis))]
     pub async fn revoke_tokens(&self, db: &Database, jtis: &[TokenId]) -> Result<()> {
         tracing::info!(?jtis, "Revoking tokens");
         db.tokens().revoke(jtis).await?;
@@ -402,7 +402,7 @@ impl TokenManager {
     }
 
     /// Revoke a token along with every other token of its grant
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(jti = %jti))]
     pub async fn revoke_grant(&self, db: &Database, jti: TokenId) -> Result<()> {
         tracing::info!(%jti, "Revoking the grant of a token");
         db.tokens().revoke_grant_of(jti).await

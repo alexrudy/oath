@@ -72,12 +72,12 @@ pub struct BeginRegistrationResponse {
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
-#[tracing::instrument(skip(state, req))]
+#[tracing::instrument(skip_all)]
 pub async fn begin_registration(
     State(state): State<AppState>,
     Json(req): Json<BeginRegistrationRequest>,
 ) -> Result<Json<BeginRegistrationResponse>> {
-    tracing::info!(token = %req.token, "Begin registration");
+    tracing::info!("Begin registration");
 
     // Start the registration ceremony
     let (account_id, challenge, registration_state) = state
@@ -99,7 +99,6 @@ pub async fn begin_registration(
         .await?;
 
     tracing::info!(
-        token = %req.token,
         session_id = %session.session_id,
         account_id = %session.account_id,
         "Registration challenge created"
@@ -148,12 +147,12 @@ pub struct FinishRegistrationResponse {
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
-#[tracing::instrument(skip(state, req))]
+#[tracing::instrument(skip_all)]
 pub async fn finish_registration(
     State(state): State<AppState>,
     Json(req): Json<FinishRegistrationRequest>,
 ) -> Result<Json<FinishRegistrationResponse>> {
-    tracing::info!(token = %req.token, "Finish registration");
+    tracing::info!("Finish registration");
 
     // Load the registration state
     let (session, registration_state) = state
@@ -180,7 +179,6 @@ pub async fn finish_registration(
         .await?;
 
     tracing::info!(
-        token = %req.token,
         account_id = %account.id,
         "Registration completed successfully"
     );
@@ -240,7 +238,7 @@ pub async fn begin_authentication(
     State(state): State<AppState>,
     Json(req): Json<BeginAuthenticationRequest>,
 ) -> Result<Json<BeginAuthenticationResponse>> {
-    tracing::info!(email = %req.email, "Begin authentication");
+    tracing::info!("Begin authentication");
 
     // Start the authentication ceremony
     let (account_id, challenge, auth_state) = state
@@ -256,7 +254,6 @@ pub async fn begin_authentication(
 
     tracing::info!(
         %account_id,
-        session_id = %&session.session_id,
         "Authentication challenge created"
     );
 
@@ -312,7 +309,7 @@ pub async fn finish_authentication(
     jar: PrivateCookieJar<Key>,
     Json(req): Json<FinishAuthenticationRequest>,
 ) -> Result<impl IntoResponse> {
-    tracing::info!(session_id = %req.session_id, "Finish authentication");
+    tracing::info!("Finish authentication");
 
     // Load the authentication state
     let (session, auth_state) = state
@@ -337,7 +334,6 @@ pub async fn finish_authentication(
 
     tracing::info!(
         account_id = %account.id,
-        session_id = %req.session_id,
         "Authentication completed successfully"
     );
 
@@ -401,7 +397,7 @@ pub async fn register(
 ) -> Result<(StatusCode, Json<RegistrationResponse>)> {
     let token = path_params(path)?;
     let registration = json_body(body)?;
-    tracing::info!(%token, "Finish registration");
+    tracing::info!("Finish registration");
 
     let link = load_link(&state.db, token).await?;
     if !link
@@ -423,7 +419,6 @@ pub async fn register(
         .await?;
 
     tracing::info!(
-        token = %token,
         account_id = %account.id,
         "Registration completed successfully"
     );

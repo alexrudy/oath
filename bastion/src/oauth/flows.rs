@@ -123,7 +123,8 @@ impl OAuth2Manager {
         if client.is_confidential()
             && !credentials
                 .client_secret
-                .as_deref()
+                .as_ref()
+                .map(secret::Secret::revealed)
                 .is_some_and(|s| client.verify_secret(s))
         {
             tracing::debug!(client_id=%credentials.client_id, "Confidential client failed to authenticate");
@@ -155,7 +156,8 @@ impl OAuth2Manager {
         if !client.is_confidential()
             || !credentials
                 .client_secret
-                .as_deref()
+                .as_ref()
+                .map(secret::Secret::revealed)
                 .is_some_and(|secret| client.verify_secret(secret))
         {
             tracing::debug!(client_id=%credentials.client_id, "Client failed to authenticate");
@@ -192,7 +194,7 @@ impl OAuth2Manager {
     }
 
     /// Create an authorization grant (authorization code)
-    #[tracing::instrument(skip(self, db, params))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id))]
     pub async fn create_authorization_code(
         &self,
         db: &Database,
@@ -254,7 +256,7 @@ impl OAuth2Manager {
     /// removes it. That holds even if the exchange then fails (the code has
     /// expired, or was issued to a different client), so a stolen or guessed code
     /// cannot be retried against other clients.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
     pub async fn exchange_authorization_code(
         &self,
         db: &Database,
@@ -298,7 +300,7 @@ impl OAuth2Manager {
     }
 
     /// Create or update authorization for a client, recording the granted scopes.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
     pub async fn authorize_client(
         &self,
         db: &Database,
@@ -330,7 +332,7 @@ impl OAuth2Manager {
 
     /// Whether the user has already approved this client for everything in `scopes`, so that
     /// there is nothing to ask them. A request that names no scopes asks for nothing new.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
     pub async fn is_client_authorized(
         &self,
         db: &Database,
@@ -348,7 +350,7 @@ impl OAuth2Manager {
     }
 
     /// Get authorization for a client
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id))]
     #[allow(dead_code)]
     pub async fn get_authorization(
         &self,
@@ -438,7 +440,7 @@ impl OAuth2Manager {
 
     /// Register a client unless it is already registered. An existing client is
     /// never changed.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = ?scopes))]
     pub(crate) async fn upsert_client(
         &self,
         db: &Database,
@@ -489,7 +491,7 @@ impl OAuth2Manager {
 
     /// Register a client. When `confidential` is set, a random secret is generated,
     /// hashed, and stored; the plaintext secret is returned so it can be shown once.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential))]
     pub async fn register_client(
         &self,
         db: &Database,
@@ -511,7 +513,7 @@ impl OAuth2Manager {
 
     /// Register a client with `scopes`: the service scopes it may get with the client
     /// credentials grant, and its capabilities, such as the device flow.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = ?scopes))]
     pub async fn register_service_client(
         &self,
         db: &Database,
@@ -538,7 +540,7 @@ impl OAuth2Manager {
     /// Allow or forbid a client to issue device codes (RFC 8628). Returns whether the
     /// client exists. Requests the client has under way are ended by a refusal: they are not
     /// answered or collected while it may not use the flow.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, allowed))]
     pub async fn set_device_flow(
         &self,
         db: &Database,
@@ -570,7 +572,7 @@ impl OAuth2Manager {
 
     /// Unregister a client, revoking every user's authorization of it. Returns
     /// whether the client existed.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
     pub async fn delete_client(&self, db: &Database, client_id: &str) -> Result<bool> {
         let existed = db.clients().delete(client_id).await?;
         // A revoked client must stop working now, not when its cache entry ages out.
@@ -579,7 +581,7 @@ impl OAuth2Manager {
     }
 
     /// Revoke authorization for a client
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id))]
     #[allow(dead_code)]
     pub async fn revoke_authorization(
         &self,
@@ -605,7 +607,7 @@ impl OAuth2Manager {
     }
 
     /// List all authorizations for a user
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn list_authorizations(
         &self,
         db: &Database,
@@ -701,7 +703,7 @@ impl OAuth2Manager {
     /// `bastion:admin:device` capability) may ask, and is refused with `unauthorized_client`
     /// otherwise. Whether the client is who it says is the caller's to check, if it is
     /// confidential. Asking for a reserved scope is refused with `invalid_scope`.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope))]
     pub async fn start_device_authorization(
         &self,
         db: &Database,
@@ -818,7 +820,7 @@ impl OAuth2Manager {
     /// An approval records the authorization, as the consent page of the authorization
     /// code flow does, so the person finds the client among the applications they
     /// authorized and can revoke it there.
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, approve))]
     pub async fn answer_device_request(
         &self,
         db: &Database,

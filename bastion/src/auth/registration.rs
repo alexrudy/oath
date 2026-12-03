@@ -245,7 +245,7 @@ impl RegistrationManager {
     }
 
     /// Create registration info for a new admin account
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn new_admin_account(
         &self,
         db: &Database,
@@ -256,7 +256,7 @@ impl RegistrationManager {
     }
 
     /// Create registration info for a new account
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn new_account(&self, db: &Database, email: &str) -> Result<RegistrationLinkInfo> {
         tracing::info!("Creating new account registration link");
         self.new_account_impl(db, email, false).await
@@ -319,7 +319,7 @@ impl RegistrationManager {
     ///
     /// Checks the link and its code, then creates the account with this password, or
     /// replaces the password of the existing one.
-    #[tracing::instrument(skip(self, db, code, password))]
+    #[tracing::instrument(skip_all)]
     pub async fn finish_password_registration(
         &self,
         db: &Database,
@@ -365,7 +365,7 @@ impl RegistrationManager {
         Ok(account)
     }
 
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all, fields(account_id = %account))]
     pub async fn reset_account(
         &self,
         db: &Database,

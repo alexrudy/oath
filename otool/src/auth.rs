@@ -46,7 +46,7 @@ where
             .ok()
             .flatten()
             .ok_or(StatusCode::UNAUTHORIZED)
-            .inspect_err(|_| tracing::trace!(session=%session_id.as_str(), "Unknown session"))?;
+            .inspect_err(|_| tracing::trace!("Unknown session"))?;
         let SessionData::Authenticated { provider, username } = data else {
             tracing::trace!("Session data is not authenticated");
             return Err(StatusCode::UNAUTHORIZED);

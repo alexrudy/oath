@@ -124,7 +124,7 @@ impl LocalApi {
     }
 
     /// The person at a tailnet address.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub async fn who_is(&self, address: IpAddr) -> Result<Identity, LocalApiError> {
         let (status, body) = self
             .get(&format!("/localapi/v0/whois?addr={address}"))
@@ -144,7 +144,7 @@ impl LocalApi {
     /// the node, and the person who owns it.
     ///
     /// It is asked for each time, since it changes when the machine joins another tailnet.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub async fn self_address(&self) -> Result<IpAddr, LocalApiError> {
         // Without the peers: the answer is a list of every machine on the tailnet otherwise.
         let (status, body) = self.get("/localapi/v0/status?peers=false").await?;

@@ -76,7 +76,7 @@ pub async fn login_page(
 
     if user.is_some() {
         let uri = relative_redirect(return_to.as_deref(), "/account/@me");
-        tracing::trace!("User already logged in, redirecting to {uri}");
+        tracing::trace!("User already logged in, redirecting");
         return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
     }
 
@@ -122,7 +122,7 @@ pub async fn post_login(
 
     if user.is_some() {
         let uri = relative_redirect(return_to.as_deref(), "/account/@me");
-        tracing::trace!("User already logged in, redirecting to {uri}");
+        tracing::trace!("User already logged in, redirecting");
         return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
     }
 
@@ -146,7 +146,7 @@ pub async fn post_login(
             .into());
     }
 
-    tracing::info!(email = %login.email, "Starting password authentication");
+    tracing::info!("Starting password authentication");
 
     // Load account
     let account: Account = state
@@ -358,7 +358,7 @@ impl RegistrationForm {
         }
 
         if !self.password.matches(&self.password_confirm) {
-            tracing::trace!(%self.email, "passwords must match");
+            tracing::trace!("passwords must match");
             return Err(AuthError::builder(AuthErrorKind::PasswordMismatch)
                 .email(&self.email)
                 .ceremony_type(CeremonyType::Registration)
@@ -379,7 +379,7 @@ pub async fn register_post(
     // Load registration link
     let link = load_link(&state.db, token).await?;
 
-    tracing::info!(token = %registration.token, "Finish registration");
+    tracing::info!("Finish registration");
 
     match registration.validate() {
         Ok(()) => {}
@@ -434,7 +434,6 @@ pub async fn register_post(
     };
 
     tracing::info!(
-        token = %registration.token,
         account_id = %account.id,
         "Registration completed successfully"
     );
@@ -740,7 +739,7 @@ pub async fn forgot_post(
             .into());
     }
 
-    tracing::info!(email = %login.email, "Starting forgot auth flow");
+    tracing::info!("Starting forgot auth flow");
 
     // Load account
     let account: Account = state

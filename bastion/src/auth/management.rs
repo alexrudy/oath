@@ -38,7 +38,7 @@ use super::middleware::{AuthenticatedUser, StandardUser};
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn list_passkeys(
     State(state): State<AppState>,
     user: SelfService,
@@ -104,7 +104,7 @@ impl From<Authorization> for AuthorizationInfo {
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn list_authorizations(
     State(state): State<AppState>,
     user: SelfService,
@@ -137,7 +137,7 @@ pub async fn list_authorizations(
 // Revoke Authorization
 // ============================================================================
 
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all, fields(authorization_id = %authorization_id))]
 pub async fn hx_revoke_authorization(
     State(state): State<AppState>,
     user: AuthenticatedUser,
@@ -181,7 +181,7 @@ pub async fn hx_revoke_authorization(
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn revoke_authorization(
     State(state): State<AppState>,
     user: SelfService,
@@ -244,7 +244,7 @@ pub async fn revoke_authorization(
         crate::openapi::AccessErrors,
     ),
 )]
-#[tracing::instrument(skip(state, auth))]
+#[tracing::instrument(skip_all)]
 pub async fn get_account_info(
     State(state): State<AppState>,
     auth: SelfService,
@@ -327,7 +327,7 @@ async fn toggle_account_status_impl(
 }
 
 /// HTMX handler to toggle account status (for accounts list)
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn hx_toggle_account_status(
     State(state): State<AppState>,
     user: AuthenticatedUser,
@@ -406,7 +406,7 @@ async fn toggle_admin_status_impl(
 }
 
 /// HTMX handler to toggle admin status (for accounts list)
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn hx_toggle_admin_status(
     State(state): State<AppState>,
     user: AuthenticatedUser,
@@ -430,7 +430,7 @@ pub async fn hx_toggle_admin_status(
 }
 
 /// HTMX handler to toggle admin status (for account detail page)
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn hx_toggle_admin_status_detail(
     State(state): State<AppState>,
     user: AuthenticatedUser,
@@ -454,7 +454,7 @@ pub async fn hx_toggle_admin_status_detail(
 }
 
 /// HTMX handler to toggle account status (for account detail page)
-#[tracing::instrument(skip(state, user))]
+#[tracing::instrument(skip_all)]
 pub async fn hx_toggle_account_status_detail(
     State(state): State<AppState>,
     user: AuthenticatedUser,

@@ -26,7 +26,7 @@ impl SessionManager {
     }
 
     /// Store registration ceremony state
-    #[tracing::instrument(skip(self, db, state))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn store_registration_state(
         &self,
         db: &Database,
@@ -53,7 +53,7 @@ impl SessionManager {
     }
 
     /// Load registration ceremony state
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn load_registration_state(
         &self,
         db: &Database,
@@ -89,7 +89,7 @@ impl SessionManager {
     }
 
     /// Delete registration ceremony state
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn delete_registration_state(&self, db: &Database, token: Uuid) -> Result<()> {
         tracing::debug!("Deleting registration state");
 
@@ -97,7 +97,7 @@ impl SessionManager {
     }
 
     /// Store authentication ceremony state
-    #[tracing::instrument(skip(self, db, state))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn store_authentication_state(
         &self,
         db: &Database,
@@ -119,7 +119,7 @@ impl SessionManager {
     }
 
     /// Load authentication ceremony state
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn load_authentication_state(
         &self,
         db: &Database,
@@ -155,7 +155,7 @@ impl SessionManager {
     }
 
     /// Delete authentication ceremony state
-    #[tracing::instrument(skip(self, db))]
+    #[tracing::instrument(skip_all)]
     pub async fn delete_authentication_state(&self, db: &Database, session_id: Uuid) -> Result<()> {
         tracing::debug!("Deleting authentication state");
 

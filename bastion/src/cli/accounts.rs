@@ -35,7 +35,7 @@ pub struct NewAccountCommand {
 impl NewAccountCommand {
     /// Execute the new account command
     pub async fn execute(self, config: &Config, db: &Database) -> Result<()> {
-        tracing::info!(email = %self.email, "Creating new account registration link");
+        tracing::info!("Creating new account registration link");
 
         let manager = RegistrationManager::new(config);
 

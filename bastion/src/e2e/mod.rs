@@ -21,4 +21,5 @@ mod oidc;
 mod serve;
 mod tailscale;
 mod tailscale_session;
+mod telemetry;
 mod trust;

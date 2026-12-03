@@ -61,7 +61,7 @@ pub async fn clients_page(
 }
 
 /// HTMX handler to revoke OAuth clients
-#[tracing::instrument(skip(state, _user, _hdr))]
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn hx_revoke_client(
     State(state): State<AppState>,
     _hdr: CsrfHeader,
@@ -565,7 +565,7 @@ pub async fn edit_publisher_form(
 }
 
 /// HTMX handler to delete a trusted publisher
-#[tracing::instrument(skip(state, user, _hdr))]
+#[tracing::instrument(skip_all, fields(client_id = %client_id, publisher_id = %publisher_id))]
 pub async fn hx_delete_publisher(
     State(state): State<AppState>,
     _hdr: CsrfHeader,

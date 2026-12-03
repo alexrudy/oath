@@ -87,12 +87,12 @@ impl CsrfManager {
         signed.rendered().expect("error rendering csrf token")
     }
 
-    #[tracing::instrument(skip(self, token_str))]
+    #[tracing::instrument(skip_all)]
     pub fn verify_token(&self, token_str: &str) -> Result<()> {
         // Parse token
         let token: Token<CSRFClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
             token_str.parse().map_err(|error| {
-                tracing::debug!(%error, %token_str, "csrf token parse error");
+                tracing::debug!(%error, "csrf token parse error");
                 Error::csrf("error parsing csrf token")
             })?;
 

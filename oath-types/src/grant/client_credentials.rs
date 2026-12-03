@@ -2,6 +2,7 @@
 
 use base64::Engine as _;
 use http::HeaderMap;
+use secret::Secret;
 use serde::{Deserialize, Serialize};
 
 use crate::scopes::ScopeSet;
@@ -26,14 +27,14 @@ pub enum InvalidClientCredentials {
 /// A client's id and secret, as a client presents them to authenticate or, for a
 /// public client, only to say who it is.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientCredentials {
     /// The client ID used to identify the client.
     pub client_id: String,
 
     /// The client secret used to authenticate the client.
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
-    pub client_secret: Option<String>,
+    pub client_secret: Option<Secret>,
 }
 
 impl ClientCredentials {
@@ -72,7 +73,7 @@ impl ClientCredentials {
                     .map_err(|_| InvalidClientCredentials::InvalidBasicCredentials)?;
                 return Ok(Some(ClientCredentials {
                     client_id: id.into_owned(),
-                    client_secret: Some(secret.into_owned()),
+                    client_secret: Some(secret.into_owned().into()),
                 }));
             }
         }
@@ -99,7 +100,7 @@ impl ClientCredentials {
         {
             let mut encoder = EncoderWriter::new(&mut buf, &BASE64_STANDARD);
             let _ = write!(encoder, "{}:", self.client_id);
-            if let Some(password) = self.client_secret.as_deref() {
+            if let Some(password) = self.client_secret.as_ref().map(Secret::revealed) {
                 let _ = write!(encoder, "{password}");
             }
         }
