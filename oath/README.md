@@ -36,17 +36,14 @@ the browser login flow against one or more providers.
 oath = { path = "../oath" }
 ```
 
-Enable a TLS backend that matches the rest of your workspace:
-
-```toml
-[features]
-tls-ring   = ["oath/tls-ring"]    # rustls + ring
-tls-aws-lc = ["oath/tls-aws-lc"]  # rustls + aws-lc-rs
-```
+TLS uses rustls with `ring`, enabled by the default `tls-ring` feature. Enable
+`tls-aws-lc` to use `aws-lc-rs` instead; it is preferred when both are on. The
+default HTTP transport installs the chosen crypto provider for the process,
+unless your application has already installed one.
 
 | Feature                | Adds                                                                 |
 |------------------------|----------------------------------------------------------------------|
-| `tls-ring` / `tls-aws-lc` | TLS backend for the default HTTP transport                        |
+| `tls-ring` / `tls-aws-lc` | TLS backend; `tls-ring` is on by default                          |
 | `server`               | `oath::server`: the `axum` login-flow router, sessions, user stores |
 | `json-file-user-store` | `server::JsonFileUserStore`, backed by a `storage` driver (use with `server`) |
 

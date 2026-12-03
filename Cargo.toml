@@ -9,6 +9,7 @@ members = [
     "oath-jwks",
     "oath-redirect",
     "oath-testing",
+    "oath-tls",
     "oath-tracing",
     "oath-types",
     "ogateway",
@@ -108,6 +109,7 @@ oath-jwks = { path = "oath-jwks" }
 oath-pkce = { path = "oath-pkce" }
 oath-redirect = { path = "oath-redirect" }
 oath-testing = { path = "oath-testing" }
+oath-tls = { path = "oath-tls" }
 oath-tracing = { path = "oath-tracing" }
 oath-types = { path = "oath-types" }
 olite = { path = "olite" }

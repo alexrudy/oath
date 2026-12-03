@@ -103,6 +103,7 @@ impl LocalApi {
 
     /// The LocalAPI at a unix socket.
     pub fn unix(socket: &Path) -> Self {
+        oath_tls::install_default_provider();
         let client = hyperdriver::Client::builder()
             .with_transport(StaticAddressUnixTransport::<UnixStream>::new(socket))
             .with_auto_http()
@@ -114,6 +115,7 @@ impl LocalApi {
     }
 
     fn app(discovery: Discovery) -> Self {
+        oath_tls::install_default_provider();
         Self {
             client: hyperdriver::Client::build_tcp_http().build_service(),
             target: Target::App(Arc::new(App {

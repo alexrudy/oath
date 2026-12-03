@@ -213,6 +213,7 @@ impl Stack {
         let base = format!("http://{}", self.idp.addr)
             .parse()
             .wrap_err("Bastion's address as a URL")?;
+        oath_tls::install_default_provider();
         let transport = hyperdriver::Client::build_tcp_http().build_service();
         Ok(Client::new(transport, base, token))
     }

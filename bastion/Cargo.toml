@@ -13,8 +13,8 @@ testing = ["dep:oath-testing"]
 autoreload = ["dep:minijinja-autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["dep:toasty-cli"]
-tls-ring = ["hyperdriver/tls-ring"]
-tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
@@ -49,6 +49,7 @@ oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
 oath-testing = { workspace = true, optional = true }
+oath-tls.workspace = true
 oath-tracing.workspace = true
 oath-types = { workspace = true, features = ["utoipa"] }
 percent-encoding.workspace = true

@@ -58,6 +58,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
+    oath_tls::install_default_provider();
     let args = Cli::parse();
     let config = Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
     let _tracing =

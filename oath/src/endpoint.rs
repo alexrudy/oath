@@ -526,6 +526,7 @@ impl TokenEndpointBuilder {
 }
 
 fn default_transport() -> SharedClientService<Body, Body> {
+    oath_tls::install_default_provider();
     hyperdriver::Client::build_tcp_http()
         .with_default_tls()
         .build_service()

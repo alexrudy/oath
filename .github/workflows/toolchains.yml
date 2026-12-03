@@ -1,10 +1,10 @@
-# Early warning for upcoming compiler changes. These don't gate pull requests.
+# Checks too slow or too early to gate pull requests.
 on:
   schedule:
     - cron: "0 7 * * 1"
   workflow_dispatch:
 
-name: Upcoming toolchains
+name: Weekly checks
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,3 +30,31 @@ jobs:
           key: ${{ matrix.toolchain }}
       - name: Run cargo build
         run: cargo build --release
+
+  tls:
+    name: Tests with both TLS backends
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+      - name: Read pinned stable version
+        id: stable
+        run: echo "version=$(awk -F'"' '/^channel/{print $2}' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - name: Install rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "${{ steps.stable.outputs.version }}"
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: tls-both
+      - uses: extractions/setup-just@v4
+      - name: Install cargo-nextest
+        uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-nextest
+          locked: true
+      - name: Generate test keys
+        run: just test-keys
+      - name: Run cargo test
+        run: just test-aws-lc --no-fail-fast

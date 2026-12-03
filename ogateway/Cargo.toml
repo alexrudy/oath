@@ -9,8 +9,18 @@ description = "An OAuth2 / OIDC authentication gateway for reverse proxies using
 [features]
 sqlite = ["otool/sqlite"]
 valkey = ["otool/valkey"]
-tls-ring = ["oath/tls-ring", "otool/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["oath/tls-aws-lc", "otool/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+tls-ring = [
+    "oath-tls/tls-ring",
+    "oath/tls-ring",
+    "otool/tls-ring",
+    "hyperdriver/tls-ring",
+]
+tls-aws-lc = [
+    "oath-tls/tls-aws-lc",
+    "oath/tls-aws-lc",
+    "otool/tls-aws-lc",
+    "hyperdriver/tls-aws-lc",
+]
 
 [dependencies]
 axum.workspace = true
@@ -21,6 +31,7 @@ http.workspace = true
 hyperdriver.workspace = true
 oath = { workspace = true, features = ["server"] }
 oath-redirect.workspace = true
+oath-tls.workspace = true
 otool.workspace = true
 serde.workspace = true
 systemd-connector.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "oath-tls"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["tls-ring"]
+tls-ring = ["hyperdriver/tls-ring", "rustls/ring"]
+# Preferred over `ring` when both are enabled, since `ring` is on by default.
+tls-aws-lc = ["hyperdriver/tls-aws-lc", "rustls/aws_lc_rs"]
+
+[dependencies]
+hyperdriver.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

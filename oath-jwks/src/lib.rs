@@ -294,6 +294,7 @@ mod tests {
         Response = http::Response<hyperdriver::Body>,
         Error = Box<dyn std::error::Error + Send + Sync>,
     > {
+        oath_tls::install_default_provider();
         hyperdriver::Client::build_tcp_http()
             .build_service()
             .map_err(|e| e.into())

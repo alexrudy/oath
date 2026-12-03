@@ -111,6 +111,7 @@ impl Setup {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    oath_tls::install_default_provider();
     let (smoke, watch, setup) = match Cli::parse().command {
         Command::Up(up) => (false, up.watch, up.setup),
         Command::Smoke(setup) => (true, false, setup),

@@ -21,6 +21,7 @@ http-body-util.workspace = true
 hyperdriver = { workspace = true, features = ["axum"] }
 jaws.workspace = true
 jiff.workspace = true
+oath-tls.workspace = true
 pin-project.workspace = true
 serde.workspace = true
 serde_json.workspace = true

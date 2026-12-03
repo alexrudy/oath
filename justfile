@@ -4,19 +4,11 @@ msrv := `awk -F'"' '/^rust-version/{print $2}' Cargo.toml`
 pinned-stable := `awk -F'"' '/^channel/{print $2}' rust-toolchain.toml`
 rust := env("RUSTUP_TOOLCHAIN", pinned-stable)
 
-# TLS crypto backend to select when *running* tests. Many crates pull in rustls
-# via hyperdriver, which needs exactly one backend: with none selected chateau
-# fails to compile, and with both (as `--all-features` enables) rustls panics at
-# runtime because it cannot pick a CryptoProvider. Override per run, e.g.
-# `just tls=tls-aws-lc test`.
+# Features for test runs: the optional `oath` features that gate its server tests
+# (`server_login` has `required-features`, so it is silently skipped without them).
+# TLS needs no selection: `ring` is on by default.
 
-tls := env("OATH_TLS", "tls-ring")
-
-# Features for test runs: the TLS backend, plus the optional `oath` features
-# that gate its server tests (`server_login` has `required-features`, so it is
-# silently skipped without them).
-
-features := tls + ",oath/server,oath/json-file-user-store"
+features := "oath/server,oath/json-file-user-store"
 
 # Run all checks
 all: fmt check-all deny clippy examples docs test msrv
@@ -78,7 +70,7 @@ e2e-smoke:
 
 alias t := test
 
-# Run the test suite with one TLS backend (see `tls`); args filter by test name.
+# Run the test suite with the default TLS backend; args filter by test name.
 test:
     just test-keys
     just test-build
@@ -106,6 +98,10 @@ test-run *args:
 test-build *args:
     cargo +{{ rust }} nextest run --workspace --features {{ features }} --no-run {{ args }}
 
+# Run the tests with both TLS backends compiled in, which uses `aws-lc-rs`.
+test-aws-lc *args:
+    just test-run --features oath-tls/tls-aws-lc {{ args }}
+
 test-doc:
     cargo +{{ rust }} test --doc --workspace --features {{ features }}
 
@@ -121,7 +117,7 @@ test-interop *args:
 test-bastion *args:
     cargo +{{ rust }} nextest run -p bastion --features tls-ring,testing {{ args }}
 
-# Run coverage tests (single TLS backend, see `tls`)
+# Run coverage tests
 coverage:
     cargo +{{ rust }} tarpaulin -o html --workspace --features {{ features }}
 

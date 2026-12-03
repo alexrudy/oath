@@ -7,8 +7,9 @@ license.workspace = true
 description = "An OAuth2 client for consuming OAuth2-protected APIs, with optional axum server support"
 
 [features]
-tls-ring = ["api-client/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["api-client/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+default = ["tls-ring"]
+tls-ring = ["oath-tls/tls-ring", "api-client/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "api-client/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 server = [
     "dep:async-trait",
     "dep:axum",
@@ -29,6 +30,7 @@ http-body-util.workspace = true
 hyperdriver.workspace = true
 jaws.workspace = true
 jiff.workspace = true
+oath-tls.workspace = true
 rand.workspace = true
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }

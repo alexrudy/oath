@@ -9,8 +9,8 @@ description = "A reverse proxy that requires an OAuth2 / OIDC sign-in before for
 [features]
 sqlite = ["otool/sqlite"]
 valkey = ["otool/valkey"]
-tls-ring = ["hyperdriver/tls-ring"]
-tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 
 [dependencies]
 axum.workspace = true
@@ -23,6 +23,7 @@ hyper.workspace = true
 hyperdriver = { workspace = true }
 hyproxy = { workspace = true, features = ["upgrade", "hyperdriver"] }
 oath = { workspace = true, features = ["server"] }
+oath-tls.workspace = true
 otool.workspace = true
 serde.workspace = true
 tokio.workspace = true

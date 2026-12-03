@@ -526,6 +526,7 @@ dependencies = [
  "oath-pkce",
  "oath-redirect",
  "oath-testing",
+ "oath-tls",
  "oath-tracing",
  "oath-types",
  "percent-encoding",
@@ -2743,6 +2744,7 @@ dependencies = [
  "oath-pkce",
  "oath-redirect",
  "oath-testing",
+ "oath-tls",
  "oath-types",
  "rand 0.10.4",
  "secret",
@@ -2772,6 +2774,7 @@ dependencies = [
  "hyperdriver",
  "oath-pkce",
  "oath-testing",
+ "oath-tls",
  "secret",
  "serde_json",
  "tokio",
@@ -2816,6 +2819,7 @@ dependencies = [
  "hyperdriver",
  "jaws",
  "jiff 1.0.3",
+ "oath-tls",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2865,6 +2869,7 @@ dependencies = [
  "hyperdriver",
  "jaws",
  "jiff 1.0.3",
+ "oath-tls",
  "pin-project",
  "serde",
  "serde_json",
@@ -2874,6 +2879,14 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "oath-tls"
+version = "0.11.0"
+dependencies = [
+ "hyperdriver",
+ "rustls",
 ]
 
 [[package]]
@@ -2946,6 +2959,7 @@ dependencies = [
  "hyperdriver",
  "oath",
  "oath-redirect",
+ "oath-tls",
  "otool",
  "serde",
  "systemd-connector",
@@ -3172,6 +3186,7 @@ dependencies = [
  "minijinja",
  "oath",
  "oath-redirect",
+ "oath-tls",
  "otool",
  "rust-embed",
  "serde",
@@ -3197,6 +3212,7 @@ dependencies = [
  "hyproxy",
  "oath",
  "oath-testing",
+ "oath-tls",
  "otool",
  "serde",
  "tokio",

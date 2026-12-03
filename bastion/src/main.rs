@@ -7,6 +7,7 @@ use clap::Parser;
 
 #[tokio::main]
 async fn main() -> bastion::error::Result<()> {
+    oath_tls::install_default_provider();
     // Parse CLI arguments
     let cli = Cli::parse();
 

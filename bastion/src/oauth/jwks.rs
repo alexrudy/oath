@@ -27,8 +27,7 @@ impl Default for JwksFetcher {
 
 impl JwksFetcher {
     pub fn new() -> Self {
-        // Fine if another provider is already installed: it is used instead.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        oath_tls::install_default_provider();
         Self {
             client: Client::new_tcp_http(),
         }

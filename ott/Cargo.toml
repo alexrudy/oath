@@ -21,6 +21,7 @@ mime_guess.workspace = true
 minijinja.workspace = true
 oath = { workspace = true, features = ["tls-ring", "server"] }
 oath-redirect.workspace = true
+oath-tls.workspace = true
 otool.workspace = true
 rust-embed.workspace = true
 serde = { workspace = true, features = ["derive"] }

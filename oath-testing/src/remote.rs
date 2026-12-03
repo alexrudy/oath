@@ -45,6 +45,7 @@ impl std::fmt::Debug for Remote {
 impl Remote {
     /// Forward to the server at `addr`.
     pub fn new(addr: SocketAddr) -> Self {
+        oath_tls::install_default_provider();
         Self {
             addr,
             // The browser follows redirects, which may lead to hosts only it knows by name.

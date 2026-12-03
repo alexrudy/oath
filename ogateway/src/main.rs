@@ -55,6 +55,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    oath_tls::install_default_provider();
     let args = Cli::parse();
 
     let config = Config::load(args.config.as_deref())?;
