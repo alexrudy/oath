@@ -48,6 +48,10 @@
                         <label for="device" class="form-check-label">Device flow</label>
                         <div class="form-text">Let the client sign people in on devices without a browser. Only for clients you trust to show the person the code.</div>
                     </div>
+                    <div class="mb-3">
+                        <label for="service_scopes" class="form-label">Service scopes</label>
+                        <input type="text" class="form-control font-monospace" id="service_scopes" name="service_scopes" placeholder="read publish">
+                        <div class="form-text">Space-separated scopes the client may get for itself with the client credentials grant. Confidential clients only. Leave blank to forbid the grant. This cannot be changed later.</div>
                     </div>
 
                     <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Publisher Activity - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="card shadow">
+    <div class="card-body">
+        <h2 class="card-title mb-2">Publisher Activity</h2>
+        <p class="mb-1">Client: <a href="/clients/{{ client.client_id }}/">{{ client.name }}</a></p>
+        <p>Issuer: {{ publisher.issuer }}</p>
+
+        {% if exchanges %}
+        {% if total > exchanges|length %}
+        <p class="text-muted">Showing the newest {{ exchanges|length }} of {{ total }} exchanges.</p>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr><th>Time</th><th>Subject</th><th>Token ID</th><th>Address</th><th>Result</th></tr>
+                </thead>
+                <tbody>
+                    {% for exchange in exchanges %}
+                    <tr>
+                        <td>{{ exchange.issued_at }}</td>
+                        <td class="text-break">{{ exchange.presented.subject }}</td>
+                        <td class="text-break"><code>{{ exchange.jti }}</code></td>
+                        <td>{{ exchange.request.remote_ip or "unknown" }}</td>
+                        <td>
+                            {% if exchange.minted %}
+                            <span class="badge text-bg-success">token issued</span>
+                            {% else %}
+                            <span class="badge text-bg-secondary">no token</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted">No exchanges on record.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

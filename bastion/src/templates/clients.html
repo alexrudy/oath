@@ -15,14 +15,24 @@
                         {% for client in clients %}
                         <li class="list-group-item d-flex justify-content-between align-items-center">
                             <div>
-                                <h6>{{ client.name }}</h6>
+                                <h6>
+                                    {{ client.name }}
+                                    {% if client.client_secret %}
+                                    <span class="badge text-bg-secondary">confidential</span>
+                                    {% else %}
+                                    <span class="badge text-bg-info">public</span>
+                                    {% endif %}
+                                    {% if "bastion:admin:device" in client.capabilities %}
+                                    <span class="badge text-bg-success">device flow</span>
+                                    {% endif %}
+                                </h6>
                                 <p>ID: <kbd>{{ client.client_id }}</kbd></p>
                                 <p>Domains: {{ client.domains|join(", ") }}</p>
                                 <p><small class="text-muted">Registered {{ client.created_at }}</small></p>
                             </div>
                             <div>
                                 <a href="/clients/{{ client.client_id }}/" class="btn btn-sm btn-outline-secondary">Manage</a>
-                                <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/clients/{{ client.client_id }}">Revoke</button>
+                                <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/" hx-confirm="Delete this client? Its authorizations, tokens and trusted publishers go with it.">Delete</button>
                             </div>
                         </li>
                         {% endfor %}

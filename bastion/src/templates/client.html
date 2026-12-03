@@ -25,6 +25,7 @@
                                 <small class="text-muted">Registered {{ publisher.created_at }}</small>
                             </div>
                             <div>
+                                <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}/activity" class="btn btn-sm btn-outline-secondary">Activity</a>
                                 <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-sm btn-outline-secondary">Edit</a>
                                 <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens.">Delete</button>
                             </div>

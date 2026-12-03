@@ -89,6 +89,17 @@
                 <p class="text-muted">No authorized applications.</p>
                 {% endif %}
 
+                {% if user.admin and user.id != account.id %}
+                <hr>
+                <h5>Delete Account</h5>
+                <p class="text-muted">Removes the account with its passkeys, authorizations and API tokens. This cannot be undone.</p>
+                <form action="/account/{{ account.id }}/delete" method="post"
+                      onsubmit="return confirm('Delete this account? This cannot be undone.')">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-outline-danger">Delete account</button>
+                </form>
+                {% endif %}
+
                 {% if user.id == account.id %}
                 <hr>
                 <a href="/logout" class="btn btn-outline-secondary">Sign Out</a>

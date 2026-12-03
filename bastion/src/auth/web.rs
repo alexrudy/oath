@@ -21,6 +21,7 @@ use crate::auth::api_tokens;
 use crate::auth::middleware::{AdminUser, AuthenticatedUser, SignInMethod, StandardUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
+use crate::db::repos::Administered;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
@@ -572,6 +573,36 @@ pub async fn accounts_page(
     })
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeleteAccountForm {
+    csrf: String,
+}
+
+/// Delete another person's account, with its passkeys, authorizations and API tokens.
+#[tracing::instrument(skip_all)]
+pub async fn delete_account_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(account): Path<AccountId>,
+    Form(form): Form<DeleteAccountForm>,
+) -> Result<Redirect> {
+    csrf.verify(&form.csrf)?;
+    if account == user.id() {
+        return Err(Error::invalid_request("Can't delete current user"));
+    }
+
+    let outcome = state.db.accounts().remove(account).await?;
+    tracing::info!(admin_id = %user.id(), account_id = %account, ?outcome, "Deleting account");
+    match outcome {
+        // Already gone is what was asked for.
+        Administered::Done | Administered::NotFound => Ok(Redirect::to("/accounts")),
+        Administered::LastAdmin => Err(Error::invalid_request(
+            "there must be an active administrator",
+        )),
+    }
+}
+
 pub async fn new_passkey(
     State(state): State<AppState>,
     csrf: CsrfToken,
@@ -600,6 +631,9 @@ pub async fn new_passkey(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewAccountFormRequest {
     pub email: String,
+    /// A checkbox: present when ticked.
+    #[serde(default)]
+    pub admin: Option<String>,
     pub csrf: String,
 }
 
@@ -612,10 +646,13 @@ pub async fn registration_link_page(
 ) -> Result<Html<String>> {
     csrf.verify(&req.csrf)?;
 
-    let link = state
-        .registration_manager
-        .new_account(&state.db, &req.email)
-        .await?;
+    let manager = &state.registration_manager;
+    let link = if req.admin.is_some() {
+        tracing::info!(account_id = %user.id(), "Inviting an administrator");
+        manager.new_admin_account(&state.db, &req.email).await?
+    } else {
+        manager.new_account(&state.db, &req.email).await?
+    };
 
     state
         .mail_manager

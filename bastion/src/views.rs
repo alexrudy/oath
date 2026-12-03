@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
 
-use bastion_api::{ClaimRule, RegistrationLinkInfo};
+use bastion_api::{ClaimRule, RegistrationLinkInfo, TrustedTokenInfo};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::auth::tailscale::handlers::TailscaleLinkInfo;
@@ -319,6 +319,7 @@ impl View for RegisterClientView<'_> {
 #[derive(Debug, Serialize)]
 pub struct ClientView<'a> {
     pub client: &'a OAuthClient,
+    pub device_flow: bool,
     pub publishers: Vec<TrustedPublisher>,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -347,11 +348,29 @@ impl View for ClientsView<'_> {
 pub struct ClientSecretView<'a> {
     pub client_id: &'a str,
     pub client_secret: &'a str,
+    pub heading: &'static str,
     pub user: &'a AdminUser,
 }
 
 impl View for ClientSecretView<'_> {
     const TEMPLATE: &'static str = "client-secret.html";
+}
+
+/// The token exchanges a trusted publisher has handled (`publisher-activity.html`).
+#[derive(Debug, Serialize)]
+pub struct PublisherActivityView<'a> {
+    pub client: &'a OAuthClient,
+    pub publisher: &'a TrustedPublisher,
+    /// The newest exchanges, newest first.
+    pub exchanges: Vec<TrustedTokenInfo>,
+    /// How many exchanges are on record, which may be more than are listed.
+    pub total: usize,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for PublisherActivityView<'_> {
+    const TEMPLATE: &'static str = "publisher-activity.html";
 }
 
 pub const LIFETIME_PRINTER: jiff::fmt::friendly::SpanPrinter =

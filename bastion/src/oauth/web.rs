@@ -1,6 +1,6 @@
 //! HTML page and HTMX handlers for the consent page and OAuth client management
 use crate::models::PublisherId;
-use bastion_api::{ClaimRule, RegisterClientRequest};
+use bastion_api::{ClaimRule, RegisterClientRequest, TrustedTokenInfo};
 use secret::Secret;
 use std::time::Duration;
 
@@ -28,8 +28,8 @@ use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClientSecretView, ClientView, ClientsView, DeviceDoneView, DeviceRequestInfo,
-    DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER, PublisherFields,
-    RegisterClientView, RegisterPublisherView, ScopeInfo,
+    DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER,
+    PublisherActivityView, PublisherFields, RegisterClientView, RegisterPublisherView, ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -96,6 +96,7 @@ pub struct RegisterClientForm {
     name: String,
     confidential: bool,
     device: bool,
+    service_scopes: ScopeSet,
     csrf: Option<String>,
 }
 
@@ -106,6 +107,7 @@ impl RegisterClientForm {
         let mut name = None;
         let mut confidential = false;
         let mut device = false;
+        let mut service_scopes = ScopeSet::default();
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
@@ -120,6 +122,13 @@ impl RegisterClientForm {
                 }
                 // A checkbox sends `on` when checked and nothing when not.
                 "device" => device = matches!(value.as_str(), "on" | "true"),
+                "service_scopes" => {
+                    for scope in value.split_whitespace() {
+                        service_scopes.push(scope.parse().map_err(|error| {
+                            Error::invalid_request(format!("Invalid scope: {error}"))
+                        })?);
+                    }
+                }
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -133,6 +142,7 @@ impl RegisterClientForm {
             name: name.ok_or_else(|| missing_value("name"))?,
             confidential,
             device,
+            service_scopes,
             csrf,
         })
     }
@@ -145,7 +155,7 @@ impl From<RegisterClientForm> for RegisterClientRequest {
             domains: form.domains,
             name: form.name,
             confidential: form.confidential,
-            service_scopes: Default::default(),
+            service_scopes: form.service_scopes,
             capabilities: if form.device {
                 [Scope::BASTION_DEVICE].into_iter().collect()
             } else {
@@ -191,6 +201,7 @@ pub async fn register_client_form(
             let html = state.templates.view(&ClientSecretView {
                 client_id: &req.client_id,
                 client_secret: secret.as_ref(),
+                heading: "Client Registered",
                 user: &user,
             })?;
             Ok(html.into_response())
@@ -218,6 +229,7 @@ pub async fn client_page(
 
     let view = state.templates.view(&ClientView {
         client: &client,
+        device_flow: client.may_use_device_flow(),
         publishers,
         user: &user,
         page: "client",
@@ -225,6 +237,79 @@ pub async fn client_page(
     })?;
 
     Ok(view.into_response())
+}
+
+// ============================================================================
+// Change Client Endpoints
+// ============================================================================
+
+/// The form which allows or forbids a client to issue device codes.
+#[derive(Debug, Deserialize)]
+pub struct DeviceFlowForm {
+    allowed: bool,
+    csrf: String,
+}
+
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn set_device_flow_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+    Form(form): Form<DeviceFlowForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    tracing::info!(account_id = %user.id(), %client_id, allowed = form.allowed,
+        "Setting device flow");
+    if !state
+        .oauth_manager
+        .set_device_flow(&state.db, &client_id, form.allowed)
+        .await?
+    {
+        return client_not_found(&state, &user, "No such client.".into());
+    }
+
+    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
+}
+
+/// A form which carries nothing but its CSRF token.
+#[derive(Debug, Deserialize)]
+pub struct ConfirmForm {
+    csrf: String,
+}
+
+/// Replace a confidential client's secret, and show the new one once.
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn rotate_secret_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+    Form(form): Form<ConfirmForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+        return Ok(response);
+    }
+
+    tracing::info!(account_id = %user.id(), %client_id, "Rotating client secret");
+    let Some(secret) = state
+        .oauth_manager
+        .rotate_secret(&state.db, &client_id)
+        .await?
+    else {
+        return Err(Error::invalid_request("a public client has no secret"));
+    };
+
+    let html = state.templates.view(&ClientSecretView {
+        client_id: &client_id,
+        client_secret: secret.as_ref(),
+        heading: "Secret Rotated",
+        user: &user,
+    })?;
+    Ok(html.into_response())
 }
 
 // ============================================================================
@@ -563,6 +648,40 @@ pub async fn edit_publisher_form(
     state.db.trusted_publishers().store(&updated).await?;
 
     Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
+}
+
+/// The most exchanges the activity page lists.
+const ACTIVITY_LIMIT: usize = 100;
+
+/// Page listing the token exchanges a trusted publisher has handled, newest first
+pub async fn publisher_activity_page(
+    State(state): State<AppState>,
+    user: AdminUser,
+    Path((client_id, publisher_id)): Path<(String, String)>,
+) -> Result<Response> {
+    let client = match client_or_not_found(&state, &user, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    let Some(publisher) = publisher_of_client(&state, &client_id, &publisher_id).await? else {
+        return publisher_not_found(&state, &user);
+    };
+
+    let mut tokens = state.db.trusted_tokens().list(publisher.id).await?;
+    tokens.sort_by_key(|token| std::cmp::Reverse(token.issued_at));
+    let total = tokens.len();
+    tokens.truncate(ACTIVITY_LIMIT);
+
+    let html = state.templates.view(&PublisherActivityView {
+        client: &client,
+        publisher: &publisher,
+        exchanges: tokens.into_iter().map(TrustedTokenInfo::from).collect(),
+        total,
+        user: &user,
+        page: "client",
+    })?;
+
+    Ok(html.into_response())
 }
 
 /// HTMX handler to delete a trusted publisher

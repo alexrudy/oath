@@ -9,6 +9,7 @@
 mod support;
 
 mod account;
+mod admin_ui;
 mod api_client;
 mod api_tokens;
 mod auth;

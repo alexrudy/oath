@@ -18,7 +18,8 @@ use crate::server::AppState;
 use super::{
     api, authorize_page, authorize_post, client_page, clients_page, device_page, device_post,
     edit_publisher, edit_publisher_form, handlers, hx_delete_publisher, hx_revoke_client, metadata,
-    register_client_form, register_client_page, register_publisher, register_publisher_form,
+    publisher_activity_page, register_client_form, register_client_page, register_publisher,
+    register_publisher_form, rotate_secret_form, set_device_flow_form,
 };
 
 /// Create the OAuth API router
@@ -71,6 +72,12 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         .route(
             "/clients/register",
             get(register_client_page).post(register_client_form),
+        )
+        .route("/clients/{client_id}/device", post(set_device_flow_form))
+        .route("/clients/{client_id}/secret", post(rotate_secret_form))
+        .route(
+            "/clients/{client_id}/publishers/{publisher_id}/activity",
+            get(publisher_activity_page),
         )
         // HTMX interactive endpoints
         .route(

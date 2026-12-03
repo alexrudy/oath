@@ -10,3 +10,45 @@
     </p>
     <p><small class="text-muted">Registered {{ client.created_at }}</small></p>
 </div>
+
+<div class="mb-4">
+    <h5>Device Flow</h5>
+    <p class="mb-2">
+        {% if device_flow %}
+        <span class="badge text-bg-success">allowed</span>
+        This client may sign people in on devices without a browser.
+        {% else %}
+        <span class="badge text-bg-secondary">not allowed</span>
+        This client may not issue device codes.
+        {% endif %}
+    </p>
+    <form action="/clients/{{ client.client_id }}/device" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}" />
+        {% if device_flow %}
+        <input type="hidden" name="allowed" value="false" />
+        <button type="submit" class="btn btn-sm btn-outline-warning">Forbid device flow</button>
+        {% else %}
+        <input type="hidden" name="allowed" value="true" />
+        <div class="form-text mb-2">Only allow this for clients you trust to show the person the code.</div>
+        <button type="submit" class="btn btn-sm btn-outline-primary">Allow device flow</button>
+        {% endif %}
+    </form>
+</div>
+
+{% if client.client_secret %}
+<div class="mb-4">
+    <h5>Client Credentials</h5>
+    <p class="mb-2">
+        {% if client.service_scopes %}
+        Service scopes: <kbd>{{ client.service_scopes }}</kbd>
+        {% else %}
+        No service scopes: this client may not use the client credentials grant.
+        {% endif %}
+    </p>
+    <form action="/clients/{{ client.client_id }}/secret" method="post"
+          onsubmit="return confirm('Rotate the secret? The current secret stops working immediately.')">
+        <input type="hidden" name="csrf" value="{{ csrf }}" />
+        <button type="submit" class="btn btn-sm btn-outline-warning">Rotate secret</button>
+    </form>
+</div>
+{% endif %}

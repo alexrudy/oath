@@ -572,3 +572,28 @@ impl TestApp {
             .unwrap()
     }
 }
+
+#[tokio::test]
+async fn an_administrator_can_read_a_publishers_activity() {
+    let (app, issuer) = app().await;
+    let token = issuer.token(AUDIENCE, "seen-in-activity");
+    let (status, body) = exchange(&app, &Exchange::new(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    app.seed_account("admin@example.com", "pw-12345678", true)
+        .await;
+    app.login("admin@example.com", "pw-12345678").await;
+    let publisher = &app.publishers("pkg").await[0];
+
+    let page = app
+        .server
+        .get(&format!(
+            "/clients/pkg/publishers/{}/activity",
+            publisher.id
+        ))
+        .await;
+    assert_eq!(page.status_code(), StatusCode::OK);
+    let text = page.text();
+    assert!(text.contains("seen-in-activity"), "{text}");
+    assert!(text.contains("token issued"), "{text}");
+}
