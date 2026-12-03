@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+#[cfg(any(test, feature = "testing"))]
 use std::time::Duration;
 
 use jiff::Timestamp;
