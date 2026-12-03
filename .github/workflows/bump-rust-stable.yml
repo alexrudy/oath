@@ -53,6 +53,7 @@ jobs:
             exit 0
           fi
           perl -pi -e "s/channel = \"\Q$current\E\"/channel = \"$latest\"/" rust-toolchain.toml
+          perl -pi -e "s/^rust-version = .*/rust-version = \"$latest\"/" Cargo.toml
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
@@ -104,7 +105,7 @@ jobs:
           git commit -m "Bump pinned stable Rust to $latest"
           git push origin "$branch"
 
-          body="Automated bump of the pinned stable Rust toolchain in \`rust-toolchain.toml\`, with \`cargo clippy --fix\` and \`cargo fmt\` applied against the new toolchain."$'\n\n'"If any lints could not be auto-fixed, CI on this PR will show the remaining failures for manual follow-up."
+          body="Automated bump of the pinned stable Rust toolchain in \`rust-toolchain.toml\` and the matching \`rust-version\` in \`Cargo.toml\`, with \`cargo clippy --fix\` and \`cargo fmt\` applied against the new toolchain."$'\n\n'"If any lints could not be auto-fixed, CI on this PR will show the remaining failures for manual follow-up."
 
           gh pr create \
             --base main \

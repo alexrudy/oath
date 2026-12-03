@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       stable: ${{ steps.stable.outputs.version }}
-      msrv: ${{ steps.msrv.outputs.version }}
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -28,14 +27,15 @@ jobs:
           version=$(awk -F'"' '/^channel/{print $2}' rust-toolchain.toml)
           echo "Pinned stable: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Read MSRV
-        id: msrv
+      - name: Check that rust-version matches the pinned toolchain
         run: |
           set -euo pipefail
-          version=$(awk -F'"' '/^rust-version/{print $2}' Cargo.toml)
-          echo "MSRV: $version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
+          msrv=$(awk -F'"' '/^rust-version/{print $2}' Cargo.toml)
+          pinned="${{ steps.stable.outputs.version }}"
+          if [ "$msrv" != "$pinned" ]; then
+            echo "::error::rust-version in Cargo.toml ($msrv) does not match the channel in rust-toolchain.toml ($pinned)"
+            exit 1
+          fi
 
   build:
     name: Build
@@ -46,7 +46,6 @@ jobs:
         target:
           - x86_64-unknown-linux-gnu
         toolchain:
-          - "${{ needs.versions.outputs.msrv }}"
           - "${{ needs.versions.outputs.stable }}"
     steps:
       - name: Checkout sources

@@ -1,6 +1,5 @@
 #!/usr/bin/env just --justfile
 
-msrv := `awk -F'"' '/^rust-version/{print $2}' Cargo.toml`
 pinned-stable := `awk -F'"' '/^channel/{print $2}' rust-toolchain.toml`
 rust := env("RUSTUP_TOOLCHAIN", pinned-stable)
 
@@ -11,7 +10,7 @@ rust := env("RUSTUP_TOOLCHAIN", pinned-stable)
 features := "oath/server,oath/json-file-user-store"
 
 # Run all checks
-all: fmt check-all deny clippy examples docs test msrv
+all: fmt check-all deny clippy examples docs test
     @echo "All checks passed 🍻"
 
 lint: fmt clippy
@@ -46,11 +45,6 @@ docs:
 # Build and read documentation
 read: docs
     cargo +{{ rust }} doc --all-features --document-private-items --no-deps --open
-
-# Check support for MSRV
-msrv:
-    cargo +{{ msrv }} check --target-dir target/msrv/ --all-targets --all-features
-    cargo +{{ msrv }} doc --target-dir target/msrv/ --all-features --no-deps
 
 # Run Bastion and ott as real processes for a browser demo (Ctrl-C stops both). See oath-e2e.
 e2e:
