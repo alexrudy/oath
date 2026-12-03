@@ -84,6 +84,9 @@ webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"
 webauthn-rs-proto.workspace = true
 zeroize.workspace = true
 
+[build-dependencies]
+vergen-gitcl.workspace = true
+
 [dev-dependencies]
 axum-test.workspace = true
 bastion-api = { workspace = true, features = ["client"] }

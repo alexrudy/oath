@@ -45,7 +45,7 @@ impl ServerCommand {
         }
         config.server.systemd |= self.systemd;
 
-        tracing::info!("Starting Bastion OAuth2 server");
+        tracing::info!(version = super::VERSION, "Starting Bastion OAuth2 server");
 
         crate::server::start_server(config, database).await
     }

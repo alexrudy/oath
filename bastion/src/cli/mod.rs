@@ -13,9 +13,14 @@ pub mod token;
 
 use clap::{Parser, Subcommand};
 
+/// The package version and the git commit it was built from.
+///
+/// Uncommitted changes are not reflected in the commit hash.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
+
 /// Bastion OAuth2 Provider
 #[derive(Debug, Parser)]
-#[command(name = "bastion")]
+#[command(name = "bastion", version = VERSION)]
 #[command(about = "Private OAuth2 provider with passkey authentication", long_about = None)]
 pub struct Cli {
     /// Path to configuration file
