@@ -63,10 +63,16 @@ jobs:
       - name: Run cargo build
         run: cargo build --release --target ${{ matrix.target }} --workspace --exclude oath-interop
 
-  bastion:
-    name: Build bastion for publishing
+  artifact:
+    name: Build binary for publishing
     runs-on: ubuntu-latest
     needs: versions
+    strategy:
+        matrix:
+          binary:
+            - otunnel
+            - ogateway
+            - bastion
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -80,12 +86,12 @@ jobs:
           key: ${{ needs.versions.outputs.stable }}-x86_64-unknown-linux-gnu
       # Built alone, so that no other workspace member adds features to it.
       - name: Run cargo build
-        run: cargo build --release --target x86_64-unknown-linux-gnu -p bastion --bin bastion
+        run: cargo build --release --target x86_64-unknown-linux-gnu -p ${{ matrix.binary }} --bin ${{ matrix.binary }}
       - name: Save the binary
         uses: actions/upload-artifact@v7
         with:
-          name: bastion-x86_64-unknown-linux-gnu
-          path: target/x86_64-unknown-linux-gnu/release/bastion
+          name: ${{ matrix.binary }}-x86_64-unknown-linux-gnu
+          path: target/x86_64-unknown-linux-gnu/release/${{ matrix.binary }}
           if-no-files-found: error
           retention-days: 1
 
@@ -178,24 +184,30 @@ jobs:
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    needs: [versions, build, bastion, test, check, lints]
+    needs: [versions, build, artifact, test, check, lints]
+    strategy:
+      matrix:
+          binary:
+              - bastion
+              - ogateway
+              - otunnel
     # Lets the job ask GitHub for an OIDC token, which it trades with Bastion.
     permissions:
       id-token: write
     steps:
-      - name: Fetch the bastion binary
+      - name: Fetch the ${{ matrix.binary }} binary
         uses: actions/download-artifact@v8
         with:
-          name: bastion-x86_64-unknown-linux-gnu
+          name: ${{ matrix.binary }}-x86_64-unknown-linux-gnu
           path: dist
       # Artifacts don't keep the executable bit.
-      - run: chmod +x dist/bastion
+      - run: chmod +x dist/${{ matrix.binary }}
       - uses: alexrudy/bintainer-publisher@main
         with:
           bintainer-url: https://bin.alexrudy.net
           bastion-url: https://bastion.alexrudy.net
           client-id: bintainer-ci
           platform: x86_64-unknown-linux-gnu
-          package: bastion
+          package: ${{ matrix.binary }}
           binaries: |
-            dist/bastion
+            dist/${{ matrix.binary }}
