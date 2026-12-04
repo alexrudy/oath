@@ -681,10 +681,21 @@ async fn the_account_page_creates_and_revokes_tokens() {
     assert_status(&refused, StatusCode::FORBIDDEN);
     assert!(!fx.revoked(info.id).await);
 
+    // They do see it on the owner's page, may not add to it, and may revoke it.
+    let theirs = fx.session(fx.other.id, SignedDuration::ZERO);
+    let page = fx
+        .server
+        .get(&format!("/account/{}", fx.admin.id))
+        .add_cookie(theirs.clone())
+        .await
+        .text();
+    assert!(page.contains(&format!("{}/revoke", info.id)), "{page}");
+    assert!(!page.contains("Create API token"), "{page}");
+
     let revoked = fx
         .server
         .post(&format!("{path}/{}/revoke", info.id))
-        .add_cookie(cookie)
+        .add_cookie(theirs)
         .form(&[("csrf", &csrf)])
         .await;
     assert_status(&revoked, StatusCode::SEE_OTHER);

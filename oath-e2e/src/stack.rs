@@ -239,10 +239,16 @@ impl Stack {
             service_scopes: Default::default(),
             capabilities: Default::default(),
         };
-        let registered = api
-            .put_client(CLIENT_ID, &client)
-            .await
-            .wrap_err("registering the client")?;
+        let registered = match api.put_client(CLIENT_ID, &client).await {
+            Ok(registered) => registered,
+            // The database was kept, and the client was changed since (on Bastion's pages,
+            // say). Keep the changes: that is what they were made to try.
+            Err(error) if error.status() == Some(StatusCode::CONFLICT) => {
+                step("The client was changed in an earlier run, so keeping it as it is");
+                PutClient::Existed
+            }
+            Err(error) => return Err(error).wrap_err("registering the client"),
+        };
         let secret = match registered {
             PutClient::Created {
                 secret: Some(secret),

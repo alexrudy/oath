@@ -84,7 +84,7 @@ server, set its own variable, such as `OTT_TRACING__FILE__FILTER=trace`; that be
 default in the file. Anything the servers print outside tracing, such as a panic, goes to
 `bastion.stderr` and `ott.stderr`. When a run fails, the tail of all four is printed.
 
-Everything lives under `target/e2e/` and is recreated on each run, except for the Bastion database. If `bastion.db` is there, it is kept, so accounts and passkeys survive between runs, and the demo client gets a new secret. Delete `bastion.db*` to start fresh.
+Everything lives under `target/e2e/` and is recreated on each run, except for the Bastion database. If `bastion.db` is there, it is kept, so accounts and passkeys survive between runs, and the demo client gets a new secret. Changes made to that client are kept too, so if you changed its redirect domains, signing in through ott may fail. Delete `bastion.db*` to start fresh.
 
 ## Options
 

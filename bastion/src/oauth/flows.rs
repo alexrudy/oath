@@ -399,18 +399,7 @@ impl OAuth2Manager {
             )));
         }
 
-        // The client credentials grant has no person to consent, so what it may get is
-        // only ever what an administrator allowed here, and never an administrative scope.
-        if let Some(reserved) = service_scopes.reserved() {
-            return Err(Error::invalid_request(format!(
-                "service_scopes cannot include the reserved scope '{reserved}'"
-            )));
-        }
-        if !service_scopes.is_empty() && !confidential {
-            return Err(Error::invalid_request(
-                "service_scopes need a confidential client: a public client has no secret to prove who it is",
-            ));
-        }
+        check_service_scopes(&service_scopes, confidential)?;
 
         // Only the capabilities Bastion defines mean anything, and a typo must not pass for
         // one.
@@ -567,6 +556,45 @@ impl OAuth2Manager {
             .update_capabilities(client_id, &capabilities)
             .await?;
         // The change must apply now, not when the cache entry ages out.
+        self.clients.invalidate(client_id).await;
+        Ok(true)
+    }
+
+    /// Change a registered client's name, redirect domains and service scopes, held to
+    /// the same rules as registration. Returns whether the client exists.
+    ///
+    /// Its id, type, secret and users' authorizations are kept. Tokens already issued
+    /// keep their scopes until they expire.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
+    pub async fn update_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domains: &[String],
+        name: &str,
+        service_scopes: ScopeSet,
+    ) -> Result<bool> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(false);
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::invalid_request("a client needs a name"));
+        }
+        let redirect_domains = clean_domains(redirect_domains)?;
+        check_service_scopes(&service_scopes, client.is_confidential())?;
+
+        tracing::info!(
+            old_domains = ?client.domains,
+            new_domains = ?redirect_domains,
+            old_service_scopes = %client.service_scopes,
+            new_service_scopes = %service_scopes,
+            "Updating client"
+        );
+        db.clients()
+            .update_settings(client_id, &redirect_domains, name, &service_scopes)
+            .await?;
+        // A removed domain or scope must stop working now, not when the entry ages out.
         self.clients.invalidate(client_id).await;
         Ok(true)
     }
@@ -914,6 +942,22 @@ impl OAuth2Manager {
             .build()
             .into())
     }
+}
+
+/// The client credentials grant has no person to consent, so what it may get is only
+/// ever what an administrator allowed, and never an administrative scope.
+fn check_service_scopes(service_scopes: &ScopeSet, confidential: bool) -> Result<()> {
+    if let Some(reserved) = service_scopes.reserved() {
+        return Err(Error::invalid_request(format!(
+            "service_scopes cannot include the reserved scope '{reserved}'"
+        )));
+    }
+    if !service_scopes.is_empty() && !confidential {
+        return Err(Error::invalid_request(
+            "service_scopes need a confidential client: a public client has no secret to prove who it is",
+        ));
+    }
+    Ok(())
 }
 
 fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
@@ -1596,7 +1640,7 @@ mod tests {
         assert!(client.verify_secret(secret.as_ref()), "the secret is kept");
     }
 
-    /// To change a client, delete it and register it again. The new one must be
+    /// A client registered again after being deleted must be
     /// seen at once, not the deleted one from the cache.
     #[tokio::test]
     async fn test_a_deleted_client_can_be_registered_again_immediately() {

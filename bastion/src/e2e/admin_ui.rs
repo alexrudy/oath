@@ -133,3 +133,105 @@ async fn the_new_actions_are_for_administrators() {
     }
     assert!(app.state.db.accounts().exists(other.id).await.unwrap());
 }
+
+#[tokio::test]
+async fn an_administrator_can_edit_a_client() {
+    let app = admin_with_client().await;
+    let before = app.state.db.clients().get("app").await.unwrap().unwrap();
+    // Prime the cache the token and authorization endpoints read.
+    app.state
+        .oauth_manager
+        .client(&app.state.db, "app")
+        .await
+        .unwrap();
+
+    let page = app.server.get("/clients/app/edit").await.text();
+    assert!(page.contains(r#"value="app.example.com""#), "{page}");
+    assert!(page.contains(r#"value="read publish""#), "{page}");
+
+    let saved = app
+        .server
+        .post("/clients/app/edit")
+        .form(&[
+            ("name", "Renamed"),
+            ("domain", "new.example.com"),
+            ("domain", "other.example.com"),
+            ("service_scopes", "read"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+
+    let client = app
+        .state
+        .oauth_manager
+        .client(&app.state.db, "app")
+        .await
+        .unwrap();
+    assert_eq!(client.name, "Renamed");
+    assert_eq!(client.domains, ["new.example.com", "other.example.com"]);
+    assert_eq!(client.service_scopes.to_string(), "read");
+    assert_eq!(
+        client.client_secret.unwrap().as_phc().to_string(),
+        before.client_secret.unwrap().as_phc().to_string()
+    );
+}
+
+#[tokio::test]
+async fn a_refused_edit_changes_nothing_and_is_shown_back() {
+    let app = admin_with_client().await;
+
+    for (name, domain, scopes, reason) in [
+        (" ", "new.example.com", "", "needs a name"),
+        ("New", "", "", "at least one redirect domain"),
+        ("New", "not a domain", "", "invalid redirect domain"),
+        (
+            "New",
+            "new.example.com",
+            "bastion:admin:clients",
+            "reserved scope",
+        ),
+    ] {
+        let refused = app
+            .server
+            .post("/clients/app/edit")
+            .form(&[
+                ("name", name),
+                ("domain", domain),
+                ("service_scopes", scopes),
+                ("csrf", &app.csrf()),
+            ])
+            .await;
+        assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST, "{reason}");
+        let text = refused.text();
+        assert!(text.contains(reason), "{reason}: {text}");
+
+        let client = app.state.db.clients().get("app").await.unwrap().unwrap();
+        assert_eq!(client.name, "An app");
+        assert_eq!(client.domains, ["app.example.com"]);
+        assert_eq!(client.service_scopes.to_string(), "read publish");
+    }
+}
+
+#[tokio::test]
+async fn editing_a_client_is_for_administrators() {
+    let mut app = admin_with_client().await;
+    app.seed_account("user@example.com", PASSWORD, false).await;
+    app.server.clear_cookies();
+    app.login("user@example.com", PASSWORD).await;
+
+    let page = app.server.get("/clients/app/edit").await;
+    assert_eq!(page.status_code(), StatusCode::FORBIDDEN);
+    let saved = app
+        .server
+        .post("/clients/app/edit")
+        .form(&[
+            ("name", "Mine"),
+            ("domain", "evil.example.com"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::FORBIDDEN);
+    let client = app.state.db.clients().get("app").await.unwrap().unwrap();
+    assert_eq!(client.domains, ["app.example.com"]);
+}

@@ -118,7 +118,8 @@ bastion api-token revoke ID
 | `DELETE /api/api-tokens/current` | Any API token | A token revokes itself, whatever its scope. `204` |
 
 The web UI gets a token section on the administrator's own account page, with the usual CSRF
-protection.
+protection. Another administrator sees the account's tokens on its page and may revoke them, but
+not create one.
 
 ## Storage
 

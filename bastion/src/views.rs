@@ -153,10 +153,12 @@ pub struct TailscaleSection {
     pub can_link: bool,
 }
 
-/// The API tokens part of an administrator's own account page
+/// The API tokens part of an account page, as an administrator sees it
 /// (`api-tokens-section.html`).
 #[derive(Debug, Serialize)]
 pub struct ApiTokensSection {
+    /// Whether these are the signed-in administrator's own, who alone may add to them.
+    pub own: bool,
     /// The tokens which still work.
     pub tokens: Vec<ApiTokenInfo>,
     pub enabled: bool,
@@ -328,6 +330,40 @@ pub struct ClientView<'a> {
 
 impl View for ClientView<'_> {
     const TEMPLATE: &'static str = "client.html";
+}
+
+/// The editable fields of a client, as the form shows them.
+#[derive(Debug, Serialize)]
+pub struct ClientFields {
+    pub name: String,
+    pub domains: Vec<String>,
+    /// Space-separated.
+    pub service_scopes: String,
+}
+
+impl From<&OAuthClient> for ClientFields {
+    fn from(client: &OAuthClient) -> Self {
+        Self {
+            name: client.name.clone(),
+            domains: client.domains.clone(),
+            service_scopes: client.service_scopes.to_string(),
+        }
+    }
+}
+
+/// Client edit form (`edit-client.html`).
+#[derive(Debug, Serialize)]
+pub struct EditClientView<'a> {
+    pub client: &'a OAuthClient,
+    pub fields: ClientFields,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for EditClientView<'_> {
+    const TEMPLATE: &'static str = "edit-client.html";
 }
 
 /// OAuth client listing page (`clients.html`).

@@ -490,9 +490,9 @@ pub async fn account_page(
         .list_authorizations(&state.db, account.id)
         .await?;
 
-    // An administrator's API tokens are theirs alone to manage here.
-    let api_tokens = if user.admin && user.id == account.id {
-        api_tokens_section(&state, &user).await?
+    // Administrators see and revoke any account's API tokens. Only its owner adds one.
+    let api_tokens = if user.admin {
+        api_tokens_section(&state, &user, account.id).await?
     } else {
         None
     };
@@ -534,22 +534,25 @@ async fn tailscale_section(
     }))
 }
 
-/// What an administrator's account page says of their API tokens. Nothing if the server
-/// has them turned off and the account has none left.
+/// What an account page says of its API tokens. Nothing if the account has none left,
+/// unless it is the viewer's own and they could make one.
 async fn api_tokens_section(
     state: &AppState,
     user: &AuthenticatedUser,
+    account: AccountId,
 ) -> Result<Option<ApiTokensSection>> {
+    let own = user.id == account;
     let config = &state.config.api_tokens;
     let now = state.db.clock().now();
-    let mut tokens = state.db.api_tokens().list_for(user.id).await?;
+    let mut tokens = state.db.api_tokens().list_for(account).await?;
     tokens.retain(|token| token.revoked_at.is_none() && now < token.expires_at);
-    if !config.enabled && tokens.is_empty() {
+    if tokens.is_empty() && !(own && config.enabled) {
         return Ok(None);
     }
 
     let format = |ttl| humantime::format_duration(ttl).to_string();
     Ok(Some(ApiTokensSection {
+        own,
         tokens,
         enabled: config.enabled,
         signed_in_recently: user.signed_in_recently(state.db.clock().now()),

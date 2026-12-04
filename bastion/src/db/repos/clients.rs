@@ -47,10 +47,10 @@ impl<'a> Clients<'a> {
     /// Register the client, unless one with this id is already registered.
     /// Returns whether it was registered.
     ///
-    /// A client's id is its identity, so it is never replaced: replacing it would
-    /// hand whoever registers over it the secret and redirect domain of a client
-    /// that users have authorized and that publishers mint tokens for. To change a
-    /// client, delete it and register it again.
+    /// A client's id is its identity, so registration never replaces it: replacing it
+    /// would hand whoever registers over it the secret and redirect domain of a client
+    /// that users have authorized and that publishers mint tokens for. Changing a
+    /// registered client is a separate act: see [`Clients::update_settings`].
     pub async fn create(&self, client: &OAuthClient) -> Result<bool> {
         if self.get(&client.client_id).await?.is_some() {
             return Ok(false);
@@ -85,6 +85,24 @@ impl<'a> Clients<'a> {
                 }
             }
         }
+    }
+
+    /// Replace the client's name, redirect domains and service scopes.
+    pub async fn update_settings(
+        &self,
+        client_id: &str,
+        domains: &[String],
+        name: &str,
+        service_scopes: &oath_types::ScopeSet,
+    ) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::update_by_client_id(client_id)
+            .domain(domains.join(" "))
+            .name(name)
+            .service_scopes(service_scopes.to_string())
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
     }
 
     /// Replace what the client may do besides the authorization code flow.

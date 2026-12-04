@@ -2,7 +2,7 @@
 
 <div class="mb-4">
     <h5>API tokens</h5>
-    <p class="text-muted">Credentials for scripts which administer {{ site.name }} as you.</p>
+    <p class="text-muted">Credentials for scripts which administer {{ site.name }} as {% if api_tokens.own %}you{% else %}{{ account.email }}{% endif %}.</p>
 
     {% if api_tokens.tokens %}
     <ul class="list-group mb-3">
@@ -16,7 +16,8 @@
                     {% if token.last_used_at %}Last used {{ token.last_used_at }}.{% else %}Never used.{% endif %}
                 </small>
             </div>
-            <form action="/account/{{ account.id }}/api-tokens/{{ token.id }}/revoke" method="post">
+            <form action="/account/{{ account.id }}/api-tokens/{{ token.id }}/revoke" method="post"
+                  onsubmit="return confirm('Revoke this token? Scripts which use it stop working.')">
                 <input type="hidden" name="csrf" value="{{ csrf }}" />
                 <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
             </form>
@@ -27,6 +28,7 @@
     <p class="text-muted">No API tokens.</p>
     {% endif %}
 
+    {% if api_tokens.own %}
     {% if not api_tokens.enabled %}
     <p class="text-muted">API tokens are turned off on this server.</p>
     {% elif not api_tokens.signed_in_recently %}
@@ -54,5 +56,6 @@
         </div>
         <button type="submit" class="btn btn-outline-secondary">Create API token</button>
     </form>
+    {% endif %}
     {% endif %}
 </div>

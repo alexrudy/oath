@@ -161,7 +161,7 @@ pub struct CreateApiTokenForm {
     csrf: String,
 }
 
-/// An account page's API tokens are only ever the signed-in administrator's own.
+/// A token is only ever created by the administrator it will act as.
 fn own_account(user: &AuthenticatedUser, segment: &str) -> Result<AccountId> {
     let account = user.manage(segment)?.id();
     if account != user.id {
@@ -212,7 +212,8 @@ pub struct RevokeApiTokenForm {
     csrf: String,
 }
 
-/// Revoke one of the signed-in administrator's own tokens from the account page.
+/// Revoke one of an account's tokens from its page. Any administrator may, as with
+/// `DELETE /api/api-tokens/{id}`.
 pub async fn revoke_api_token_page(
     State(state): State<AppState>,
     admin: AdminUser,
@@ -221,14 +222,14 @@ pub async fn revoke_api_token_page(
     Form(form): Form<RevokeApiTokenForm>,
 ) -> Result<Redirect> {
     csrf.verify(&form.csrf)?;
-    let account = own_account(&admin.user, &account)?;
+    let account = admin.user.manage(&account)?.id();
 
     let tokens = state.db.api_tokens().list_for(account).await?;
     if !tokens.iter().any(|token| token.id == id) {
         return Err(Error::forbidden());
     }
     state.db.api_tokens().revoke(id).await?;
-    tracing::info!(token = %id, %account, "Revoked an API token");
+    tracing::info!(token = %id, %account, admin_id = %admin.id(), "Revoked an API token");
 
-    Ok(Redirect::to("/account/@me"))
+    Ok(Redirect::to(&format!("/account/{account}")))
 }

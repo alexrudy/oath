@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
-use crate::error::{Error, Result};
+use crate::error::{CommonError, Error, Result};
 use crate::models::OAuthClient;
 use crate::models::TrustedPublisher;
 use crate::models::device::display_user_code;
@@ -27,9 +27,10 @@ use crate::oauth::trust::PublisherValues;
 use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
 use crate::views::{
-    AuthorizeView, ClientSecretView, ClientView, ClientsView, DeviceDoneView, DeviceRequestInfo,
-    DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER,
-    PublisherActivityView, PublisherFields, RegisterClientView, RegisterPublisherView, ScopeInfo,
+    AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
+    DeviceRequestInfo, DeviceView, EditClientView, EditPublisherView, ErrorView, LIFETIME_PARSER,
+    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, RegisterClientView,
+    RegisterPublisherView, ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -122,13 +123,7 @@ impl RegisterClientForm {
                 }
                 // A checkbox sends `on` when checked and nothing when not.
                 "device" => device = matches!(value.as_str(), "on" | "true"),
-                "service_scopes" => {
-                    for scope in value.split_whitespace() {
-                        service_scopes.push(scope.parse().map_err(|error| {
-                            Error::invalid_request(format!("Invalid scope: {error}"))
-                        })?);
-                    }
-                }
+                "service_scopes" => service_scopes = parse_scopes(&value)?,
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -146,6 +141,19 @@ impl RegisterClientForm {
             csrf,
         })
     }
+}
+
+/// Space-separated scopes, as a text input holds them.
+fn parse_scopes(value: &str) -> Result<ScopeSet> {
+    let mut scopes = ScopeSet::default();
+    for scope in value.split_whitespace() {
+        scopes.push(
+            scope
+                .parse()
+                .map_err(|error| Error::invalid_request(format!("Invalid scope: {error}")))?,
+        );
+    }
+    Ok(scopes)
 }
 
 impl From<RegisterClientForm> for RegisterClientRequest {
@@ -310,6 +318,115 @@ pub async fn rotate_secret_form(
         user: &user,
     })?;
     Ok(html.into_response())
+}
+
+/// The client edit form. Read from the raw body because `domain` repeats.
+#[derive(Debug)]
+struct EditClientForm {
+    fields: ClientFields,
+    csrf: String,
+}
+
+impl EditClientForm {
+    fn parse(source: &[u8]) -> Result<Self> {
+        let mut name = None;
+        let mut domains = Vec::new();
+        let mut service_scopes = String::new();
+        let mut csrf = None;
+
+        for (key, value) in form_urlencoded::parse(source).into_owned() {
+            match key.as_str() {
+                "name" => name = Some(value),
+                "domain" => domains.push(value.trim().to_string()),
+                "service_scopes" => service_scopes = value,
+                "csrf" => csrf = Some(value),
+                _ => {}
+            }
+        }
+        domains.retain(|domain| !domain.is_empty());
+
+        Ok(Self {
+            fields: ClientFields {
+                name: name.ok_or_else(|| missing_value("name"))?,
+                domains,
+                service_scopes,
+            },
+            csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
+        })
+    }
+}
+
+/// Page for editing a client
+pub async fn edit_client(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    // Read the stored client: a form filled from a stale cache would write it back.
+    let Some(client) = state.db.clients().get(&client_id).await? else {
+        return client_not_found(&state, &user, "No such client.".into());
+    };
+
+    let html = state.templates.view(&EditClientView {
+        client: &client,
+        fields: ClientFields::from(&client),
+        error: None,
+        csrf: csrf.generate(),
+        user: &user,
+        page: "client",
+    })?;
+    Ok(html.into_response())
+}
+
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn edit_client_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+    form: Bytes,
+) -> Result<Response> {
+    let form = EditClientForm::parse(&form)?;
+    csrf.verify(&form.csrf)?;
+    let Some(client) = state.db.clients().get(&client_id).await? else {
+        return client_not_found(&state, &user, "No such client.".into());
+    };
+
+    tracing::info!(account_id = %user.id(), %client_id, "Editing client");
+    let outcome = match parse_scopes(&form.fields.service_scopes) {
+        Ok(scopes) => {
+            state
+                .oauth_manager
+                .update_client(
+                    &state.db,
+                    &client_id,
+                    &form.fields.domains,
+                    &form.fields.name,
+                    scopes,
+                )
+                .await
+        }
+        Err(error) => Err(error),
+    };
+
+    match outcome {
+        Ok(true) => Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response()),
+        Ok(false) => client_not_found(&state, &user, "No such client.".into()),
+        // What the administrator typed was refused: show it back with the reason.
+        Err(error @ Error::Common(CommonError::InvalidRequest(_))) => {
+            let html = state.templates.view(&EditClientView {
+                client: &client,
+                fields: form.fields,
+                error: Some(error.public_description()),
+                csrf: csrf.generate(),
+                user: &user,
+                page: "client",
+            })?;
+            Ok((StatusCode::BAD_REQUEST, html).into_response())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 // ============================================================================
