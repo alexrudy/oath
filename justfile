@@ -48,7 +48,7 @@ read: docs
 
 # Run Bastion and ott as real processes for a browser demo (Ctrl-C stops both). See oath-e2e.
 e2e:
-    cargo +{{ rust }} build -p bastion -p ott -p oath-e2e
+    cargo +{{ rust }} build --features bastion/autoreload -p bastion -p ott -p oath-e2e
     target/debug/oath-e2e up
 
 # As `e2e`, but restart Bastion whenever it is rebuilt. Run `cargo build -p bastion` (or

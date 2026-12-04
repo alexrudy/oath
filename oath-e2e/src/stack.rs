@@ -461,10 +461,10 @@ impl Stack {
     2. Sign in to Bastion, and approve ott on the consent page.
     3. You land on ott's profile page. Approving again later skips the consent page.
 
-  To see Bastion's own pages, sign in at {idp}/login.
+  To see Bastion's pages, sign in at {idp}/login.
   Logs: tail -f {work}/bastion.log {work}/ott.log
 
-  Ctrl-C stops both.
+  Ctrl-C to stop.
 ",
             work = self.options.work_dir.display()
         );

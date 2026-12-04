@@ -1,4 +1,4 @@
-<li class="list-group-item d-flex justify-content-between align-items-center">
+<li class="list-group-item d-flex justify-content-between align-items-center {% if account.id == user.id %} bg-info-subtle {% endif %}">
     <div>
         <a href="/account/{{ account.id }}">{{ account.email }}</a>
         {% if account.admin %}
@@ -13,7 +13,7 @@
     <div class="btn-group btn-group-sm" role="group">
         <!-- Toggle Admin Status -->
         {% if account.admin %}
-        <button type="button" class="btn btn-outline-warning"
+        <button type="button" class="btn {% if account.id == user.id %} btn-outline-secondary {% else %} btn-outline-warning {% endif %}"
                 hx-post="/account/{{ account.id }}/toggle-admin"
                 hx-target="closest li" hx-swap="outerHTML"
                 {% if account.id == user.id %} disabled {% endif %}
