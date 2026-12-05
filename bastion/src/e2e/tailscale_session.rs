@@ -95,6 +95,23 @@ async fn a_tailscale_session_does_not_administer_though_the_account_does() {
 }
 
 #[tokio::test]
+async fn only_a_tailscale_session_is_marked_in_the_navbar() {
+    let fx = Fixture::new().await;
+
+    let limited = fx.get(fx.tailscale(), "/account/@me").await.text();
+    assert!(
+        limited.contains(r#"title="Signed in with Tailscale""#),
+        "{limited}"
+    );
+
+    let full = fx.get(fx.standard(), "/account/@me").await.text();
+    assert!(
+        !full.contains(r#"title="Signed in with Tailscale""#),
+        "{full}"
+    );
+}
+
+#[tokio::test]
 async fn a_tailscale_session_does_not_create_an_api_token() {
     let fx = Fixture::new().await;
     let body = json!({ "name": "deploy", "scope": "bastion:admin:clients" });

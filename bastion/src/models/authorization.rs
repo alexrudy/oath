@@ -61,6 +61,8 @@ pub struct AuthorizationInfo {
     pub client_name: String,
     pub granted_at: Timestamp,
     pub last_used: Timestamp,
+    /// What the person approved the client for.
+    pub scopes: ScopeSet,
 }
 
 /// An authorization grant that can be exchanged for tokens

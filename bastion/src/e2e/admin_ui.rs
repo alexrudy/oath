@@ -114,6 +114,29 @@ async fn an_administrator_can_delete_another_account_but_not_their_own() {
     assert!(!app.state.db.accounts().exists(user.id).await.unwrap());
 }
 
+/// A toggle swaps in one row, which must be a row of the list's table.
+#[tokio::test]
+async fn the_account_list_is_a_table_whose_rows_are_replaced() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    let user = app.seed_account("user@example.com", PASSWORD, false).await;
+    app.login("admin@example.com", PASSWORD).await;
+
+    let list = app.server.get("/accounts").await.text();
+    assert!(list.contains("<table"), "{list}");
+    assert!(list.contains("<span>password</span>"), "{list}");
+
+    let row = app
+        .server
+        .post(&format!("/account/{}/toggle-status", user.id))
+        .add_header("X-CSRF-Token", app.csrf())
+        .await
+        .text();
+    assert!(row.trim_start().starts_with("<tr>"), "{row}");
+    assert!(row.contains("inactive"), "{row}");
+    assert!(row.contains("<span>password</span>"), "{row}");
+}
+
 #[tokio::test]
 async fn the_new_actions_are_for_administrators() {
     let mut app = admin_with_client().await;

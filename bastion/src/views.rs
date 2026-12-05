@@ -16,8 +16,10 @@ use crate::models::RegistrationToken;
 use secret::Secret;
 use std::borrow::Cow;
 
+use jiff::Timestamp;
 use oath_types::{Scope, ScopeSet};
 use serde::Serialize;
+use uuid::Uuid;
 
 use bastion_api::{ClaimRule, RegistrationLinkInfo, TrustedTokenInfo};
 
@@ -25,7 +27,7 @@ use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::auth::tailscale::handlers::TailscaleLinkInfo;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::{AuthorizationInfo, OAuthClient};
-use crate::models::{Account, ApiTokenInfo, TrustedPublisher};
+use crate::models::{ApiTokenInfo, TrustedPublisher};
 use crate::scope::BastionScope as _;
 use crate::templates::View;
 
@@ -123,11 +125,34 @@ impl View for ForgotView<'_> {
     const TEMPLATE: &'static str = "forgot.html";
 }
 
+/// An application the account has authorized, as its page lists it.
+#[derive(Debug, Serialize)]
+pub struct AuthorizedApplication {
+    pub id: Uuid,
+    pub client_name: String,
+    pub granted_at: Timestamp,
+    pub last_used: Timestamp,
+    /// Described as the consent page described them.
+    pub scopes: Vec<ScopeInfo>,
+}
+
+impl From<AuthorizationInfo> for AuthorizedApplication {
+    fn from(authorization: AuthorizationInfo) -> Self {
+        Self {
+            id: authorization.id,
+            client_name: authorization.client_name,
+            granted_at: authorization.granted_at,
+            last_used: authorization.last_used,
+            scopes: authorization.scopes.iter().map(ScopeInfo::new).collect(),
+        }
+    }
+}
+
 /// Account management page (`account.html`).
 #[derive(Debug, Serialize)]
 pub struct AccountView<'a> {
     pub account: AccountInfo,
-    pub authorizations: Vec<AuthorizationInfo>,
+    pub authorizations: Vec<AuthorizedApplication>,
     pub user: &'a AuthenticatedUser,
     pub page: &'static str,
     pub passwords_allowed: bool,
@@ -183,7 +208,7 @@ impl View for ApiTokenView<'_> {
 /// Admin account listing page (`accounts.html`).
 #[derive(Debug, Serialize)]
 pub struct AccountsView<'a> {
-    pub accounts: Vec<Account>,
+    pub accounts: Vec<AccountInfo>,
     pub user: &'a AdminUser,
     pub page: &'static str,
     pub csrf: String,

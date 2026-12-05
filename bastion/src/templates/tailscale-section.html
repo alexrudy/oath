@@ -1,29 +1,43 @@
-<div class="mb-4">
-    <h5>Tailscale</h5>
-    <p class="text-muted">Sign in from a device on your tailnet, without a passkey. This signs in to your account only: it cannot administer, or change how you sign in.</p>
-
-    {% if tailscale.links %}
-    <ul class="list-group mb-3">
-        {% for link in tailscale.links %}
-        <li class="list-group-item d-flex justify-content-between align-items-center">
-            <div>
-                <h6 class="mb-1">{{ link.login_name }}</h6>
-                <small class="text-muted d-block">{{ link.tailnet }}. Linked {{ link.created_at }}.</small>
-            </div>
-            {% if tailscale.can_change %}
-            <button type="button" class="btn btn-sm btn-outline-danger" data-tailscale-unlink="/api/account/{{ account.id }}/tailscale/{{ link.id }}">Unlink</button>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    {% else %}
-    <p class="text-muted">No Tailscale identities are linked.</p>
-    {% endif %}
-
-    {% if tailscale.can_link %}
-    <button type="button" class="btn btn-outline-secondary" data-tailscale-link="/api/account/@me/tailscale">Link this device's Tailscale identity</button>
-    {% elif tailscale.enabled and user.id == account.id and not tailscale.can_change %}
-    <p class="text-muted">To link or unlink an identity, sign in another way.</p>
-    {% endif %}
-    <div id="tailscale-link-error" class="text-danger mt-2" hidden></div>
+<div class="card shadow mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h3 class="h5 mb-0">Tailscale</h3>
+        {% if tailscale.can_link %}
+        <button type="button" class="btn btn-sm btn-outline-primary" data-tailscale-link="/api/account/@me/tailscale">Link this device's Tailscale identity</button>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <p class="text-muted mb-0">Sign in from a device on your tailnet, without a passkey. This signs in to your account only: it cannot administer, or change how you sign in.</p>
+        {% if not tailscale.can_link and tailscale.enabled and user.id == account.id and not tailscale.can_change %}
+        <p class="text-muted mt-2 mb-0">To link or unlink an identity, sign in another way.</p>
+        {% endif %}
+        <div id="tailscale-link-error" class="text-danger mt-2" hidden></div>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Identity</th>
+                    <th>Tailnet</th>
+                    <th>Linked</th>
+                    <th><span class="visually-hidden">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for link in tailscale.links %}
+                <tr>
+                    <td class="text-break">{{ link.login_name }}</td>
+                    <td>{{ link.tailnet }}</td>
+                    <td class="text-nowrap"><span title="{{ link.created_at }}">{{ link.created_at[:10] }}</span></td>
+                    <td class="text-end">
+                        {% if tailscale.can_change %}
+                        <button type="button" class="btn btn-sm btn-outline-danger" data-tailscale-unlink="/api/account/{{ account.id }}/tailscale/{{ link.id }}">Unlink</button>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4" class="text-muted">No Tailscale identities are linked.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 </div>
