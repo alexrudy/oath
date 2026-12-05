@@ -32,20 +32,23 @@ async fn admin_with_client() -> TestApp {
 async fn an_administrator_can_see_and_change_the_device_flow() {
     let app = admin_with_client().await;
 
-    let page = app.server.get("/clients/app/").await.text();
-    assert!(page.contains("Allow device flow"), "{page}");
-    assert!(page.contains("read publish"), "{page}");
-
     for allowed in [true, false] {
-        let changed = app
-            .server
-            .post("/clients/app/device")
-            .form(&json!({"allowed": allowed, "csrf": app.csrf()}))
-            .await;
+        let csrf = app.csrf();
+        let mut form = vec![
+            ("name", "An app"),
+            ("domain", "app.example.com"),
+            ("csrf", &csrf),
+        ];
+        if allowed {
+            form.push(("device", "on"));
+        }
+        let changed = app.server.post("/clients/app/").form(&form).await;
         assert_eq!(changed.status_code(), StatusCode::SEE_OTHER);
 
         let client = app.state.db.clients().get("app").await.unwrap().unwrap();
         assert_eq!(client.may_use_device_flow(), allowed);
+        let page = app.server.get("/clients/app/").await.text();
+        assert_eq!(page.contains(r#"name="device" checked"#), allowed, "{page}");
         let list = app.server.get("/clients").await.text();
         assert_eq!(list.contains("device flow</span>"), allowed, "{list}");
     }
@@ -120,14 +123,13 @@ async fn the_new_actions_are_for_administrators() {
     app.login("user@example.com", PASSWORD).await;
 
     for path in [
-        "/clients/app/device".to_string(),
         "/clients/app/secret".to_string(),
         format!("/account/{}/delete", other.id),
     ] {
         let response = app
             .server
             .post(&path)
-            .form(&json!({"allowed": true, "csrf": app.csrf()}))
+            .form(&json!({"csrf": app.csrf()}))
             .await;
         assert_eq!(response.status_code(), StatusCode::FORBIDDEN, "{path}");
     }
@@ -145,13 +147,13 @@ async fn an_administrator_can_edit_a_client() {
         .await
         .unwrap();
 
-    let page = app.server.get("/clients/app/edit").await.text();
+    let page = app.server.get("/clients/app/").await.text();
     assert!(page.contains(r#"value="app.example.com""#), "{page}");
     assert!(page.contains(r#"value="read publish""#), "{page}");
 
     let saved = app
         .server
-        .post("/clients/app/edit")
+        .post("/clients/app/")
         .form(&[
             ("name", "Renamed"),
             ("domain", "new.example.com"),
@@ -194,7 +196,7 @@ async fn a_refused_edit_changes_nothing_and_is_shown_back() {
     ] {
         let refused = app
             .server
-            .post("/clients/app/edit")
+            .post("/clients/app/")
             .form(&[
                 ("name", name),
                 ("domain", domain),
@@ -220,11 +222,11 @@ async fn editing_a_client_is_for_administrators() {
     app.server.clear_cookies();
     app.login("user@example.com", PASSWORD).await;
 
-    let page = app.server.get("/clients/app/edit").await;
+    let page = app.server.get("/clients/app/").await;
     assert_eq!(page.status_code(), StatusCode::FORBIDDEN);
     let saved = app
         .server
-        .post("/clients/app/edit")
+        .post("/clients/app/")
         .form(&[
             ("name", "Mine"),
             ("domain", "evil.example.com"),

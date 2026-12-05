@@ -40,6 +40,9 @@ name = "Bastion (e2e demo)"
 [tracing.console]
 enabled = false
 
+[tracing.logrolling]
+enabled = true
+
 [tracing.file]
 filter = "info,bastion=debug,oath_redirect=trace,tower_http=info"
 directory = "."

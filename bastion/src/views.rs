@@ -321,7 +321,9 @@ impl View for RegisterClientView<'_> {
 #[derive(Debug, Serialize)]
 pub struct ClientView<'a> {
     pub client: &'a OAuthClient,
-    pub device_flow: bool,
+    /// The settings form: as stored, or as submitted if that was refused.
+    pub fields: ClientFields,
+    pub error: Option<Cow<'a, str>>,
     pub publishers: Vec<TrustedPublisher>,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -339,6 +341,8 @@ pub struct ClientFields {
     pub domains: Vec<String>,
     /// Space-separated.
     pub service_scopes: String,
+    /// Whether the client may issue device codes.
+    pub device: bool,
 }
 
 impl From<&OAuthClient> for ClientFields {
@@ -347,23 +351,9 @@ impl From<&OAuthClient> for ClientFields {
             name: client.name.clone(),
             domains: client.domains.clone(),
             service_scopes: client.service_scopes.to_string(),
+            device: client.may_use_device_flow(),
         }
     }
-}
-
-/// Client edit form (`edit-client.html`).
-#[derive(Debug, Serialize)]
-pub struct EditClientView<'a> {
-    pub client: &'a OAuthClient,
-    pub fields: ClientFields,
-    pub error: Option<Cow<'a, str>>,
-    pub csrf: String,
-    pub user: &'a AdminUser,
-    pub page: &'static str,
-}
-
-impl View for EditClientView<'_> {
-    const TEMPLATE: &'static str = "edit-client.html";
 }
 
 /// OAuth client listing page (`clients.html`).

@@ -55,6 +55,10 @@ pub enum Error {
     /// A global subscriber was already installed.
     #[error("installing tracing subscriber: {0}")]
     Init(#[from] tracing_subscriber::util::TryInitError),
+
+    /// An error occured building the logrolling config
+    #[error("building logrolling config: {0}")]
+    Logrolling(#[from] logrolling::InitError),
 }
 
 /// How often the log file is rotated.
@@ -188,6 +192,13 @@ impl Service {
     }
 }
 
+/// Log rolling configuration, if any.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogRollingConfig {
+    /// Whether log rolling is enabled.
+    pub enabled: bool,
+}
+
 /// Tracing configuration. File output is off unless `[tracing.file]` is set, and
 /// OpenTelemetry export is off unless `[tracing.opentelemetry]` is set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -201,12 +212,16 @@ pub struct TracingConfig {
 
     /// OpenTelemetry trace export, if any.
     pub opentelemetry: Option<OpenTelemetryConfig>,
+
+    /// Log rolling configuration, if any.
+    pub logrolling: Option<LogRollingConfig>,
 }
 
 /// Flushes buffered file output and unsent traces on drop. Keep it alive until exit.
 #[must_use = "dropping the guard stops file logging and trace export"]
 pub struct TracingGuard {
     _file: Option<WorkerGuard>,
+    _logr: Option<logrolling::Guard>,
     traces: Option<SdkTracerProvider>,
 }
 
@@ -254,6 +269,7 @@ impl TracingConfig {
             },
             file: None,
             opentelemetry: None,
+            logrolling: None,
         }
     }
 
@@ -315,14 +331,23 @@ impl TracingConfig {
             None => None,
         };
 
+        let (logr, logr_guard) = if self.logrolling.as_ref().is_some_and(|cfg| cfg.enabled) {
+            let (logr, guard) = logrolling::builder(service.name).build()?;
+            (Some(logr), Some(guard))
+        } else {
+            (None, None)
+        };
+
         tracing_subscriber::registry()
             .with(filter_fn(is_safe_to_record))
             .with(console)
             .with(file)
             .with(opentelemetry)
+            .with(logr)
             .try_init()?;
         Ok(TracingGuard {
             _file: guard,
+            _logr: logr_guard,
             traces,
         })
     }
@@ -379,6 +404,7 @@ mod tests {
                 ..Default::default()
             }),
             opentelemetry: None,
+            logrolling: None,
         };
         let guard = config
             .init(Service {
