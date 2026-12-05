@@ -650,6 +650,7 @@ impl OAuth2Manager {
                     client_name: client.name,
                     granted_at: auth.granted_at,
                     last_used: auth.last_used,
+                    scopes: auth.scopes,
                 });
             }
         }

@@ -2512,6 +2512,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "logrolling"
+version = "0.1.0"
+source = "git+https://github.com/alexrudy/logrolling.git#d770e1ac85bcbed3b585c94acc0f3ff2d643d36c"
+dependencies = [
+ "logrolling-core",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "logrolling-core"
+version = "0.1.0"
+source = "git+https://github.com/alexrudy/logrolling.git#d770e1ac85bcbed3b585c94acc0f3ff2d643d36c"
+dependencies = [
+ "matchers",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2892,6 +2916,7 @@ dependencies = [
 name = "oath-tracing"
 version = "0.11.0"
 dependencies = [
+ "logrolling",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

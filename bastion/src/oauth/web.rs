@@ -2,6 +2,7 @@
 use crate::models::PublisherId;
 use bastion_api::{ClaimRule, RegisterClientRequest, TrustedTokenInfo};
 use secret::Secret;
+use std::borrow::Cow;
 use std::time::Duration;
 
 use axum::Form;
@@ -28,9 +29,8 @@ use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
-    DeviceRequestInfo, DeviceView, EditClientView, EditPublisherView, ErrorView, LIFETIME_PARSER,
-    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, RegisterClientView,
-    RegisterPublisherView, ScopeInfo,
+    DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER,
+    PublisherActivityView, PublisherFields, RegisterClientView, RegisterPublisherView, ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -226,60 +226,52 @@ pub async fn client_page(
     State(state): State<AppState>,
     user: AdminUser,
     csrf: CsrfToken,
-    Path(id): Path<String>,
+    Path(client_id): Path<String>,
 ) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
+    // Read the stored client: a form filled from a stale cache would write it back.
+    let Some(client) = state.db.clients().get(&client_id).await? else {
+        return client_not_found(&state, &user, "No such client.".into());
+    };
+    let fields = ClientFields::from(&client);
+    render_client(&state, &user, &csrf, &client, fields, None).await
+}
+
+/// The client page: its settings as `fields` has them, and its publishers.
+async fn render_client(
+    state: &AppState,
+    user: &AdminUser,
+    csrf: &CsrfToken,
+    client: &OAuthClient,
+    fields: ClientFields,
+    error: Option<Cow<'static, str>>,
+) -> Result<Response> {
+    let publishers = state
+        .db
+        .trusted_publishers()
+        .for_client(&client.client_id)
+        .await?;
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
     };
 
-    let publishers = state.db.trusted_publishers().for_client(&id).await?;
-
-    let view = state.templates.view(&ClientView {
-        client: &client,
-        device_flow: client.may_use_device_flow(),
+    let html = state.templates.view(&ClientView {
+        client,
+        fields,
+        error,
         publishers,
-        user: &user,
+        user,
         page: "client",
         csrf: csrf.generate(),
     })?;
 
-    Ok(view.into_response())
+    Ok((status, html).into_response())
 }
 
 // ============================================================================
 // Change Client Endpoints
 // ============================================================================
-
-/// The form which allows or forbids a client to issue device codes.
-#[derive(Debug, Deserialize)]
-pub struct DeviceFlowForm {
-    allowed: bool,
-    csrf: String,
-}
-
-#[tracing::instrument(skip_all, fields(client_id = %client_id))]
-pub async fn set_device_flow_form(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path(client_id): Path<String>,
-    Form(form): Form<DeviceFlowForm>,
-) -> Result<Response> {
-    csrf.verify(&form.csrf)?;
-
-    tracing::info!(account_id = %user.id(), %client_id, allowed = form.allowed,
-        "Setting device flow");
-    if !state
-        .oauth_manager
-        .set_device_flow(&state.db, &client_id, form.allowed)
-        .await?
-    {
-        return client_not_found(&state, &user, "No such client.".into());
-    }
-
-    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
-}
 
 /// A form which carries nothing but its CSRF token.
 #[derive(Debug, Deserialize)]
@@ -320,18 +312,19 @@ pub async fn rotate_secret_form(
     Ok(html.into_response())
 }
 
-/// The client edit form. Read from the raw body because `domain` repeats.
+/// The settings form of the client page. Read from the raw body because `domain` repeats.
 #[derive(Debug)]
-struct EditClientForm {
+struct ClientSettingsForm {
     fields: ClientFields,
     csrf: String,
 }
 
-impl EditClientForm {
+impl ClientSettingsForm {
     fn parse(source: &[u8]) -> Result<Self> {
         let mut name = None;
         let mut domains = Vec::new();
         let mut service_scopes = String::new();
+        let mut device = false;
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
@@ -339,6 +332,8 @@ impl EditClientForm {
                 "name" => name = Some(value),
                 "domain" => domains.push(value.trim().to_string()),
                 "service_scopes" => service_scopes = value,
+                // A checkbox sends `on` when checked and nothing when not.
+                "device" => device = matches!(value.as_str(), "on" | "true"),
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -350,50 +345,30 @@ impl EditClientForm {
                 name: name.ok_or_else(|| missing_value("name"))?,
                 domains,
                 service_scopes,
+                device,
             },
             csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
         })
     }
 }
 
-/// Page for editing a client
-pub async fn edit_client(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path(client_id): Path<String>,
-) -> Result<Response> {
-    // Read the stored client: a form filled from a stale cache would write it back.
-    let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
-    };
-
-    let html = state.templates.view(&EditClientView {
-        client: &client,
-        fields: ClientFields::from(&client),
-        error: None,
-        csrf: csrf.generate(),
-        user: &user,
-        page: "client",
-    })?;
-    Ok(html.into_response())
-}
-
+/// Save the settings form of the client page.
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
-pub async fn edit_client_form(
+pub async fn client_form(
     State(state): State<AppState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
     form: Bytes,
 ) -> Result<Response> {
-    let form = EditClientForm::parse(&form)?;
+    let form = ClientSettingsForm::parse(&form)?;
     csrf.verify(&form.csrf)?;
     let Some(client) = state.db.clients().get(&client_id).await? else {
         return client_not_found(&state, &user, "No such client.".into());
     };
 
-    tracing::info!(account_id = %user.id(), %client_id, "Editing client");
+    tracing::info!(account_id = %user.id(), %client_id, device = form.fields.device,
+        "Editing client");
     let outcome = match parse_scopes(&form.fields.service_scopes) {
         Ok(scopes) => {
             state
@@ -411,22 +386,22 @@ pub async fn edit_client_form(
     };
 
     match outcome {
-        Ok(true) => Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response()),
-        Ok(false) => client_not_found(&state, &user, "No such client.".into()),
+        Ok(true) => {}
+        Ok(false) => return client_not_found(&state, &user, "No such client.".into()),
         // What the administrator typed was refused: show it back with the reason.
         Err(error @ Error::Common(CommonError::InvalidRequest(_))) => {
-            let html = state.templates.view(&EditClientView {
-                client: &client,
-                fields: form.fields,
-                error: Some(error.public_description()),
-                csrf: csrf.generate(),
-                user: &user,
-                page: "client",
-            })?;
-            Ok((StatusCode::BAD_REQUEST, html).into_response())
+            let reason = error.public_description();
+            return render_client(&state, &user, &csrf, &client, form.fields, Some(reason)).await;
         }
-        Err(error) => Err(error),
+        Err(error) => return Err(error),
     }
+    // Only after the rest was accepted, so a refused form changes nothing.
+    state
+        .oauth_manager
+        .set_device_flow(&state.db, &client_id, form.fields.device)
+        .await?;
+
+    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
 }
 
 // ============================================================================

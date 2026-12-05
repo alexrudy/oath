@@ -1,56 +1,31 @@
-<div class="mb-4">
-    <h5>Email</h5>
-    <p class="text-muted">
-        {{ account.email }}
+<div class="account-summary d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+        <h2 class="h4 mb-1 text-break">{{ account.email }}</h2>
         {% if account.admin %}
         <span class="badge text-bg-danger">admin</span>
+        {% else %}
+        <span class="badge text-bg-light border">user</span>
         {% endif %}
         {% if account.status == "active" %}
         <span class="badge text-bg-success">active</span>
         {% else %}
         <span class="badge text-bg-secondary">inactive</span>
         {% endif %}
-    </p>
+    </div>
 
     <!-- Account Management Controls (Admin Only) -->
     {% if user.admin and user.id != account.id %}
-    <div class="mt-3">
-        <h6>Account Management</h6>
-        <div class="btn-group btn-group-sm" role="group">
-            <!-- Toggle Admin Status -->
-            {% if account.admin %}
-            <button type="button" class="btn btn-outline-warning"
-                    hx-post="/account/{{ account.id }}/detail/toggle-admin"
-                    hx-target="closest .mb-4" hx-swap="outerHTML"
-                    {% if account.id == user.id %} disabled {% endif %}>
-                Demote from Admin
-            </button>
-            {% else %}
-            <button type="button" class="btn btn-outline-primary"
-                    hx-post="/account/{{ account.id }}/detail/toggle-admin"
-                    hx-target="closest .mb-4" hx-swap="outerHTML"
-                    {% if account.id == user.id %} disabled {% endif %}>
-                Promote to Admin
-            </button>
-            {% endif %}
-
-            <!-- Toggle Active Status -->
-            {% if account.status == "active" %}
-            <button type="button" class="btn btn-outline-secondary"
-                    hx-post="/account/{{ account.id }}/detail/toggle-status"
-                    hx-target="closest .mb-4" hx-swap="outerHTML"
-                    {% if account.id == user.id %} disabled {% endif %}>
-                Disable Account
-            </button>
-            {% else %}
-            <button type="button" class="btn btn-outline-success"
-                    hx-post="/account/{{ account.id }}/detail/toggle-status"
-                    hx-target="closest .mb-4" hx-swap="outerHTML"
-                    {% if account.id == user.id %} disabled {% endif %}>
-                Enable Account
-            </button>
-            {% endif %}
-        </div>
+    <div class="btn-group btn-group-sm" role="group">
+        <button type="button" class="btn {% if account.admin %}btn-outline-warning{% else %}btn-outline-primary{% endif %}"
+                hx-post="/account/{{ account.id }}/detail/toggle-admin"
+                hx-target="closest .account-summary" hx-swap="outerHTML">
+            {% if account.admin %}Demote from Admin{% else %}Promote to Admin{% endif %}
+        </button>
+        <button type="button" class="btn {% if account.status == "active" %}btn-outline-secondary{% else %}btn-outline-success{% endif %}"
+                hx-post="/account/{{ account.id }}/detail/toggle-status"
+                hx-target="closest .account-summary" hx-swap="outerHTML">
+            {% if account.status == "active" %}Disable Account{% else %}Enable Account{% endif %}
+        </button>
     </div>
     {% endif %}
 </div>

@@ -50,6 +50,30 @@ async fn authorize(app: &TestApp, account: &Account, client_id: &str) -> Uuid {
 }
 
 #[tokio::test]
+async fn the_account_page_shows_what_each_application_may_do() {
+    let app = TestApp::spawn().await;
+    let alice = app.seed_account("alice@example.com", PASSWORD, false).await;
+    app.register_client("web-app", "app.example.com", "Web app", false)
+        .await;
+    app.state
+        .oauth_manager
+        .authorize_client(
+            &app.state.db,
+            alice.id,
+            "web-app".into(),
+            &"openid email library".parse().unwrap(),
+        )
+        .await
+        .expect("authorize client");
+    app.login("alice@example.com", PASSWORD).await;
+
+    let page = app.server.get("/account/@me").await.text();
+    for scope in ["openid", "email", "library"] {
+        assert!(page.contains(&format!("<code>{scope}</code>")), "{page}");
+    }
+}
+
+#[tokio::test]
 async fn a_user_can_revoke_their_own_passkey() {
     let app = TestApp::spawn().await;
     let alice = app.seed_account("alice@example.com", PASSWORD, false).await;

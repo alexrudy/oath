@@ -28,6 +28,13 @@
                 <li class="nav-item">
                     <a href="/account/@me" class="nav-link {% if page == 'profile' %}active{% endif %}">Profile</a>
                 </li>
+                </ul>
+                <ul class="navbar-nav align-items-lg-center">
+                {% if user.method == "tailscale" %}
+                <li class="nav-item me-lg-2">
+                    <span class="badge text-bg-warning" title="Signed in with Tailscale">Tailscale</span>
+                </li>
+                {% endif %}
                 <li class="nav-item">
                     <a href="/logout" class="nav-link">Logout</a>
                 </li>

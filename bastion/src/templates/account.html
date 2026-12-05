@@ -4,108 +4,137 @@
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <div class="card shadow">
+    <div class="col-lg-10">
+        <div class="card shadow mb-4">
             <div class="card-body">
-                <h2 class="card-title mb-4">Manage Account</h2>
-
                 {% include "account-detail-section.html" %}
+            </div>
+        </div>
 
-                <div class="mb-4">
-                    <h5>Passkeys</h5>
-                    <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="h5 mb-0">Passkeys</h3>
+                {% if user.id == account.id %}
+                <a href="/new-passkey" class="btn btn-sm btn-outline-primary">Add a new Passkey</a>
+                {% else %}
+                <form action="/reset/passkey" method="post" id="accountResetForm">
+                    <input type="hidden" name="account" value="{{ account.id }}" />
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-sm btn-outline-warning">Reset Passkeys</button>
+                </form>
+                {% endif %}
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Registered</th>
+                            <th><span class="visually-hidden">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody hx-target="closest tr" hx-swap="outerHTML swap:1s">
                         {% for passkey in account.passkeys %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            <div>
-                                <h6 class="mb-1">{{ passkey.name }}</h6>
-                                <small class="text-muted">Registered {{ passkey.created_at }}</small>
-                            </div>
-                            <div>
-                                <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/passkeys/{{ passkey.id }}">Revoke</button>
-                            </div>
-                        </li>
+                        <tr>
+                            <td class="text-break">{{ passkey.name }}</td>
+                            <td class="text-nowrap"><span title="{{ passkey.created_at }}">{{ passkey.created_at[:10] }}</span></td>
+                            <td class="text-end">
+                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/passkeys/{{ passkey.id }}">Revoke</button>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="3" class="text-muted">No passkeys.</td></tr>
                         {% endfor %}
-                    </ul>
-                    <div class="my-2">
-                    {% if user.id == account.id %}
-                        <a href="/new-passkey" class="btn btn-outline-secondary">Add a new Passkey</a>
-                    {% else %}
-                        <form action="/reset/passkey" method="post" id="accountResetForm">
-                            <input type="hidden" id="account" name="account" value="{{ account.id }}" />
-                            <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
-                            <button type="submit" class="btn btn-outline-warning">Reset Passkeys</button>
-                        </form>
-                    {% endif %}
-                    </div>
-                </div>
+                    </tbody>
+                </table>
+            </div>
+        </div>
 
-                {% if passwords_allowed or account.password %}
-                <div class="mb-4">
-                    <h5>Password</h5>
+        {% if passwords_allowed or account.password %}
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <h3 class="h5 mb-0">Password</h3>
+                <div class="d-flex gap-2">
                     {% if user.id == account.id %}
-                        <a href="/set-password" class="btn btn-outline-secondary">Set password</a>
+                    <a href="/set-password" class="btn btn-sm btn-outline-primary">Set password</a>
                     {% else %}
-                        <form action="/reset/password" method="post" id="passwordResetForm">
-                            <input type="hidden" id="account" name="account" value="{{ account.id }}" />
-                            <input type="hidden" id="csrf" name="csrf" value="{{ csrf }}" />
-                            <button type="submit" class="btn btn-outline-warning">Reset Password</button>
-                        </form>
+                    <form action="/reset/password" method="post" id="passwordResetForm">
+                        <input type="hidden" name="account" value="{{ account.id }}" />
+                        <input type="hidden" name="csrf" value="{{ csrf }}" />
+                        <button type="submit" class="btn btn-sm btn-outline-warning">Reset Password</button>
+                    </form>
                     {% endif %}
                     {% if account.password %}
-                        <div class="my-2">
-                            <button type="submit" class="btn btn-outline-danger" hx-delete="/account/{{ account.id }}/password">Revoke password</button>
-                        </div>
+                    <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/password" hx-swap="none" hx-on::after-request="if (event.detail.successful) window.location.reload()">Revoke password</button>
                     {% endif %}
                 </div>
-                {% endif %}
+            </div>
+        </div>
+        {% endif %}
 
-                {% if tailscale %}
-                {% include "tailscale-section.html" %}
-                {% endif %}
+        {% if tailscale %}
+        {% include "tailscale-section.html" %}
+        {% endif %}
 
-                {% if api_tokens %}
-                {% include "api-tokens-section.html" %}
-                {% endif %}
+        {% if api_tokens %}
+        {% include "api-tokens-section.html" %}
+        {% endif %}
 
-                <hr>
+        <div class="card shadow mb-4">
+            <div class="card-header">
+                <h3 class="h5 mb-0">Authorized Applications</h3>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>Application</th>
+                            <th>Scopes</th>
+                            <th>Granted</th>
+                            <th>Last used</th>
+                            <th><span class="visually-hidden">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody hx-target="closest tr" hx-swap="outerHTML swap:1s">
+                        {% for auth in authorizations %}
+                        <tr>
+                            <td class="text-break">{{ auth.client_name }}</td>
+                            <td>
+                                {% for scope in auth.scopes %}
+                                <div><code>{{ scope.name }}</code>{% if scope.description %} <small class="text-muted">{{ scope.description }}</small>{% endif %}</div>
+                                {% else %}
+                                <span class="text-muted">none</span>
+                                {% endfor %}
+                            </td>
+                            <td class="text-nowrap"><span title="{{ auth.granted_at }}">{{ auth.granted_at[:10] }}</span></td>
+                            <td class="text-nowrap"><span title="{{ auth.last_used }}">{{ auth.last_used[:10] }}</span></td>
+                            <td class="text-end">
+                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/authorizations/{{ auth.id }}">Revoke</button>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="text-muted">No authorized applications.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
 
-                <h5>Authorized Applications</h5>
-                {% if authorizations %}
-                <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
-                    {% for auth in authorizations %}
-                    <li class="list-group-item d-flex justify-content-between align-items-center">
-                        <div>
-                            <h6 class="mb-1">{{ auth.client_name }}</h6>
-                            <small class="text-muted">Granted {{ auth.granted_at }}</small>
-                            <small class="text-muted">Last Used {{ auth.last_used }}</small>
-                        </div>
-                        <div>
-                            <button type="submit" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/authorizations/{{ auth.id }}">Revoke</button>
-                        </div>
-                    </li>
-                    {% endfor %}
-                </ul>
-                {% else %}
-                <p class="text-muted">No authorized applications.</p>
-                {% endif %}
-
-                {% if user.admin and user.id != account.id %}
-                <hr>
-                <h5>Delete Account</h5>
-                <p class="text-muted">Removes the account with its passkeys, authorizations and API tokens. This cannot be undone.</p>
+        {% if user.admin and user.id != account.id %}
+        <div class="card shadow border-danger mb-4">
+            <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <h3 class="h5 mb-1">Delete Account</h3>
+                    <span class="text-muted">Removes the account with its passkeys, authorizations and API tokens. This cannot be undone.</span>
+                </div>
                 <form action="/account/{{ account.id }}/delete" method="post"
                       onsubmit="return confirm('Delete this account? This cannot be undone.')">
                     <input type="hidden" name="csrf" value="{{ csrf }}" />
-                    <button type="submit" class="btn btn-outline-danger">Delete account</button>
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete account</button>
                 </form>
-                {% endif %}
-
-                {% if user.id == account.id %}
-                <hr>
-                <a href="/logout" class="btn btn-outline-secondary">Sign Out</a>
-                {% endif %}
             </div>
         </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

@@ -503,7 +503,7 @@ pub async fn account_page(
         api_tokens,
         tailscale,
         account: account.info(),
-        authorizations,
+        authorizations: authorizations.into_iter().map(Into::into).collect(),
         user: &user,
         page: "profile",
         passwords_allowed: state.config.registration.allow_password_accounts,
@@ -566,7 +566,13 @@ pub async fn accounts_page(
     csrf: CsrfToken,
     user: AdminUser,
 ) -> Result<Html<String>> {
-    let accounts = state.account_manager.list_accounts(&state.db).await?;
+    let accounts = state
+        .account_manager
+        .list_accounts(&state.db)
+        .await?
+        .iter()
+        .map(Account::info)
+        .collect();
 
     state.templates.view(&AccountsView {
         accounts,

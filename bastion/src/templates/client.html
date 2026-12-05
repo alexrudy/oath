@@ -1,45 +1,128 @@
 {% extends "base.html" %}
 
-{% block title %}Client - {{ site.name }}{% endblock %}
+{% block title %}{{ client.name }} - {{ site.name }}{% endblock %}
 
 {% block content %}
 <div class="row justify-content-center">
-    <div class="col-md-8">
-        <div class="card shadow">
-            <div class="card-body">
-                <h2 class="card-title mb-4">Manage Client</h2>
-
-                {% include "client-detail-section.html" %}
-
-                <div class="mb-4">
-                    <h5>Trusted Publishers</h5>
-                    <ul class="list-group" hx-target="closest li" hx-swap="outerHTML swap:1s">
-                        {% for publisher in publishers %}
-                        <li class="list-group-item d-flex justify-content-between align-items-center">
-                            <div>
-                                <h6 class="mb-1">{{ publisher.issuer }}</h6>
-                                {% for name, value in publisher.claims|items %}
-                                <div><small><kbd>{{ name }}</kbd> = {{ value }}</small></div>
-                                {% endfor %}
-                                <div><small>Scopes: <kbd>{{ publisher.scopes }}</kbd></small></div>
-                                <small class="text-muted">Registered {{ publisher.created_at }}</small>
-                            </div>
-                            <div>
-                                <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}/activity" class="btn btn-sm btn-outline-secondary">Activity</a>
-                                <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-sm btn-outline-secondary">Edit</a>
-                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens.">Delete</button>
-                            </div>
-                        </li>
+    <div class="col-lg-9">
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <h2 class="h4 mb-0">
+                        {{ client.name }}
+                        {% if client.client_secret %}
+                        <span class="badge text-bg-secondary fs-6">confidential</span>
                         {% else %}
-                        <li class="list-group-item text-muted">No trusted publishers</li>
-                        {% endfor %}
-                    </ul>
-                    <div class="my-2">
-                        <a href="/clients/{{ client.client_id }}/publishers/new" class="btn btn-sm btn-outline-primary">Add Publisher</a>
-                    </div>
+                        <span class="badge text-bg-info fs-6">public</span>
+                        {% endif %}
+                    </h2>
+                    <small class="text-muted"><kbd>{{ client.client_id }}</kbd> &middot; registered {{ client.created_at }}</small>
                 </div>
-
+                {% if client.client_secret %}
+                <form action="/clients/{{ client.client_id }}/secret" method="post"
+                      onsubmit="return confirm('Rotate the secret? The current secret stops working immediately.')">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-sm btn-outline-warning">Rotate secret</button>
+                </form>
+                {% endif %}
             </div>
+            <div class="card-body">
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+                <form action="/clients/{{ client.client_id }}/" method="post">
+                    <div class="row mb-3">
+                        <label for="name" class="col-sm-3 col-form-label">Name</label>
+                        <div class="col-sm-9">
+                            <input type="text" class="form-control" id="name" name="name" value="{{ fields.name }}" required>
+                        </div>
+                    </div>
+                    <div class="row mb-3">
+                        <label for="client-id" class="col-sm-3 col-form-label">Client ID</label>
+                        <div class="col-sm-9">
+                            <input type="text" class="form-control" id="client-id" name="client-id" value="{{ client.client_id }}" disabled>
+                        </div>
+                    </div>
+                    <div class="row mb-3">
+                        <span class="col-sm-3 col-form-label">Redirect domains</span>
+                        <div class="col-sm-9">
+                            <div id="domains" data-rows data-min="1">
+                                {% for domain in fields.domains %}
+                                <div class="input-group mb-2" data-row>
+                                    <input type="text" class="form-control font-monospace" name="domain" value="{{ domain }}" aria-label="Redirect domain">
+                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain">&times;</button>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            <template id="domains-template">
+                                <div class="input-group mb-2" data-row>
+                                    <input type="text" class="form-control font-monospace" name="domain" placeholder="app.example.com" aria-label="Redirect domain">
+                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain">&times;</button>
+                                </div>
+                            </template>
+                            <button type="button" class="btn btn-sm btn-link p-0" data-add="domains">+ Add domain</button>
+                            <div class="form-text">The first is the default. People who already authorized this client are not asked again for a new domain.</div>
+                        </div>
+                    </div>
+                    {% if client.client_secret %}
+                    <div class="row mb-3">
+                        <label for="service_scopes" class="col-sm-3 col-form-label">Service scopes</label>
+                        <div class="col-sm-9">
+                            <input type="text" class="form-control font-monospace" id="service_scopes" name="service_scopes" value="{{ fields.service_scopes }}">
+                            <div class="form-text">Space-separated, for the client credentials grant. Blank forbids the grant. Issued tokens keep their scopes until they expire.</div>
+                        </div>
+                    </div>
+                    {% endif %}
+                    <div class="row mb-3">
+                        <span class="col-sm-3">Device flow</span>
+                        <div class="col-sm-9">
+                            <div class="form-check">
+                                <input type="checkbox" class="form-check-input" id="device" name="device" {% if fields.device %}checked{% endif %}>
+                                <label for="device" class="form-check-label">Allow sign-in on devices without a browser</label>
+                            </div>
+                            <div class="form-text">Only for clients you trust to show the person the code.</div>
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    {% include "row-editor.html" %}
+
+                    <div class="d-flex justify-content-end gap-2">
+                        <a href="/clients/{{ client.client_id }}/" class="btn btn-outline-secondary">Reset</a>
+                        <button type="submit" class="btn btn-primary">Save changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="card shadow">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="h5 mb-0">Trusted publishers</h3>
+                <a href="/clients/{{ client.client_id }}/publishers/new" class="btn btn-sm btn-outline-primary">Add publisher</a>
+            </div>
+            <ul class="list-group list-group-flush" hx-target="closest li" hx-swap="outerHTML swap:1s">
+                {% for publisher in publishers %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                    <div class="text-break">
+                        <div class="fw-semibold">{{ publisher.issuer }}</div>
+                        <small>
+                            {% for name, value in publisher.claims|items %}
+                            <span class="me-3"><kbd>{{ name }}</kbd> = {{ value }}</span>
+                            {% endfor %}
+                            <span class="me-3">Scopes: <kbd>{{ publisher.scopes }}</kbd></span>
+                            <span class="text-muted">Registered {{ publisher.created_at }}</span>
+                        </small>
+                    </div>
+                    <div class="btn-group btn-group-sm flex-shrink-0">
+                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}/activity" class="btn btn-outline-secondary">Activity</a>
+                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-outline-secondary">Edit</a>
+                        <button type="button" class="btn btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens.">Delete</button>
+                    </div>
+                </li>
+                {% else %}
+                <li class="list-group-item text-muted">No trusted publishers</li>
+                {% endfor %}
+            </ul>
         </div>
     </div>
 </div>
