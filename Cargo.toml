@@ -45,7 +45,7 @@ cookie = "0.18"
 ctutils = "0.4"
 dashmap = "6"
 data-encoding = "2.11.1"
-der = { version = "0.7.10", features = ["derive", "pem"] }
+der = { version = "0.8.3", features = ["derive", "pem"] }
 eyre = "0.6"
 form_urlencoded = "1.2.3"
 futures = "0.3"
