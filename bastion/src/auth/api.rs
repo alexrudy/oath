@@ -1,14 +1,14 @@
 //! JSON API handlers for passkey ceremonies, password registration and account
 //! administration
 
-use crate::auth::access::AccountsAdmin;
+use crate::auth::access::{AccountsAdmin, Caller};
 use crate::auth::middleware::{AuthenticatedUser, cookie};
 use crate::auth::registration::load_link;
 use crate::db::repos::Administered;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::account::{AccountInfo, normalize_email};
-use crate::models::{Account, AccountId, AccountStatus};
+use crate::models::{Account, AccountId, AccountStatus, AuditAction};
 use crate::models::{RegistrationToken, SessionId};
 use crate::passwords::Passcode;
 use crate::server::AppState;
@@ -582,12 +582,19 @@ fn administered(outcome: Administered) -> Response {
 /// Apply `change` to the account named by the path.
 async fn change_account(
     state: &AppState,
+    caller: &Caller,
+    action: AuditAction,
     path: Result<Path<AccountId>, PathRejection>,
     change: fn(&mut Account),
 ) -> Result<Response> {
     let id = path_params(path)?;
     let outcome = state.db.accounts().administer(id, change).await?;
     tracing::info!(account_id = %id, ?outcome, "Administering account");
+    if matches!(outcome, Administered::Done) {
+        state
+            .audit(caller, action, state.account_label(id).await, None)
+            .await;
+    }
     Ok(administered(outcome))
 }
 
@@ -607,12 +614,16 @@ async fn change_account(
 )]
 pub async fn enable_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
-    change_account(&state, path, |account| {
-        account.status = AccountStatus::Active
-    })
+    change_account(
+        &state,
+        admin.caller(),
+        AuditAction::AccountEnable,
+        path,
+        |account| account.status = AccountStatus::Active,
+    )
     .await
 }
 
@@ -635,12 +646,16 @@ pub async fn enable_account(
 )]
 pub async fn disable_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
-    change_account(&state, path, |account| {
-        account.status = AccountStatus::Disabled
-    })
+    change_account(
+        &state,
+        admin.caller(),
+        AuditAction::AccountDisable,
+        path,
+        |account| account.status = AccountStatus::Disabled,
+    )
     .await
 }
 
@@ -666,7 +681,14 @@ pub async fn promote_account(
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
     admin.refuse_api_token()?;
-    change_account(&state, path, |account| account.admin = true).await
+    change_account(
+        &state,
+        admin.caller(),
+        AuditAction::AccountPromote,
+        path,
+        |account| account.admin = true,
+    )
+    .await
 }
 
 /// Remove an account's administrator rights
@@ -686,10 +708,17 @@ pub async fn promote_account(
 )]
 pub async fn demote_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
-    change_account(&state, path, |account| account.admin = false).await
+    change_account(
+        &state,
+        admin.caller(),
+        AuditAction::AccountDemote,
+        path,
+        |account| account.admin = false,
+    )
+    .await
 }
 
 /// Delete an account
@@ -711,12 +740,18 @@ pub async fn demote_account(
 )]
 pub async fn delete_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    admin: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
     let id = path_params(path)?;
+    let label = state.account_label(id).await;
     let outcome = state.db.accounts().remove(id).await?;
     tracing::info!(account_id = %id, ?outcome, "Deleting account");
+    if matches!(outcome, Administered::Done) {
+        state
+            .audit(admin.caller(), AuditAction::AccountDelete, label, None)
+            .await;
+    }
     Ok(administered(outcome))
 }
 
@@ -784,6 +819,18 @@ pub async fn reset_account_credential(
             link
         }
     };
+
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::CredentialReset,
+            link.email.clone(),
+            Some(match request.credential {
+                Credential::Passkey => "passkey".into(),
+                Credential::Password => "password".into(),
+            }),
+        )
+        .await;
 
     Ok((StatusCode::CREATED, Json(link_response(&state, link))).into_response())
 }

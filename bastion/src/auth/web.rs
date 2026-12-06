@@ -1,7 +1,7 @@
 //! Authentication-related HTML page handlers
 
-use crate::models::AccountId;
 use crate::models::RegistrationToken;
+use crate::models::{AccountId, AuditAction};
 use std::borrow::Cow;
 
 use axum::Form;
@@ -601,11 +601,18 @@ pub async fn delete_account_form(
         return Err(Error::invalid_request("Can't delete current user"));
     }
 
+    let label = state.account_label(account).await;
     let outcome = state.db.accounts().remove(account).await?;
     tracing::info!(admin_id = %user.id(), account_id = %account, ?outcome, "Deleting account");
     match outcome {
+        Administered::Done => {
+            state
+                .audit(&user.caller(), AuditAction::AccountDelete, label, None)
+                .await;
+            Ok(Redirect::to("/accounts"))
+        }
         // Already gone is what was asked for.
-        Administered::Done | Administered::NotFound => Ok(Redirect::to("/accounts")),
+        Administered::NotFound => Ok(Redirect::to("/accounts")),
         Administered::LastAdmin => Err(Error::invalid_request(
             "there must be an active administrator",
         )),
@@ -664,6 +671,17 @@ pub async fn registration_link_page(
     };
 
     state
+        .audit(
+            &user.caller(),
+            AuditAction::AccountInvite,
+            link.email.clone(),
+            req.admin
+                .is_some()
+                .then(|| "as an administrator".to_string()),
+        )
+        .await;
+
+    state
         .mail_manager
         .registration(&link.email, &link, &state.config.server.origin)
         .await?;
@@ -697,6 +715,15 @@ pub async fn reset_passkey_page(
         .await?;
 
     state
+        .audit(
+            &user.caller(),
+            AuditAction::CredentialReset,
+            link.email.clone(),
+            Some("passkey".into()),
+        )
+        .await;
+
+    state
         .mail_manager
         .reset_passkey(&link.email, &link, &state.config.server.origin)
         .await?;
@@ -722,6 +749,15 @@ pub async fn reset_password_page(
         .registration_manager
         .reset_password(&state.db, req.account)
         .await?;
+
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::CredentialReset,
+            link.email.clone(),
+            Some("password".into()),
+        )
+        .await;
 
     state
         .mail_manager

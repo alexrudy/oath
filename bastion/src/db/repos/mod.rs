@@ -10,6 +10,7 @@
 
 mod accounts;
 mod api_tokens;
+mod audit;
 mod authorizations;
 mod clients;
 mod device_grants;
@@ -24,6 +25,7 @@ mod trust;
 
 pub use accounts::{Accounts, Administered};
 pub use api_tokens::ApiTokens;
+pub use audit::Audit;
 pub use authorizations::Authorizations;
 pub use clients::Clients;
 pub use device_grants::{Decided, Decision, DeviceGrants, Polled};
@@ -50,6 +52,7 @@ impl Database {
         self.trusted_tokens().delete_expired().await?;
         self.tokens().delete_expired().await?;
         self.api_tokens().delete_expired().await?;
+        self.audit().delete_expired().await?;
         Ok(())
     }
 
@@ -66,6 +69,11 @@ impl Database {
     /// The Tailscale identities that sign in to accounts.
     pub fn tailscale(&self) -> TailscaleIdentities<'_> {
         TailscaleIdentities::new(self)
+    }
+
+    /// The log of administrative actions.
+    pub fn audit(&self) -> Audit<'_> {
+        Audit::new(self)
     }
 
     /// The applications each account has authorized.

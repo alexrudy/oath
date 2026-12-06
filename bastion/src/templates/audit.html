@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Audit Log - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="card shadow">
+    <div class="card-body">
+        <h2 class="card-title mb-2">Audit Log</h2>
+        <p class="text-muted">Administrative actions, newest first.</p>
+
+        {% if events %}
+        {% if total > events|length %}
+        <p class="text-muted">Showing the newest {{ events|length }} of {{ total }} entries.</p>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr>
+                </thead>
+                <tbody>
+                    {% for event in events %}
+                    <tr>
+                        <td class="text-nowrap">{{ event.at }}</td>
+                        <td class="text-break">{{ event.actor }}</td>
+                        <td><code>{{ event.action }}</code></td>
+                        <td class="text-break">{{ event.target }}</td>
+                        <td class="text-break">{{ event.detail or "" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted">Nothing has been recorded.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

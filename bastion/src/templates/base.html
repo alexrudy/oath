@@ -24,6 +24,9 @@
                 <li class="nav-item">
                     <a href="/clients" class="nav-link {% if page in ['clients', 'client'] %}active{% endif %}">OAuth Clients</a>
                 </li>
+                <li class="nav-item">
+                    <a href="/audit" class="nav-link {% if page == 'audit' %}active{% endif %}">Audit Log</a>
+                </li>
                 {% endif %}
                 <li class="nav-item">
                     <a href="/account/@me" class="nav-link {% if page == 'profile' %}active{% endif %}">Profile</a>

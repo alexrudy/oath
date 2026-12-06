@@ -1,7 +1,8 @@
 //! Account management endpoint handlers
 
+use crate::auth::access::Caller;
 use crate::auth::access::ManagedAccount;
-use crate::models::AccountId;
+use crate::models::{AccountId, AuditAction};
 use axum::response::Html;
 use axum::{
     Json,
@@ -311,17 +312,27 @@ async fn toggle_account_status_impl(
         "Toggling account status"
     );
 
-    if new_active {
+    let action = if new_active {
         state
             .account_manager
             .enable_account(&state.db, target_id)
             .await?;
+        AuditAction::AccountEnable
     } else {
         state
             .account_manager
             .disable_account(&state.db, target_id)
             .await?;
-    }
+        AuditAction::AccountDisable
+    };
+    state
+        .audit(
+            &Caller::Session { account: admin_id },
+            action,
+            account.email.clone(),
+            None,
+        )
+        .await;
 
     Ok(())
 }
@@ -390,17 +401,27 @@ async fn toggle_admin_status_impl(
         "Toggling admin status"
     );
 
-    if new_admin {
+    let action = if new_admin {
         state
             .account_manager
             .promote_to_admin(&state.db, target_id)
             .await?;
+        AuditAction::AccountPromote
     } else {
         state
             .account_manager
             .demote_from_admin(&state.db, target_id)
             .await?;
-    }
+        AuditAction::AccountDemote
+    };
+    state
+        .audit(
+            &Caller::Session { account: admin_id },
+            action,
+            account.email.clone(),
+            None,
+        )
+        .await;
 
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! HTML page and HTMX handlers for the consent page and OAuth client management
-use crate::models::PublisherId;
+use crate::models::{AuditAction, PublisherId};
 use bastion_api::{ClaimRule, RegisterClientRequest, TrustedTokenInfo};
 use secret::Secret;
 use std::borrow::Cow;
@@ -67,7 +67,7 @@ pub async fn clients_page(
 pub async fn hx_revoke_client(
     State(state): State<AppState>,
     _hdr: CsrfHeader,
-    _user: AdminUser,
+    user: AdminUser,
     Path(client_id): Path<String>,
 ) -> Result<StatusCode> {
     if !state
@@ -77,6 +77,15 @@ pub async fn hx_revoke_client(
     {
         return Ok(StatusCode::NOT_FOUND);
     }
+
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::ClientDelete,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
 
     // Return OK to indicate success and that htmx should delete the row
     Ok(StatusCode::OK)
@@ -203,6 +212,15 @@ pub async fn register_client_form(
         )
         .await?;
 
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::ClientRegister,
+            format!("client {}", req.client_id),
+            None,
+        )
+        .await;
+
     match secret {
         // Confidential client: show the generated secret once.
         Some(secret) => {
@@ -303,6 +321,15 @@ pub async fn rotate_secret_form(
         return Err(Error::invalid_request("a public client has no secret"));
     };
 
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::ClientSecretRotate,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+
     let html = state.templates.view(&ClientSecretView {
         client_id: &client_id,
         client_secret: secret.as_ref(),
@@ -400,6 +427,14 @@ pub async fn client_form(
         .oauth_manager
         .set_device_flow(&state.db, &client_id, form.fields.device)
         .await?;
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::ClientUpdate,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
 
     Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
 }
@@ -650,6 +685,14 @@ pub async fn register_publisher_form(
     tracing::info!(account_id = %user.id(), client_id = %client.client_id,
         publisher = %publisher.id, "Registering trusted publisher");
     state.db.trusted_publishers().store(&publisher).await?;
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::PublisherRegister,
+            format!("client {}", client.client_id),
+            Some(format!("issuer {}", publisher.issuer)),
+        )
+        .await;
 
     Ok(Redirect::to(&format!("/clients/{}/", client.client_id)).into_response())
 }
@@ -738,6 +781,14 @@ pub async fn edit_publisher_form(
     tracing::info!(account_id = %user.id(), client_id = %client_id,
         publisher = %updated.id, "Updating trusted publisher");
     state.db.trusted_publishers().store(&updated).await?;
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::PublisherUpdate,
+            format!("client {client_id}"),
+            Some(format!("issuer {}", updated.issuer)),
+        )
+        .await;
 
     Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
 }
@@ -791,6 +842,14 @@ pub async fn hx_delete_publisher(
     tracing::info!(account_id = %user.id(), client_id = %client_id,
         publisher = %publisher.id, "Deleting trusted publisher");
     state.db.trusted_publishers().delete(publisher.id).await?;
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::PublisherDelete,
+            format!("client {client_id}"),
+            Some(format!("issuer {}", publisher.issuer)),
+        )
+        .await;
 
     // Return OK to indicate success and that htmx should delete the row
     Ok(StatusCode::OK)

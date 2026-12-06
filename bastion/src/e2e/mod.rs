@@ -12,6 +12,7 @@ mod account;
 mod admin_ui;
 mod api_client;
 mod api_tokens;
+mod audit;
 mod auth;
 mod authorize;
 mod bearer;

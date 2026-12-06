@@ -34,3 +34,8 @@ snapshot_name = "0005_snapshot.toml"
 id = 6222915511357900080
 name = "0006_signing_key_metadata.sql"
 snapshot_name = "0006_snapshot.toml"
+
+[[migrations]]
+id = 639678798955019259
+name = "0007_audit_log.sql"
+snapshot_name = "0007_snapshot.toml"

@@ -492,6 +492,13 @@ impl AdminUser {
     pub fn id(&self) -> AccountId {
         self.user.id
     }
+
+    /// This administrator as the caller of an audited action.
+    pub fn caller(&self) -> crate::auth::access::Caller {
+        crate::auth::access::Caller::Session {
+            account: self.user.id,
+        }
+    }
 }
 
 /// Extract an administrator from cookies

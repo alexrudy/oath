@@ -19,6 +19,7 @@
 
 mod account;
 mod api_token;
+mod audit;
 mod authorization;
 mod client;
 mod device;
@@ -34,6 +35,7 @@ mod trust;
 
 pub use account::AccountRow;
 pub use api_token::ApiTokenRow;
+pub use audit::AuditRow;
 pub use authorization::AuthorizationRow;
 pub use client::OAuthClientRow;
 pub use device::DeviceGrantRow;
