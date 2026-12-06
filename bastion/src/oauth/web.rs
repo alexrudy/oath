@@ -436,7 +436,7 @@ pub async fn client_form(
         )
         .await;
 
-    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
+    Ok(Redirect::to(&format!("/clients/{client_id}/?saved=1")).into_response())
 }
 
 // ============================================================================
@@ -694,7 +694,7 @@ pub async fn register_publisher_form(
         )
         .await;
 
-    Ok(Redirect::to(&format!("/clients/{}/", client.client_id)).into_response())
+    Ok(Redirect::to(&format!("/clients/{}/?saved=1", client.client_id)).into_response())
 }
 
 /// Page for editing a trusted publisher
@@ -790,7 +790,7 @@ pub async fn edit_publisher_form(
         )
         .await;
 
-    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
+    Ok(Redirect::to(&format!("/clients/{client_id}/?saved=1")).into_response())
 }
 
 /// The most exchanges the activity page lists.

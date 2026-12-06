@@ -59,6 +59,15 @@
         src="https://cdn.jsdelivr.net/npm/js-base64@3.7.4/base64.min.js"
         >
     </script>
+    <div class="toast-container position-fixed top-0 end-0 p-3">
+        <div id="saved-toast" class="toast text-bg-success border-0" role="status" aria-live="polite" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body">Changes saved.</div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+            </div>
+        </div>
+    </div>
+    <script src="/static/saved.js"></script>
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>
