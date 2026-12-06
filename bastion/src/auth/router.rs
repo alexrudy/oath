@@ -90,6 +90,7 @@ pub fn create_auth_web_router() -> Router<AppState> {
         )
         .route("/account/{account}/delete", post(delete_account_form))
         .route("/accounts", get(accounts_page))
+        .route("/audit", get(super::audit::audit_page))
         .route("/new-passkey", get(new_passkey))
         .route("/set-password", get(set_password_page).post(register_post))
         .route("/forgot", post(forgot_post));

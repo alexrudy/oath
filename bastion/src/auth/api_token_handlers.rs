@@ -11,13 +11,13 @@ use oath_types::token::OAuthErrorResponse;
 use oath_types::{Scope, ScopeSet};
 use serde::Deserialize;
 
-use super::access::{AccountsAdmin, CurrentApiToken, RecentAdmin};
+use super::access::{AccountsAdmin, Caller, CurrentApiToken, RecentAdmin};
 use super::api_tokens::{self, NewApiToken};
 use super::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::CsrfToken;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
-use crate::models::{AccountId, ApiTokenInfo, TokenId};
+use crate::models::{AccountId, ApiTokenInfo, AuditAction, TokenId};
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::ApiTokenView;
@@ -63,6 +63,16 @@ pub async fn create_api_token(
         ttl: parse_ttl(request.ttl.as_deref())?,
     };
     let (info, token) = api_tokens::issue(&state.config.api_tokens, &state.db, new).await?;
+    state
+        .audit(
+            &Caller::Session {
+                account: admin.account(),
+            },
+            AuditAction::ApiTokenCreate,
+            format!("API token {}", info.id),
+            Some(format!("name {:?}, scope {}", info.name, info.scope)),
+        )
+        .await;
     Ok((
         StatusCode::CREATED,
         Json(CreateApiTokenResponse {
@@ -124,6 +134,14 @@ pub async fn revoke_api_token(
         ));
     }
     tracing::info!(token = %id, caller = %admin.caller(), "Revoked an API token");
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::ApiTokenRevoke,
+            format!("API token {id}"),
+            None,
+        )
+        .await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -145,8 +163,30 @@ pub async fn revoke_current_api_token(
     State(state): State<AppState>,
     current: CurrentApiToken,
 ) -> Result<StatusCode> {
+    let account = state
+        .db
+        .api_tokens()
+        .list()
+        .await?
+        .into_iter()
+        .find(|token| token.id == current.id())
+        .map(|token| token.account);
     state.db.api_tokens().revoke(current.id()).await?;
     tracing::info!(token = %current.id(), "An API token revoked itself");
+    if let Some(account) = account {
+        let caller = Caller::ApiToken {
+            account,
+            token: current.id(),
+        };
+        state
+            .audit(
+                &caller,
+                AuditAction::ApiTokenRevoke,
+                format!("API token {}", current.id()),
+                Some("revoked itself".into()),
+            )
+            .await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -199,6 +239,15 @@ pub async fn create_api_token_page(
     };
     let (info, token) = api_tokens::issue(&state.config.api_tokens, &state.db, new).await?;
 
+    state
+        .audit(
+            &admin.caller(),
+            AuditAction::ApiTokenCreate,
+            format!("API token {}", info.id),
+            Some(format!("name {:?}, scope {}", info.name, info.scope)),
+        )
+        .await;
+
     state.templates.view(&ApiTokenView {
         token: token.revealed(),
         info: &info,
@@ -230,6 +279,14 @@ pub async fn revoke_api_token_page(
     }
     state.db.api_tokens().revoke(id).await?;
     tracing::info!(token = %id, %account, admin_id = %admin.id(), "Revoked an API token");
+    state
+        .audit(
+            &admin.caller(),
+            AuditAction::ApiTokenRevoke,
+            format!("API token {id}"),
+            None,
+        )
+        .await;
 
     Ok(Redirect::to(&format!("/account/{account}")))
 }

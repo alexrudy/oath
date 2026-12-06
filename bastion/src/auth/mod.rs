@@ -5,6 +5,7 @@ pub mod account;
 pub mod api;
 pub mod api_token_handlers;
 pub mod api_tokens;
+pub mod audit;
 pub mod client_addr;
 pub mod local;
 pub mod management;

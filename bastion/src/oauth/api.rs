@@ -18,7 +18,7 @@ use secret::Secret;
 
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
-use crate::models::{OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
+use crate::models::{AuditAction, OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
 use crate::oauth::flows::{ClientScopes, UpsertClient};
 use crate::oauth::trust::PublisherValues;
 use crate::{auth::access::ClientsAdmin, server::AppState};
@@ -153,7 +153,7 @@ pub async fn get_client_details(
 )]
 pub async fn delete_client(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    admin: ClientsAdmin,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if state
@@ -161,6 +161,14 @@ pub async fn delete_client(
         .delete_client(&state.db, &client_id)
         .await?
     {
+        state
+            .audit(
+                admin.caller(),
+                AuditAction::ClientDelete,
+                format!("client {client_id}"),
+                None,
+            )
+            .await;
         Ok(StatusCode::NO_CONTENT.into_response())
     } else {
         Ok(client_not_found())
@@ -185,7 +193,7 @@ pub async fn delete_client(
 )]
 pub async fn rotate_client_secret(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    admin: ClientsAdmin,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
@@ -196,14 +204,24 @@ pub async fn rotate_client_secret(
         .rotate_secret(&state.db, &client_id)
         .await?
     {
-        Some(secret) => Ok((
-            StatusCode::OK,
-            Json(RegisterClientResponse {
-                client_id,
-                client_secret: Some(Secret::from(secret.as_ref().to_string())),
-            }),
-        )
-            .into_response()),
+        Some(secret) => {
+            state
+                .audit(
+                    admin.caller(),
+                    AuditAction::ClientSecretRotate,
+                    format!("client {client_id}"),
+                    None,
+                )
+                .await;
+            Ok((
+                StatusCode::OK,
+                Json(RegisterClientResponse {
+                    client_id,
+                    client_secret: Some(Secret::from(secret.as_ref().to_string())),
+                }),
+            )
+                .into_response())
+        }
         None => Ok(error_response(
             StatusCode::BAD_REQUEST,
             "invalid_client",
@@ -231,7 +249,7 @@ pub async fn rotate_client_secret(
 #[tracing::instrument(skip_all)]
 pub async fn register_client(
     State(state): State<AppState>,
-    _actor: ClientsAdmin,
+    actor: ClientsAdmin,
     body: Result<Json<RegisterClientRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<RegisterClientResponse>)> {
     let req = json_body(body)?;
@@ -250,6 +268,15 @@ pub async fn register_client(
             },
         )
         .await?;
+
+    state
+        .audit(
+            actor.caller(),
+            AuditAction::ClientRegister,
+            format!("client {}", req.client_id),
+            None,
+        )
+        .await;
 
     Ok((
         StatusCode::CREATED,
@@ -282,7 +309,7 @@ pub async fn register_client(
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn register_client_idempotent(
     State(state): State<AppState>,
-    _actor: ClientsAdmin,
+    actor: ClientsAdmin,
     Path(client_id): Path<String>,
     body: Result<Json<PutClientRequest>, JsonRejection>,
 ) -> Result<Response> {
@@ -317,6 +344,17 @@ pub async fn register_client_idempotent(
             ));
         }
     };
+
+    if status == StatusCode::CREATED {
+        state
+            .audit(
+                actor.caller(),
+                AuditAction::ClientRegister,
+                format!("client {client_id}"),
+                None,
+            )
+            .await;
+    }
 
     Ok((
         status,
@@ -377,7 +415,7 @@ pub async fn list_publishers(
 )]
 pub async fn create_publisher(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    admin: ClientsAdmin,
     Path(client_id): Path<String>,
     body: Result<Json<CreatePublisherRequest>, JsonRejection>,
 ) -> Result<Response> {
@@ -419,6 +457,14 @@ pub async fn create_publisher(
     tracing::info!(client_id = %publisher.client_id, publisher = %publisher.id,
         "Registering trusted publisher");
     state.db.trusted_publishers().store(&publisher).await?;
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::PublisherRegister,
+            format!("client {}", publisher.client_id),
+            Some(format!("issuer {}", publisher.issuer)),
+        )
+        .await;
 
     Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
 }
@@ -473,7 +519,7 @@ pub async fn get_publisher(
 )]
 pub async fn put_publisher(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    admin: ClientsAdmin,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
     body: Result<Json<PutPublisher>, JsonRejection>,
 ) -> Result<Response> {
@@ -522,6 +568,14 @@ pub async fn put_publisher(
     publisher.lifetime = lifetime;
 
     state.db.trusted_publishers().store(&publisher).await?;
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::PublisherUpdate,
+            format!("client {client_id}"),
+            Some(format!("issuer {}", publisher.issuer)),
+        )
+        .await;
 
     Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
 }
@@ -542,7 +596,7 @@ pub async fn put_publisher(
 )]
 pub async fn delete_publisher(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    admin: ClientsAdmin,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -555,6 +609,14 @@ pub async fn delete_publisher(
     }
 
     state.db.trusted_publishers().delete(publisher_id).await?;
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::PublisherDelete,
+            format!("client {client_id}"),
+            Some(format!("issuer {}", publisher.issuer)),
+        )
+        .await;
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -1,0 +1,77 @@
+//! The audit log: a record of administrative actions.
+
+use jiff::Timestamp;
+use uuid::Uuid;
+
+use super::AccountId;
+
+/// What was done. Stored as its dotted name, so the log stays readable if a variant is
+/// later renamed or removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditAction {
+    AccountEnable,
+    AccountDisable,
+    AccountPromote,
+    AccountDemote,
+    AccountDelete,
+    AccountInvite,
+    CredentialReset,
+    ClientRegister,
+    ClientDelete,
+    ClientUpdate,
+    ClientSecretRotate,
+    PublisherRegister,
+    PublisherUpdate,
+    PublisherDelete,
+    ApiTokenCreate,
+    ApiTokenRevoke,
+}
+
+impl AuditAction {
+    /// The name stored in the log.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AccountEnable => "account.enable",
+            Self::AccountDisable => "account.disable",
+            Self::AccountPromote => "account.promote",
+            Self::AccountDemote => "account.demote",
+            Self::AccountDelete => "account.delete",
+            Self::AccountInvite => "account.invite",
+            Self::CredentialReset => "account.credential_reset",
+            Self::ClientRegister => "client.register",
+            Self::ClientDelete => "client.delete",
+            Self::ClientUpdate => "client.update",
+            Self::ClientSecretRotate => "client.rotate_secret",
+            Self::PublisherRegister => "publisher.register",
+            Self::PublisherUpdate => "publisher.update",
+            Self::PublisherDelete => "publisher.delete",
+            Self::ApiTokenCreate => "api_token.create",
+            Self::ApiTokenRevoke => "api_token.revoke",
+        }
+    }
+}
+
+/// An action to record.
+#[derive(Debug, Clone)]
+pub struct NewAuditEvent {
+    /// The account which acted, if an account did.
+    pub actor_account: Option<AccountId>,
+    /// Who acted, in words which will still make sense after they are gone.
+    pub actor: String,
+    pub action: AuditAction,
+    /// What it was done to, in words.
+    pub target: String,
+    pub detail: Option<String>,
+}
+
+/// A recorded action.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AuditEvent {
+    pub id: Uuid,
+    pub at: Timestamp,
+    pub actor_account: Option<Uuid>,
+    pub actor: String,
+    pub action: String,
+    pub target: String,
+    pub detail: Option<String>,
+}
