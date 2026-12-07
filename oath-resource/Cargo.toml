@@ -1,0 +1,37 @@
+[package]
+name = "oath-resource"
+version.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Accepting bearer tokens: what a resource server needs of OAuth2"
+
+[features]
+default = ["tls-ring"]
+tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+http.workspace = true
+hyperdriver.workspace = true
+jaws.workspace = true
+jiff.workspace = true
+oath-jwks.workspace = true
+oath-tls.workspace = true
+oath-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+axum = { workspace = true }
+oath-testing.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+
+[lints]
+workspace = true
