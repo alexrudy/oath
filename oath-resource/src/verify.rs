@@ -320,7 +320,54 @@ impl JwtVerifier {
     /// Verify `token` as of `now`, in seconds since the epoch.
     pub async fn verify_at(&self, token: &str, now: i64) -> Result<Verified, VerifyError> {
         let provider = self.provider_for(token).ok_or(VerifyError::Invalid)?;
+        self.check(provider, &provider.issuer.audiences, token, now)
+            .await
+    }
 
+    /// Verify, as of now, a token whose one and only audience is what `audience_of` names for
+    /// its issuer, given by id. The issuers' own [audiences](Issuer::audience) play no part.
+    ///
+    /// This is for a service whose audience depends on the request, such as one speaking for
+    /// several hosts, each with its own. A token naming a second audience is refused: it would
+    /// be good somewhere else as well.
+    pub async fn verify_only_for(
+        &self,
+        token: &str,
+        audience_of: impl Fn(&str) -> Option<String>,
+    ) -> Result<Verified, VerifyError> {
+        let (provider, audience) = {
+            let (iss, claimed) = unverified_routing(token).ok_or(VerifyError::Invalid)?;
+            let [audience] = claimed.as_slice() else {
+                return Err(VerifyError::Invalid);
+            };
+            let mut candidates = self.providers.values().filter(|p| {
+                p.issuer.issuer == iss && audience_of(&p.issuer.id).as_ref() == Some(audience)
+            });
+            let provider = candidates.next().ok_or(VerifyError::Invalid)?;
+            if candidates.next().is_some() {
+                return Err(VerifyError::Invalid);
+            }
+            (provider, audience.clone())
+        };
+
+        let now = jiff::Timestamp::now().as_second();
+        let verified = self
+            .check(provider, std::slice::from_ref(&audience), token, now)
+            .await?;
+        if audiences(&verified.claims) != [audience.as_str()] {
+            return Err(VerifyError::Invalid);
+        }
+        Ok(verified)
+    }
+
+    /// Check a token against `provider`'s keys, accepting the audiences in `accepted`.
+    async fn check(
+        &self,
+        provider: &Provider,
+        accepted: &[String],
+        token: &str,
+        now: i64,
+    ) -> Result<Verified, VerifyError> {
         let parsed: Token<Map<String, Value>, Unverified<()>, Compact> =
             token.parse().map_err(|_| VerifyError::Invalid)?;
         if !parsed.header().algorithm().is_asymmetric() {
@@ -341,7 +388,8 @@ impl JwtVerifier {
         };
 
         let claims = verified.payload().ok_or(VerifyError::Invalid)?.clone();
-        let sub = check_claims(&claims, &provider.issuer, now).ok_or(VerifyError::Invalid)?;
+        let sub =
+            check_claims(&claims, &provider.issuer, accepted, now).ok_or(VerifyError::Invalid)?;
         let scopes = claims.get("scope").and_then(Value::as_str).map(|scope| {
             // A scope claim we cannot read grants nothing.
             scope.parse::<ScopeSet>().unwrap_or_default()
@@ -366,7 +414,12 @@ fn audiences(claims: &Map<String, Value>) -> Vec<&str> {
 }
 
 /// Check the claims of a token whose signature is good, returning its `sub`.
-fn check_claims(claims: &Map<String, Value>, issuer: &Issuer, now: i64) -> Option<String> {
+fn check_claims(
+    claims: &Map<String, Value>,
+    issuer: &Issuer,
+    accepted: &[String],
+    now: i64,
+) -> Option<String> {
     let text = |name| claims.get(name).and_then(Value::as_str);
     let time = |name| claims.get(name).and_then(Value::as_f64).map(|n| n as i64);
 
@@ -379,7 +432,7 @@ fn check_claims(claims: &Map<String, Value>, issuer: &Issuer, now: i64) -> Optio
 
     let ok = !for_something_else
         && text("iss") == Some(issuer.issuer.as_str())
-        && issuer.audiences.iter().any(names)
+        && accepted.iter().any(names)
         && !issuer.refused.iter().any(names)
         && time("exp").is_some_and(|exp| exp.saturating_add(LEEWAY) >= now)
         && time("nbf").is_none_or(|nbf| nbf <= now + LEEWAY)
