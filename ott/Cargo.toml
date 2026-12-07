@@ -7,6 +7,11 @@ description = "OAuth Test Tool — a reference axum app for the oath crate"
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["tls-ring"]
+tls-ring = ["oath-tls/tls-ring", "oath/tls-ring", "otool/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "oath/tls-aws-lc", "otool/tls-aws-lc"]
+
 [dependencies]
 axum = { workspace = true, features = ["macros"] }
 camino.workspace = true
@@ -19,7 +24,7 @@ http.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 mime_guess.workspace = true
 minijinja.workspace = true
-oath = { workspace = true, features = ["tls-ring", "server"] }
+oath = { workspace = true, features = ["server"] }
 oath-redirect.workspace = true
 oath-tls.workspace = true
 otool.workspace = true

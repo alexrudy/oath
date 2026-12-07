@@ -22,10 +22,36 @@ alias c := check
 check:
     cargo +{{ rust }} check --all-targets --all-features
 
-# Check compilation across all features
-check-all:
+# Check compilation with all features, and of each crate on its own
+check-all: check-crates
     cargo +{{ rust }} check --all --all-targets --all-features
-    cargo +{{ rust }} hack check --all --target-dir target/hack/ --no-private --each-feature --no-dev-deps
+
+# Check each crate on its own, since a workspace build unifies features and hides
+# what a crate is missing. Crates with TLS features are checked with their
+# defaults, then with `aws-lc-rs` in place of them.
+check-crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # One line per crate: its name, then if it has TLS features, the features to
+    # use with `aws-lc-rs`: that backend and everything unrelated to TLS.
+    crates=$(cargo +{{ rust }} metadata --no-deps --format-version=1 | jq -r '
+        .packages[]
+        | [.name] + (
+            if .features["tls-aws-lc"] then
+                [[.features | keys[] | select(. != "default" and . != "tls-ring")] | join(",")]
+            else [] end)
+        | join(" ")')
+    while read -r crate aws_lc; do
+        defaults=()
+        # `oath-tls` has no default backend, so one has to be picked.
+        if [ "$crate" = oath-tls ]; then defaults=(--features tls-ring); fi
+        echo "==> $crate"
+        cargo +{{ rust }} check -p "$crate" ${defaults[@]+"${defaults[@]}"}
+        if [ -n "$aws_lc" ]; then
+            echo "==> $crate (aws-lc-rs)"
+            cargo +{{ rust }} check -p "$crate" --no-default-features --features "$aws_lc"
+        fi
+    done <<< "$crates"
 
 # Run clippy
 clippy *args:

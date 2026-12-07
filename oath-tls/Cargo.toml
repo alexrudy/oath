@@ -7,14 +7,17 @@ license.workspace = true
 publish = false
 
 [features]
-default = ["tls-ring"]
 tls-ring = ["hyperdriver/tls-ring", "rustls/ring"]
-# Preferred over `ring` when both are enabled, since `ring` is on by default.
+# Preferred over `ring` when both are enabled, since dependents may enable `ring`
+# without being asked.
 tls-aws-lc = ["hyperdriver/tls-aws-lc", "rustls/aws_lc_rs"]
 
 [dependencies]
 hyperdriver.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -533,7 +533,6 @@ dependencies = [
  "rand 0.10.4",
  "rust-embed",
  "rustix",
- "rustls",
  "secret",
  "serde",
  "serde_json",
@@ -1452,7 +1451,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2514,7 +2513,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "logrolling"
 version = "0.1.0"
-source = "git+https://github.com/alexrudy/logrolling.git#d770e1ac85bcbed3b585c94acc0f3ff2d643d36c"
+source = "git+https://github.com/alexrudy/logrolling.git#6e2869d8ec0ccb2801b041d2bf5e4b7cfa38b310"
 dependencies = [
  "logrolling-core",
  "thiserror 2.0.21",
@@ -2526,7 +2525,7 @@ dependencies = [
 [[package]]
 name = "logrolling-core"
 version = "0.1.0"
-source = "git+https://github.com/alexrudy/logrolling.git#d770e1ac85bcbed3b585c94acc0f3ff2d643d36c"
+source = "git+https://github.com/alexrudy/logrolling.git#6e2869d8ec0ccb2801b041d2bf5e4b7cfa38b310"
 dependencies = [
  "matchers",
  "serde",
@@ -2932,6 +2931,7 @@ version = "0.11.0"
 dependencies = [
  "hyperdriver",
  "rustls",
+ "serde_json",
 ]
 
 [[package]]
@@ -4067,7 +4067,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4294,9 +4294,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -4676,7 +4676,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5675,7 +5675,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

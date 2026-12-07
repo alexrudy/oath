@@ -7,7 +7,7 @@ license.workspace = true
 description = "SQLite-backed session and user stores for oath's server"
 
 [features]
-default = ["bundled"]
+default = ["bundled", "tls-ring"]
 # Compile SQLite from source rather than linking the system library.
 bundled = ["rusqlite/bundled"]
 tls-ring = ["oath/tls-ring"]

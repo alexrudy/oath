@@ -55,7 +55,6 @@ oath-types = { workspace = true, features = ["utoipa"] }
 percent-encoding.workspace = true
 rand.workspace = true
 rust-embed.workspace = true
-rustls.workspace = true
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

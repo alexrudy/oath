@@ -17,7 +17,7 @@ http.workspace = true
 hyperdriver = { workspace = true, features = ["tls-ring"] }
 oath-pkce.workspace = true
 oath-testing.workspace = true
-oath-tls.workspace = true
+oath-tls = { workspace = true, features = ["tls-ring"] }
 secret.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "signal", "time", "net"] }
