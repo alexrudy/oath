@@ -7,6 +7,7 @@ license.workspace = true
 description = "Valkey-backed session and user stores for oath's server"
 
 [features]
+default = ["tls-ring"]
 tls-ring = ["oath/tls-ring"]
 tls-aws-lc = ["oath/tls-aws-lc"]
 

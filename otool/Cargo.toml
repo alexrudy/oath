@@ -7,8 +7,9 @@ license.workspace = true
 description = "Shared configuration, state, and session plumbing for axum apps that sign users in with oath"
 
 [features]
+default = ["tls-ring"]
 # Allow `[sessions.store] backend = "sqlite"`.
-sqlite = ["dep:olite"]
+sqlite = ["dep:olite", "olite/bundled"]
 # Allow `[sessions.store] backend = "valkey"`.
 valkey = ["dep:ovalkey"]
 tls-ring = ["oath/tls-ring"]

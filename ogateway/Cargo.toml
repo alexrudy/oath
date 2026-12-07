@@ -7,6 +7,7 @@ license.workspace = true
 description = "An OAuth2 / OIDC authentication gateway for reverse proxies using auth sub-requests"
 
 [features]
+default = ["tls-ring"]
 sqlite = ["otool/sqlite"]
 valkey = ["otool/valkey"]
 tls-ring = [

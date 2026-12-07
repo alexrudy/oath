@@ -7,10 +7,21 @@ license.workspace = true
 description = "A reverse proxy that requires an OAuth2 / OIDC sign-in before forwarding requests upstream"
 
 [features]
+default = ["tls-ring"]
 sqlite = ["otool/sqlite"]
 valkey = ["otool/valkey"]
-tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+tls-ring = [
+    "oath-tls/tls-ring",
+    "oath/tls-ring",
+    "otool/tls-ring",
+    "hyperdriver/tls-ring",
+]
+tls-aws-lc = [
+    "oath-tls/tls-aws-lc",
+    "oath/tls-aws-lc",
+    "otool/tls-aws-lc",
+    "hyperdriver/tls-aws-lc",
+]
 
 [dependencies]
 axum.workspace = true

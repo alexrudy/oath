@@ -16,13 +16,13 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tower.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
 hyperdriver = { workspace = true, features = ["tls-ring"] }
-oath-tls.workspace = true
+oath-tls = { workspace = true, features = ["tls-ring"] }
 
 [lints]
 workspace = true

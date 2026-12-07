@@ -73,7 +73,6 @@ rand = "0.10"
 redis = { version = "1.7", default-features = false, features = ["tokio-comp", "connection-manager"] }
 rusqlite = "0.40"
 rust-embed = "8.11.0"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "*" # no-pin, comes from  axum.
@@ -105,7 +104,7 @@ zeroize = { version = "1", features = ["derive"] }
 # Workspace crates
 bastion = { path = "bastion" }
 bastion-api = { path = "bastion-api" }
-oath = { path = "oath" }
+oath = { path = "oath", default-features = false }
 oath-jwks = { path = "oath-jwks" }
 oath-pkce = { path = "oath-pkce" }
 oath-redirect = { path = "oath-redirect" }
@@ -113,9 +112,9 @@ oath-testing = { path = "oath-testing" }
 oath-tls = { path = "oath-tls" }
 oath-tracing = { path = "oath-tracing" }
 oath-types = { path = "oath-types" }
-olite = { path = "olite" }
-otool = { path = "otool" }
-ovalkey = { path = "ovalkey" }
+olite = { path = "olite", default-features = false }
+otool = { path = "otool", default-features = false }
+ovalkey = { path = "ovalkey", default-features = false }
 tower-embed = { path = "tower-embed" }
 
 # Emporium dependencies
