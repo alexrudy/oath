@@ -217,6 +217,24 @@ async fn audiences_tell_one_identity_providers_issuers_apart() {
 }
 
 #[tokio::test]
+async fn an_audience_can_be_chosen_for_each_request() {
+    let verifier = JwtVerifier::new([Issuer::new("idp", ISS)], Mock::new()).unwrap();
+    let wanted = |id: &str| (id == "idp").then(|| "host-1".to_owned());
+    let check = async |aud: Value| {
+        let token = KEY.sign(with(json!({ "aud": aud })));
+        verifier.verify_only_for(&token, wanted).await
+    };
+
+    assert_eq!(check(json!("host-1")).await.unwrap().sub, "someone");
+    assert_eq!(check(json!(["host-1"])).await.unwrap().provider, "idp");
+    assert!(invalid(check(json!("host-2")).await));
+    assert!(invalid(check(json!(["host-1", "host-2"])).await));
+    // The issuer accepts nothing otherwise.
+    let token = KEY.sign(with(json!({ "aud": "host-1" })));
+    assert!(invalid(verifier.verify(&token).await));
+}
+
+#[tokio::test]
 async fn a_rotated_key_is_picked_up() {
     let source = Mock::new();
     let verifier = verifier(source.clone()).with_cooldown(Duration::ZERO);
