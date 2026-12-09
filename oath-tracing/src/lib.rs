@@ -16,6 +16,17 @@
 //! filter = "info"
 //! ```
 //!
+//! Under systemd, send logs to the journal and turn off stderr, which the
+//! journal would otherwise capture a second time as unstructured text:
+//!
+//! ```toml
+//! [tracing]
+//! console = { enabled = false }
+//!
+//! [tracing.journald]
+//! filter = "info"
+//! ```
+//!
 //! Traces are sent with OTLP over HTTP. TLS is not supported, so point this at a
 //! collector reachable over plain `http`.
 
@@ -51,6 +62,10 @@ pub enum Error {
     /// The OpenTelemetry exporter could not be set up.
     #[error("creating OpenTelemetry exporter: {0}")]
     Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
+
+    /// The systemd journal could not be reached.
+    #[error("connecting to the systemd journal: {0}")]
+    Journald(#[source] std::io::Error),
 
     /// A global subscriber was already installed.
     #[error("installing tracing subscriber: {0}")]
@@ -144,6 +159,26 @@ impl Default for FileConfig {
     }
 }
 
+/// Output to the systemd journal, with event fields kept as structured journal fields.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JournaldConfig {
+    /// An `EnvFilter` directive string for journal output.
+    pub filter: String,
+
+    /// The `SYSLOG_IDENTIFIER` to log under. Defaults to the service name.
+    pub syslog_identifier: Option<String>,
+}
+
+impl Default for JournaldConfig {
+    fn default() -> Self {
+        Self {
+            filter: "info".into(),
+            syslog_identifier: None,
+        }
+    }
+}
+
 /// OpenTelemetry trace export.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -199,8 +234,9 @@ pub struct LogRollingConfig {
     pub enabled: bool,
 }
 
-/// Tracing configuration. File output is off unless `[tracing.file]` is set, and
-/// OpenTelemetry export is off unless `[tracing.opentelemetry]` is set.
+/// Tracing configuration. File output is off unless `[tracing.file]` is set,
+/// journald output is off unless `[tracing.journald]` is set, and OpenTelemetry
+/// export is off unless `[tracing.opentelemetry]` is set.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TracingConfig {
@@ -209,6 +245,9 @@ pub struct TracingConfig {
 
     /// File output, if any.
     pub file: Option<FileConfig>,
+
+    /// Systemd journal output, if any.
+    pub journald: Option<JournaldConfig>,
 
     /// OpenTelemetry trace export, if any.
     pub opentelemetry: Option<OpenTelemetryConfig>,
@@ -268,6 +307,7 @@ impl TracingConfig {
                 ..ConsoleConfig::default()
             },
             file: None,
+            journald: None,
             opentelemetry: None,
             logrolling: None,
         }
@@ -308,6 +348,22 @@ impl TracingConfig {
             None => None,
         };
 
+        let journald = match &self.journald {
+            Some(config) => {
+                let filter = parse(&config.filter)?;
+                let layer = tracing_journald::layer()
+                    .map_err(Error::Journald)?
+                    .with_syslog_identifier(
+                        config
+                            .syslog_identifier
+                            .clone()
+                            .unwrap_or_else(|| service.name.to_owned()),
+                    );
+                Some(layer.with_filter(filter))
+            }
+            None => None,
+        };
+
         let mut traces = None;
         let opentelemetry = match &self.opentelemetry {
             Some(config) => {
@@ -342,6 +398,7 @@ impl TracingConfig {
             .with(filter_fn(is_safe_to_record))
             .with(console)
             .with(file)
+            .with(journald)
             .with(opentelemetry)
             .with(logr)
             .try_init()?;
@@ -385,6 +442,22 @@ mod tests {
     }
 
     #[test]
+    fn parses_journald() {
+        let config: TracingConfig = toml::from_str(
+            r#"
+            console = { enabled = false }
+            [journald]
+            syslog_identifier = "svc"
+            "#,
+        )
+        .unwrap();
+        assert!(!config.console.enabled);
+        let journald = config.journald.unwrap();
+        assert_eq!(journald.filter, "info");
+        assert_eq!(journald.syslog_identifier.as_deref(), Some("svc"));
+    }
+
+    #[test]
     fn bad_filter_is_an_error() {
         assert!(parse("=[").is_err());
     }
@@ -403,6 +476,7 @@ mod tests {
                 rotation: Rotation::Never,
                 ..Default::default()
             }),
+            journald: None,
             opentelemetry: None,
             logrolling: None,
         };
