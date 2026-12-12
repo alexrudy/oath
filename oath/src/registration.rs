@@ -1,7 +1,7 @@
 //! Dynamic client registration (RFC 7591), as a client.
 //!
 //! [`register`] posts a [`ClientRegistrationRequest`] to the `registration_endpoint` of a
-//! provider's [`ProviderMetadata`], and returns the [`ClientRegistrationResponse`]. Then
+//! provider's [`ProviderMetadata`](crate::ProviderMetadata), and returns the [`ClientRegistrationResponse`]. Then
 //! [`endpoint_builder`] turns the response into a [`TokenEndpointBuilder`], pointing at the
 //! provider's other endpoints, ready for a transport to be set and `build` to be called.
 //!
