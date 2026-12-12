@@ -48,7 +48,8 @@ registrar credential, and neither this path nor the API token path falls back to
 
 A registrar may have more than one credential at a time. That is how a host's secret is replaced
 without a gap: add the new one, deploy it, revoke the old one. Credentials are rows of their own
-so that other kinds can follow without changing the registrar: a public key that signs a short
+so that other kinds can follow without changing the registrar (the agent's delegations are one,
+below): a public key that signs a short
 lived JWT (RFC 7523), or a Tailscale tag that Bastion checks with `whois`. Both are left out of
 this plan.
 
@@ -71,17 +72,70 @@ Bastion-Namespace: bintainer
 The request is refused if the registrar was not given that namespace. A request with no header is
 refused, including a list: nothing is listed across namespaces.
 
-**Today the declaration is trusted.** Every application on a host shares its registrar's
-credential, and the applications trust each other, so any of them could name any namespace the
-registrar has. Bastion keeps clients of different namespaces apart, but it cannot tell which
-application on a host is asking. The plan does not pretend otherwise: a registrar has a flag,
-`trust_declared_namespace`, which is `true` and cannot yet be turned off.
+**A header alone is trusted.** On a host with no agent (below), every application shares its
+registrar's credential, and the applications trust each other, so any of them could name any
+namespace the registrar has. Such a registrar has `trust_declared_namespace = true`. Bastion keeps
+clients of different namespaces apart, but it cannot tell which application on a host is asking.
+Where the applications do not trust each other, use the agent: a registrar that uses it has the
+flag `false`, and the namespace comes from the credential and the header is only checked against it.
 
-Enforcing the namespace later is a change to where the namespace comes from, not to what Bastion
-does with it. The host would sign a short-lived assertion for each application, with the namespace
-as a claim, and Bastion would read the claim in place of the header. The flag would then be
-`false` and the header refused. Everything after that point, the ownership and the checks below,
-stays the same.
+### Hosts with several applications: the agent
+
+Bastion is not always on the same machine as the applications, so it cannot look at who is calling
+it. A small program on each host can. `bastion-agent` runs on a host as a systemd service, and
+tells Bastion which unit is asking. Its job is to **turn a unit into a short-lived credential**. It
+is not in the path of the requests that follow.
+
+**What it does.** The agent listens on a unix socket on its host, such as
+`/run/bastion-agent/agent.sock`. When an application connects and asks for a token:
+
+1. The agent reads who connected from the kernel: `SO_PEERCRED`, and on kernel 6.5 or later
+   `SO_PEERPIDFD`, which a recycled pid cannot fool. A process cannot lie about this, and it cannot
+   move itself into another unit's cgroup without root.
+2. It reads that process's cgroup (`/proc/<pid>/cgroup`) and takes the unit, such as
+   `bintainer.service`. A process which belongs to no service, or to a user session, is refused. A
+   process in a sub-cgroup that the unit made for itself (`Delegate=yes`) is the unit's.
+3. It asks Bastion for a **delegation**, with its own credential, and the unit's name.
+4. It returns the token to the application, which then talks to Bastion directly with it.
+
+The agent keeps a token until shortly before it expires, so a start-up does not cost a round trip
+each time. The application's client secrets never pass through the agent, and neither do its
+requests. An application needs the agent only to get a token, not while it runs.
+
+**What Bastion keeps.** The registrar for a host lists its **units**: for each unit name, the
+namespaces it may act in, and optionally fewer operations or a lower ceiling than the registrar has.
+The registrar's own are the most any unit can have. An administrator writes this list, so what a
+unit may do is decided in Bastion, not on the host. An agent cannot give a unit more than the list.
+
+`POST /api/registrar/delegations` takes `{ "unit": "bintainer.service" }`, and only from a
+registrar credential which has the `delegate` operation. If the unit is not in the registrar's list
+the answer is `403`, and the refusal is audited. Otherwise Bastion makes a credential of its own, in
+the same table and in the same `bastion_reg_` form, which:
+
+- belongs to the registrar, with the unit's namespaces, operations and ceiling,
+- expires in 15 minutes by default, and never in more than an hour,
+- records the unit and the credential that asked for it,
+- cannot make a delegation itself,
+- stops working at once if its registrar or the credential that made it is revoked.
+
+With this kind of credential the namespace comes from the credential. `Bastion-Namespace` is still
+required if the unit has more than one, and is refused if it is not one of them. Every record of an
+action names the registrar, the unit and the namespace.
+
+The host's own credential is held by the agent alone, and is delivered by systemd
+(`LoadCredential=`). It is only good for making delegations, so the `register` operation is not
+given to it. A registrar made for an agent is made with `delegate` and a list of units.
+
+**What this does not protect.** Root on the host owns the agent, the units and the kernel, and
+nothing here helps. A stolen host credential, used from somewhere else, can ask for a delegation for
+any unit in the list, so it is as strong as the list: keep the list short, and see "Not in this
+plan" for a credential that can only be used from the host. A compromised application can do what
+its unit may do, and no more. Because the unit is a unit of systemd, two applications in the same
+unit are one application to Bastion.
+
+A host which runs one application, or where the applications trust each other, can skip the agent
+and give each application its own registrar and a `LoadCredential=` secret. Both ways work, with the
+same routes.
 
 ### A client records who made it
 
@@ -124,8 +178,9 @@ A registrar is given any of these:
 | `rotate_secret` | Make a new secret for a confidential client. The new secret is returned once, as it is for an administrator. |
 | `publishers` | Create, change and remove trusted publishers on its clients, and read their activity. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
 | `delete` | Delete a client, which revokes its authorizations and every token issued for it. |
+| `delegate` | Ask for a short-lived credential for one of the registrar's listed units. Only for an agent's credential, which holds no other operation. |
 
-`register` is the only one that is always present. A host that only needs to rotate secrets has
+`register` is the only one that is always present, except for an agent's credential, which has only `delegate`. A host that only needs to rotate secrets has
 no reason to hold `delete`.
 
 A client's type cannot change: a public client does not become confidential, nor the other way.
@@ -257,21 +312,39 @@ credential, and keep `delete` and a wide ceiling for the hosts that need them.
    dropped in the same step, and in the web pages that read clients directly. Add
    `bastion registrars revoke [--dry-run]`, `bastion registrars activity`, and
    `bastion clients enable`, with a matching button on the client's page.
-7. **Audit.** `Caller::Registrar`, and the actions for a rejection, a revocation and an enable.
-8. **Docs.** `API.md`, `SCOPES.md`, `ERRORS.md`, and the OpenAPI document.
+7. **Audit.** `Caller::Registrar` with the unit, and the actions for a rejection, a revocation and
+   an enable.
+8. **Delegations.** The `delegate` operation, a `units` list on the registrar (with the CLI and
+   page to edit it), `credential kind = delegated` with its unit, parent and expiry, and
+   `POST /api/registrar/delegations`. The extractor takes the namespace from a delegated
+   credential. Revoking a registrar or a credential stops its delegations.
+9. **Docs.** `API.md`, `SCOPES.md`, `ERRORS.md`, and the OpenAPI document.
+
+### The agent
+
+A new crate, `bastion-agent`, a small binary for Linux: the socket and the peer lookup above, the
+call to Bastion, and the cache of tokens. A systemd unit and socket file for it, and a documented
+`LoadCredential=` for its credential. It refuses to start if it cannot read its credential, or if
+its socket's directory is writable by anyone but its owner. Its log says which unit asked for what,
+and what Bastion answered.
 
 ### Bastion's client library
 
-`bastion-api` gets the `PATCH` body and the registrar's credential type. An application then
+`bastion-api` gets the `PATCH` body and the registrar's credential type, and a way to get a token
+from the agent's socket when one is configured, and from a credential file when not. An application then
 declares its clients in a few lines. A helper that takes a list of client declarations and makes
 them so (`PUT`, then `PATCH` on `409`, returning the secret of a client that was just made) is
 worth having, because every application would otherwise write it.
 
 ## Not in this plan
 
-- **Enforcing a namespace against an application on the same host.** See "A namespace is
-  declared". The assertion that would do it is not designed here.
-- **Public keys and Tailscale as credentials.** The credential table allows for them.
+- **Letting Bastion look at the caller itself.** Where Bastion is on the same machine as the
+  applications, it could read `SO_PEERCRED` on its own socket, with no agent. That is a credential
+  kind of its own, and is left until it is wanted.
+- **Public keys and Tailscale as credentials.** The credential table allows for them. A
+  Tailscale tag for the agent's host credential is the likeliest first: it would make that
+  credential useless anywhere but on its host.
+- **Agents for other platforms.** The agent is for Linux and systemd, because it reads cgroups.
 - **A limit on how many clients a registrar may have.** Add it if a host is found making them
   in a loop.
 - **Registrars that make registrars.** Only an administrator makes one.
@@ -296,6 +369,14 @@ worth having, because every application would otherwise write it.
   the application needs it. The alternative is to let the application name a secret it made. That
   puts the choice of strength in its hands, so it is left out.
 
+- **Where does the list of units live?** The plan puts it in Bastion, so an administrator decides
+  and a taken-over host cannot widen it. The cost is that adding an application means a change in
+  Bastion as well as on the host. A file on the host would be easier and would let a root-less
+  intruder on the host change nothing, but it moves the decision out of Bastion.
+- **How long should a delegation last?** 15 minutes suits an application that asks at start-up. One
+  that holds a client open for hours would ask again. A short life is the only revocation a
+  delegation has apart from revoking its registrar.
+
 ## Verification
 
 Unit tests for the ceiling, the namespace rules, and the id split. Router tests for each client
@@ -309,5 +390,12 @@ new registrar for the same namespace cannot enable the clients; and that the who
 undone if any step fails. An in-process test in
 `oath-interop` that makes a registrar, declares three clients as an application would, rotates
 one secret, and then runs the authorization code flow, the device flow and a trusted publishing
-exchange with them. Before a host depends on it, a manual run through a real proxy: the
+exchange with them. Tests for delegations: a unit not in the list is refused and audited; a delegation is never wider
+than its unit's entry or its registrar; it cannot make another; it expires; it stops when its
+registrar or parent credential is revoked; and a header naming another namespace is refused. For
+the agent, a test of the unit lookup against recorded `/proc/<pid>/cgroup` files, including a
+sub-cgroup, a user session and a path that is not a service; and one that a client over the socket
+is refused when its pid has no unit. An in-process test in `oath-interop` runs the agent against
+Bastion, with the peer lookup replaced. Before a host depends on it, a run on a real host with two
+units, each of which must be refused the other's namespace, and a manual run through a real proxy: the
 `Bastion-Namespace` header must reach Bastion unchanged, and nothing else on the path may set it.
