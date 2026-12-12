@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}New Registrar - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-7">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-4">New Registrar</h2>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <form method="post">
+                    <div class="mb-3">
+                        <label for="name" class="form-label">Name</label>
+                        <input type="text" class="form-control" id="name" name="name" value="{{ fields.name }}" required autofocus>
+                        <div class="form-text">Usually the host's name. It appears in the audit log.</div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="namespaces" class="form-label">Namespaces</label>
+                        <input type="text" class="form-control font-monospace" id="namespaces" name="namespaces" value="{{ fields.namespaces }}" placeholder="bintainer" required>
+                        <div class="form-text">
+                            Space-separated. Each is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>-</code> and <code>_</code>.
+                            Its clients are named <code>namespace.name</code>. <code>*</code> means every namespace: avoid it where you can.
+                            A namespace exists as soon as a registrar holds it.
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <span class="form-label d-block">Operations</span>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" checked disabled id="op-register"><label class="form-check-label" for="op-register">register: make, change and read its clients (always)</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="rotate_secret" id="op-rotate" {% if fields.rotate_secret %}checked{% endif %}><label class="form-check-label" for="op-rotate">rotate secrets</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="publishers" id="op-publishers" {% if fields.publishers %}checked{% endif %}><label class="form-check-label" for="op-publishers">manage trusted publishers</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="delete" id="op-delete" {% if fields.delete %}checked{% endif %}><label class="form-check-label" for="op-delete">delete clients</label></div>
+                    </div>
+
+                    <h3 class="h5 mt-4">Ceiling</h3>
+                    <p class="text-muted small">The most any client it makes may have. Checked when it writes, not kept: lowering it later changes nothing already made.</p>
+
+                    <div class="mb-3">
+                        <label class="form-label">Redirect hosts</label>
+                        <div class="form-text mb-2">The hosts its clients' redirect domains may have: <code>app.example.com</code>, or <code>*.example.com</code> for any host below it.</div>
+                        <div id="hosts" data-rows data-min="1">
+                            {% for host in fields.redirect_hosts %}
+                            <div class="input-group mb-2" data-row>
+                                <input type="text" class="form-control font-monospace" name="redirect_host" value="{{ host }}" aria-label="Redirect host">
+                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-add="hosts">+ Add host</button>
+                        <template id="hosts-template">
+                            <div class="input-group mb-2" data-row>
+                                <input type="text" class="form-control font-monospace" name="redirect_host" placeholder="app.example.com" aria-label="Redirect host">
+                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="mb-3">
+                        <span class="form-label d-block">Kinds of client</span>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="confidential" id="confidential" {% if fields.confidential %}checked{% endif %}><label class="form-check-label" for="confidential">confidential (has a secret)</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="public" id="public" {% if fields.public %}checked{% endif %}><label class="form-check-label" for="public">public (uses PKCE)</label></div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="service_scopes" class="form-label">Service scopes</label>
+                        <input type="text" class="form-control font-monospace" id="service_scopes" name="service_scopes" value="{{ fields.service_scopes }}" placeholder="read publish">
+                        <div class="form-text">Scopes its clients may get for themselves with the client credentials grant, and that its trusted publishers may mint. Administrative scopes are never allowed.</div>
+                    </div>
+
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" name="device" id="device" {% if fields.device %}checked{% endif %}>
+                        <label class="form-check-label" for="device">Its clients may use the device flow</label>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-sm-6 mb-3">
+                            <label for="credential_days" class="form-label">First credential lasts (days)</label>
+                            <input type="number" min="1" class="form-control" id="credential_days" name="credential_days" value="{{ fields.credential_days }}">
+                        </div>
+                        <div class="col-sm-6 mb-3">
+                            <label for="expires_in_days" class="form-label">Registrar ends after (days)</label>
+                            <input type="number" min="1" class="form-control" id="expires_in_days" name="expires_in_days" value="{{ fields.expires_in_days }}" placeholder="never">
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    {% include "row-editor.html" %}
+
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary">Create registrar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

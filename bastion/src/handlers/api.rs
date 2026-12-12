@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 struct ErrorResponse {
     error: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    error_description: Option<&'static str>,
+    error_description: Option<std::borrow::Cow<'static, str>>,
 }
 
 /// An error which has no [`Error`] of its own, such as a `404` or `409`.
@@ -25,7 +25,20 @@ pub(crate) fn error_response(
 ) -> Response {
     let body = ErrorResponse {
         error,
-        error_description: Some(description),
+        error_description: Some(description.into()),
+    };
+    (status, Json(body)).into_response()
+}
+
+/// As [`error_response`], for a description made at run time.
+pub(crate) fn error_message(
+    status: StatusCode,
+    error: &'static str,
+    description: impl Into<String>,
+) -> Response {
+    let body = ErrorResponse {
+        error,
+        error_description: Some(description.into().into()),
     };
     (status, Json(body)).into_response()
 }

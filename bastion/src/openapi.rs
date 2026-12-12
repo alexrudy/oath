@@ -224,6 +224,7 @@ mod tests {
         "GET /api/trusted-publishers/{publisher_id}/activity",
         "GET /api/trusted-publishing/audience",
         "GET /health",
+        "PATCH /api/clients/{id}",
         "POST /api/account/{account}/authorizations/revoke",
         "POST /api/account/{account}/tailscale",
         "POST /api/accounts",

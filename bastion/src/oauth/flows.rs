@@ -58,6 +58,15 @@ pub struct ClientScopes {
     pub capabilities: ScopeSet,
 }
 
+/// Who a client made by a registrar belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// The namespace it is in.
+    pub namespace: String,
+    /// The registrar that made it.
+    pub registrar: crate::models::RegistrarId,
+}
+
 /// Manages OAuth2 authorization flows
 #[derive(Debug, Clone)]
 pub struct OAuth2Manager {
@@ -86,7 +95,23 @@ impl OAuth2Manager {
         }
     }
 
+    /// A client for the protocol endpoints: a disabled one is refused as if it were unknown.
     async fn get_client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
+        let client = self.get_client_any(db, client_id).await?;
+        if client.is_disabled() {
+            tracing::debug!(client_id, reason = ?client.disabled_reason, "Client is disabled");
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
+                .client_id(client_id)
+                .context("client is disabled")
+                .build()
+                .into());
+        }
+        Ok(client)
+    }
+
+    /// A client, disabled or not (cached). For administration: nothing a person or a client
+    /// can reach should use it.
+    async fn get_client_any(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
         self.clients
             .try_get_with(client_id.to_string(), async {
                 db.clients().get(client_id).await?.ok_or_else(|| {
@@ -101,9 +126,21 @@ impl OAuth2Manager {
             .map_err(|e: std::sync::Arc<Error>| (*e).clone())
     }
 
-    /// Look up a registered client (cached). Errors with `InvalidClient` if unknown.
+    /// Look up a registered client (cached). Errors with `InvalidClient` if it is unknown or
+    /// disabled.
     pub async fn client(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
         self.get_client(db, client_id).await
+    }
+
+    /// Look up a registered client even if it is disabled (cached). Errors with
+    /// `InvalidClient` if unknown. For administration.
+    pub async fn client_any(&self, db: &Database, client_id: &str) -> Result<OAuthClient> {
+        self.get_client_any(db, client_id).await
+    }
+
+    /// Drop what is cached of a client, after a change made outside the manager.
+    pub async fn forget_client(&self, client_id: &str) {
+        self.clients.invalidate(client_id).await;
     }
 
     pub async fn validate_client(
@@ -381,6 +418,7 @@ impl OAuth2Manager {
         name: &str,
         confidential: bool,
         scopes: ClientScopes,
+        owner: Option<&Owner>,
     ) -> Result<(OAuthClient, Option<Password>)> {
         let ClientScopes {
             service: service_scopes,
@@ -425,11 +463,16 @@ impl OAuth2Manager {
         client.domains = redirect_domains;
         client.service_scopes = service_scopes;
         client.capabilities = capabilities;
+        if let Some(owner) = owner {
+            client.namespace = owner.namespace.clone();
+            client.registrar = Some(owner.registrar);
+        }
         Ok((client, secret))
     }
 
     /// Register a client unless it is already registered. An existing client is
     /// never changed.
+    #[cfg(test)]
     #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = ?scopes))]
     pub(crate) async fn upsert_client(
         &self,
@@ -440,8 +483,39 @@ impl OAuth2Manager {
         confidential: bool,
         scopes: ClientScopes,
     ) -> Result<UpsertClient> {
+        self.upsert_client_for(
+            db,
+            client_id,
+            redirect_domains,
+            name,
+            confidential,
+            scopes,
+            None,
+        )
+        .await
+    }
+
+    /// As [`upsert_client`](Self::upsert_client), for a client that belongs to `owner`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn upsert_client_for(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domains: &[String],
+        name: &str,
+        confidential: bool,
+        scopes: ClientScopes,
+        owner: Option<&Owner>,
+    ) -> Result<UpsertClient> {
         let (client, secret) = self
-            .new_client(client_id, redirect_domains, name, confidential, scopes)
+            .new_client(
+                client_id,
+                redirect_domains,
+                name,
+                confidential,
+                scopes,
+                owner,
+            )
             .await?;
 
         if db.clients().create(&client).await? {
@@ -457,6 +531,7 @@ impl OAuth2Manager {
             && existing.is_confidential() == confidential
             && existing.service_scopes == client.service_scopes
             && existing.capabilities == client.capabilities
+            && existing.namespace == client.namespace
         {
             Ok(UpsertClient::Exists)
         } else {
@@ -465,7 +540,7 @@ impl OAuth2Manager {
     }
 
     pub async fn rotate_secret(&self, db: &Database, client_id: &str) -> Result<Option<Password>> {
-        let client = self.client(db, client_id).await?;
+        let client = self.client_any(db, client_id).await?;
         if client.client_secret.is_some() {
             let secret = Password::generate();
             db.clients()
@@ -513,8 +588,40 @@ impl OAuth2Manager {
         confidential: bool,
         scopes: ClientScopes,
     ) -> Result<Option<Password>> {
+        self.register_client_for(
+            db,
+            client_id,
+            redirect_domains,
+            name,
+            confidential,
+            scopes,
+            None,
+        )
+        .await
+    }
+
+    /// As [`register_service_client`](Self::register_service_client), for a client that
+    /// belongs to `owner`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn register_client_for(
+        &self,
+        db: &Database,
+        client_id: &str,
+        redirect_domains: &[String],
+        name: &str,
+        confidential: bool,
+        scopes: ClientScopes,
+        owner: Option<&Owner>,
+    ) -> Result<Option<Password>> {
         let (client, secret) = self
-            .new_client(client_id, redirect_domains, name, confidential, scopes)
+            .new_client(
+                client_id,
+                redirect_domains,
+                name,
+                confidential,
+                scopes,
+                owner,
+            )
             .await?;
 
         if !db.clients().create(&client).await? {
@@ -525,6 +632,29 @@ impl OAuth2Manager {
         // A cache entry for this id, from a client since deleted, must not outlive it.
         self.clients.invalidate(&client.client_id).await;
         Ok(secret)
+    }
+
+    /// Enable a client which was disabled. A confidential client's secret is replaced first,
+    /// unless `keep_secret`, since whoever held the registrar's credential may have read it:
+    /// the new secret is returned. Returns `None` for a client that is not there.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, keep_secret))]
+    pub async fn enable_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        keep_secret: bool,
+    ) -> Result<Option<Option<Password>>> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(None);
+        };
+        let secret = if client.is_confidential() && !keep_secret {
+            self.rotate_secret(db, client_id).await?
+        } else {
+            None
+        };
+        db.registrars().enable_client(client_id).await?;
+        self.clients.invalidate(client_id).await;
+        Ok(Some(secret))
     }
 
     /// Allow or forbid a client to issue device codes (RFC 8628). Returns whether the
@@ -556,6 +686,82 @@ impl OAuth2Manager {
             .update_capabilities(client_id, &capabilities)
             .await?;
         // The change must apply now, not when the cache entry ages out.
+        self.clients.invalidate(client_id).await;
+        Ok(true)
+    }
+
+    /// Replace a client's capabilities. Only the capabilities Bastion defines mean anything.
+    /// Returns whether the client exists.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
+    pub async fn set_capabilities(
+        &self,
+        db: &Database,
+        client_id: &str,
+        capabilities: &ScopeSet,
+    ) -> Result<bool> {
+        if let Some(unknown) = capabilities
+            .iter()
+            .find(|capability| **capability != Scope::BASTION_DEVICE)
+        {
+            return Err(Error::invalid_request(format!(
+                "'{unknown}' is not a capability of a client"
+            )));
+        }
+        if db.clients().get(client_id).await?.is_none() {
+            return Ok(false);
+        }
+        db.clients()
+            .update_capabilities(client_id, capabilities)
+            .await?;
+        self.clients.invalidate(client_id).await;
+        Ok(true)
+    }
+
+    /// Change only what is given of a client's name, redirect domains, service scopes and
+    /// capabilities, held to the same rules as registration. Everything is checked before
+    /// anything is written. Returns whether the client exists.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
+    pub async fn patch_client(
+        &self,
+        db: &Database,
+        client_id: &str,
+        name: Option<&str>,
+        domains: Option<&[String]>,
+        service_scopes: Option<ScopeSet>,
+        capabilities: Option<ScopeSet>,
+    ) -> Result<bool> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(false);
+        };
+        let name = match name.map(str::trim) {
+            Some("") => return Err(Error::invalid_request("a client needs a name")),
+            Some(name) => name.to_owned(),
+            None => client.name.clone(),
+        };
+        let domains = match domains {
+            Some(domains) => clean_domains(domains)?,
+            None => client.domains.clone(),
+        };
+        let service_scopes = service_scopes.unwrap_or_else(|| client.service_scopes.clone());
+        check_service_scopes(&service_scopes, client.is_confidential())?;
+        if let Some(capabilities) = &capabilities
+            && let Some(unknown) = capabilities
+                .iter()
+                .find(|capability| **capability != Scope::BASTION_DEVICE)
+        {
+            return Err(Error::invalid_request(format!(
+                "'{unknown}' is not a capability of a client"
+            )));
+        }
+
+        db.clients()
+            .update_settings(client_id, &domains, &name, &service_scopes)
+            .await?;
+        if let Some(capabilities) = capabilities {
+            db.clients()
+                .update_capabilities(client_id, &capabilities)
+                .await?;
+        }
         self.clients.invalidate(client_id).await;
         Ok(true)
     }

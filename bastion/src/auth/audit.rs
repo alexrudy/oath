@@ -33,6 +33,9 @@ impl AppState {
                 format!("{} (API token {token})", self.account_label(*account).await),
             ),
             Caller::Local { token } => (None, format!("local token {token}")),
+            Caller::Registrar {
+                name, namespace, ..
+            } => (None, format!("registrar {name} (namespace {namespace})")),
         };
         let event = NewAuditEvent {
             actor_account,

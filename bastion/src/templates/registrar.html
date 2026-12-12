@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}{{ registrar.name }} - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-10">
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div>
+                    <h2 class="h4 mb-0">
+                        {{ registrar.name }}
+                        {% if registrar.status == "active" %}
+                        <span class="badge text-bg-success fs-6">active</span>
+                        {% elif registrar.status == "expired" %}
+                        <span class="badge text-bg-secondary fs-6">expired</span>
+                        {% else %}
+                        <span class="badge text-bg-danger fs-6">revoked</span>
+                        {% endif %}
+                    </h2>
+                    <small class="text-muted">registered {{ registrar.created_at }}{% if registrar.status_detail %} &middot; {{ registrar.status_detail }}{% endif %}</small>
+                </div>
+                <a href="/registrars/{{ registrar.id }}/revoke" class="btn btn-sm btn-outline-danger">Revoke&hellip;</a>
+            </div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    <dt class="col-sm-3">Namespaces</dt>
+                    <dd class="col-sm-9"><code>{{ registrar.namespaces }}</code></dd>
+                    <dt class="col-sm-3">Operations</dt>
+                    <dd class="col-sm-9">{{ registrar.operations }}</dd>
+                    <dt class="col-sm-3">Ceiling</dt>
+                    <dd class="col-sm-9">
+                        <div>Redirect hosts: <code>{{ ceiling_redirect_hosts }}</code></div>
+                        <div>Kinds of client: {{ ceiling_kinds }}</div>
+                        <div>Service scopes: <code>{{ ceiling_service_scopes or "none" }}</code></div>
+                        <div>Capabilities: <code>{{ ceiling_capabilities or "none" }}</code></div>
+                    </dd>
+                </dl>
+            </div>
+        </div>
+
+        <div class="card shadow mb-4">
+            <div class="card-body">
+                <h3 class="h5">Credentials</h3>
+                <p class="text-muted small">
+                    Revoking a credential stops only that one: it is for replacing a secret which is not known to be lost.
+                    To replace one without a gap, add the new credential, deploy it, then revoke the old one.
+                </p>
+                <div class="table-responsive">
+                    <table class="table align-middle">
+                        <thead><tr><th>Name</th><th>Status</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            {% for credential in credentials %}
+                            <tr>
+                                <td>{{ credential.name }}<br><small class="text-muted font-monospace">{{ credential.id }}</small></td>
+                                <td>{{ credential.status }}</td>
+                                <td>{{ credential.last_used or "never" }}</td>
+                                <td class="text-end">
+                                    {% if credential.active %}
+                                    <form method="post" action="/registrars/{{ registrar.id }}/credentials/{{ credential.id }}/revoke" onsubmit="return confirm('Revoke this credential? Whatever uses it stops working.')">
+                                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+                                    </form>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="4" class="text-muted">No credentials.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if registrar.status == "active" %}
+                <form method="post" action="/registrars/{{ registrar.id }}/credentials" class="row g-2 align-items-end">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <div class="col-sm-5">
+                        <label for="credential-name" class="form-label mb-0 small">New credential</label>
+                        <input type="text" class="form-control" id="credential-name" name="name" placeholder="name, such as the date" required>
+                    </div>
+                    <div class="col-sm-3">
+                        <label for="credential-days" class="form-label mb-0 small">Lasts (days)</label>
+                        <input type="number" min="1" class="form-control" id="credential-days" name="days" value="90">
+                    </div>
+                    <div class="col-sm-4"><button type="submit" class="btn btn-outline-primary w-100">Add credential</button></div>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card shadow">
+            <div class="card-body">
+                <h3 class="h5">Clients in its namespaces</h3>
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead><tr><th>Client</th><th>Notes</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            {% for client in clients %}
+                            <tr>
+                                <td><a href="/clients/{{ client.client_id }}/">{{ client.name }}</a><br><code>{{ client.client_id }}</code></td>
+                                <td>
+                                    {% if client.disabled %}<span class="badge text-bg-danger" title="{{ client.disabled_reason }}">disabled</span>{% endif %}
+                                    {% if client.over_ceiling %}<span class="badge text-bg-warning" title="{{ client.over_ceiling }}">over the ceiling</span>{% endif %}
+                                    {% if client.disabled_reason %}<div class="small text-muted">{{ client.disabled_reason }}</div>{% endif %}
+                                </td>
+                                <td class="text-end">
+                                    {% if client.disabled %}
+                                    <form method="post" action="/clients/{{ client.client_id }}/enable" class="d-inline-flex gap-2 align-items-center" onsubmit="return confirm('Enable this client?')">
+                                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                                        <input type="hidden" name="back" value="/registrars/{{ registrar.id }}">
+                                        {% if client.confidential %}
+                                        <span class="form-check mb-0"><input class="form-check-input" type="checkbox" name="keep_secret" id="keep-{{ loop.index }}"><label class="form-check-label small" for="keep-{{ loop.index }}">keep secret</label></span>
+                                        {% endif %}
+                                        <button type="submit" class="btn btn-sm btn-outline-success">Enable</button>
+                                    </form>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% else %}
+                            <tr><td colspan="3" class="text-muted">No clients yet.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="text-muted small mt-3 mb-0">
+                    Enabling a confidential client replaces its secret, which whoever held the credential may have read.
+                    Tick &ldquo;keep secret&rdquo; only after reading what the registrar changed in the <a href="/audit">audit log</a>.
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

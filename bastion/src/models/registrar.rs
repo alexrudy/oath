@@ -1,0 +1,472 @@
+//! Registrars: an authority over the OAuth clients of some namespaces. See
+//! `reference/REGISTRARS.md`.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
+
+use jiff::Timestamp;
+use oath_types::{Scope, ScopeSet};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::scope::{BastionScope as _, BastionScopeSet as _};
+
+/// What names a registrar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RegistrarId(Uuid);
+
+impl RegistrarId {
+    pub fn new(id: Uuid) -> Self {
+        Self(id)
+    }
+
+    pub fn generate() -> Self {
+        Self(Uuid::now_v7())
+    }
+
+    pub fn uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl fmt::Display for RegistrarId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for RegistrarId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
+}
+
+/// The longest a namespace may be.
+pub const MAX_NAMESPACE: usize = 32;
+
+/// Whether `name` is a namespace: 1 to 32 lowercase ASCII letters, digits, `-` and `_`.
+/// `bastion` is not one, because ids starting `bastion:` are Bastion's own.
+pub fn is_namespace(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAMESPACE
+        && name != "bastion"
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// What a registrar may do. `register` is always one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    /// Create, change and read clients.
+    Register,
+    /// Make a new secret for a confidential client.
+    RotateSecret,
+    /// Manage trusted publishers and read their activity.
+    Publishers,
+    /// Delete a client.
+    Delete,
+}
+
+impl Operation {
+    pub const ALL: [Operation; 4] = [
+        Operation::Register,
+        Operation::RotateSecret,
+        Operation::Publishers,
+        Operation::Delete,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Register => "register",
+            Self::RotateSecret => "rotate_secret",
+            Self::Publishers => "publishers",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Operation {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|op| op.as_str() == s)
+            .ok_or_else(|| {
+                format!("{s:?} is not an operation (register, rotate_secret, publishers, delete)")
+            })
+    }
+}
+
+/// The operations of a registrar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operations(BTreeSet<Operation>);
+
+impl Operations {
+    /// `register`, and whatever else is named.
+    pub fn new(operations: impl IntoIterator<Item = Operation>) -> Self {
+        let mut set: BTreeSet<_> = operations.into_iter().collect();
+        set.insert(Operation::Register);
+        Self(set)
+    }
+
+    pub fn allows(&self, operation: Operation) -> bool {
+        self.0.contains(&operation)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Operation> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl fmt::Display for Operations {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<_> = self.0.iter().map(|op| op.as_str()).collect();
+        f.write_str(&names.join(" "))
+    }
+}
+
+impl FromStr for Operations {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|part| !part.is_empty())
+            .map(str::parse)
+            .collect::<Result<Vec<Operation>, _>>()
+            .map(Self::new)
+    }
+}
+
+/// The namespaces a registrar may act in: some names, or any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Namespaces {
+    /// `*`: every namespace.
+    Any,
+    /// These.
+    Only(BTreeSet<String>),
+}
+
+impl Namespaces {
+    pub fn allows(&self, namespace: &str) -> bool {
+        match self {
+            Self::Any => is_namespace(namespace),
+            Self::Only(names) => names.contains(namespace),
+        }
+    }
+}
+
+impl fmt::Display for Namespaces {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Any => f.write_str("*"),
+            Self::Only(names) => f.write_str(&names.iter().cloned().collect::<Vec<_>>().join(" ")),
+        }
+    }
+}
+
+impl FromStr for Namespaces {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let parts: Vec<&str> = s
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts == ["*"] {
+            return Ok(Self::Any);
+        }
+        if parts.is_empty() {
+            return Err("a registrar needs at least one namespace, or *".into());
+        }
+        let mut names = BTreeSet::new();
+        for part in parts {
+            if !is_namespace(part) {
+                return Err(format!(
+                    "{part:?} is not a namespace: 1 to {MAX_NAMESPACE} of a-z, 0-9, - and _, and not `bastion`"
+                ));
+            }
+            names.insert(part.to_owned());
+        }
+        Ok(Self::Only(names))
+    }
+}
+
+/// What a registrar may give a client: the most any client of its own may have.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ceiling {
+    /// The scopes a client may get for itself with the client credentials grant.
+    pub service_scopes: ScopeSet,
+    /// What a client may do besides the authorization code flow.
+    pub capabilities: ScopeSet,
+    /// The hosts a client's redirect domains may be: exact, or `*.example.com` for any host
+    /// below one.
+    pub redirect_hosts: Vec<String>,
+    /// Whether it may make confidential clients.
+    pub confidential: bool,
+    /// Whether it may make public clients.
+    pub public: bool,
+}
+
+/// What a registrar asks to give a client, for the ceiling to judge.
+#[derive(Debug, Clone)]
+pub struct Grant<'a> {
+    pub confidential: bool,
+    pub service_scopes: &'a ScopeSet,
+    pub capabilities: &'a ScopeSet,
+    pub domains: &'a [String],
+}
+
+impl Ceiling {
+    /// Refuse a ceiling that holds what no ceiling may: a reserved scope, or a capability that
+    /// does not exist.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(reserved) = self.service_scopes.reserved() {
+            return Err(format!(
+                "a ceiling cannot hold the reserved scope {reserved}"
+            ));
+        }
+        if let Some(other) = self
+            .capabilities
+            .iter()
+            .find(|c| **c != Scope::BASTION_DEVICE)
+        {
+            return Err(format!("{other} is not a capability of a client"));
+        }
+        for host in &self.redirect_hosts {
+            let bare = host.strip_prefix("*.").unwrap_or(host);
+            if bare.is_empty() || bare.contains(['*', '/', ' ']) {
+                return Err(format!("{host:?} is not a host or *.host"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `grant` is within the ceiling. The error says what is over, and is for the
+    /// registrar, which already knows its own ceiling.
+    pub fn check(&self, grant: &Grant<'_>) -> Result<(), String> {
+        if grant.confidential && !self.confidential {
+            return Err("this registrar may not make confidential clients".into());
+        }
+        if !grant.confidential && !self.public {
+            return Err("this registrar may not make public clients".into());
+        }
+        if let Some(scope) = grant
+            .service_scopes
+            .iter()
+            .find(|scope| !self.service_scopes.has(scope))
+        {
+            return Err(format!(
+                "service scope {scope} is over this registrar's ceiling"
+            ));
+        }
+        if let Some(capability) = grant
+            .capabilities
+            .iter()
+            .find(|capability| !self.capabilities.has(capability))
+        {
+            return Err(format!(
+                "capability {capability} is over this registrar's ceiling"
+            ));
+        }
+        if let Some(domain) = grant.domains.iter().find(|d| !self.allows_host(d)) {
+            return Err(format!(
+                "redirect domain {domain} is over this registrar's ceiling"
+            ));
+        }
+        Ok(())
+    }
+
+    fn allows_host(&self, domain: &str) -> bool {
+        // A domain may carry a port: the ceiling is about the host.
+        let host = domain
+            .rsplit_once(':')
+            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(domain, |(host, _)| host)
+            .to_ascii_lowercase();
+        self.redirect_hosts.iter().any(|allowed| {
+            let allowed = allowed.to_ascii_lowercase();
+            match allowed.strip_prefix("*.") {
+                Some(suffix) => host
+                    .strip_suffix(suffix)
+                    .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.')),
+                None => host == allowed,
+            }
+        })
+    }
+}
+
+/// A registrar.
+#[derive(Debug, Clone)]
+pub struct Registrar {
+    pub id: RegistrarId,
+    pub name: String,
+    pub namespaces: Namespaces,
+    pub ceiling: Ceiling,
+    pub operations: Operations,
+    pub created_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+}
+
+impl Registrar {
+    /// Whether the registrar may act at `now`.
+    pub fn is_active(&self, now: Timestamp) -> bool {
+        self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)
+    }
+}
+
+/// One credential of a registrar.
+#[derive(Debug, Clone)]
+pub struct RegistrarCredential {
+    pub id: Uuid,
+    pub registrar: RegistrarId,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
+}
+
+impl RegistrarCredential {
+    pub fn is_active(&self, now: Timestamp) -> bool {
+        self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ceiling() -> Ceiling {
+        Ceiling {
+            service_scopes: "read".parse().unwrap(),
+            capabilities: "bastion:admin:device".parse().unwrap(),
+            redirect_hosts: vec!["app.example.com".into(), "*.apps.example.com".into()],
+            confidential: true,
+            public: false,
+        }
+    }
+
+    fn grant<'a>(confidential: bool, scopes: &'a ScopeSet, domains: &'a [String]) -> Grant<'a> {
+        Grant {
+            confidential,
+            service_scopes: scopes,
+            capabilities: scopes,
+            domains,
+        }
+    }
+
+    #[test]
+    fn namespaces_are_small_and_plain() {
+        for good in ["bintainer", "a", "my-app_2"] {
+            assert!(is_namespace(good), "{good}");
+        }
+        for bad in [
+            "",
+            "Bin",
+            "a.b",
+            "bastion",
+            "a b",
+            "x".repeat(33).as_str(),
+            "é",
+        ] {
+            assert!(!is_namespace(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn namespaces_and_operations_parse() {
+        assert_eq!("*".parse::<Namespaces>().unwrap(), Namespaces::Any);
+        let some: Namespaces = "a, b".parse().unwrap();
+        assert!(some.allows("a") && some.allows("b") && !some.allows("c"));
+        assert!("".parse::<Namespaces>().is_err());
+        assert!("a *".parse::<Namespaces>().is_err());
+        assert!(Namespaces::Any.allows("anything") && !Namespaces::Any.allows("Not Valid"));
+
+        let ops: Operations = "delete".parse().unwrap();
+        assert!(ops.allows(Operation::Register) && ops.allows(Operation::Delete));
+        assert!(!ops.allows(Operation::RotateSecret));
+        assert!("nope".parse::<Operations>().is_err());
+    }
+
+    #[test]
+    fn the_ceiling_judges_what_is_asked() {
+        let ceiling = ceiling();
+        let none = ScopeSet::new();
+        let read: ScopeSet = "read".parse().unwrap();
+        let write: ScopeSet = "write".parse().unwrap();
+        let ok = [
+            "app.example.com".to_string(),
+            "x.apps.example.com:8443".to_string(),
+        ];
+
+        assert!(ceiling.check(&grant(true, &none, &[])).is_ok());
+        assert!(ceiling.check(&grant(true, &read, &ok)).is_err()); // capabilities = read
+        assert!(
+            ceiling
+                .check(&Grant {
+                    confidential: true,
+                    service_scopes: &read,
+                    capabilities: &none,
+                    domains: &ok,
+                })
+                .is_ok()
+        );
+        // Public clients, scopes and hosts beyond the ceiling.
+        assert!(ceiling.check(&grant(false, &none, &[])).is_err());
+        assert!(
+            ceiling
+                .check(&Grant {
+                    confidential: true,
+                    service_scopes: &write,
+                    capabilities: &none,
+                    domains: &ok,
+                })
+                .is_err()
+        );
+        for bad in [
+            "evil.com",
+            "apps.example.com",
+            "app.example.com.evil.com",
+            "a.b.example.com",
+        ] {
+            let domains = [bad.to_string()];
+            let result = ceiling.check(&Grant {
+                confidential: true,
+                service_scopes: &none,
+                capabilities: &none,
+                domains: &domains,
+            });
+            assert!(result.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_ceiling_never_holds_a_reserved_scope() {
+        let reserved = Ceiling {
+            service_scopes: "bastion:admin:clients".parse().unwrap(),
+            ..Default::default()
+        };
+        assert!(reserved.validate().is_err());
+        let unknown = Ceiling {
+            capabilities: "other".parse().unwrap(),
+            ..Default::default()
+        };
+        assert!(unknown.validate().is_err());
+        assert!(ceiling().validate().is_ok());
+    }
+}

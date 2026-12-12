@@ -72,6 +72,10 @@ impl<'a> Clients<'a> {
             .capabilities(client.capabilities.to_string())
             .redirect_uris(client.redirect_uris.join(" "))
             .registered_via(client.registered_via.as_str())
+            .namespace(&client.namespace)
+            .registrar_id(client.registrar.map(|id| id.uuid()))
+            .disabled_at(client.disabled_at.map(time::to_db))
+            .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
             .await;
 
@@ -149,6 +153,10 @@ impl<'a> Clients<'a> {
             .capabilities(client.capabilities.to_string())
             .redirect_uris(client.redirect_uris.join(" "))
             .registered_via(client.registered_via.as_str())
+            .namespace(&client.namespace)
+            .registrar_id(client.registrar.map(|id| id.uuid()))
+            .disabled_at(client.disabled_at.map(time::to_db))
+            .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
             .await?;
         Ok(())
@@ -245,6 +253,10 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
             .map(str::to_string)
             .collect(),
         registered_via,
+        namespace: row.namespace,
+        registrar: row.registrar_id.map(crate::models::RegistrarId::new),
+        disabled_at: row.disabled_at.map(time::from_db).transpose()?,
+        disabled_reason: row.disabled_reason,
     })
 }
 

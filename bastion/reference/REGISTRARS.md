@@ -1,7 +1,18 @@
 # Registrars
 
-**Status: Proposed.** Nothing here is built. It is a plan for letting an application manage its
-own OAuth clients, with a single credential for each host.
+**Status: Built, except the agent and the helper in `bastion-api`.** The first slice is
+the registrar with its bearer credentials and no per-application authentication: the agent and
+delegations below are still proposed. An administrator manages registrars on the `/registrars` pages
+(create, read, add and revoke credentials, revoke the registrar, enable a client it left disabled), as
+well as with the command line. What was built is in `API.md`. Where it differs from the plan:
+there is no `Principal::Registrar`, because a `bastion_reg_` bearer is read only by the client routes
+and every other route sees a token that does not verify; `trust_declared_namespace` is not stored,
+since nothing yet turns it off; the audit actions are `registrar.create`, `registrar.revoke`,
+`registrar.rejected`, `registrar.credential_create`, `registrar.credential_revoke` and
+`client.enable`; and a registrar's credential lasts 90 days unless `--ttl` says otherwise.
+
+The rest of this page is the plan for letting an application manage its own OAuth clients,
+with a single credential for each host. It has not been edited to match what was built.
 
 ## Problem
 

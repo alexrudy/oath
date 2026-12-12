@@ -30,6 +30,21 @@ pub enum ClientsCommand {
         #[arg(long)]
         off: bool,
     },
+    /// Enable a client which a registrar's revocation disabled
+    ///
+    /// A confidential client's secret is rotated, since whoever held the credential may have
+    /// read it, and the new secret is printed. `--keep-secret` keeps it, once you have looked
+    /// at what the registrar changed (`bastion registrars activity`).
+    Enable {
+        /// The client to enable. Or use `--namespace`
+        id: Option<String>,
+        /// Enable every disabled client in this namespace instead
+        #[arg(long, conflicts_with = "id")]
+        namespace: Option<String>,
+        /// Keep the secret as it is
+        #[arg(long)]
+        keep_secret: bool,
+    },
     Revoke {
         id: String,
     },
@@ -46,6 +61,11 @@ impl ClientsCommand {
                 confidential,
                 device,
             } => handle_register_client(config, db, id, name, domains, confidential, device).await,
+            ClientsCommand::Enable {
+                id,
+                namespace,
+                keep_secret,
+            } => enable(config, db, id, namespace, keep_secret).await,
             ClientsCommand::Device { id, off } => {
                 if !OAuth2Manager::new(config)
                     .set_device_flow(db, &id, !off)
@@ -134,5 +154,50 @@ async fn list_clients(db: &Database) -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+/// Enable a disabled client, or every one in a namespace.
+async fn enable(
+    config: &Config,
+    db: &Database,
+    id: Option<String>,
+    namespace: Option<String>,
+    keep_secret: bool,
+) -> Result<()> {
+    let ids: Vec<String> = match (id, namespace) {
+        (Some(id), None) => vec![id],
+        (None, Some(namespace)) => db
+            .clients()
+            .list()
+            .await?
+            .into_iter()
+            .filter(|client| client.namespace == namespace && client.is_disabled())
+            .map(|client| client.client_id)
+            .collect(),
+        _ => return Err(Error::invalid_request("name a client, or --namespace")),
+    };
+    let manager = OAuth2Manager::new(config);
+    for id in ids {
+        let secret = manager
+            .enable_client(db, &id, keep_secret)
+            .await?
+            .ok_or_else(|| Error::invalid_request(format!("no client named '{id}'")))?;
+        super::registrars::record_enable(
+            db,
+            &id,
+            if keep_secret {
+                "secret kept"
+            } else {
+                "secret rotated"
+            }
+            .to_owned(),
+        )
+        .await;
+        println!("Enabled {id}");
+        if let Some(secret) = secret {
+            println!("  new secret: {}", secret.as_ref());
+        }
+    }
     Ok(())
 }

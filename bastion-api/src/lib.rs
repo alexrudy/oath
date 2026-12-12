@@ -24,7 +24,8 @@ pub use self::accounts::{
 };
 pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
 pub use self::clients::{
-    ClientDetails, ClientInfo, PutClientRequest, RegisterClientRequest, RegisterClientResponse,
+    ClientDetails, ClientInfo, PatchClientRequest, PutClientRequest, RegisterClientRequest,
+    RegisterClientResponse,
 };
 pub use self::ids::{AccountId, PublisherId, TokenId};
 pub use self::passwords::{Passcode, Password};

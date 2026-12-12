@@ -1,0 +1,427 @@
+//! `bastion registrars`: create, inspect and revoke registrars, and their credentials. See
+//! `reference/REGISTRARS.md`.
+
+use std::time::Duration;
+
+use clap::{Args, Subcommand};
+use jiff::Timestamp;
+use oath_types::{Scope, ScopeSet};
+use uuid::Uuid;
+
+use crate::auth::registrar::{self, NewRegistrar};
+use crate::db::Database;
+use crate::error::{Error, Result};
+use crate::models::{AuditAction, Ceiling, NewAuditEvent, Operation, Registrar};
+use crate::scope::BastionScope as _;
+
+/// Registrar subcommands
+#[derive(Debug, Subcommand)]
+pub enum RegistrarsCommand {
+    /// Create a registrar with its first credential, and print the credential. This is the
+    /// only time it is shown
+    Create(CreateCommand),
+
+    /// List registrars
+    List,
+
+    /// Show a registrar, its credentials, and its clients
+    Show { name: String },
+
+    /// Revoke a registrar and its credentials, and disable its clients
+    ///
+    /// Every client in a namespace the registrar holds is disabled, whoever made it, and its
+    /// authorizations and refresh tokens are revoked, in one transaction.
+    Revoke {
+        name: String,
+        /// List the clients which would be disabled, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Why, for the record
+        #[arg(long, default_value = "registrar revoked")]
+        reason: String,
+    },
+
+    /// What a registrar has done, from the audit log
+    Activity {
+        name: String,
+        /// Only since this time, such as `2026-01-01T00:00:00Z`
+        #[arg(long)]
+        since: Option<Timestamp>,
+    },
+
+    /// Add and revoke credentials
+    #[command(subcommand)]
+    Credential(CredentialCommand),
+}
+
+/// Credential subcommands
+#[derive(Debug, Subcommand)]
+pub enum CredentialCommand {
+    /// Add a credential to a registrar, and print it. This is the only time it is shown
+    Add {
+        registrar: String,
+        /// A label for it
+        #[arg(long)]
+        name: String,
+        /// How long it lasts, such as `30d`. Defaults to 90 days
+        #[arg(long, value_parser = humantime::parse_duration)]
+        ttl: Option<Duration>,
+    },
+    /// Revoke one credential and nothing else
+    Revoke { id: Uuid },
+}
+
+/// The arguments of `bastion registrars create`.
+#[derive(Debug, Args)]
+pub struct CreateCommand {
+    /// The registrar's name, such as the host's name
+    name: String,
+
+    /// A namespace it may act in (repeatable), or `*` for any
+    #[arg(long = "namespace", required = true)]
+    namespaces: Vec<String>,
+
+    /// An operation besides `register`: rotate_secret, publishers, delete (repeatable)
+    #[arg(long = "operation")]
+    operations: Vec<Operation>,
+
+    /// A scope its clients may get for themselves with the client credentials grant
+    /// (repeatable)
+    #[arg(long = "service-scope")]
+    service_scopes: Vec<ScopeSet>,
+
+    /// Let its clients use the device flow
+    #[arg(long)]
+    device: bool,
+
+    /// A host its clients' redirect domains may have: `host`, or `*.host` for any below it
+    /// (repeatable)
+    #[arg(long = "redirect-host", required = true)]
+    redirect_hosts: Vec<String>,
+
+    /// It may make confidential clients
+    #[arg(long)]
+    confidential: bool,
+
+    /// It may make public clients
+    #[arg(long)]
+    public: bool,
+
+    /// When the registrar itself ends, such as `1y`. By default it does not
+    #[arg(long, value_parser = humantime::parse_duration)]
+    expires_in: Option<Duration>,
+
+    /// How long its first credential lasts. Defaults to 90 days
+    #[arg(long, value_parser = humantime::parse_duration)]
+    ttl: Option<Duration>,
+}
+
+impl RegistrarsCommand {
+    /// Execute the registrars command
+    pub async fn execute(self, db: &Database) -> Result<()> {
+        match self {
+            Self::Create(command) => command.execute(db).await,
+            Self::List => list(db).await,
+            Self::Show { name } => show(db, &name).await,
+            Self::Revoke {
+                name,
+                dry_run,
+                reason,
+            } => revoke(db, &name, dry_run, &reason).await,
+            Self::Activity { name, since } => activity(db, &name, since).await,
+            Self::Credential(CredentialCommand::Add {
+                registrar,
+                name,
+                ttl,
+            }) => {
+                let registrar = find(db, &registrar).await?;
+                let (credential, secret) = add_credential(db, &registrar, &name, ttl).await?;
+                println!("{}", secret.revealed());
+                eprintln!(
+                    "Credential {} expires {}",
+                    credential.id,
+                    credential
+                        .expires_at
+                        .map_or("never".to_owned(), |at| at.to_string())
+                );
+                Ok(())
+            }
+            Self::Credential(CredentialCommand::Revoke { id }) => {
+                if !db.registrars().revoke_credential(id).await? {
+                    return Err(Error::invalid_request(format!("no credential {id}")));
+                }
+                record(
+                    db,
+                    AuditAction::CredentialRevoke,
+                    format!("credential {id}"),
+                    None,
+                )
+                .await;
+                println!("Revoked credential {id}");
+                Ok(())
+            }
+        }
+    }
+}
+
+impl CreateCommand {
+    async fn execute(self, db: &Database) -> Result<()> {
+        let ceiling = Ceiling {
+            service_scopes: self
+                .service_scopes
+                .iter()
+                .flat_map(|set| set.iter().cloned())
+                .collect(),
+            capabilities: if self.device {
+                ScopeSet::from_iter([Scope::BASTION_DEVICE])
+            } else {
+                ScopeSet::new()
+            },
+            redirect_hosts: self.redirect_hosts,
+            confidential: self.confidential,
+            public: self.public,
+        };
+        let (registrar, credential, secret) = registrar::create(
+            db,
+            NewRegistrar {
+                name: self.name,
+                namespaces: self.namespaces.join(" "),
+                operations: self.operations,
+                ceiling,
+                expires_in: self.expires_in,
+                credential_ttl: self.ttl,
+            },
+        )
+        .await?;
+        record(
+            db,
+            AuditAction::RegistrarCreate,
+            format!("registrar {}", registrar.name),
+            Some(format!(
+                "namespaces {}; operations {}",
+                registrar.namespaces, registrar.operations
+            )),
+        )
+        .await;
+        record(
+            db,
+            AuditAction::CredentialCreate,
+            format!("registrar {}", registrar.name),
+            Some(format!("credential {} (initial)", credential.id)),
+        )
+        .await;
+
+        println!("{}", secret.revealed());
+        eprintln!(
+            "Registrar {} ({}), credential {} expires {}",
+            registrar.name,
+            registrar.id,
+            credential.id,
+            credential
+                .expires_at
+                .map_or("never".to_owned(), |at| at.to_string())
+        );
+        Ok(())
+    }
+}
+
+async fn add_credential(
+    db: &Database,
+    registrar: &Registrar,
+    name: &str,
+    ttl: Option<Duration>,
+) -> Result<(crate::models::RegistrarCredential, secret::Secret)> {
+    let made = registrar::issue(
+        db,
+        registrar,
+        name,
+        Some(ttl.unwrap_or(registrar::DEFAULT_CREDENTIAL_TTL)),
+    )
+    .await?;
+    record(
+        db,
+        AuditAction::CredentialCreate,
+        format!("registrar {}", registrar.name),
+        Some(format!("credential {} ({name})", made.0.id)),
+    )
+    .await;
+    Ok(made)
+}
+
+async fn find(db: &Database, name: &str) -> Result<Registrar> {
+    db.registrars()
+        .get_by_name(name)
+        .await?
+        .ok_or_else(|| Error::invalid_request(format!("no registrar named '{name}'")))
+}
+
+fn state(registrar: &Registrar, now: Timestamp) -> String {
+    match (registrar.revoked_at, registrar.expires_at) {
+        (Some(at), _) => format!("revoked {at}"),
+        (None, Some(end)) if end <= now => format!("expired {end}"),
+        (None, Some(end)) => format!("active until {end}"),
+        (None, None) => "active".to_owned(),
+    }
+}
+
+async fn list(db: &Database) -> Result<()> {
+    let registrars = db.registrars().list().await?;
+    if registrars.is_empty() {
+        println!("No registrars.");
+    }
+    let now = Timestamp::now();
+    for registrar in registrars {
+        println!(
+            "{}  namespaces: {}  operations: {}  {}",
+            registrar.name,
+            registrar.namespaces,
+            registrar.operations,
+            state(&registrar, now)
+        );
+    }
+    Ok(())
+}
+
+async fn show(db: &Database, name: &str) -> Result<()> {
+    let registrar = find(db, name).await?;
+    let now = Timestamp::now();
+    println!(
+        "{} ({})  {}",
+        registrar.name,
+        registrar.id,
+        state(&registrar, now)
+    );
+    println!("  namespaces: {}", registrar.namespaces);
+    println!("  operations: {}", registrar.operations);
+    println!(
+        "  ceiling: service scopes [{}], capabilities [{}], redirect hosts [{}], confidential {}, public {}",
+        registrar.ceiling.service_scopes,
+        registrar.ceiling.capabilities,
+        registrar.ceiling.redirect_hosts.join(", "),
+        registrar.ceiling.confidential,
+        registrar.ceiling.public,
+    );
+    println!("  credentials:");
+    for credential in db.registrars().credentials(registrar.id).await? {
+        let status = match (credential.revoked_at, credential.expires_at) {
+            (Some(at), _) => format!("revoked {at}"),
+            (None, Some(end)) if end <= now => format!("expired {end}"),
+            (None, Some(end)) => format!("expires {end}"),
+            (None, None) => "no expiry".to_owned(),
+        };
+        let used = credential
+            .last_used_at
+            .map_or("never used".to_owned(), |at| format!("last used {at}"));
+        println!(
+            "    {}  {}  {status}  {used}",
+            credential.id, credential.name
+        );
+    }
+
+    println!("  clients:");
+    let held = db.registrars().clients_of(&registrar).await?;
+    for client_id in held {
+        let Some(client) = db.clients().get(&client_id).await? else {
+            continue;
+        };
+        let mut notes = Vec::new();
+        if client.is_disabled() {
+            notes.push("disabled".to_owned());
+        }
+        if let Err(over) = registrar.ceiling.check(&crate::models::Grant {
+            confidential: client.is_confidential(),
+            service_scopes: &client.service_scopes,
+            capabilities: &client.capabilities,
+            domains: &client.domains,
+        }) {
+            notes.push(format!("over the ceiling: {over}"));
+        }
+        println!(
+            "    {}  {}  {}",
+            client.client_id,
+            client.name,
+            notes.join("; ")
+        );
+    }
+    Ok(())
+}
+
+async fn revoke(db: &Database, name: &str, dry_run: bool, reason: &str) -> Result<()> {
+    let registrar = find(db, name).await?;
+    let revoked = db
+        .registrars()
+        .revoke(registrar.id, reason, dry_run)
+        .await?
+        .ok_or_else(|| Error::invalid_request(format!("no registrar named '{name}'")))?;
+
+    if dry_run {
+        println!(
+            "Revoking {name} would disable {} clients:",
+            revoked.clients.len()
+        );
+    } else {
+        println!(
+            "Revoked {name}, and disabled {} clients:",
+            revoked.clients.len()
+        );
+        record(
+            db,
+            AuditAction::RegistrarRevoke,
+            format!("registrar {name}"),
+            Some(format!("{reason}; disabled {}", revoked.clients.join(", "))),
+        )
+        .await;
+    }
+    for client in revoked.clients {
+        println!("  {client}");
+    }
+    Ok(())
+}
+
+async fn activity(db: &Database, name: &str, since: Option<Timestamp>) -> Result<()> {
+    let registrar = find(db, name).await?;
+    let (events, _) = db.audit().recent(10_000).await?;
+    let mine = format!("registrar {} (", registrar.name);
+    let theirs = format!("registrar {}", registrar.name);
+    for event in events.into_iter().rev() {
+        let by = event.actor.starts_with(&mine);
+        let about = event.target == theirs;
+        if !(by || about) || since.is_some_and(|since| event.at < since) {
+            continue;
+        }
+        println!(
+            "{}  {}  {}  {}  {}",
+            event.at,
+            event.action,
+            event.actor,
+            event.target,
+            event.detail.unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+/// Record an administrator's action at the command line.
+async fn record(db: &Database, action: AuditAction, target: String, detail: Option<String>) {
+    let event = NewAuditEvent {
+        actor_account: None,
+        actor: "bastion command line".to_owned(),
+        action,
+        target,
+        detail,
+    };
+    if let Err(error) = db.audit().record(&event).await {
+        tracing::error!(%error, "Failed to write the audit log");
+    }
+}
+
+/// Record that an administrator enabled a client.
+pub(crate) async fn record_enable(db: &Database, client_id: &str, detail: String) {
+    record(
+        db,
+        AuditAction::ClientEnable,
+        format!("client {client_id}"),
+        Some(detail),
+    )
+    .await;
+}
