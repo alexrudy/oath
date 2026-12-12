@@ -9,9 +9,17 @@
             <div class="card-body">
                 <h2 class="card-title text-center mb-4">Authorization Request</h2>
 
+                {% if unverified_name %}
+                <div class="alert alert-warning">
+                    <strong>{{ unverified_name }}</strong> wants to access your account.
+                    It registered itself, and nobody has checked that it is what it says it is.
+                    It will be sent back to <code class="text-break">{{ redirect_uri }}</code>.
+                </div>
+                {% else %}
                 <div class="alert alert-info">
                     <strong>{{ client_id }}</strong> wants to access your account.
                 </div>
+                {% endif %}
 
                 <div class="mb-3">
                     <p><strong>Signed in as:</strong> {{ user }}</p>

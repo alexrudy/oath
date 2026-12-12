@@ -24,7 +24,7 @@ pub const SUPPORTED: [Scope; 2] = [Scope::OPENID, Scope::EMAIL];
 /// This method is not inherent to the `ProviderMetadata` type
 /// since it depends on the shape of the router and endpoints
 /// that Bastion provides.
-fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
+fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata {
     let issuer = issuer.trim_end_matches('/').to_string();
     ProviderMetadata {
         endpoints: ProviderEndpoints {
@@ -32,7 +32,7 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
             token_endpoint: format!("{issuer}/api/oauth/token"),
             revocation_endpoint: Some(format!("{issuer}/api/oauth/revoke")),
             introspection_endpoint: Some(format!("{issuer}/api/oauth/introspect")),
-            registration_endpoint: Some(format!("{issuer}/api/client/register")),
+            registration_endpoint: registration.then(|| format!("{issuer}/api/oauth/register")),
             userinfo_endpoint: Some(format!("{issuer}/api/oauth/userinfo")),
             device_authorization_endpoint: Some(format!("{issuer}/api/oauth/device_authorization")),
             end_session_endpoint: None,
@@ -88,7 +88,10 @@ fn build_provider_metadata(issuer: &str) -> ProviderMetadata {
 )]
 #[tracing::instrument(skip_all)]
 pub async fn openid_configuration(State(state): State<AppState>) -> Json<ProviderMetadata> {
-    Json(build_provider_metadata(&state.config.oauth.issuer))
+    Json(build_provider_metadata(
+        &state.config.oauth.issuer,
+        state.registration_policy.is_enabled(),
+    ))
 }
 
 #[cfg(test)]
@@ -97,7 +100,7 @@ mod tests {
 
     #[test]
     fn builds_endpoints_from_issuer() {
-        let meta = build_provider_metadata("https://auth.example.com");
+        let meta = build_provider_metadata("https://auth.example.com", true);
 
         assert_eq!(meta.issuer, "https://auth.example.com");
         assert_eq!(
@@ -114,7 +117,7 @@ mod tests {
         );
         assert_eq!(
             meta.endpoints.registration_endpoint.as_deref(),
-            Some("https://auth.example.com/api/client/register")
+            Some("https://auth.example.com/api/oauth/register")
         );
         assert_eq!(
             meta.endpoints.jwks_uri.as_deref(),
@@ -123,8 +126,16 @@ mod tests {
     }
 
     #[test]
+    fn registration_is_advertised_only_when_it_is_on() {
+        let meta = build_provider_metadata("https://auth.example.com", false);
+        assert_eq!(meta.endpoints.registration_endpoint, None);
+        let json = serde_json::to_value(&meta).unwrap();
+        assert!(json.get("registration_endpoint").is_none());
+    }
+
+    #[test]
     fn advertises_the_device_flow() {
-        let meta = build_provider_metadata("https://auth.example.com/");
+        let meta = build_provider_metadata("https://auth.example.com/", true);
 
         assert_eq!(
             meta.endpoints.device_authorization_endpoint.as_deref(),
@@ -143,7 +154,7 @@ mod tests {
 
     #[test]
     fn trims_trailing_slash_from_issuer() {
-        let meta = build_provider_metadata("https://auth.example.com/");
+        let meta = build_provider_metadata("https://auth.example.com/", true);
         assert_eq!(meta.issuer, "https://auth.example.com");
         assert_eq!(
             meta.endpoints.token_endpoint,
@@ -153,7 +164,7 @@ mod tests {
 
     #[test]
     fn advertises_supported_capabilities() {
-        let meta = build_provider_metadata("https://auth.example.com");
+        let meta = build_provider_metadata("https://auth.example.com", true);
 
         assert!(meta.response_types_supported.contains(&"code".to_string()));
         assert!(
@@ -186,7 +197,7 @@ mod tests {
 
     #[test]
     fn serializes_to_json_with_expected_fields() {
-        let meta = build_provider_metadata("https://auth.example.com");
+        let meta = build_provider_metadata("https://auth.example.com", true);
         let json = serde_json::to_value(&meta).unwrap();
 
         assert!(json.get("issuer").is_some());

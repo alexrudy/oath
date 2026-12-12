@@ -27,6 +27,13 @@
                 {% endif %}
             </div>
             <div class="card-body">
+                {% if client.registered_via == "dynamic" %}
+                <div class="alert alert-warning" role="alert">
+                    This client registered itself, so its name is unverified. It is sent back only to
+                    its registered redirect URIs, which are not changed here:
+                    <code class="text-break">{{ client.redirect_uris|join(", ") }}</code>
+                </div>
+                {% endif %}
                 {% if error %}
                 <div class="alert alert-danger" role="alert">{{ error }}</div>
                 {% endif %}

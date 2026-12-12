@@ -299,13 +299,61 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domains", "confidential"? }`. `domains` is a list of the hosts redirect URIs may have (a single `"domain": "host"` is still accepted). `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Advertised as `registration_endpoint` in discovery. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
+| `POST /api/oauth/register` | Exists | the gate: see below | RFC 7591 registration, for a client that registers itself. Advertised as `registration_endpoint` in discovery when `oauth.registration.mode` is not `off` |
+| `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domains", "confidential"? }`. `domains` is a list of the hosts redirect URIs may have (a single `"domain": "host"` is still accepted). `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Not the RFC 7591 endpoint, and no longer advertised. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
 | `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` | List |
 | `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect, including its trusted publishers |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
+
+#### Registering a client by itself (RFC 7591)
+
+`POST /api/oauth/register` takes the RFC's client metadata and answers `201` with the metadata as
+registered, plus `client_id` and `client_id_issued_at`. It never sends a `client_secret`. It is
+configured by `[oauth.registration]`:
+
+| Setting | Who may register |
+|---|---|
+| `token = true` | A bearer with `bastion:admin:clients` (the "initial access token"). If `network` is off, a signed-in administrator's session also works |
+| `network = true` | A request whose client address is in `allowed_cidrs`. With `tailscale = true`, Tailscale must also say the address is a node of an allowed tailnet |
+
+Both are off by default, and then the endpoint answers `404` and discovery does not name it. Both may
+be on. A request with a bearer token is judged by the token alone: a bad one is `401` and is not
+rescued by the network, and with `token` off it is `403`. A request with no bearer is judged by the
+network.
+
+A request from outside the gate is `403`. The address comes from `oauth.registration.client_addr`,
+which is `connection` unless set: forwarding headers are refused unless it trusts one, and a request
+whose address cannot be found is refused. With `network` on, Bastion refuses to start if
+`client_addr` is `connection` and `allowed_cidrs` holds a loopback address, because behind a reverse
+proxy that would let in everyone the proxy does. Behind a proxy, trust a header that the proxy
+**replaces** rather than appends to.
+
+A dynamic client is public and uses PKCE. What it can register:
+
+- `redirect_uris`: required, at most 10. Each is matched **exactly**, with no change for a host's other
+  paths. `https` URIs, `http` on `127.0.0.1` or `[::1]` (any port is accepted at authorization time, as
+  RFC 8252 asks), and private-use schemes in the form `scheme://host/path`. No fragments, and never
+  `javascript:`, `data:`, `file:` and the like. (A private-use URI with no authority, such as
+  `com.example:/cb`, is refused: Bastion's URI type cannot hold it.)
+- `token_endpoint_auth_method`: `none` only. `grant_types`: `authorization_code`, and `refresh_token`.
+  `response_types`: `code`.
+- `client_name`, up to 100 characters. The consent page shows it as unverified, and the client list
+  marks the client as registered dynamically.
+- Refused, not ignored: `jwks`, `jwks_uri`, `software_statement`, and a reserved `scope`.
+
+A dynamic client never has `service_scopes` or the device flow. It cannot be read, changed or deleted by
+itself (RFC 7592 is not built): an administrator uses `/api/clients`. Every registration is audited as
+`client.register`, with how it was registered.
+
+Errors have the RFC's shape, `{ "error", "error_description" }`, with `400` and one of:
+
+| `error` | When |
+|---|---|
+| `invalid_redirect_uri` | A redirect URI is missing, too many, or not acceptable |
+| `invalid_client_metadata` | Any other metadata is not acceptable, or the body is not JSON |
 
 ### Trusted publishers
 

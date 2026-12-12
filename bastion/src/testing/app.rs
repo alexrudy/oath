@@ -158,6 +158,20 @@ impl TestApp {
         Cookie::parse(cookie.to_owned()).expect("valid cookie")
     }
 
+    /// The application's router, with every request arriving from the TCP peer `peer`, such
+    /// as `100.64.0.9:5000`. Without a peer, a router that is called directly does not know
+    /// where its requests come from, and a check on that is refused.
+    pub fn router_from(&self, peer: SocketAddr) -> Router {
+        self.router.clone().layer(axum::middleware::from_fn(
+            move |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+                request
+                    .extensions_mut()
+                    .insert(axum::extract::ConnectInfo(Peer::Tcp(peer)));
+                next.run(request).await
+            },
+        ))
+    }
+
     /// Converts the application into a service, for use with `axum::serve`.
     pub fn into_service(self) -> Router {
         self.router

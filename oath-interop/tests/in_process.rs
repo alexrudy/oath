@@ -52,7 +52,11 @@ fn without_params(url: &http::Uri, drop: &[&str]) -> http::Uri {
 #[tokio::test]
 #[test_log::test]
 async fn discovery() {
-    let idp = Idp::new(TestApp::builder()).await;
+    // A provider names its registration endpoint only if it lets someone register.
+    let idp = Idp::new(TestApp::builder().configure(|config| {
+        config.oauth.registration.token = true;
+    }))
+    .await;
 
     let metadata = idp.metadata().await;
 

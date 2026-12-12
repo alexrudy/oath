@@ -243,6 +243,7 @@ mod tests {
         "POST /api/logout",
         "POST /api/oauth/device_authorization",
         "POST /api/oauth/introspect",
+        "POST /api/oauth/register",
         "POST /api/oauth/revoke",
         "POST /api/oauth/token",
         "POST /api/oauth/userinfo",

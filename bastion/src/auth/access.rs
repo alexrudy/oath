@@ -249,7 +249,7 @@ impl Checked {
 
 /// Note that an access decision is being made for this request, pass or fail. (If it fails the
 /// handler does not run, and the response is the refusal.)
-fn mark_checked(parts: &Parts) {
+pub(crate) fn mark_checked(parts: &Parts) {
     if let Some(checked) = parts.extensions.get::<Checked>() {
         checked.mark();
     }

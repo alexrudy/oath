@@ -106,7 +106,7 @@ pub async fn fetch_jwks(url: Uri) -> Result<JwkSet<PublicWebKey>, Error> {
     Ok(oath_jwks::fetch_keys(&mut transport, &url).await?)
 }
 
-static DEFAULT_TRANSPORT: LazyLock<SharedClientService<Body, Body>> =
+pub(crate) static DEFAULT_TRANSPORT: LazyLock<SharedClientService<Body, Body>> =
     LazyLock::new(default_transport);
 
 fn default_transport() -> SharedClientService<Body, Body> {

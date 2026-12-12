@@ -29,12 +29,15 @@
                             <tr>
                                 <td><a href="/clients/{{ client.client_id }}/">{{ client.name }}</a></td>
                                 <td><code>{{ client.client_id }}</code></td>
-                                <td class="text-break">{{ client.domains|join(", ") }}</td>
+                                <td class="text-break">{% if client.redirect_uris %}{{ client.redirect_uris|join(", ") }}{% else %}{{ client.domains|join(", ") }}{% endif %}</td>
                                 <td>
                                     {% if client.client_secret %}
                                     <span class="badge text-bg-secondary">confidential</span>
                                     {% else %}
                                     <span class="badge text-bg-info">public</span>
+                                    {% endif %}
+                                    {% if client.registered_via == "dynamic" %}
+                                    <span class="badge text-bg-warning" title="It registered itself. Its name is unverified.">registered dynamically</span>
                                     {% endif %}
                                     {% if "bastion:admin:device" in client.capabilities %}
                                     <span class="badge text-bg-success">device flow</span>

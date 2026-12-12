@@ -390,6 +390,40 @@ pub struct OAuthConfig {
     /// Not used: see [`RegistrationConfig`] for how long links last (default: 7 days)
     #[serde(default = "default_registration_link_ttl", with = "humantime_serde")]
     pub registration_link_ttl: Duration,
+
+    /// Who may register a client without an administrator (RFC 7591). Off by default.
+    #[serde(default)]
+    pub registration: ClientRegistrationConfig,
+}
+
+/// Who may register an OAuth client by themselves (RFC 7591): see
+/// `reference/DYNAMIC_REGISTRATION.md`.
+///
+/// Both ways may be on. A request with a bearer token is judged by the token alone, and one
+/// without is judged by the network.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientRegistrationConfig {
+    /// Let an administrator register with a bearer token holding `bastion:admin:clients`: the
+    /// "initial access token" of RFC 7591. With no bearer and no `network`, a signed-in
+    /// administrator may also.
+    pub token: bool,
+
+    /// Let a request register with no credential if its address is in `allowed_cidrs`.
+    pub network: bool,
+
+    /// For `network`: the addresses a request may come from, such as `100.64.0.0/10`, which is
+    /// the range Tailscale uses.
+    pub allowed_cidrs: Vec<String>,
+
+    /// For `network`: also ask Tailscale about the request's address, and require a node of one
+    /// of `tailscale.allowed_tailnets`. Needs `tailscale.enabled`.
+    pub tailscale: bool,
+
+    /// For `network`: where to read the client's address from. All but `connection` trust a
+    /// header, so only use them when Bastion is reachable only through a reverse proxy which
+    /// **replaces** it.
+    pub client_addr: ClientAddrConfig,
 }
 
 fn default_access_token_ttl() -> Duration {
@@ -446,6 +480,7 @@ impl Default for OAuthConfig {
             id_token_ttl: default_id_token_ttl(),
             grant_token_ttl: default_grant_token_ttl(),
             registration_link_ttl: default_registration_link_ttl(),
+            registration: ClientRegistrationConfig::default(),
         }
     }
 }

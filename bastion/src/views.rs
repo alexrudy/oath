@@ -280,6 +280,9 @@ impl ScopeInfo {
 pub struct AuthorizeView<'a> {
     pub user: &'a AuthenticatedUser,
     pub client_id: &'a str,
+    /// What a client which registered itself says its name is. Nobody verified it, so the
+    /// page says so. `None` for a client an administrator provisioned.
+    pub unverified_name: Option<&'a str>,
     pub redirect_uri: &'a str,
     pub state: Option<&'a str>,
     pub scope: Option<&'a ScopeSet>,

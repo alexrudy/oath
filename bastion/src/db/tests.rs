@@ -173,6 +173,8 @@ async fn accounts_and_clients_without_secrets_store_null() {
         created_at: time::now(),
         service_scopes: "",
         capabilities: "",
+        redirect_uris: "",
+        registered_via: "admin",
     })
     .exec(&mut db)
     .await
@@ -187,6 +189,8 @@ async fn accounts_and_clients_without_secrets_store_null() {
         created_at: time::now(),
         service_scopes: "",
         capabilities: "",
+        redirect_uris: "",
+        registered_via: "admin",
     })
     .exec(&mut db)
     .await

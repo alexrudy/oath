@@ -48,6 +48,14 @@ device_guess_window = "15m"
 id_token_ttl = "1h"
 registration_link_ttl = "7days"
 
+# Who may register an OAuth client by themselves (RFC 7591). See reference/DYNAMIC_REGISTRATION.md.
+[oauth.registration]
+token = false                   # an administrator's bearer token may register a client
+network = false                 # a request from allowed_cidrs may, with no credential
+# allowed_cidrs = ["100.64.0.0/10"]   # for network
+# tailscale = false             # also require an allowed tailnet node
+# client_addr = { kind = "connection" }
+
 [registration]
 new_account_ttl = "7days"
 reset_account_ttl = "15m"
