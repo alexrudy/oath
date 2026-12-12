@@ -163,6 +163,28 @@ as a contract. We contain it:
 - The port is checked with a connection before it is used, as Tailscale does for 2, since the
   files can outlive the app.
 
+## Registering clients from a tailnet
+
+`[oauth.registration]` can let a client on the tailnet register itself (see
+[DYNAMIC_REGISTRATION.md](DYNAMIC_REGISTRATION.md)):
+
+```toml
+[oauth.registration]
+network = true                 # may be combined with token = true
+allowed_cidrs = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]   # Tailscale's address ranges
+tailscale = false      # true: also ask `whois`, and require a node of tailscale.allowed_tailnets
+client_addr = { kind = "connection" }
+```
+
+The CIDR check is the one to rely on first: `whois` has only been tried against a stand-in
+`tailscaled`. `tailscale = true` needs `tailscale.enabled`, and refuses tagged nodes and nodes shared
+in from another tailnet, as signing in does.
+
+Behind a reverse proxy the peer is the proxy, so the gate works only if `client_addr` names a header
+that the proxy **replaces** with the address it saw. A header it appends to can be forged by the client.
+Bastion refuses `connection` with a loopback range, and logs the gate it configured at startup, but
+neither proves the proxy is set up right.
+
 ## Limits
 
 - **A tailnet identity is a device, not a person.** Anyone using a linked person's laptop, or any

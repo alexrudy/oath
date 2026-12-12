@@ -40,6 +40,15 @@ pub enum Error {
         url: String,
     },
 
+    /// The server refused to register a client (RFC 7591 §3.2.2).
+    #[error("client registration refused (HTTP {status}): {refusal:?}")]
+    RegistrationRefused {
+        /// HTTP status code returned by the server.
+        status: http::StatusCode,
+        /// What was wrong with the request.
+        refusal: oath_types::registration::RegistrationErrorResponse,
+    },
+
     /// The server returned an OAuth2 error response per RFC 6749 §5.2.
     #[error(transparent)]
     TokenError(#[from] OAuthErrorResponse),

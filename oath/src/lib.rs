@@ -136,6 +136,7 @@ pub mod error;
 pub mod grant;
 pub mod identity;
 pub mod provider;
+pub mod registration;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod state;

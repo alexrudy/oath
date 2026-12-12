@@ -25,4 +25,11 @@ pub struct OAuthClientRow {
     /// Space-separated capabilities an administrator gave the client, such as
     /// `bastion:admin:device`. Empty if it has none.
     pub capabilities: String,
+
+    /// Space-separated redirect URIs, matched exactly. Empty for a client that is matched by
+    /// `domain` instead.
+    pub redirect_uris: String,
+
+    /// How the client was registered: `admin` or `dynamic`.
+    pub registered_via: String,
 }

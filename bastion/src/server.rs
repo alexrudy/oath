@@ -34,6 +34,7 @@ use crate::handlers::create_general_router;
 use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
+use crate::oauth::gate::RegistrationPolicy;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
     create_oauth_web_router,
@@ -61,6 +62,8 @@ pub struct AppStateInner {
     pub csrf_manager: CsrfManager,
     pub key_ring: Arc<KeyRing>,
     pub local_policy: LocalPolicy,
+    /// Who may register a client without an administrator.
+    pub registration_policy: RegistrationPolicy,
     /// `None` unless signing in with Tailscale is enabled.
     pub tailscale: Option<Tailscale>,
     pub cookie_key: Key,
@@ -97,6 +100,8 @@ impl AppState {
         let csrf_manager = CsrfManager::new(&config, key_ring.clone(), db.clock().clone());
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
+        let registration_policy =
+            RegistrationPolicy::new(&config.oauth.registration, tailscale.is_some())?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
         let templates = Arc::new(Render::new(&config));
@@ -117,6 +122,7 @@ impl AppState {
                 csrf_manager,
                 key_ring,
                 local_policy,
+                registration_policy,
                 tailscale,
                 cookie_key,
                 templates,

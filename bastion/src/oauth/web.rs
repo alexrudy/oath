@@ -928,10 +928,20 @@ pub async fn authorize_page(
         return Ok(Redirect::to(&redirect_url).into_response());
     }
 
+    // A client which registered itself chose its own name: show it, as unverified.
+    let dynamic_name = state
+        .db
+        .clients()
+        .get(&params.client_id)
+        .await?
+        .filter(|client| client.is_dynamic())
+        .map(|client| client.name);
+
     // Show authorization page
     let html = state.templates.view(&AuthorizeView {
         user: &user,
         client_id: &params.client_id,
+        unverified_name: dynamic_name.as_deref(),
         redirect_uri: &params.redirect_uri,
         state: params.state.as_deref(),
         scope: params.scope.as_ref(),

@@ -3,10 +3,12 @@
 pub mod access;
 pub mod api;
 pub mod flows;
+pub mod gate;
 pub mod guesses;
 pub mod handlers;
 pub mod jwks;
 pub mod metadata;
+pub mod register;
 pub mod router;
 pub mod token;
 pub mod trust;

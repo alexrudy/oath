@@ -19,6 +19,7 @@ mod bearer;
 mod client_credentials;
 mod clients;
 mod device;
+mod dynamic_registration;
 mod oidc;
 mod serve;
 mod tailscale;

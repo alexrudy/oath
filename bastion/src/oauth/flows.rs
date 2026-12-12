@@ -987,27 +987,36 @@ fn same_domains(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().all(|domain| b.contains(domain))
 }
 
-/// Every client, confidential or not, may only be sent to one of its registered redirect hosts.
+/// Every client, confidential or not, may only be sent to a redirect it registered: one of
+/// its redirect hosts, or, for a client that registered itself, one of its redirect URIs.
 fn check_redirect(client: &OAuthClient, redirect_uri: &Uri) -> Result<()> {
-    match redirect_uri.host() {
-        Some(host) if !client.allows_host(host) => {
-            let domains = client.domains.join(", ");
-            tracing::debug!(
-                client = %client.client_id,
-                %domains,
-                "Invalid client redirect host in request: {host}",
-            );
-            Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
-                .client_id(&client.client_id)
-                .redirect_uri(redirect_uri.to_string())
-                .context(format!(
-                    "redirect host {host} does not match a registered domain ({domains})"
-                ))
-                .build()
-                .into())
-        }
-        _ => Ok(()),
+    if client.allows_redirect(redirect_uri) {
+        return Ok(());
     }
+    let context = if client.redirect_uris.is_empty() {
+        let domains = client.domains.join(", ");
+        tracing::debug!(
+            client = %client.client_id,
+            %domains,
+            "Invalid client redirect host in request: {redirect_uri}",
+        );
+        format!(
+            "redirect host {} does not match a registered domain ({domains})",
+            redirect_uri.host().unwrap_or_default()
+        )
+    } else {
+        tracing::debug!(
+            client = %client.client_id,
+            "Redirect URI in request is not registered: {redirect_uri}",
+        );
+        "redirect URI does not match a registered redirect URI".to_string()
+    };
+    Err(OAuthError::builder(OAuthErrorCode::InvalidRedirect)
+        .client_id(&client.client_id)
+        .redirect_uri(redirect_uri.to_string())
+        .context(context)
+        .build()
+        .into())
 }
 
 fn generate_authorization_code() -> AuthorizationCode {

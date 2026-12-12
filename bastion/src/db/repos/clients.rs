@@ -70,6 +70,8 @@ impl<'a> Clients<'a> {
             .created_at(time::to_db(client.created_at))
             .service_scopes(client.service_scopes.to_string())
             .capabilities(client.capabilities.to_string())
+            .redirect_uris(client.redirect_uris.join(" "))
+            .registered_via(client.registered_via.as_str())
             .exec(&mut db)
             .await;
 
@@ -145,6 +147,8 @@ impl<'a> Clients<'a> {
             .created_at(time::to_db(client.created_at))
             .service_scopes(client.service_scopes.to_string())
             .capabilities(client.capabilities.to_string())
+            .redirect_uris(client.redirect_uris.join(" "))
+            .registered_via(client.registered_via.as_str())
             .exec(&mut db)
             .await?;
         Ok(())
@@ -220,6 +224,13 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         ))
     })?;
 
+    let registered_via = row.registered_via.parse().map_err(|error| {
+        Error::internal(format!(
+            "Stored registration kind for client {} is invalid: {error}",
+            row.client_id
+        ))
+    })?;
+
     Ok(OAuthClient {
         client_id: row.client_id,
         domains: row.domain.split_whitespace().map(str::to_string).collect(),
@@ -228,6 +239,12 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         client_secret,
         service_scopes,
         capabilities,
+        redirect_uris: row
+            .redirect_uris
+            .split_whitespace()
+            .map(str::to_string)
+            .collect(),
+        registered_via,
     })
 }
 

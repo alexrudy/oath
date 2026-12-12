@@ -169,6 +169,48 @@ pub struct OAuthClient {
     /// flow. Only [`Scope::BASTION_DEVICE`] (the device flow) exists. Never in a token.
     #[serde(default)]
     pub capabilities: ScopeSet,
+
+    /// Redirect URIs which are matched exactly (see [`OAuthClient::allows_redirect`]). Empty
+    /// for a client which an administrator provisioned, which is matched by `domains`.
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+
+    /// How the client came to be registered.
+    #[serde(default)]
+    pub registered_via: RegisteredVia,
+}
+
+/// How a client came to be registered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegisteredVia {
+    /// An administrator provisioned it.
+    #[default]
+    Admin,
+    /// It registered itself (RFC 7591). Its name is whatever it said it was.
+    Dynamic,
+}
+
+impl RegisteredVia {
+    /// The name stored in the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Dynamic => "dynamic",
+        }
+    }
+}
+
+impl std::str::FromStr for RegisteredVia {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "admin" => Ok(Self::Admin),
+            "dynamic" => Ok(Self::Dynamic),
+            other => Err(format!("unknown registration kind {other:?}")),
+        }
+    }
 }
 
 impl OAuthClient {
@@ -189,6 +231,8 @@ impl OAuthClient {
             client_secret: None,
             service_scopes: ScopeSet::new(),
             capabilities: ScopeSet::new(),
+            redirect_uris: Vec::new(),
+            registered_via: RegisteredVia::Admin,
         }
     }
 
@@ -210,6 +254,27 @@ impl OAuthClient {
         self.domains.iter().any(|domain| domain == host)
     }
 
+    /// Whether the client registered itself.
+    pub fn is_dynamic(&self) -> bool {
+        self.registered_via == RegisteredVia::Dynamic
+    }
+
+    /// Whether the client may be sent to `redirect_uri`.
+    ///
+    /// A client with `redirect_uris` is matched against them exactly, except that a loopback
+    /// URI ignores the port (RFC 8252 §7.3). A URI with no host passes only if it is one of
+    /// them. A client without them is matched by the host alone, as an administrator's are.
+    pub fn allows_redirect(&self, redirect_uri: &http::Uri) -> bool {
+        if self.redirect_uris.is_empty() {
+            return redirect_uri
+                .host()
+                .is_none_or(|host| self.allows_host(host));
+        }
+        self.redirect_uris
+            .iter()
+            .any(|registered| redirect_matches(registered, redirect_uri))
+    }
+
     /// Whether an administrator allowed this client to issue device codes (RFC 8628).
     pub fn may_use_device_flow(&self) -> bool {
         self.capabilities.has(&Scope::BASTION_DEVICE)
@@ -229,6 +294,30 @@ impl OAuthClient {
             None => false,
         }
     }
+}
+
+/// The address of a loopback host, with or without the brackets of an IPv6 literal.
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "[::1]" | "::1")
+}
+
+/// Whether `requested` is `registered`: the same, character for character, unless both are
+/// `http` loopback addresses, which may differ in port.
+fn redirect_matches(registered: &str, requested: &http::Uri) -> bool {
+    if requested == registered {
+        return true;
+    }
+    let Ok(registered) = registered.parse::<http::Uri>() else {
+        return false;
+    };
+    let loopback = |uri: &http::Uri| {
+        uri.scheme_str() == Some("http") && uri.host().is_some_and(is_loopback_host)
+    };
+    loopback(&registered)
+        && loopback(requested)
+        && registered.host() == requested.host()
+        && registered.path() == requested.path()
+        && registered.query() == requested.query()
 }
 
 #[cfg(test)]

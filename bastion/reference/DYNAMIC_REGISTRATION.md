@@ -1,7 +1,21 @@
 # Dynamic client registration
 
-**Status: Proposed.** Nothing here is built. It is a plan for RFC 7591 client registration in
-Bastion, gated by network, and for a registration client in `oath`.
+**Status: Built, except the optional `oath::server` provider mode.** RFC 7591 client registration in
+Bastion, gated by network, and a registration client in `oath` (`oath::registration`). Not yet tried
+through a real proxy or a real tailnet.
+
+Where the build differs from the plan:
+
+- The startup check refuses `client_addr.kind = "connection"` with an `allowed_cidrs` that **holds** a
+  loopback address. The plan said "does not contain", which would refuse the plain tailnet setup; the
+  fail-open it describes is the loopback one.
+- A private-use redirect scheme must have an authority (`scheme://host/path`), because the URI type
+  Bastion matches with cannot hold `scheme:/path`.
+- `mode` is two independent switches, `token` and `network`, which may both be on. A request with a
+  bearer token is judged by the token alone; one without is judged by the network.
+- `client_addr` for the gate is `oauth.registration.client_addr`, not shared with `bootstrap` or
+  `tailscale`.
+- `ERRORS.md` is not a catalogue of Bastion's errors, so the codes are in `API.md`.
 
 ## Problem
 
@@ -66,7 +80,8 @@ gate, which is configured as:
 
 ```toml
 [oauth.registration]
-mode = "off"            # "off" | "token" | "network"
+token = false           # a bearer with bastion:admin:clients may register
+network = false         # a request from allowed_cidrs may register, with no credential
 allowed_cidrs = ["100.64.0.0/10"]
 tailscale = false       # also require that Tailscale says the peer is on an allowed tailnet
 ```
