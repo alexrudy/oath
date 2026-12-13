@@ -47,12 +47,12 @@ kind, and `actions` is a non-empty set of that kind's actions. This is the shape
 wire form keeps the claim from being a private format, and the registered claim name for the
 standard is `authorization_details`. We use that name in tokens.
 
-Roles that are not grants (bintainer's `admin`) stay out. A schema marks an action as not
-grantable, and Bastion refuses to store a grant that holds one.
+Roles that are not grants (bintainer's `admin`) stay out. A schema simply does not list them, so
+a grant that names one is refused as an unknown action.
 
 ### Each app declares a schema, and Bastion validates against it
 
-A schema lists the app's kinds. For each kind it names the actions, the not-grantable actions, and
+A schema lists the app's kinds. For each kind it names the actions, in the order they are written, and
 the pattern type used for targets. Bastion keeps one schema per client. That gives the admin UI
 and API what they need to check a grant when it is created, so an invalid grant is refused
 there, and not found later by an app that cannot read it.
