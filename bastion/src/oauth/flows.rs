@@ -495,7 +495,7 @@ impl OAuth2Manager {
         .await
     }
 
-    /// As [`upsert_client`](Self::upsert_client), for a client that belongs to `owner`.
+    /// Make or replace a client, for one that belongs to `owner` if there is one.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn upsert_client_for(
         &self,
