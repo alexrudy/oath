@@ -1,4 +1,6 @@
-use crate::db::entities::{AuthorizationRow, OAuthClientRow, TrustedPublisherRow, TrustedTokenRow};
+use crate::db::entities::{
+    AuthorizationRow, ClientGrantSchemaRow, OAuthClientRow, TrustedPublisherRow, TrustedTokenRow,
+};
 use crate::db::repos::tokens;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
@@ -199,6 +201,10 @@ impl<'a> Clients<'a> {
                 .await?;
             publisher.delete().exec(&mut tx).await?;
         }
+        ClientGrantSchemaRow::filter_by_client_id(client_id)
+            .delete()
+            .exec(&mut tx)
+            .await?;
         row.delete().exec(&mut tx).await?;
 
         tx.commit().await?;

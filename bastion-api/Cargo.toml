@@ -19,7 +19,7 @@ client = [
     "dep:tower",
 ]
 # `utoipa::ToSchema` for the types, for the server's OpenAPI document.
-utoipa = ["dep:utoipa", "oath-types/utoipa"]
+utoipa = ["dep:utoipa", "oath-types/utoipa", "oath-grants/utoipa"]
 
 [dependencies]
 base64urlsafedata.workspace = true
@@ -30,6 +30,7 @@ http-body-util = { workspace = true, optional = true }
 # crate choose a TLS backend for a transport it does not have.
 hyperdriver = { version = "~0.12.3", default-features = false, optional = true }
 jiff = { workspace = true, features = ["serde", "alloc"] }
+oath-grants.workspace = true
 oath-types.workspace = true
 percent-encoding = { workspace = true, optional = true }
 secret.workspace = true

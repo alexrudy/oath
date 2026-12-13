@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// Which matcher a kind of thing uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub enum PatternKind {
     /// `*`, `org/*` or `org/repo`: [`RepoPattern`].
     Repository,

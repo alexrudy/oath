@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use oath_grants::{Detail, Schema};
 use oath_types::token::{OAuthClaims, TokenClaims};
 use toasty::{Deferred, Json};
 use uuid::Uuid;
@@ -30,6 +31,11 @@ pub struct TrustedPublisherRow {
 
     /// The scopes of the minted token.
     pub scopes: Vec<String>,
+
+    /// The grants of the minted token, as they are carried in it. Empty for a publisher with
+    /// none.
+    #[column(type = text)]
+    pub grants: Json<Vec<Detail>>,
 
     /// The timestamp when this trusted publisher was created.
     pub created_at: i64,
@@ -69,4 +75,22 @@ pub struct TrustedTokenRow {
 
     #[column(type = text)]
     pub request: Json<RequestInfo>,
+}
+
+/// The kinds of thing and the actions a client's publishers may be granted. A client without
+/// a row has no schema, and so its publishers can have no grants.
+#[derive(Debug, toasty::Model)]
+#[table = "client_grant_schemas"]
+pub struct ClientGrantSchemaRow {
+    /// The client the schema describes. Not a Toasty relation; deleting a client deletes its
+    /// schema (see the clients repository).
+    #[key]
+    pub client_id: String,
+
+    /// The schema.
+    #[column(type = text)]
+    pub schema: Json<Schema>,
+
+    /// The timestamp when the schema was last set.
+    pub updated_at: i64,
 }

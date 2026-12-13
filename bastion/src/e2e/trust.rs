@@ -54,6 +54,7 @@ fn publisher_with_scopes(client_id: &str, scopes: &str) -> TrustedPublisher {
         client_id: client_id.into(),
         claims: [("repository".to_string(), "me/repo".to_string())].into(),
         scopes: scopes.parse().unwrap(),
+        grants: Vec::new(),
         lifetime: Duration::from_secs(600),
         created_at: Timestamp::now(),
     }

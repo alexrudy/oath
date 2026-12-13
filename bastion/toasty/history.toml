@@ -49,3 +49,8 @@ snapshot_name = "0008_snapshot.toml"
 id = 4095286150727948564
 name = "0009_registrars.sql"
 snapshot_name = "0009_snapshot.toml"
+
+[[migrations]]
+id = 5169099666410745972
+name = "0010_publisher_grants.sql"
+snapshot_name = "0010_snapshot.toml"

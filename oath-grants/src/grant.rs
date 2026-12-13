@@ -21,6 +21,7 @@ pub struct Grant {
 /// A grant as it is carried in a token: the shape of an RFC 9396 `authorization_details` entry,
 /// with the kind as its `type` and the pattern as its `identifier`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Detail {
     /// The kind of thing.
     #[serde(rename = "type")]

@@ -6,6 +6,7 @@ use crate::pattern::PatternKind;
 
 /// What one kind of thing is: how its names are matched, and what may be done to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct KindSchema {
     /// The matcher for the patterns of this kind.
     pub pattern: PatternKind,
@@ -20,6 +21,7 @@ pub struct KindSchema {
 /// A service describes itself once, and the same schema is used to check a grant wherever it is
 /// made, stored or read. A grant which does not fit its schema is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct Schema {
     kinds: BTreeMap<String, KindSchema>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

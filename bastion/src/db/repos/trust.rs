@@ -1,10 +1,12 @@
 use crate::models::PublisherId;
 use std::time::Duration;
 
+use oath_grants::Schema;
+
 use oath_types::{Scope, ScopeSet};
 
 use crate::db::Database;
-use crate::db::entities::{TrustedPublisherRow, TrustedTokenRow};
+use crate::db::entities::{ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow};
 use crate::db::repos::tokens;
 use crate::db::time;
 use crate::error::{Error, Result};
@@ -49,6 +51,7 @@ impl<'a> TrustedPublishers<'a> {
             .issuer(publisher.issuer.to_string())
             .lifetime(publisher.lifetime.as_secs())
             .scopes(publisher.scopes.to_vec_string())
+            .grants(&publisher.grants)
             .exec(&mut db)
             .await?;
         Ok(())
@@ -101,6 +104,7 @@ fn publisher_from_row(row: TrustedPublisherRow) -> Result<TrustedPublisher> {
                     .map_err(|e| Error::internal(format!("invalid scope {s:?} in db: {e}")))
             })
             .collect::<Result<ScopeSet, _>>()?,
+        grants: row.grants.0,
         lifetime: Duration::from_secs(row.lifetime),
         created_at: time::from_db(row.created_at)?,
     })
@@ -170,4 +174,37 @@ fn token_from_row(row: TrustedTokenRow) -> Result<TrustedToken> {
         presented: row.presented.0,
         request: row.request.0,
     })
+}
+
+/// The schemas of the grants which each client's publishers may hold.
+#[derive(Debug, Clone, Copy)]
+pub struct GrantSchemas<'a> {
+    database: &'a Database,
+}
+
+impl<'a> GrantSchemas<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// The schema of `client_id`, if it has one.
+    pub async fn get(&self, client_id: &str) -> Result<Option<Schema>> {
+        let mut db = self.database.handle();
+        let row = ClientGrantSchemaRow::filter_by_client_id(client_id)
+            .first()
+            .exec(&mut db)
+            .await?;
+        Ok(row.map(|row| row.schema.0))
+    }
+
+    /// Set the schema of `client_id`, replacing any it had.
+    pub async fn set(&self, client_id: &str, schema: &Schema) -> Result<()> {
+        let mut db = self.database.handle();
+        ClientGrantSchemaRow::upsert_by_client_id(client_id)
+            .schema(schema)
+            .updated_at(time::to_db(jiff::Timestamp::now()))
+            .exec(&mut db)
+            .await?;
+        Ok(())
+    }
 }
