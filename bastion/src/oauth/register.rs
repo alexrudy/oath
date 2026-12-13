@@ -289,6 +289,10 @@ pub async fn register_oauth_client(
         capabilities: ScopeSet::new(),
         redirect_uris: accepted.redirect_uris.clone(),
         registered_via: RegisteredVia::Dynamic,
+        namespace: String::new(),
+        registrar: None,
+        disabled_at: None,
+        disabled_reason: None,
     };
     if !state.db.clients().create(&client).await? {
         // 128 random bits do not collide: this is a fault, not a refusal.

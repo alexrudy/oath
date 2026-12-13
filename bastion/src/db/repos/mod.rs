@@ -17,6 +17,7 @@ mod device_grants;
 mod grants;
 mod keys;
 mod outbox;
+mod registrars;
 mod registration_links;
 mod sessions;
 mod tailscale;
@@ -32,6 +33,7 @@ pub use device_grants::{Decided, Decision, DeviceGrants, Polled};
 pub use grants::Grants;
 pub use keys::{Keys, SigningKeyEntry, WebKeys};
 pub use outbox::Outbox;
+pub use registrars::Registrars;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;
 pub use tailscale::{LinkResult, TailscaleIdentities};
@@ -59,6 +61,11 @@ impl Database {
     /// Accounts and their passkeys.
     pub fn accounts(&self) -> Accounts<'_> {
         Accounts::new(self)
+    }
+
+    /// Registrars and their credentials.
+    pub fn registrars(&self) -> Registrars<'_> {
+        Registrars::new(self)
     }
 
     /// Administrators' API tokens.

@@ -4,6 +4,7 @@ pub mod authorization;
 pub mod credential;
 pub mod device;
 pub mod keys;
+pub mod registrar;
 pub mod registration;
 pub mod secrets;
 pub mod tailscale;
@@ -17,6 +18,10 @@ pub use bastion_api::{OidcTokenInfo, RequestInfo, TrustedIssuer};
 pub use credential::{AuthenticationSession, RegistrationSession};
 pub use device::{DeviceGrant, DeviceStatus};
 pub use keys::WebKeySet;
+pub use registrar::{
+    Ceiling, Grant, Namespaces, Operation, Operations, Registrar, RegistrarCredential, RegistrarId,
+    is_namespace,
+};
 pub use registration::RegistrationLink;
 pub use secrets::{AuthorizationCode, DeviceCode, RegistrationToken, SessionId, UserCode};
 pub use tailscale::TailscaleLink;

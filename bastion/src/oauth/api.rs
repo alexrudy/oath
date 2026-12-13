@@ -6,22 +6,26 @@ use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use bastion_api::{
-    ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PublisherDetail,
-    PutClientRequest, PutPublisher, RegisterClientRequest, RegisterClientResponse,
+    ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PatchClientRequest,
+    PublisherDetail, PutClientRequest, PutPublisher, RegisterClientRequest, RegisterClientResponse,
     TrustedTokenInfo,
 };
 use http::StatusCode;
 use jiff::Timestamp;
+use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
 use oath_types::token::OAuthErrorResponse;
 use secret::Secret;
 
+use crate::auth::registrar::ClientAccess;
 use crate::error::{Error, Result};
+use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{AuditAction, OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
+use crate::models::{Grant, Operation};
 use crate::oauth::flows::{ClientScopes, UpsertClient};
 use crate::oauth::trust::PublisherValues;
-use crate::{auth::access::ClientsAdmin, server::AppState};
+use crate::server::AppState;
 
 /// List clients
 #[utoipa::path(
@@ -34,11 +38,15 @@ use crate::{auth::access::ClientsAdmin, server::AppState};
         crate::openapi::AccessErrors,
     ),
 )]
-pub async fn list_clients(State(state): State<AppState>, _: ClientsAdmin) -> Result<Response> {
+pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -> Result<Response> {
+    if let Err(response) = access.require(Operation::Register) {
+        return Ok(response);
+    }
     let clients = state.db.clients().list().await?;
 
     let client_infos: Vec<ClientInfo> = clients
         .into_iter()
+        .filter(|c| access.sees(c))
         .map(|c| ClientInfo {
             client_id: c.client_id,
             name: c.name,
@@ -69,6 +77,12 @@ fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }
 
+/// What a caller is told when it may not see a publisher's client: the same as when there is
+/// no such publisher, so it cannot tell the two apart.
+fn publisher_or_client_missing(_client_missing: Response) -> Response {
+    publisher_not_found()
+}
+
 fn publisher_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "publisher not found")
 }
@@ -77,13 +91,27 @@ async fn get_client_or_not_found(
     state: &AppState,
     client_id: &str,
 ) -> Result<Result<OAuthClient, Response>, Error> {
-    match state.oauth_manager.client(&state.db, client_id).await {
+    match state.oauth_manager.client_any(&state.db, client_id).await {
         Ok(client) => Ok(Ok(client)),
         Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
             tracing::debug!("Invalid client: {:?}", error.kind());
             Ok(Err(client_not_found()))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// The client, if the caller may see it. One it may not is a `404`, the same as one that is
+/// not there.
+async fn visible_client(
+    state: &AppState,
+    access: &ClientAccess,
+    client_id: &str,
+) -> Result<Result<OAuthClient, Response>, Error> {
+    match get_client_or_not_found(state, client_id).await? {
+        Ok(client) if access.sees(&client) => Ok(Ok(client)),
+        Ok(_) => Ok(Err(client_not_found())),
+        Err(response) => Ok(Err(response)),
     }
 }
 
@@ -104,19 +132,27 @@ async fn get_client_or_not_found(
 )]
 pub async fn get_client_details(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
-    let client = match get_client_or_not_found(&state, &client_id).await? {
+    if let Err(response) = access.require(Operation::Register) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &access, &client_id).await? {
         Ok(client) => client,
         Err(err) => return Ok(err),
     };
 
-    let publishers = state
-        .db
-        .trusted_publishers()
-        .for_client(&client.client_id)
-        .await?;
+    // A registrar without the publishers operation is not told of them.
+    let publishers = if access.require(Operation::Publishers).is_ok() {
+        state
+            .db
+            .trusted_publishers()
+            .for_client(&client.client_id)
+            .await?
+    } else {
+        Vec::new()
+    };
 
     let pubinfo = publishers
         .into_iter()
@@ -153,9 +189,19 @@ pub async fn get_client_details(
 )]
 pub async fn delete_client(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
+    if let Err(response) = admin.require(Operation::Delete) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
     if state
         .oauth_manager
         .delete_client(&state.db, &client_id)
@@ -193,10 +239,17 @@ pub async fn delete_client(
 )]
 pub async fn rotate_client_secret(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
-    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+    if let Err(response) = admin.require(Operation::RotateSecret) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
         return Ok(response);
     }
     match state
@@ -246,17 +299,38 @@ pub async fn rotate_client_secret(
         crate::openapi::AccessErrors,
     ),
 )]
+#[allow(clippy::result_large_err)]
 #[tracing::instrument(skip_all)]
 pub async fn register_client(
     State(state): State<AppState>,
-    actor: ClientsAdmin,
+    actor: ClientAccess,
     body: Result<Json<RegisterClientRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<RegisterClientResponse>)> {
+) -> Result<Response> {
     let req = json_body(body)?;
+    if let Err(response) = actor.require(Operation::Register) {
+        return Ok(response);
+    }
+    if let Err(response) = actor.check_id(&req.client_id).and_then(|()| {
+        actor.check_grant(&Grant {
+            confidential: req.confidential,
+            service_scopes: &req.service_scopes,
+            capabilities: &req.capabilities,
+            domains: &req.domains,
+        })
+    }) {
+        actor
+            .rejected(
+                &state,
+                format!("client {}", req.client_id),
+                "outside the registrar's policy",
+            )
+            .await;
+        return Ok(response);
+    }
     tracing::info!(client_id = %req.client_id, "Registering client {}", req.client_id);
     let secret = state
         .oauth_manager
-        .register_service_client(
+        .register_client_for(
             &state.db,
             &req.client_id,
             &req.domains,
@@ -266,6 +340,7 @@ pub async fn register_client(
                 service: req.service_scopes,
                 capabilities: req.capabilities,
             },
+            actor.owner().as_ref(),
         )
         .await?;
 
@@ -284,7 +359,8 @@ pub async fn register_client(
             client_id: req.client_id,
             client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
         }),
-    ))
+    )
+        .into_response())
 }
 
 /// Register a client, if it is not registered
@@ -306,10 +382,11 @@ pub async fn register_client(
         crate::openapi::AccessErrors,
     ),
 )]
+#[allow(clippy::result_large_err)]
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn register_client_idempotent(
     State(state): State<AppState>,
-    actor: ClientsAdmin,
+    actor: ClientAccess,
     Path(client_id): Path<String>,
     body: Result<Json<PutClientRequest>, JsonRejection>,
 ) -> Result<Response> {
@@ -317,11 +394,44 @@ pub async fn register_client_idempotent(
     if req.client_id.as_ref().is_some_and(|id| *id != client_id) {
         return Err(Error::invalid_request("client_id does not match the path"));
     }
+    if let Err(response) = actor.require(Operation::Register) {
+        return Ok(response);
+    }
+    if let Err(response) = actor.check_id(&client_id).and_then(|()| {
+        actor.check_grant(&Grant {
+            confidential: req.confidential,
+            service_scopes: &req.service_scopes,
+            capabilities: &req.capabilities,
+            domains: &req.domains,
+        })
+    }) {
+        actor
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "outside the registrar's policy",
+            )
+            .await;
+        return Ok(response);
+    }
+    // A client that exists but is not the registrar's is an id someone else used first.
+    if let Some(existing) = state.db.clients().get(&client_id).await? {
+        if !actor.sees(&existing) {
+            return Ok(error_response(
+                StatusCode::CONFLICT,
+                "conflict",
+                "the client exists with a different domains or type",
+            ));
+        }
+        if let Err(response) = actor.writable(&existing) {
+            return Ok(response);
+        }
+    }
 
     tracing::info!(%client_id, "Registering client {client_id}");
     let (status, secret) = match state
         .oauth_manager
-        .upsert_client(
+        .upsert_client_for(
             &state.db,
             &client_id,
             &req.domains,
@@ -331,6 +441,7 @@ pub async fn register_client_idempotent(
                 service: req.service_scopes,
                 capabilities: req.capabilities,
             },
+            actor.owner().as_ref(),
         )
         .await?
     {
@@ -366,6 +477,127 @@ pub async fn register_client_idempotent(
         .into_response())
 }
 
+/// For a registrar, refuse publisher scopes beyond the ceiling's service scopes.
+#[allow(clippy::result_large_err)]
+fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result<(), Response> {
+    let Some((registrar, _)) = access.registrar() else {
+        return Ok(());
+    };
+    match scopes
+        .iter()
+        .find(|scope| !registrar.ceiling.service_scopes.has(scope))
+    {
+        Some(scope) => Err(error_message(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            format!("publisher scope {scope} is over this registrar's ceiling"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Change a client
+///
+/// Only what the body names changes. A client's type cannot: naming the other one is `409`.
+#[utoipa::path(
+    patch,
+    path = "/clients/{id}",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id")),
+    request_body = PatchClientRequest,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The client as changed", body = ClientInfo),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        (status = 409, description = "The body names the other type", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+#[allow(clippy::result_large_err)]
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn patch_client(
+    State(state): State<AppState>,
+    access: ClientAccess,
+    Path(client_id): Path<String>,
+    body: Result<Json<PatchClientRequest>, JsonRejection>,
+) -> Result<Response> {
+    let patch = json_body(body)?;
+    if let Err(response) = access.require(Operation::Register) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &access, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = access.writable(&client) {
+        return Ok(response);
+    }
+    if patch
+        .confidential
+        .is_some_and(|confidential| confidential != client.is_confidential())
+    {
+        return Ok(error_response(
+            StatusCode::CONFLICT,
+            "conflict",
+            "a client's type cannot change",
+        ));
+    }
+
+    // What the client would be, for the ceiling to judge.
+    let domains = patch.domains.as_deref().unwrap_or(&client.domains);
+    let service_scopes = patch
+        .service_scopes
+        .as_ref()
+        .unwrap_or(&client.service_scopes);
+    let capabilities = patch.capabilities.as_ref().unwrap_or(&client.capabilities);
+    if let Err(response) = access.check_grant(&Grant {
+        confidential: client.is_confidential(),
+        service_scopes,
+        capabilities,
+        domains,
+    }) {
+        access
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "outside the registrar's policy",
+            )
+            .await;
+        return Ok(response);
+    }
+
+    state
+        .oauth_manager
+        .patch_client(
+            &state.db,
+            &client_id,
+            patch.name.as_deref(),
+            patch.domains.as_deref(),
+            patch.service_scopes.clone(),
+            patch.capabilities.clone(),
+        )
+        .await?;
+    state
+        .audit(
+            access.caller(),
+            AuditAction::ClientUpdate,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+
+    let Some(client) = state.db.clients().get(&client_id).await? else {
+        return Ok(client_not_found());
+    };
+    Ok(Json(ClientInfo {
+        client_id: client.client_id,
+        name: client.name,
+        created_at: client.created_at,
+    })
+    .into_response())
+}
+
 /// List a client's trusted publishers
 #[utoipa::path(
     get,
@@ -381,10 +613,13 @@ pub async fn register_client_idempotent(
 )]
 pub async fn list_publishers(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
-    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    if let Err(response) = visible_client(&state, &access, &client_id).await? {
         return Ok(response);
     }
 
@@ -415,11 +650,14 @@ pub async fn list_publishers(
 )]
 pub async fn create_publisher(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     Path(client_id): Path<String>,
     body: Result<Json<CreatePublisherRequest>, JsonRejection>,
 ) -> Result<Response> {
     let request = json_body(body)?;
+    if let Err(response) = admin.require(Operation::Publishers) {
+        return Ok(response);
+    }
     if request
         .client_id
         .as_ref()
@@ -427,7 +665,11 @@ pub async fn create_publisher(
     {
         return Err(Error::invalid_request("client_id does not match the path"));
     }
-    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
         return Ok(response);
     }
 
@@ -444,6 +686,16 @@ pub async fn create_publisher(
         Duration::from_secs(request.lifetime),
     )
     .map_err(Error::invalid_request)?;
+    if let Err(response) = within_ceiling(&admin, &scopes) {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "publisher scopes over the ceiling",
+            )
+            .await;
+        return Ok(response);
+    }
 
     let publisher = TrustedPublisher {
         id: PublisherId::generate(),
@@ -485,10 +737,16 @@ pub async fn create_publisher(
 )]
 pub async fn get_publisher(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    if let Err(response) = visible_client(&state, &access, &client_id).await? {
+        return Ok(publisher_or_client_missing(response));
+    }
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
@@ -519,12 +777,22 @@ pub async fn get_publisher(
 )]
 pub async fn put_publisher(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
     body: Result<Json<PutPublisher>, JsonRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
     let request = json_body(body)?;
+    if let Err(response) = admin.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(publisher_or_client_missing(response)),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
     if request
         .client_id
         .as_ref()
@@ -562,6 +830,16 @@ pub async fn put_publisher(
     )
     .map_err(Error::invalid_request)?;
 
+    if let Err(response) = within_ceiling(&admin, &scopes) {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "publisher scopes over the ceiling",
+            )
+            .await;
+        return Ok(response);
+    }
     publisher.issuer = issuer;
     publisher.claims = claims;
     publisher.scopes = scopes;
@@ -596,10 +874,20 @@ pub async fn put_publisher(
 )]
 pub async fn delete_publisher(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
+    if let Err(response) = admin.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(publisher_or_client_missing(response)),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
@@ -651,10 +939,16 @@ impl From<TrustedToken> for TrustedTokenInfo {
 )]
 pub async fn publisher_activity(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    if let Err(response) = visible_client(&state, &access, &client_id).await? {
+        return Ok(publisher_or_client_missing(response));
+    }
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
@@ -693,19 +987,19 @@ pub async fn publisher_activity(
 )]
 pub async fn get_publisher_activity(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     path: Result<Path<PublisherId>, PathRejection>,
 ) -> Result<Response> {
     let publisher_id = path_params(path)?;
-    if state
-        .db
-        .trusted_publishers()
-        .get(publisher_id)
-        .await?
-        .is_none()
-    {
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
+    if let Err(response) = visible_client(&state, &access, &publisher.client_id).await? {
+        return Ok(publisher_or_client_missing(response));
+    }
 
     let tokens = state
         .db

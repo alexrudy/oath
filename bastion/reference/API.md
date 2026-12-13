@@ -308,6 +308,41 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
 
+| `PATCH /api/clients/{id}` | Exists | `bastion:admin:clients`, or a registrar | Changes only the fields the body names: `name`, `domains`, `service_scopes`, `capabilities`. Naming the other `confidential` is `409`: a client's type never changes |
+
+#### Registrars
+
+A registrar is a host's authority over the clients of some namespaces, made by an administrator
+(`bastion registrars create`, or the `/registrars` pages) and used with a `bastion_reg_` bearer credential. It calls the
+same client and trusted publisher routes as an administrator, and each request says its
+namespace:
+
+```
+Authorization: Bearer bastion_reg_...
+Bastion-Namespace: bintainer
+```
+
+- A request with no `Bastion-Namespace` is `400`. One for a namespace the registrar was not given is
+  `403`, and is audited.
+- A client it makes has the id `<namespace>.<name>`, and belongs to the namespace and the
+  registrar. Any other id is `403`.
+- It sees and changes only the clients of its namespace. A client it cannot see, one an
+  administrator made, and one that does not exist are all the same `404`. A `PUT` of an id an
+  administrator used first is `409`.
+- A write over its **ceiling** (service scopes, capabilities, redirect hosts, confidential or public)
+  is `403` and is audited. The ceiling is checked on a write, not kept: lowering it revokes nothing.
+- Its **operations** are `register` (always: create, change and read), `rotate_secret`, `publishers`
+  and `delete`. A route it may not use is `403`.
+- It is not an administrator: every route that wants an administrator, an account or `userinfo`
+  answers `401` to its credential, and introspection does not know it.
+
+`bastion registrars revoke <name>` stops the registrar and **disables every client in its
+namespaces**, whoever made them, and revokes their authorizations and refresh tokens, in one
+transaction (`--dry-run` lists them). A disabled client is refused by the authorization, token
+and device endpoints and trusted publishing, and a registrar's change to it is `403`. Only
+`bastion clients enable` brings it back, rotating a confidential client's secret unless told to
+keep it.
+
 #### Registering a client by itself (RFC 7591)
 
 `POST /api/oauth/register` takes the RFC's client metadata and answers `201` with the metadata as

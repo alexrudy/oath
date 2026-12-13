@@ -39,6 +39,12 @@
                                     {% if client.registered_via == "dynamic" %}
                                     <span class="badge text-bg-warning" title="It registered itself. Its name is unverified.">registered dynamically</span>
                                     {% endif %}
+                                    {% if client.namespace %}
+                                    <span class="badge text-bg-light border" title="Made by a registrar">{{ client.namespace }}</span>
+                                    {% endif %}
+                                    {% if client.disabled_at %}
+                                    <span class="badge text-bg-danger">disabled</span>
+                                    {% endif %}
                                     {% if "bastion:admin:device" in client.capabilities %}
                                     <span class="badge text-bg-success">device flow</span>
                                     {% endif %}

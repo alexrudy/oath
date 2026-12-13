@@ -32,4 +32,16 @@ pub struct OAuthClientRow {
 
     /// How the client was registered: `admin` or `dynamic`.
     pub registered_via: String,
+    /// The namespace of a client a registrar made. Empty for any other.
+    pub namespace: String,
+
+    /// The registrar that made the client, if one did.
+    #[index]
+    pub registrar_id: Option<uuid::Uuid>,
+
+    /// When the client was disabled, if it is.
+    pub disabled_at: Option<i64>,
+
+    /// Why it was disabled.
+    pub disabled_reason: Option<String>,
 }

@@ -178,6 +178,23 @@ pub struct OAuthClient {
     /// How the client came to be registered.
     #[serde(default)]
     pub registered_via: RegisteredVia,
+
+    /// The namespace of a client that a registrar made. Empty for any other.
+    #[serde(default)]
+    pub namespace: String,
+
+    /// The registrar that made the client, if one did.
+    #[serde(default)]
+    pub registrar: Option<crate::models::RegistrarId>,
+
+    /// When the client was disabled, and why. A disabled client is refused by every
+    /// protocol endpoint, and only an administrator can enable it.
+    #[serde(default)]
+    pub disabled_at: Option<Timestamp>,
+
+    /// Why it was disabled.
+    #[serde(default)]
+    pub disabled_reason: Option<String>,
 }
 
 /// How a client came to be registered.
@@ -233,7 +250,16 @@ impl OAuthClient {
             capabilities: ScopeSet::new(),
             redirect_uris: Vec::new(),
             registered_via: RegisteredVia::Admin,
+            namespace: String::new(),
+            registrar: None,
+            disabled_at: None,
+            disabled_reason: None,
         }
+    }
+
+    /// Whether the client has been disabled.
+    pub fn is_disabled(&self) -> bool {
+        self.disabled_at.is_some()
     }
 
     /// Create a new confidential client, hashing the provided secret.

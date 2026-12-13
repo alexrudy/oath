@@ -105,6 +105,34 @@ pub struct PutClientRequest {
     pub capabilities: ScopeSet,
 }
 
+/// The body of `PATCH /api/clients/{id}`: only what it names is changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct PatchClientRequest {
+    /// The name shown to people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    /// Replaces the hosts its redirect URIs may have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Vec<String>>,
+
+    /// Replaces what it may ask for itself with the client credentials grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub service_scopes: Option<ScopeSet>,
+
+    /// Replaces what it may do besides the authorization code flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub capabilities: Option<ScopeSet>,
+
+    /// A client's type cannot change. If given, it must be what the client is, or the answer
+    /// is `409`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidential: Option<bool>,
+}
+
 /// A client, as listed
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]

@@ -13,6 +13,7 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::registrar_web;
 use crate::server::AppState;
 
 use super::{
@@ -42,6 +43,7 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(
             api::get_client_details,
             api::register_client_idempotent,
+            api::patch_client,
             api::delete_client
         ))
         .routes(routes!(api::rotate_client_secret))
@@ -76,6 +78,29 @@ pub fn create_oauth_web_router() -> Router<AppState> {
             get(register_client_page).post(register_client_form),
         )
         .route("/clients/{client_id}/secret", post(rotate_secret_form))
+        .route(
+            "/clients/{client_id}/enable",
+            post(registrar_web::enable_client_form),
+        )
+        // Registrars
+        .route("/registrars", get(registrar_web::registrars_page))
+        .route(
+            "/registrars/new",
+            get(registrar_web::new_registrar_page).post(registrar_web::new_registrar_form),
+        )
+        .route("/registrars/{id}", get(registrar_web::registrar_page))
+        .route(
+            "/registrars/{id}/credentials",
+            post(registrar_web::add_credential_form),
+        )
+        .route(
+            "/registrars/{id}/credentials/{credential}/revoke",
+            post(registrar_web::revoke_credential_form),
+        )
+        .route(
+            "/registrars/{id}/revoke",
+            get(registrar_web::revoke_registrar_page).post(registrar_web::revoke_registrar_form),
+        )
         .route(
             "/clients/{client_id}/publishers/{publisher_id}/activity",
             get(publisher_activity_page),

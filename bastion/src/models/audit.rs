@@ -25,6 +25,12 @@ pub enum AuditAction {
     PublisherDelete,
     ApiTokenCreate,
     ApiTokenRevoke,
+    RegistrarCreate,
+    RegistrarRevoke,
+    RegistrarRejected,
+    CredentialCreate,
+    CredentialRevoke,
+    ClientEnable,
 }
 
 impl AuditAction {
@@ -47,6 +53,12 @@ impl AuditAction {
             Self::PublisherDelete => "publisher.delete",
             Self::ApiTokenCreate => "api_token.create",
             Self::ApiTokenRevoke => "api_token.revoke",
+            Self::RegistrarCreate => "registrar.create",
+            Self::RegistrarRevoke => "registrar.revoke",
+            Self::RegistrarRejected => "registrar.rejected",
+            Self::CredentialCreate => "registrar.credential_create",
+            Self::CredentialRevoke => "registrar.credential_revoke",
+            Self::ClientEnable => "client.enable",
         }
     }
 }

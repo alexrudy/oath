@@ -34,6 +34,22 @@
                     <code class="text-break">{{ client.redirect_uris|join(", ") }}</code>
                 </div>
                 {% endif %}
+                {% if client.disabled_at %}
+                <div class="alert alert-danger d-flex justify-content-between align-items-center flex-wrap gap-2" role="alert">
+                    <span>This client is disabled{% if client.disabled_reason %}: {{ client.disabled_reason }}{% endif %}. Every endpoint refuses it.</span>
+                    <form method="post" action="/clients/{{ client.client_id }}/enable" class="d-inline-flex gap-2 align-items-center" onsubmit="return confirm('Enable this client?')">
+                        <input type="hidden" name="csrf" value="{{ csrf }}">
+                        <input type="hidden" name="back" value="/clients/{{ client.client_id }}/">
+                        {% if client.client_secret %}
+                        <span class="form-check mb-0"><input class="form-check-input" type="checkbox" name="keep_secret" id="keep-secret"><label class="form-check-label small" for="keep-secret">keep secret</label></span>
+                        {% endif %}
+                        <button type="submit" class="btn btn-sm btn-success">Enable</button>
+                    </form>
+                </div>
+                {% endif %}
+                {% if client.namespace %}
+                <p class="text-muted small">Made by a registrar, in the namespace <code>{{ client.namespace }}</code>.</p>
+                {% endif %}
                 {% if error %}
                 <div class="alert alert-danger" role="alert">{{ error }}</div>
                 {% endif %}

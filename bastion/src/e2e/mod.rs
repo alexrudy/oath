@@ -21,6 +21,8 @@ mod clients;
 mod device;
 mod dynamic_registration;
 mod oidc;
+mod registrars;
+mod registrars_web;
 mod serve;
 mod tailscale;
 mod tailscale_session;

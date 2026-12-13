@@ -576,7 +576,7 @@ async fn client_or_not_found(
     user: &AdminUser,
     client_id: &str,
 ) -> Result<std::result::Result<OAuthClient, Response>> {
-    match state.oauth_manager.client(&state.db, client_id).await {
+    match state.oauth_manager.client_any(&state.db, client_id).await {
         Ok(client) => Ok(Ok(client)),
         Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
             tracing::debug!("Invalid client: {:?}", error.kind());

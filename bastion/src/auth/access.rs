@@ -365,6 +365,16 @@ pub enum Caller {
         /// The token's id.
         token: TokenId,
     },
+    /// A host holding a registrar's credential, acting in one namespace. Never an
+    /// [`Admin`]: see [`super::registrar`].
+    Registrar {
+        /// The registrar.
+        registrar: crate::models::RegistrarId,
+        /// Its name, so a log line says which host it is.
+        name: String,
+        /// The namespace the request declared.
+        namespace: String,
+    },
 }
 
 impl fmt::Display for Caller {
@@ -375,6 +385,11 @@ impl fmt::Display for Caller {
             Caller::ApiToken { account, token } => {
                 write!(f, "api-token:{token} account:{account}")
             }
+            Caller::Registrar {
+                registrar,
+                name,
+                namespace,
+            } => write!(f, "registrar:{registrar} ({name}) namespace:{namespace}"),
         }
     }
 }
@@ -408,7 +423,7 @@ impl<S: AdminScope> Admin<S> {
     pub fn account(&self) -> Option<AccountId> {
         match self.caller {
             Caller::Session { account } | Caller::ApiToken { account, .. } => Some(account),
-            Caller::Local { .. } => None,
+            Caller::Local { .. } | Caller::Registrar { .. } => None,
         }
     }
 
@@ -417,7 +432,7 @@ impl<S: AdminScope> Admin<S> {
     pub fn refuse_api_token(&self) -> Result<(), Error> {
         match self.caller {
             Caller::Session { .. } | Caller::Local { .. } => Ok(()),
-            Caller::ApiToken { .. } => {
+            Caller::ApiToken { .. } | Caller::Registrar { .. } => {
                 tracing::warn!(
                     caller = %self.caller,
                     "An API token may not create or take over an administrator"

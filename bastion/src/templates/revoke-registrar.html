@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Revoke {{ registrar.name }} - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8">
+        <div class="card shadow border-danger">
+            <div class="card-body">
+                <h2 class="card-title mb-3">Revoke {{ registrar.name }}</h2>
+
+                <p>
+                    This stops every credential of the registrar, and <strong>disables every client in
+                    its namespaces</strong> (<code>{{ registrar.namespaces }}</code>), whoever made or
+                    last changed them. Their users' authorizations and refresh tokens are revoked, so
+                    people will have to authorize again if you enable them. All of it happens, or none.
+                </p>
+                <p class="text-muted small">
+                    Use this when a credential may be stolen: it could have changed clients and read
+                    their secrets, which stopping the credential alone does not undo. To replace a
+                    credential that is not known to be lost, revoke only that credential.
+                    Access tokens already issued last until they expire.
+                </p>
+
+                {% if clients %}
+                <p class="mb-1">{{ clients|length }} client{% if clients|length != 1 %}s{% endif %} will be disabled:</p>
+                <ul class="font-monospace">
+                    {% for client in clients %}<li>{{ client }}</li>{% endfor %}
+                </ul>
+                {% else %}
+                <p>No clients are in its namespaces.</p>
+                {% endif %}
+
+                <form method="post">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <div class="mb-3">
+                        <label for="reason" class="form-label">Why</label>
+                        <input type="text" class="form-control" id="reason" name="reason" value="registrar revoked" maxlength="200">
+                        <div class="form-text">Kept on each disabled client and in the audit log.</div>
+                    </div>
+                    <div class="d-flex gap-2">
+                        <button type="submit" class="btn btn-danger">Revoke and disable</button>
+                        <a href="/registrars/{{ registrar.id }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

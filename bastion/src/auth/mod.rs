@@ -11,6 +11,7 @@ pub mod local;
 pub mod management;
 pub mod middleware;
 pub mod passkey;
+pub mod registrar;
 pub mod registration;
 pub mod router;
 pub mod session;

@@ -175,6 +175,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         capabilities: "",
         redirect_uris: "",
         registered_via: "admin",
+        namespace: "",
     })
     .exec(&mut db)
     .await
@@ -191,6 +192,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
         capabilities: "",
         redirect_uris: "",
         registered_via: "admin",
+        namespace: "",
     })
     .exec(&mut db)
     .await

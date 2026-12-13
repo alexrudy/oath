@@ -1,0 +1,937 @@
+//! Registrars through the router: see `reference/REGISTRARS.md`.
+
+use axum::body::Body;
+use http::{Method, StatusCode, header};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+
+use crate::auth::registrar;
+use crate::models::{Ceiling, Namespaces, Operation, Operations, Registrar, RegistrarId};
+use crate::oauth::testing::TrustedKeySet as _;
+use crate::testing::TestApp;
+
+const DOMAIN: &str = "app.example.com";
+
+fn ceiling() -> Ceiling {
+    Ceiling {
+        service_scopes: "read".parse().unwrap(),
+        capabilities: "bastion:admin:device".parse().unwrap(),
+        redirect_hosts: vec![DOMAIN.into(), "*.example.org".into()],
+        confidential: true,
+        public: true,
+    }
+}
+
+struct Fixture {
+    app: TestApp,
+    /// A registrar for `bintainer`, with every operation, and its credential.
+    registrar: Registrar,
+    token: String,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let app = TestApp::builder()
+            .trust(oath_testing::jwt::KeySet::trusted().jwks())
+            .build()
+            .await;
+        let (registrar, token) =
+            make(&app, "host-a", "bintainer", &Operation::ALL, ceiling()).await;
+        Self {
+            app,
+            registrar,
+            token,
+        }
+    }
+
+    /// A request as the registrar, in `namespace`.
+    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        send(
+            &self.app,
+            method,
+            path,
+            Some(&self.token),
+            Some("bintainer"),
+            body,
+        )
+        .await
+    }
+}
+
+async fn make(
+    app: &TestApp,
+    name: &str,
+    namespaces: &str,
+    operations: &[Operation],
+    ceiling: Ceiling,
+) -> (Registrar, String) {
+    let registrar = Registrar {
+        id: RegistrarId::generate(),
+        name: name.into(),
+        namespaces: namespaces.parse::<Namespaces>().unwrap(),
+        ceiling,
+        operations: Operations::new(operations.iter().copied()),
+        created_at: app.state.db.clock().now(),
+        expires_at: None,
+        revoked_at: None,
+    };
+    assert!(app.state.db.registrars().create(&registrar).await.unwrap());
+    let (_, secret) = registrar::issue(&app.state.db, &registrar, "initial", None)
+        .await
+        .unwrap();
+    (registrar, secret.revealed().to_owned())
+}
+
+async fn send(
+    app: &TestApp,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    namespace: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut request = http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(namespace) = namespace {
+        request = request.header("bastion-namespace", namespace);
+    }
+    let body = body.map_or_else(Body::empty, |body| Body::from(body.to_string()));
+    let response = app
+        .router
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn client_body(id: &str) -> Value {
+    json!({ "client_id": id, "name": "A client", "domains": [DOMAIN], "confidential": true })
+}
+
+async fn audit(app: &TestApp) -> Vec<(String, String, String)> {
+    let (events, _) = app.state.db.audit().recent(100).await.unwrap();
+    events
+        .into_iter()
+        .rev()
+        .map(|e| (e.actor, e.action, e.target))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_registrar_makes_a_client_in_its_namespace() {
+    let fx = Fixture::new().await;
+
+    let (status, body) = fx
+        .call(
+            Method::POST,
+            "/api/clients",
+            Some(client_body("bintainer.users")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert!(body["client_secret"].is_string());
+
+    let client = fx
+        .app
+        .state
+        .db
+        .clients()
+        .get("bintainer.users")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.namespace, "bintainer");
+    assert_eq!(client.registrar, Some(fx.registrar.id));
+
+    let (actor, action, target) = audit(&fx.app).await.pop().unwrap();
+    assert_eq!(action, "client.register");
+    assert!(
+        actor.contains("host-a") && actor.contains("bintainer"),
+        "{actor}"
+    );
+    assert_eq!(target, "client bintainer.users");
+}
+
+#[tokio::test]
+async fn a_registrar_cannot_name_a_client_outside_its_namespace() {
+    let fx = Fixture::new().await;
+
+    for id in [
+        "other.users",
+        "users",
+        "bintainer.",
+        "bintainerx.users",
+        "bastion:x",
+    ] {
+        let (status, _) = fx
+            .call(Method::POST, "/api/clients", Some(client_body(id)))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{id}");
+    }
+    assert!(fx.app.state.db.clients().list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_namespace_is_declared_and_must_be_held() {
+    let fx = Fixture::new().await;
+
+    let (status, _) = send(
+        &fx.app,
+        Method::GET,
+        "/api/clients",
+        Some(&fx.token),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = send(
+        &fx.app,
+        Method::GET,
+        "/api/clients",
+        Some(&fx.token),
+        Some("other"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        audit(&fx.app)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == "registrar.rejected")
+    );
+}
+
+#[tokio::test]
+async fn what_is_over_the_ceiling_is_refused_and_recorded() {
+    let fx = Fixture::new().await;
+
+    for patch in [
+        json!({ "service_scopes": "write" }),
+        json!({ "domains": ["evil.example.net"] }),
+        json!({ "capabilities": "bastion:admin:device bastion:admin:clients" }),
+        json!({ "service_scopes": "bastion:admin:clients" }),
+    ] {
+        let mut body = client_body("bintainer.x");
+        for (key, value) in patch.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let (status, _) = fx.call(Method::POST, "/api/clients", Some(body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{patch}");
+    }
+    assert!(fx.app.state.db.clients().list().await.unwrap().is_empty());
+
+    let rejected = audit(&fx.app)
+        .await
+        .into_iter()
+        .filter(|(_, action, _)| action == "registrar.rejected")
+        .count();
+    assert_eq!(rejected, 4);
+
+    // A ceiling that has no room for the kind of client.
+    let (_, token) = make(
+        &fx.app,
+        "confidential-only",
+        "other",
+        &[],
+        Ceiling {
+            public: false,
+            ..ceiling()
+        },
+    )
+    .await;
+    let mut body = client_body("other.x");
+    body["confidential"] = false.into();
+    let (status, _) = send(
+        &fx.app,
+        Method::POST,
+        "/api/clients",
+        Some(&token),
+        Some("other"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_registrar_sees_only_its_namespace_and_cannot_tell_what_else_exists() {
+    let fx = Fixture::new().await;
+    fx.app
+        .register_client("admin-made", DOMAIN, "Admin's", true)
+        .await;
+    fx.app
+        .register_client("bintainer.admin-made", DOMAIN, "Also admin's", true)
+        .await;
+    let (_, other) = make(&fx.app, "host-b", "other", &[], ceiling()).await;
+    let (status, _) = send(
+        &fx.app,
+        Method::POST,
+        "/api/clients",
+        Some(&other),
+        Some("other"),
+        Some(client_body("other.theirs")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.mine")),
+    )
+    .await;
+
+    let (status, list) = fx.call(Method::GET, "/api/clients", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["client_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ids, ["bintainer.mine"]);
+
+    // The administrator's, another namespace's, and one that does not exist: all one answer.
+    let mut answers = Vec::new();
+    for id in [
+        "admin-made",
+        "bintainer.admin-made",
+        "other.theirs",
+        "bintainer.nope",
+    ] {
+        for method in [Method::GET, Method::DELETE] {
+            answers.push(fx.call(method, &format!("/api/clients/{id}"), None).await);
+        }
+        answers.push(
+            fx.call(Method::POST, &format!("/api/clients/{id}/secret"), None)
+                .await,
+        );
+        answers.push(
+            fx.call(
+                Method::PATCH,
+                &format!("/api/clients/{id}"),
+                Some(json!({ "name": "x" })),
+            )
+            .await,
+        );
+    }
+    assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
+    assert_eq!(answers[0].0, StatusCode::NOT_FOUND);
+
+    // An id an administrator used first is a conflict, not a takeover.
+    let (status, _) = fx
+        .call(
+            Method::PUT,
+            "/api/clients/bintainer.admin-made",
+            Some(json!({"name": "x", "domains": [DOMAIN], "confidential": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let client = fx
+        .app
+        .state
+        .db
+        .clients()
+        .get("bintainer.admin-made")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.name, "Also admin's");
+}
+
+#[tokio::test]
+async fn put_then_patch_declares_a_client() {
+    let fx = Fixture::new().await;
+    let put = json!({ "name": "Users", "domains": [DOMAIN], "confidential": true });
+
+    let (status, body) = fx
+        .call(
+            Method::PUT,
+            "/api/clients/bintainer.users",
+            Some(put.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = fx
+        .call(Method::PUT, "/api/clients/bintainer.users", Some(put))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("client_secret").is_none() || body["client_secret"].is_null());
+
+    let changed = json!({ "name": "Users", "domains": ["x.example.org"], "confidential": true });
+    let (status, _) = fx
+        .call(Method::PUT, "/api/clients/bintainer.users", Some(changed))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, body) = fx
+        .call(
+            Method::PATCH,
+            "/api/clients/bintainer.users",
+            Some(json!({ "name": "Renamed", "domains": ["x.example.org"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let client = fx
+        .app
+        .state
+        .db
+        .clients()
+        .get("bintainer.users")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.name, "Renamed");
+    assert_eq!(client.domains, ["x.example.org"]);
+    assert_eq!(
+        client.namespace, "bintainer",
+        "a change does not move a client"
+    );
+
+    // Only what is named changes, and the type cannot.
+    let (status, _) = fx
+        .call(
+            Method::PATCH,
+            "/api/clients/bintainer.users",
+            Some(json!({ "confidential": false })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = fx
+        .call(
+            Method::PATCH,
+            "/api/clients/bintainer.users",
+            Some(json!({ "domains": ["evil.net"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let client = fx
+        .app
+        .state
+        .db
+        .clients()
+        .get("bintainer.users")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.name, "Renamed");
+}
+
+#[tokio::test]
+async fn operations_are_held_one_by_one() {
+    let app = TestApp::spawn().await;
+    let (_, bare) = make(&app, "bare", "bintainer", &[], ceiling()).await;
+    let (_, rotates) = make(
+        &app,
+        "rotates",
+        "bintainer",
+        &[Operation::RotateSecret],
+        ceiling(),
+    )
+    .await;
+    let (_, deletes) = make(
+        &app,
+        "deletes",
+        "bintainer",
+        &[Operation::Delete],
+        ceiling(),
+    )
+    .await;
+    let go = |token: &str, method: Method, path: &str, body: Option<Value>| {
+        let token = token.to_owned();
+        let path = path.to_owned();
+        let app = app.clone();
+        async move {
+            send(&app, method, &path, Some(&token), Some("bintainer"), body)
+                .await
+                .0
+        }
+    };
+
+    assert_eq!(
+        go(
+            &bare,
+            Method::POST,
+            "/api/clients",
+            Some(client_body("bintainer.a"))
+        )
+        .await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        go(&bare, Method::POST, "/api/clients/bintainer.a/secret", None).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        go(&bare, Method::DELETE, "/api/clients/bintainer.a", None).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        go(
+            &bare,
+            Method::GET,
+            "/api/clients/bintainer.a/trusted-publishers",
+            None
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+
+    assert_eq!(
+        go(
+            &rotates,
+            Method::POST,
+            "/api/clients/bintainer.a/secret",
+            None
+        )
+        .await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        go(&rotates, Method::DELETE, "/api/clients/bintainer.a", None).await,
+        StatusCode::FORBIDDEN
+    );
+
+    assert_eq!(
+        go(&deletes, Method::DELETE, "/api/clients/bintainer.a", None).await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        app.state
+            .db
+            .clients()
+            .get("bintainer.a")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn publishers_stay_within_the_ceiling_and_the_namespace() {
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    fx.app
+        .register_client("admin-made", DOMAIN, "Admin's", true)
+        .await;
+    let publisher = |scope: &str| {
+        json!({
+            "issuer": "github",
+            "claims": [{ "key": "repository", "value": "me/repo" }],
+            "scope": scope,
+            "lifetime": 600,
+        })
+    };
+
+    let (status, body) = fx
+        .call(
+            Method::POST,
+            "/api/clients/bintainer.pub/trusted-publishers",
+            Some(publisher("read")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = body["id"].as_str().unwrap().to_owned();
+
+    // Scopes beyond the ceiling's, and reserved ones.
+    for (scope, expected) in [
+        ("publish", StatusCode::FORBIDDEN),
+        // A reserved scope is refused for everyone, before the ceiling is asked.
+        ("read bastion:admin:clients", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = fx
+            .call(
+                Method::POST,
+                "/api/clients/bintainer.pub/trusted-publishers",
+                Some(publisher(scope)),
+            )
+            .await;
+        assert_eq!(status, expected, "{scope}");
+    }
+    let (status, _) = fx
+        .call(
+            Method::PUT,
+            &format!("/api/clients/bintainer.pub/trusted-publishers/{id}"),
+            Some(publisher("publish")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Another client's publishers are not its to see.
+    let (status, _) = fx
+        .call(
+            Method::GET,
+            "/api/clients/admin-made/trusted-publishers",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = fx
+        .call(
+            Method::POST,
+            "/api/clients/admin-made/trusted-publishers",
+            Some(publisher("read")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Nor a publisher named without its client.
+    let admin_publisher = crate::models::TrustedPublisher {
+        id: crate::models::PublisherId::generate(),
+        client_id: "admin-made".into(),
+        issuer: crate::models::TrustedIssuer::GITHUB,
+        claims: Default::default(),
+        scopes: "read".parse().unwrap(),
+        lifetime: std::time::Duration::from_secs(60),
+        created_at: jiff::Timestamp::now(),
+    };
+    fx.app
+        .state
+        .db
+        .trusted_publishers()
+        .store(&admin_publisher)
+        .await
+        .unwrap();
+    let theirs = fx
+        .call(
+            Method::GET,
+            &format!("/api/trusted-publishers/{}/activity", admin_publisher.id),
+            None,
+        )
+        .await;
+    let nothing = fx
+        .call(
+            Method::GET,
+            &format!(
+                "/api/trusted-publishers/{}/activity",
+                crate::models::PublisherId::generate()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(theirs, nothing);
+    let (status, _) = fx
+        .call(
+            Method::GET,
+            &format!("/api/trusted-publishers/{id}/activity"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = fx
+        .call(
+            Method::DELETE,
+            &format!("/api/clients/bintainer.pub/trusted-publishers/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_registrar_credential_is_nothing_but_a_registrars() {
+    let fx = Fixture::new().await;
+    fx.app
+        .seed_account("admin@example.com", "pw-12345678", true)
+        .await;
+
+    for (method, path) in [
+        (Method::GET, "/api/accounts"),
+        (Method::GET, "/api/oauth/userinfo"),
+        (Method::GET, "/api/api-tokens"),
+        (Method::GET, "/api/account/authorizations"),
+    ] {
+        let (status, _) = send(
+            &fx.app,
+            method,
+            path,
+            Some(&fx.token),
+            Some("bintainer"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    // And introspection says it is not a token.
+    let request = http::Request::post("/api/oauth/introspect")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("token={}", fx.token)))
+        .unwrap();
+    let response = fx.app.router.clone().oneshot(request).await.unwrap();
+    assert!(
+        !response.status().is_success() || {
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["active"] == false
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_credential_stops_when_it_is_revoked_expired_or_its_registrar_is() {
+    let fx = Fixture::new().await;
+    let ok = |token: String| {
+        let app = fx.app.clone();
+        async move {
+            send(
+                &app,
+                Method::GET,
+                "/api/clients",
+                Some(&token),
+                Some("bintainer"),
+                None,
+            )
+            .await
+            .0
+        }
+    };
+    assert_eq!(ok(fx.token.clone()).await, StatusCode::OK);
+    assert_eq!(ok(format!("{}x", fx.token)).await, StatusCode::UNAUTHORIZED);
+
+    // Revoking one credential leaves the registrar's others.
+    let (credential, second) = registrar::issue(&fx.app.state.db, &fx.registrar, "second", None)
+        .await
+        .unwrap();
+    assert!(
+        fx.app
+            .state
+            .db
+            .registrars()
+            .revoke_credential(credential.id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        ok(second.revealed().to_owned()).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(ok(fx.token.clone()).await, StatusCode::OK);
+
+    // One that has ended.
+    let (_, short) = registrar::issue(
+        &fx.app.state.db,
+        &fx.registrar,
+        "short",
+        Some(std::time::Duration::from_secs(1)),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(
+        ok(short.revealed().to_owned()).await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    fx.app
+        .state
+        .db
+        .registrars()
+        .revoke(fx.registrar.id, "test", false)
+        .await
+        .unwrap();
+    assert_eq!(ok(fx.token.clone()).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_enables_them() {
+    let fx = Fixture::new().await;
+    let db = &fx.app.state.db;
+    let manager = &fx.app.state.oauth_manager;
+
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.users")),
+    )
+    .await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.device")),
+    )
+    .await;
+    // Another namespace, with its own registrar, and a client an administrator made.
+    let (_, other) = make(&fx.app, "host-b", "other", &[], ceiling()).await;
+    send(
+        &fx.app,
+        Method::POST,
+        "/api/clients",
+        Some(&other),
+        Some("other"),
+        Some(client_body("other.x")),
+    )
+    .await;
+    fx.app
+        .register_client("admin-made", DOMAIN, "Admin's", true)
+        .await;
+
+    let account = fx
+        .app
+        .seed_account("alice@example.com", "pw-12345678", false)
+        .await;
+    db.authorizations()
+        .grant(account.id, "bintainer.users", &"openid".parse().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        db.authorizations()
+            .get(account.id, "bintainer.users")
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // A dry run changes nothing.
+    let would = db
+        .registrars()
+        .revoke(fx.registrar.id, "r", true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(would.clients, ["bintainer.device", "bintainer.users"]);
+    assert_eq!(
+        fx.call(Method::GET, "/api/clients", None).await.0,
+        StatusCode::OK
+    );
+    assert!(manager.client(db, "bintainer.users").await.is_ok());
+
+    let done = db
+        .registrars()
+        .revoke(fx.registrar.id, "stolen", false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.clients, would.clients);
+    manager.forget_client("bintainer.users").await;
+
+    // Its clients are refused by the protocol; the others are not.
+    for id in ["bintainer.users", "bintainer.device"] {
+        assert!(manager.client(db, id).await.is_err(), "{id}");
+        let disabled = manager.client_any(db, id).await.unwrap();
+        assert_eq!(disabled.disabled_reason.as_deref(), Some("stolen"));
+    }
+    assert!(manager.client(db, "other.x").await.is_ok());
+    assert!(manager.client(db, "admin-made").await.is_ok());
+    assert!(
+        db.authorizations()
+            .get(account.id, "bintainer.users")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // The registrar is gone, and so is a new one's power over what it left.
+    assert_eq!(
+        fx.call(Method::GET, "/api/clients", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (_, fresh) = make(&fx.app, "host-a2", "bintainer", &Operation::ALL, ceiling()).await;
+    for (method, path, body) in [
+        (
+            Method::PATCH,
+            "/api/clients/bintainer.users",
+            Some(json!({ "name": "x" })),
+        ),
+        (Method::POST, "/api/clients/bintainer.users/secret", None),
+        (Method::DELETE, "/api/clients/bintainer.users", None),
+    ] {
+        let (status, _) = send(&fx.app, method, path, Some(&fresh), Some("bintainer"), body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    // An administrator enables it again.
+    assert!(
+        db.registrars()
+            .enable_client("bintainer.users")
+            .await
+            .unwrap()
+    );
+    manager.forget_client("bintainer.users").await;
+    assert!(manager.client(db, "bintainer.users").await.is_ok());
+    let (status, _) = send(
+        &fx.app,
+        Method::PATCH,
+        "/api/clients/bintainer.users",
+        Some(&fresh),
+        Some("bintainer"),
+        Some(json!({ "name": "back" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn lowering_a_ceiling_revokes_nothing() {
+    // The ceiling is checked on a write, not kept: a client over it is left alone, and the
+    // registrar's next change to it is refused until it fits.
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.users")),
+    )
+    .await;
+
+    let (_, tight) = make(
+        &fx.app,
+        "tight",
+        "bintainer",
+        &[],
+        Ceiling {
+            redirect_hosts: vec!["elsewhere.example.org".into()],
+            ..ceiling()
+        },
+    )
+    .await;
+    assert!(
+        fx.app
+            .state
+            .oauth_manager
+            .client(&fx.app.state.db, "bintainer.users")
+            .await
+            .is_ok()
+    );
+    let (status, _) = send(
+        &fx.app,
+        Method::PATCH,
+        "/api/clients/bintainer.users",
+        Some(&tight),
+        Some("bintainer"),
+        Some(json!({ "name": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send(
+        &fx.app,
+        Method::PATCH,
+        "/api/clients/bintainer.users",
+        Some(&tight),
+        Some("bintainer"),
+        Some(json!({ "domains": ["elsewhere.example.org"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}

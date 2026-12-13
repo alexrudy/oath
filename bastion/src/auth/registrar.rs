@@ -1,0 +1,415 @@
+//! Registrars: credentials, and the extractor which lets them use the client routes. See
+//! `reference/REGISTRARS.md`.
+//!
+//! A registrar's credential is `bastion_reg_` and 32 random bytes as base64url, held as its
+//! SHA-256 like an API token. Only [`ClientAccess`] reads one: everything else sees a bearer
+//! value with this prefix as a token that does not verify, so a registrar never passes a route
+//! that wants an administrator, an account or `userinfo`.
+
+// A refusal is a ready-made response, which the handlers return as it is.
+#![allow(clippy::result_large_err)]
+
+use std::time::Duration;
+
+use axum::extract::FromRequestParts;
+use axum::response::{IntoResponse as _, Response};
+use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use http::StatusCode;
+use http::request::Parts;
+use rand::TryRng as _;
+use rand::rngs::SysRng;
+use secret::Secret;
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+use super::access::{Caller, ClientsAdmin, mark_checked};
+use super::middleware::bearer_token;
+use crate::db::Database;
+use crate::error::{Error, Result};
+use crate::handlers::api::{error_message, error_response};
+use crate::models::{
+    AuditAction, Ceiling, Grant, Namespaces, OAuthClient, Operation, Operations, Registrar,
+    RegistrarCredential, RegistrarId, is_namespace,
+};
+use crate::server::AppState;
+
+/// What every registrar credential begins with.
+pub const PREFIX: &str = "bastion_reg_";
+
+/// The header which says which namespace a request acts in.
+pub const NAMESPACE_HEADER: &str = "bastion-namespace";
+
+/// The default life of a credential, since one without an end is the one nobody replaces.
+pub const DEFAULT_CREDENTIAL_TTL: Duration = Duration::from_hours(24 * 90);
+
+/// What a new registrar is to be.
+#[derive(Debug, Clone)]
+pub struct NewRegistrar {
+    /// Its name, such as the host's.
+    pub name: String,
+    /// The namespaces it may act in: names separated by spaces or commas, or `*`.
+    pub namespaces: String,
+    /// The operations besides `register`.
+    pub operations: Vec<Operation>,
+    /// What it may give a client.
+    pub ceiling: Ceiling,
+    /// When the registrar itself ends. Never, if not given.
+    pub expires_in: Option<Duration>,
+    /// How long its first credential lasts. [`DEFAULT_CREDENTIAL_TTL`] if not given.
+    pub credential_ttl: Option<Duration>,
+}
+
+/// Make a registrar and its first credential. The [`Secret`] is the only copy.
+///
+/// Everything the caller can get wrong is a `400` with a message for the administrator.
+pub async fn create(
+    db: &Database,
+    new: NewRegistrar,
+) -> Result<(Registrar, RegistrarCredential, Secret)> {
+    let namespaces = new
+        .namespaces
+        .parse::<Namespaces>()
+        .map_err(Error::invalid_request)?;
+    new.ceiling.validate().map_err(Error::invalid_request)?;
+    if !new.ceiling.confidential && !new.ceiling.public {
+        return Err(Error::invalid_request(
+            "a registrar needs to be allowed confidential or public clients, or it can make none",
+        ));
+    }
+    if new.ceiling.redirect_hosts.is_empty() {
+        return Err(Error::invalid_request(
+            "a registrar needs at least one redirect host in its ceiling",
+        ));
+    }
+    let name = new.name.trim().to_owned();
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(Error::invalid_request(
+            "a name of 1 to 100 characters is needed",
+        ));
+    }
+
+    let now = db.clock().now();
+    let registrar = Registrar {
+        id: RegistrarId::generate(),
+        name,
+        namespaces,
+        ceiling: new.ceiling,
+        operations: Operations::new(new.operations),
+        created_at: now,
+        expires_at: new.expires_in.map(|ttl| now + ttl),
+        revoked_at: None,
+    };
+    if !db.registrars().create(&registrar).await? {
+        return Err(Error::invalid_request(format!(
+            "a registrar named '{}' exists",
+            registrar.name
+        )));
+    }
+    let (credential, secret) = issue(
+        db,
+        &registrar,
+        "initial",
+        Some(new.credential_ttl.unwrap_or(DEFAULT_CREDENTIAL_TTL)),
+    )
+    .await?;
+    Ok((registrar, credential, secret))
+}
+
+/// Make a credential for `registrar` and record it. The [`Secret`] is the only copy.
+pub async fn issue(
+    db: &Database,
+    registrar: &Registrar,
+    name: &str,
+    ttl: Option<Duration>,
+) -> Result<(RegistrarCredential, Secret)> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err(Error::invalid_request(
+            "a name of 1 to 100 characters is needed",
+        ));
+    }
+    let secret = generate()?;
+    let created_at = db.clock().now();
+    let credential = RegistrarCredential {
+        id: Uuid::now_v7(),
+        registrar: registrar.id,
+        name: name.to_owned(),
+        created_at,
+        expires_at: ttl.map(|ttl| created_at + ttl),
+        last_used_at: None,
+        revoked_at: None,
+    };
+    db.registrars()
+        .add_credential(&credential, &hash(secret.revealed()))
+        .await?;
+    Ok((credential, secret))
+}
+
+/// The registrar and credential a bearer value is, if both still work. Every refusal is the
+/// same `401`.
+pub async fn authenticate(db: &Database, token: &str) -> Result<(Registrar, RegistrarCredential)> {
+    let refused = |reason: &str| {
+        tracing::debug!(reason, "Registrar credential rejected");
+        Error::unauthorized()
+    };
+    let now = db.clock().now();
+
+    let Some(credential) = db.registrars().find_credential(&hash(token)).await? else {
+        return Err(refused("unknown"));
+    };
+    if !credential.is_active(now) {
+        return Err(refused("revoked or expired"));
+    }
+    let Some(registrar) = db.registrars().get(credential.registrar).await? else {
+        return Err(refused("no such registrar"));
+    };
+    if !registrar.is_active(now) {
+        return Err(refused("registrar revoked or expired"));
+    }
+    if let Err(error) = db.registrars().used(&credential).await {
+        tracing::warn!(%error, credential = %credential.id, "Failed to record the use of a registrar credential");
+    }
+    Ok((registrar, credential))
+}
+
+fn generate() -> Result<Secret> {
+    let mut bytes = [0_u8; 32];
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|error| Error::internal(format!("No randomness: {error}")))?;
+    Ok(Secret::from(format!(
+        "{PREFIX}{}",
+        BASE64URL_NOPAD.encode(&bytes)
+    )))
+}
+
+fn hash(token: &str) -> String {
+    HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
+}
+
+/// What a caller of the client routes may reach.
+#[derive(Debug, Clone)]
+pub enum ClientScope {
+    /// Every client: an administrator.
+    All,
+    /// The clients of one namespace, within a registrar's policy.
+    Namespace {
+        registrar: Box<Registrar>,
+        namespace: String,
+    },
+}
+
+/// A caller of the client routes, and what it may reach. Take this instead of
+/// [`ClientsAdmin`] where a registrar may also call.
+///
+/// An administrator passes as it does for [`ClientsAdmin`]. A bearer with the registrar prefix
+/// is a registrar, which must say its namespace in `Bastion-Namespace` and may only reach
+/// the clients of it, within its ceiling and operations.
+#[derive(Debug)]
+pub struct ClientAccess {
+    caller: Caller,
+    scope: ClientScope,
+}
+
+impl ClientAccess {
+    /// Who is calling, for logs and audit records.
+    pub fn caller(&self) -> &Caller {
+        &self.caller
+    }
+
+    /// The registrar and namespace, if the caller is a registrar.
+    pub fn registrar(&self) -> Option<(&Registrar, &str)> {
+        match &self.scope {
+            ClientScope::All => None,
+            ClientScope::Namespace {
+                registrar,
+                namespace,
+            } => Some((registrar, namespace)),
+        }
+    }
+
+    /// Whether the caller may see and change `client`.
+    pub fn sees(&self, client: &OAuthClient) -> bool {
+        match &self.scope {
+            ClientScope::All => true,
+            ClientScope::Namespace { namespace, .. } => {
+                !client.namespace.is_empty() && client.namespace == *namespace
+            }
+        }
+    }
+
+    /// Refuse a registrar which may not do `operation`. An administrator may do all.
+    pub fn require(&self, operation: Operation) -> std::result::Result<(), Response> {
+        match &self.scope {
+            ClientScope::Namespace { registrar, .. } if !registrar.operations.allows(operation) => {
+                Err(error_message(
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    format!("this registrar may not {operation}"),
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuse a registrar's change to a client that is disabled. Only an administrator
+    /// can enable it again.
+    pub fn writable(&self, client: &OAuthClient) -> std::result::Result<(), Response> {
+        if self.registrar().is_some() && client.is_disabled() {
+            return Err(error_response(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this client is disabled: an administrator must enable it",
+            ));
+        }
+        Ok(())
+    }
+
+    /// For a registrar, refuse an id that is not `<namespace>.<name>` for its namespace.
+    pub fn check_id(&self, client_id: &str) -> std::result::Result<(), Response> {
+        let Some((_, namespace)) = self.registrar() else {
+            return Ok(());
+        };
+        let named = client_id
+            .strip_prefix(namespace)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .is_some_and(|name| !name.is_empty());
+        if named {
+            Ok(())
+        } else {
+            Err(error_message(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                format!("a client id must be {namespace}.<name>"),
+            ))
+        }
+    }
+
+    /// For a registrar, refuse what is over its ceiling.
+    pub fn check_grant(&self, grant: &Grant<'_>) -> std::result::Result<(), Response> {
+        let Some((registrar, _)) = self.registrar() else {
+            return Ok(());
+        };
+        registrar
+            .ceiling
+            .check(grant)
+            .map_err(|reason| error_message(StatusCode::FORBIDDEN, "access_denied", reason))
+    }
+
+    /// For a registrar, the namespace and registrar a new client belongs to.
+    pub fn owner(&self) -> Option<crate::oauth::flows::Owner> {
+        self.registrar()
+            .map(|(registrar, namespace)| crate::oauth::flows::Owner {
+                namespace: namespace.to_owned(),
+                registrar: registrar.id,
+            })
+    }
+
+    /// Record a refusal a registrar earned, which is the first sign of a host that has been
+    /// taken over. Nothing is recorded for an administrator.
+    pub async fn rejected(&self, state: &AppState, target: impl Into<String>, reason: &str) {
+        if self.registrar().is_some() {
+            state
+                .audit(
+                    &self.caller,
+                    AuditAction::RegistrarRejected,
+                    target,
+                    Some(reason.to_owned()),
+                )
+                .await;
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for ClientAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let bearer = bearer_token(&parts.headers).map_err(|e| e.into_response())?;
+        let Some(token) = bearer.filter(|token| token.starts_with(PREFIX)) else {
+            let admin = ClientsAdmin::from_request_parts(parts, state)
+                .await
+                .map_err(|e| e.into_response())?;
+            return Ok(Self {
+                caller: admin.caller().clone(),
+                scope: ClientScope::All,
+            });
+        };
+        mark_checked(parts);
+
+        let (registrar, _) = authenticate(&state.db, token)
+            .await
+            .map_err(|e| e.into_response())?;
+
+        let namespace = parts
+            .headers
+            .get(NAMESPACE_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let Some(namespace) = namespace else {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Bastion-Namespace is required",
+            ));
+        };
+        if !is_namespace(namespace) || !registrar.namespaces.allows(namespace) {
+            tracing::warn!(registrar = %registrar.name, namespace, "Namespace refused");
+            let caller = Caller::Registrar {
+                registrar: registrar.id,
+                name: registrar.name.clone(),
+                namespace: namespace.to_owned(),
+            };
+            state
+                .audit(
+                    &caller,
+                    AuditAction::RegistrarRejected,
+                    format!("namespace {namespace}"),
+                    Some("the registrar does not hold this namespace".into()),
+                )
+                .await;
+            return Err(error_response(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this registrar does not hold that namespace",
+            ));
+        }
+
+        let namespace = namespace.to_owned();
+        Ok(Self {
+            caller: Caller::Registrar {
+                registrar: registrar.id,
+                name: registrar.name.clone(),
+                namespace: namespace.clone(),
+            },
+            scope: ClientScope::Namespace {
+                registrar: Box::new(registrar),
+                namespace,
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_is_the_prefix_and_43_characters_of_base64url() {
+        let secret = generate().unwrap();
+        let random = secret.revealed().strip_prefix(PREFIX).expect("the prefix");
+        assert_eq!(random.len(), 43);
+        assert_eq!(BASE64URL_NOPAD.decode(random.as_bytes()).unwrap().len(), 32);
+        assert_ne!(secret.revealed(), generate().unwrap().revealed());
+    }
+
+    #[test]
+    fn the_prefix_is_not_the_api_tokens() {
+        assert!(!PREFIX.starts_with(super::super::api_tokens::PREFIX));
+        assert!(!super::super::api_tokens::PREFIX.starts_with(PREFIX));
+    }
+}

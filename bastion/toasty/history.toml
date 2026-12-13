@@ -44,3 +44,8 @@ snapshot_name = "0007_snapshot.toml"
 id = 3718593446264528048
 name = "0008_dynamic_clients.sql"
 snapshot_name = "0008_snapshot.toml"
+
+[[migrations]]
+id = 4095286150727948564
+name = "0009_registrars.sql"
+snapshot_name = "0009_snapshot.toml"

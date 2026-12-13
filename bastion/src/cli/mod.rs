@@ -7,6 +7,7 @@ pub mod config;
 pub mod db;
 pub mod keys;
 pub mod mail;
+pub mod registrars;
 pub mod server;
 pub mod sessions;
 pub mod token;
@@ -67,6 +68,10 @@ pub enum Commands {
     /// Create, list and revoke administrators' API tokens
     #[command(subcommand)]
     ApiToken(api_tokens::ApiTokenCommand),
+
+    /// Create, inspect and revoke registrars: hosts which manage their own clients
+    #[command(subcommand)]
+    Registrars(registrars::RegistrarsCommand),
 
     /// Client management utilities
     #[command(subcommand)]
