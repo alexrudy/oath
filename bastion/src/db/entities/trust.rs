@@ -91,6 +91,11 @@ pub struct ClientGrantSchemaRow {
     #[column(type = text)]
     pub schema: Json<Schema>,
 
+    /// Whether a registrar set the schema last. A registrar may replace only a schema it
+    /// owns, and may set a publisher's grants only under one. An administrator setting a
+    /// schema takes it back.
+    pub registrar_owned: bool,
+
     /// The timestamp when the schema was last set.
     pub updated_at: i64,
 }

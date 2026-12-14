@@ -189,19 +189,26 @@ impl<'a> GrantSchemas<'a> {
 
     /// The schema of `client_id`, if it has one.
     pub async fn get(&self, client_id: &str) -> Result<Option<Schema>> {
+        Ok(self.get_owned(client_id).await?.map(|(schema, _)| schema))
+    }
+
+    /// The schema of `client_id` and whether a registrar owns it, if it has one.
+    pub async fn get_owned(&self, client_id: &str) -> Result<Option<(Schema, bool)>> {
         let mut db = self.database.handle();
         let row = ClientGrantSchemaRow::filter_by_client_id(client_id)
             .first()
             .exec(&mut db)
             .await?;
-        Ok(row.map(|row| row.schema.0))
+        Ok(row.map(|row| (row.schema.0, row.registrar_owned)))
     }
 
-    /// Set the schema of `client_id`, replacing any it had.
-    pub async fn set(&self, client_id: &str, schema: &Schema) -> Result<()> {
+    /// Set the schema of `client_id`, replacing any it had. `registrar_owned` says whether a
+    /// registrar set it, and so whether a registrar may set grants under it.
+    pub async fn set(&self, client_id: &str, schema: &Schema, registrar_owned: bool) -> Result<()> {
         let mut db = self.database.handle();
         ClientGrantSchemaRow::upsert_by_client_id(client_id)
             .schema(schema)
+            .registrar_owned(registrar_owned)
             .updated_at(time::to_db(jiff::Timestamp::now()))
             .exec(&mut db)
             .await?;

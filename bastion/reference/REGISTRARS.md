@@ -187,7 +187,7 @@ A registrar is given any of these:
 |---|---|
 | `register` | Create and change clients: their name, redirect domains, scopes and capabilities, within the ceiling. Read them. |
 | `rotate_secret` | Make a new secret for a confidential client. The new secret is returned once, as it is for an administrator. |
-| `publishers` | Create, change and remove trusted publishers on its clients, and read their activity. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
+| `publishers` | Create, change and remove trusted publishers on its clients, read their activity, and set the grants schema of a client. A registrar sets a publisher's grants only under a schema that a registrar set. An administrator's schema is not the registrar's to replace, and grants under it stay the administrator's. An administrator who sets a schema takes it back. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
 | `delete` | Delete a client, which revokes its authorizations and every token issued for it. |
 | `delegate` | Ask for a short-lived credential for one of the registrar's listed units. Only for an agent's credential, which holds no other operation. |
 
