@@ -324,6 +324,102 @@ impl PasskeyManager {
         Ok((account.id, challenge, auth_state))
     }
 
+    /// Start a passkey authentication ceremony that does not know the account.
+    ///
+    /// The browser offers the passkeys it holds for this site, and the one the
+    /// person picks says which account is signing in.
+    #[tracing::instrument(skip_all)]
+    pub fn start_discoverable_authentication(
+        &self,
+    ) -> Result<(RequestChallengeResponse, DiscoverableAuthentication)> {
+        Ok(self.webauthn.start_discoverable_authentication()?)
+    }
+
+    /// Finish a discoverable authentication ceremony.
+    ///
+    /// The credential names the account it belongs to. That account must exist,
+    /// be active and hold the credential, or the ceremony fails.
+    #[tracing::instrument(skip_all)]
+    pub async fn finish_discoverable_authentication(
+        &self,
+        db: &Database,
+        auth: &PublicKeyCredential,
+        state: DiscoverableAuthentication,
+    ) -> Result<Account> {
+        let invalid = |context: &'static str, account_id: Option<AccountId>| {
+            let mut error = AuthError::builder(AuthErrorKind::InvalidCredentials);
+            if let Some(account_id) = account_id {
+                error = error.account_id(account_id);
+            }
+            Error::from(
+                error
+                    .ceremony_type(CeremonyType::Authentication)
+                    .context(context)
+                    .build(),
+            )
+        };
+
+        let (user_id, credential_id) = self
+            .webauthn
+            .identify_discoverable_authentication(auth)
+            .map_err(|_| invalid("credential does not name an account", None))?;
+        let account_id = AccountId::new(user_id);
+
+        let account = db
+            .accounts()
+            .get_by_id(account_id)
+            .await?
+            .ok_or_else(|| invalid("account not found for passkey", Some(account_id)))?;
+        if !account.is_active() {
+            return Err(invalid("account is disabled", Some(account_id)));
+        }
+        let key: DiscoverableKey = account
+            .passkeys
+            .iter()
+            .find(|stored| stored.passkey.cred_id().as_ref() == credential_id)
+            .map(|stored| DiscoverableKey::from(&stored.passkey))
+            .ok_or_else(|| invalid("passkey not registered to account", Some(account_id)))?;
+
+        let auth_result = self
+            .webauthn
+            .finish_discoverable_authentication(auth, state, &[key])?;
+
+        let account = self
+            .record_authentication(db, account_id, &auth_result)
+            .await?;
+        tracing::info!(%account_id, "Discoverable authentication successful");
+        Ok(account)
+    }
+
+    /// Store the passkey's new counter, if it changed, and return the account.
+    async fn record_authentication(
+        &self,
+        db: &Database,
+        account_id: AccountId,
+        auth_result: &AuthenticationResult,
+    ) -> Result<Account> {
+        let account = if auth_result.needs_update() {
+            // Update the passkey counter on the stored account itself, so a
+            // concurrent change to the account is not overwritten.
+            db.accounts()
+                .update(account_id, |account| {
+                    account.update_passkey(auth_result)?;
+                    Ok(account.clone())
+                })
+                .await?
+        } else {
+            db.accounts().get_by_id(account_id).await?
+        };
+        account.ok_or_else(|| {
+            AuthError::builder(AuthErrorKind::AccountNotFound)
+                .account_id(account_id)
+                .ceremony_type(CeremonyType::Authentication)
+                .context("account not found for authentication completion")
+                .build()
+                .into()
+        })
+    }
+
     /// Finish passkey authentication ceremony
     ///
     /// Verifies the authentication assertion and updates the account.
@@ -337,30 +433,11 @@ impl PasskeyManager {
     ) -> Result<Account> {
         tracing::info!(%account_id, "Finishing passkey authentication");
 
-        let missing_account = || {
-            AuthError::builder(AuthErrorKind::AccountNotFound)
-                .account_id(account_id)
-                .ceremony_type(CeremonyType::Authentication)
-                .context("account not found for authentication completion")
-                .build()
-        };
-
         // Verify the authentication
         let auth_result = self.webauthn.finish_passkey_authentication(auth, &state)?;
-
-        let account = if auth_result.needs_update() {
-            // Update the passkey counter on the stored account itself, so a
-            // concurrent change to the account is not overwritten.
-            db.accounts()
-                .update(account_id, |account| {
-                    account.update_passkey(&auth_result)?;
-                    Ok(account.clone())
-                })
-                .await?
-        } else {
-            db.accounts().get_by_id(account_id).await?
-        }
-        .ok_or_else(missing_account)?;
+        let account = self
+            .record_authentication(db, account_id, &auth_result)
+            .await?;
 
         tracing::info!(%account_id, "Authentication successful");
 

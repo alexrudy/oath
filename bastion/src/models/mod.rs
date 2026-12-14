@@ -15,7 +15,7 @@ pub use audit::{AuditAction, AuditEvent, NewAuditEvent};
 pub use authorization::{Authorization, AuthorizationGrant, OAuthClient, RegisteredVia};
 pub use bastion_api::{AccountId, ApiTokenInfo, PublisherId, TokenId};
 pub use bastion_api::{OidcTokenInfo, RequestInfo, TrustedIssuer};
-pub use credential::{AuthenticationSession, RegistrationSession};
+pub use credential::{AuthenticationSession, AuthenticationState, RegistrationSession};
 pub use device::{DeviceGrant, DeviceStatus};
 pub use keys::WebKeySet;
 pub use registrar::{

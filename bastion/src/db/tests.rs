@@ -1,11 +1,11 @@
 //! Tests for the database foundation: migrations, the entity schema, and the
 //! Toasty behaviors the repositories will rely on.
 
-use crate::models::AccountId;
+use crate::models::{AccountId, AuthenticationState};
 use crate::passwords::{GenerateSecret as _, HashSecret as _};
 use toasty_core::driver::operation::TransactionMode;
 use uuid::Uuid;
-use webauthn_rs::prelude::{Passkey, PasskeyAuthentication, PasskeyRegistration};
+use webauthn_rs::prelude::{Passkey, PasskeyRegistration};
 
 use super::entities::*;
 use super::testing::{passkey, webauthn};
@@ -523,7 +523,7 @@ async fn ceremony_state_round_trips() {
         id: session_id,
         account_id: Uuid::now_v7(),
         return_to: "/account",
-        state: authentication.clone(),
+        state: AuthenticationState::Account(authentication.clone()),
         created_at: 0,
         expires_at: 1,
     })
@@ -545,7 +545,9 @@ async fn ceremony_state_round_trips() {
         .await
         .unwrap();
     assert_eq!(loaded.return_to.as_deref(), Some("/account"));
-    let state: &PasskeyAuthentication = &loaded.state;
+    let AuthenticationState::Account(state) = &*loaded.state else {
+        panic!("expected an account ceremony");
+    };
     assert_eq!(
         serde_json::to_value(state).unwrap(),
         serde_json::to_value(&authentication).unwrap()

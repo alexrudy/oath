@@ -230,7 +230,7 @@ scripted API.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/auth/begin` | Exists | none | Starts passkey authentication. Body: `email`, optional `returnTo` |
+| `POST /api/auth/begin` | Exists | none | Starts passkey authentication. Body: optional `email`, optional `returnTo`. Without `email` the challenge accepts any passkey the browser holds for the site (conditional UI) |
 | `POST /api/auth/finish` | Exists | none | Completes it, sets the session cookie |
 | `POST /api/register/begin` | Exists | The link token and code | Starts passkey registration |
 | `POST /api/register/finish` | Exists | The link token | Completes it |

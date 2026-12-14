@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyAuthentication};
 
 // Note: We don't import the WebAuthn types here directly since they're generic.
 // Instead, we'll use them via the auth module when needed.
@@ -69,8 +70,9 @@ pub struct AuthenticationSession {
     /// Session ID
     pub session_id: SessionId,
 
-    /// The account being authenticated
-    pub account_id: AccountId,
+    /// The account being authenticated. `None` for a discoverable ceremony,
+    /// where the authenticator says which account it is for.
+    pub account_id: Option<AccountId>,
 
     /// When this session was created
     pub created_at: Timestamp,
@@ -80,6 +82,15 @@ pub struct AuthenticationSession {
 
     /// Return URL to redirect to after successful authentication
     pub return_to: Option<String>,
+}
+
+/// The WebAuthn state of an authentication ceremony.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AuthenticationState {
+    /// The person said which account they are signing in to.
+    Account(PasskeyAuthentication),
+    /// The authenticator will say which account the passkey is for.
+    Discoverable(DiscoverableAuthentication),
 }
 
 impl AuthenticationSession {
@@ -92,7 +103,18 @@ impl AuthenticationSession {
     ) -> Self {
         Self {
             session_id: SessionId::generate(),
-            account_id,
+            account_id: Some(account_id),
+            created_at: now,
+            expires_at: now + ttl,
+            return_to,
+        }
+    }
+
+    /// Create a session for a ceremony that does not know the account yet
+    pub fn new_discoverable(ttl: Duration, return_to: Option<String>, now: Timestamp) -> Self {
+        Self {
+            session_id: SessionId::generate(),
+            account_id: None,
             created_at: now,
             expires_at: now + ttl,
             return_to,
@@ -128,8 +150,18 @@ mod tests {
         let account_id = AccountId::generate();
         let session =
             AuthenticationSession::new(account_id, Duration::from_mins(10), None, Timestamp::now());
-        assert_eq!(session.account_id, account_id);
+        assert_eq!(session.account_id, Some(account_id));
         assert!(!session.is_expired(Timestamp::now()));
+    }
+
+    #[test]
+    fn a_discoverable_session_has_no_account() {
+        let session = AuthenticationSession::new_discoverable(
+            Duration::from_mins(10),
+            None,
+            Timestamp::now(),
+        );
+        assert_eq!(session.account_id, None);
     }
 
     #[test]

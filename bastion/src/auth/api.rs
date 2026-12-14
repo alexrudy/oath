@@ -8,7 +8,7 @@ use crate::db::repos::Administered;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::account::{AccountInfo, normalize_email};
-use crate::models::{Account, AccountId, AccountStatus, AuditAction};
+use crate::models::{Account, AccountId, AccountStatus, AuditAction, AuthenticationState};
 use crate::models::{RegistrationToken, SessionId};
 use crate::passwords::Passcode;
 use crate::server::AppState;
@@ -200,8 +200,10 @@ pub async fn finish_registration(
 #[derive(utoipa::ToSchema, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginAuthenticationRequest {
-    /// Email address of the account
-    pub email: String,
+    /// Email address of the account. Without it the browser offers the passkeys
+    /// it holds for this site, and the one chosen says which account it is.
+    #[serde(default)]
+    pub email: Option<String>,
 
     /// Return URL to redirect to after successful authentication
     #[serde(default)]
@@ -222,7 +224,7 @@ pub struct BeginAuthenticationResponse {
 
 /// Begin passkey authentication
 ///
-/// Returns the WebAuthn challenge for the authenticator of the account with this email.
+/// Returns the WebAuthn challenge for the authenticator of the account with this email. With no email, the challenge is for any passkey the browser holds for this site.
 #[utoipa::path(
     post,
     path = "/auth/begin",
@@ -242,10 +244,22 @@ pub async fn begin_authentication(
 ) -> Result<Json<BeginAuthenticationResponse>> {
     tracing::info!("Begin authentication");
 
+    let Some(email) = req.email.as_deref().filter(|email| !email.is_empty()) else {
+        let (challenge, auth_state) = state.passkey_manager.start_discoverable_authentication()?;
+        let session = state
+            .session_manager
+            .store_discoverable_state(&state.db, req.return_to.clone(), &auth_state)
+            .await?;
+        return Ok(Json(BeginAuthenticationResponse {
+            options: challenge,
+            session_id: session.session_id,
+        }));
+    };
+
     // Start the authentication ceremony
     let (account_id, challenge, auth_state) = state
         .passkey_manager
-        .start_authentication(&state.db, &req.email)
+        .start_authentication(&state.db, email)
         .await?;
 
     // Store the authentication state for the finish step
@@ -321,10 +335,23 @@ pub async fn finish_authentication(
         .await?;
 
     // Complete the authentication ceremony
-    let account = state
-        .passkey_manager
-        .finish_authentication(&state.db, session.account_id, &req.credential, auth_state)
-        .await?;
+    let account = match auth_state {
+        AuthenticationState::Account(auth_state) => {
+            let account_id = session.account_id.ok_or_else(|| {
+                Error::internal("authentication session for an account has no account")
+            })?;
+            state
+                .passkey_manager
+                .finish_authentication(&state.db, account_id, &req.credential, auth_state)
+                .await?
+        }
+        AuthenticationState::Discoverable(auth_state) => {
+            state
+                .passkey_manager
+                .finish_discoverable_authentication(&state.db, &req.credential, auth_state)
+                .await?
+        }
+    };
 
     // Clean up the authentication state
     state

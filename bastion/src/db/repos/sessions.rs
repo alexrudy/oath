@@ -1,10 +1,12 @@
 use crate::models::AccountId;
-use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
+use webauthn_rs::prelude::PasskeyRegistration;
 
 use crate::db::entities::{AuthSessionRow, RegistrationSessionRow};
 use crate::db::{Database, time};
 use crate::error::Result;
-use crate::models::{AuthenticationSession, RegistrationSession, RegistrationToken, SessionId};
+use crate::models::{
+    AuthenticationSession, AuthenticationState, RegistrationSession, RegistrationToken, SessionId,
+};
 
 /// In-flight WebAuthn ceremonies.
 ///
@@ -84,11 +86,11 @@ impl<'a> Sessions<'a> {
     pub async fn store_authentication(
         &self,
         session: &AuthenticationSession,
-        state: &PasskeyAuthentication,
+        state: &AuthenticationState,
     ) -> Result<()> {
         let mut db = self.database.handle();
         AuthSessionRow::upsert_by_id(session.session_id.reveal())
-            .account_id(session.account_id.uuid())
+            .account_id(session.account_id.map(|id| id.uuid()))
             .return_to(session.return_to.clone())
             .state(state.clone())
             .created_at(time::to_db(session.created_at))
@@ -102,7 +104,7 @@ impl<'a> Sessions<'a> {
     pub async fn load_authentication(
         &self,
         session_id: SessionId,
-    ) -> Result<Option<(AuthenticationSession, PasskeyAuthentication)>> {
+    ) -> Result<Option<(AuthenticationSession, AuthenticationState)>> {
         let mut db = self.database.handle();
         let row = AuthSessionRow::filter_by_id(session_id.reveal())
             .first()
@@ -111,7 +113,7 @@ impl<'a> Sessions<'a> {
         row.map(|row| {
             let session = AuthenticationSession {
                 session_id: row.id.into(),
-                account_id: AccountId::new(row.account_id),
+                account_id: row.account_id.map(AccountId::new),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
                 return_to: row.return_to.clone(),
@@ -170,11 +172,17 @@ mod tests {
             .1
     }
 
-    fn authentication_state() -> PasskeyAuthentication {
-        webauthn()
-            .start_passkey_authentication(&[passkey(b"credential")])
-            .unwrap()
-            .1
+    fn authentication_state() -> AuthenticationState {
+        AuthenticationState::Account(
+            webauthn()
+                .start_passkey_authentication(&[passkey(b"credential")])
+                .unwrap()
+                .1,
+        )
+    }
+
+    fn discoverable_state() -> AuthenticationState {
+        AuthenticationState::Discoverable(webauthn().start_discoverable_authentication().unwrap().1)
     }
 
     #[tokio::test]
@@ -258,7 +266,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(loaded.account_id, account_id);
+        assert_eq!(loaded.account_id, Some(account_id));
         assert_eq!(loaded.return_to, None);
         assert_eq!(
             serde_json::to_value(&loaded_state).unwrap(),
@@ -275,6 +283,72 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_discoverable_ceremony_round_trips_without_an_account() {
+        let database = database().await;
+        let sessions = database.sessions();
+        let state = discoverable_state();
+        let session = AuthenticationSession::new_discoverable(
+            Duration::from_secs(600),
+            Some("/next".into()),
+            Timestamp::now(),
+        );
+        sessions
+            .store_authentication(&session, &state)
+            .await
+            .unwrap();
+
+        let (loaded, loaded_state) = sessions
+            .load_authentication(session.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.account_id, None);
+        assert_eq!(loaded.return_to.as_deref(), Some("/next"));
+        assert!(matches!(loaded_state, AuthenticationState::Discoverable(_)));
+    }
+
+    #[tokio::test]
+    async fn delete_expired_sweeps_discoverable_ceremonies() {
+        let database = database().await;
+        let sessions = database.sessions();
+
+        let mut stale = AuthenticationSession::new_discoverable(
+            Duration::from_secs(600),
+            None,
+            Timestamp::now(),
+        );
+        stale.expires_at = stale.created_at - Duration::from_secs(60);
+        let live = AuthenticationSession::new_discoverable(
+            Duration::from_secs(600),
+            None,
+            Timestamp::now(),
+        );
+        for session in [&stale, &live] {
+            sessions
+                .store_authentication(session, &discoverable_state())
+                .await
+                .unwrap();
+        }
+
+        database.purge_expired().await.unwrap();
+
+        assert!(
+            sessions
+                .load_authentication(stale.session_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            sessions
+                .load_authentication(live.session_id)
+                .await
+                .unwrap()
+                .is_some()
         );
     }
 
