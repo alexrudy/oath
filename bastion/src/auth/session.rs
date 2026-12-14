@@ -9,7 +9,10 @@ use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::{AuthenticationSession, RegistrationSession};
 
-use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
+use crate::models::AuthenticationState;
+use webauthn_rs::prelude::{
+    DiscoverableAuthentication, PasskeyAuthentication, PasskeyRegistration,
+};
 
 /// Manages WebAuthn ceremony sessions and user sessions
 #[derive(Debug)]
@@ -117,7 +120,32 @@ impl SessionManager {
             return_to,
             db.clock().now(),
         );
-        db.sessions().store_authentication(&session, state).await?;
+        db.sessions()
+            .store_authentication(&session, &AuthenticationState::Account(state.clone()))
+            .await?;
+
+        Ok(session)
+    }
+
+    /// Store the state of a ceremony that does not know the account yet. It
+    /// expires, and is swept, like any other authentication ceremony.
+    #[tracing::instrument(skip_all)]
+    pub async fn store_discoverable_state(
+        &self,
+        db: &Database,
+        return_to: Option<String>,
+        state: &DiscoverableAuthentication,
+    ) -> Result<AuthenticationSession> {
+        tracing::debug!("Storing discoverable authentication state");
+
+        let session = AuthenticationSession::new_discoverable(
+            self.session_timeout,
+            return_to,
+            db.clock().now(),
+        );
+        db.sessions()
+            .store_authentication(&session, &AuthenticationState::Discoverable(state.clone()))
+            .await?;
 
         Ok(session)
     }
@@ -128,7 +156,7 @@ impl SessionManager {
         &self,
         db: &Database,
         session_id: SessionId,
-    ) -> Result<(AuthenticationSession, PasskeyAuthentication)> {
+    ) -> Result<(AuthenticationSession, AuthenticationState)> {
         tracing::debug!("Loading authentication state");
 
         let (session, state) = db
@@ -147,8 +175,11 @@ impl SessionManager {
         // Check expiration
         if session.is_expired(db.clock().now()) {
             db.sessions().delete_authentication(session_id).await?;
-            return Err(AuthError::builder(AuthErrorKind::SessionExpired)
-                .account_id(session.account_id)
+            let mut error = AuthError::builder(AuthErrorKind::SessionExpired);
+            if let Some(account_id) = session.account_id {
+                error = error.account_id(account_id);
+            }
+            return Err(error
                 .ceremony_type(CeremonyType::Authentication)
                 .context("authentication session expired")
                 .build()
@@ -227,7 +258,7 @@ mod tests {
             .load_authentication_state(&db, session.session_id)
             .await
             .unwrap();
-        assert_eq!(loaded.account_id, account_id);
+        assert_eq!(loaded.account_id, Some(account_id));
         assert_eq!(loaded.return_to.as_deref(), Some("/next"));
 
         manager
@@ -259,7 +290,7 @@ mod tests {
         );
         expired.expires_at = expired.created_at - Duration::from_secs(1);
         db.sessions()
-            .store_authentication(&expired, &state)
+            .store_authentication(&expired, &AuthenticationState::Account(state.clone()))
             .await
             .unwrap();
 
@@ -291,7 +322,7 @@ mod tests {
         );
         also_expired.expires_at = also_expired.created_at - Duration::from_secs(1);
         db.sessions()
-            .store_authentication(&also_expired, &state)
+            .store_authentication(&also_expired, &AuthenticationState::Account(state.clone()))
             .await
             .unwrap();
         db.purge_expired().await.unwrap();
