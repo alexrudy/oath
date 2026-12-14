@@ -237,7 +237,11 @@ pub async fn grants_schema_form(
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Setting grants schema");
-    state.db.grant_schemas().set(&client_id, &schema).await?;
+    state
+        .db
+        .grant_schemas()
+        .set(&client_id, &schema, false)
+        .await?;
     state
         .audit(
             &user.caller(),

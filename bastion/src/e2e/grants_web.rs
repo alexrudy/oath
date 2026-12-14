@@ -198,7 +198,7 @@ async fn a_schema_cannot_drop_what_a_publisher_holds() {
     app.state
         .db
         .grant_schemas()
-        .set("pkg", &repositories())
+        .set("pkg", &repositories(), false)
         .await
         .unwrap();
     let issuer = issuer_name(&app);
@@ -261,7 +261,7 @@ async fn grants_are_set_on_a_publishers_form() {
     app.state
         .db
         .grant_schemas()
-        .set("pkg", &repositories())
+        .set("pkg", &repositories(), false)
         .await
         .unwrap();
     let page = app.server.get("/clients/pkg/publishers/new").await.text();
@@ -365,7 +365,7 @@ async fn the_grants_editor_fetches_rows_and_actions() {
     app.state
         .db
         .grant_schemas()
-        .set("pkg", &schema)
+        .set("pkg", &schema, false)
         .await
         .unwrap();
     let row = app.server.get("/clients/pkg/grants/row").await;
@@ -466,13 +466,13 @@ async fn the_overview_lists_and_filters_grants() {
     app.state
         .db
         .grant_schemas()
-        .set("pkg", &repositories())
+        .set("pkg", &repositories(), false)
         .await
         .unwrap();
     app.state
         .db
         .grant_schemas()
-        .set("ops", &hosts)
+        .set("ops", &hosts, false)
         .await
         .unwrap();
 
