@@ -579,6 +579,21 @@ impl View for RegisterRegistrarView<'_> {
     const TEMPLATE: &'static str = "register-registrar.html";
 }
 
+/// The form which edits a registrar's operations and ceiling (`edit-registrar.html`).
+#[derive(Debug, Serialize)]
+pub struct EditRegistrarView<'a> {
+    pub error: Option<Cow<'a, str>>,
+    pub registrar: RegistrarSummary,
+    pub fields: RegistrarFields,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for EditRegistrarView<'_> {
+    const TEMPLATE: &'static str = "edit-registrar.html";
+}
+
 /// What the new registrar form holds, so a refused form is filled in again.
 #[derive(Debug, Serialize)]
 pub struct RegistrarFields {

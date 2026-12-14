@@ -31,53 +31,7 @@
                         {{ rows.list("namespaces", "namespace", fields.namespaces, "bintainer", "Namespace", "Add namespace") }}
                     </div>
 
-                    <div class="mb-3">
-                        <span class="form-label d-block">Operations</span>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" checked disabled id="op-register"><label class="form-check-label" for="op-register">register: make, change and read its clients (always)</label></div>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="rotate_secret" id="op-rotate" {% if fields.rotate_secret %}checked{% endif %}><label class="form-check-label" for="op-rotate">rotate secrets</label></div>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="publishers" id="op-publishers" {% if fields.publishers %}checked{% endif %}><label class="form-check-label" for="op-publishers">manage trusted publishers</label></div>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="delete" id="op-delete" {% if fields.delete %}checked{% endif %}><label class="form-check-label" for="op-delete">delete clients</label></div>
-                    </div>
-
-                    <h3 class="h5 mt-4">Ceiling</h3>
-                    <p class="text-muted small">The most any client it makes may have. Checked when it writes, not kept: lowering it later changes nothing already made.</p>
-
-                    <div class="mb-3">
-                        <label class="form-label">Redirect hosts</label>
-                        <div class="form-text mb-2">The hosts its clients' redirect domains may have: <code>app.example.com</code>, or <code>*.example.com</code> for any host below it.</div>
-                        <div id="hosts" data-rows data-min="1">
-                            {% for host in fields.redirect_hosts %}
-                            <div class="input-group mb-2" data-row>
-                                <input type="text" class="form-control font-monospace" name="redirect_host" value="{{ host }}" aria-label="Redirect host">
-                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
-                            </div>
-                            {% endfor %}
-                        </div>
-                        <button type="button" class="btn btn-sm btn-outline-primary" data-add="hosts">+ Add host</button>
-                        <template id="hosts-template">
-                            <div class="input-group mb-2" data-row>
-                                <input type="text" class="form-control font-monospace" name="redirect_host" placeholder="app.example.com" aria-label="Redirect host">
-                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
-                            </div>
-                        </template>
-                    </div>
-
-                    <div class="mb-3">
-                        <span class="form-label d-block">Kinds of client</span>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="confidential" id="confidential" {% if fields.confidential %}checked{% endif %}><label class="form-check-label" for="confidential">confidential (has a secret)</label></div>
-                        <div class="form-check"><input class="form-check-input" type="checkbox" name="public" id="public" {% if fields.public %}checked{% endif %}><label class="form-check-label" for="public">public (uses PKCE)</label></div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label">Service scopes</label>
-                        <div class="form-text mb-2">Scopes its clients may get for themselves with the client credentials grant, and that its trusted publishers may mint. Administrative scopes are never allowed.</div>
-                        {{ rows.list("service-scopes", "service_scope", fields.service_scopes, "read", "Service scope", "Add scope") }}
-                    </div>
-
-                    <div class="form-check mb-3">
-                        <input class="form-check-input" type="checkbox" name="device" id="device" {% if fields.device %}checked{% endif %}>
-                        <label class="form-check-label" for="device">Its clients may use the device flow</label>
-                    </div>
+                    {% include "registrar-policy.html" %}
 
                     <div class="row">
                         <div class="col-sm-6 mb-3">

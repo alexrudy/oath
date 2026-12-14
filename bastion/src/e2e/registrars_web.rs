@@ -425,3 +425,61 @@ async fn revoking_shows_what_it_will_disable_then_does_it_and_enabling_is_separa
         "{actions:?}"
     );
 }
+
+#[tokio::test]
+async fn an_administrator_edits_operations_and_ceiling_even_to_raise_them() {
+    let app = TestApp::spawn().await;
+    let (held, _) = make(&app, "host-a", "bintainer", &[], ceiling()).await;
+    admin(&app).await;
+    let url = format!("/registrars/{}/edit", held.id);
+
+    // The form starts from what the registrar holds.
+    let page = app.server.get(&url).await;
+    assert_eq!(page.status_code(), StatusCode::OK);
+    assert!(page.text().contains(DOMAIN));
+
+    // A ceiling which lets it make nothing is refused, and changes nothing.
+    let refused = app
+        .server
+        .post(&url)
+        .form(&[("redirect_host", DOMAIN), ("csrf", &app.csrf())])
+        .await;
+    assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST);
+    let db = &app.state.db;
+    let same = db.registrars().get(held.id).await.unwrap().unwrap();
+    assert_eq!(same.ceiling, held.ceiling);
+
+    // Raising both is allowed.
+    let saved = app
+        .server
+        .post(&url)
+        .form(&[
+            ("delete", "on"),
+            ("redirect_host", DOMAIN),
+            ("redirect_host", "*.apps.example.com"),
+            ("confidential", "on"),
+            ("public", "on"),
+            ("service_scope", "read"),
+            ("service_scope", "write"),
+            ("device", "on"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+    let now = db.registrars().get(held.id).await.unwrap().unwrap();
+    assert!(now.operations.allows(Operation::Delete));
+    assert!(!now.operations.allows(Operation::Publishers));
+    assert_eq!(now.ceiling.redirect_hosts.len(), 2);
+    assert!(now.ceiling.public && now.ceiling.confidential);
+    assert_eq!(now.ceiling.service_scopes.iter().count(), 2);
+    assert_eq!(now.ceiling.capabilities.iter().count(), 1);
+    assert_eq!(now.name, "host-a");
+    assert_eq!(now.namespaces.to_string(), "bintainer");
+
+    assert!(
+        audit(&app)
+            .await
+            .iter()
+            .any(|(_, action, target)| action == "registrar.update" && target == "registrar host-a")
+    );
+}

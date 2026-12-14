@@ -19,13 +19,15 @@ use crate::auth::registrar::{self, NewRegistrar};
 use crate::csrf::CsrfToken;
 use crate::error::{Error, Result};
 use crate::models::{
-    AuditAction, Ceiling, Grant, Namespaces, OAuthClient, Operation, Registrar, RegistrarId,
+    AuditAction, Ceiling, Grant, Namespaces, OAuthClient, Operation, Operations, Registrar,
+    RegistrarId,
 };
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::{
-    ClientSecretView, CredentialRow, RegisterRegistrarView, RegistrarClientRow, RegistrarFields,
-    RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView,
+    ClientSecretView, CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow,
+    RegistrarFields, RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView,
+    RevokeRegistrarView,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -186,7 +188,19 @@ impl NewRegistrarForm {
         }
     }
 
-    fn build(&self) -> Result<NewRegistrar> {
+    fn operations(&self) -> Vec<Operation> {
+        let fields = &self.fields;
+        [
+            (fields.rotate_secret, Operation::RotateSecret),
+            (fields.publishers, Operation::Publishers),
+            (fields.delete, Operation::Delete),
+        ]
+        .into_iter()
+        .filter_map(|(on, operation)| on.then_some(operation))
+        .collect()
+    }
+
+    fn ceiling(&self) -> Result<Ceiling> {
         let fields = &self.fields;
         let mut service_scopes = ScopeSet::default();
         for scope in &fields.service_scopes {
@@ -196,6 +210,21 @@ impl NewRegistrarForm {
                     .map_err(|error| Error::invalid_request(format!("Invalid scope: {error}")))?,
             );
         }
+        let mut capabilities = ScopeSet::default();
+        if fields.device {
+            capabilities.push(oath_types::Scope::BASTION_DEVICE);
+        }
+        Ok(Ceiling {
+            service_scopes,
+            capabilities,
+            redirect_hosts: fields.redirect_hosts.clone(),
+            confidential: fields.confidential,
+            public: fields.public,
+        })
+    }
+
+    fn build(&self) -> Result<NewRegistrar> {
+        let fields = &self.fields;
         // Each input is one name: the registrar takes a list, so a space or comma in one would
         // quietly make it two.
         if let Some(namespace) = fields
@@ -207,31 +236,11 @@ impl NewRegistrarForm {
                 "Namespace {namespace:?} must be one name: add a row for each"
             )));
         }
-        let mut capabilities = ScopeSet::default();
-        if fields.device {
-            capabilities.push(oath_types::Scope::BASTION_DEVICE);
-        }
-        let mut operations = Vec::new();
-        for (on, operation) in [
-            (fields.rotate_secret, Operation::RotateSecret),
-            (fields.publishers, Operation::Publishers),
-            (fields.delete, Operation::Delete),
-        ] {
-            if on {
-                operations.push(operation);
-            }
-        }
         Ok(NewRegistrar {
             name: fields.name.clone(),
             namespaces: fields.namespaces.join(" "),
-            operations,
-            ceiling: Ceiling {
-                service_scopes,
-                capabilities,
-                redirect_hosts: fields.redirect_hosts.clone(),
-                confidential: fields.confidential,
-                public: fields.public,
-            },
+            operations: self.operations(),
+            ceiling: self.ceiling()?,
             expires_in: Self::days(&fields.expires_in_days, "the registrar's life")?,
             credential_ttl: Self::days(&fields.credential_days, "the credential's life")?,
         })
@@ -389,6 +398,154 @@ pub async fn registrar_page(
         page: "registrar",
     })?;
     Ok(html.into_response())
+}
+
+/// What a registrar holds now, as the edit form's fields.
+fn fields_of(registrar: &Registrar) -> RegistrarFields {
+    let ceiling = &registrar.ceiling;
+    let operations = &registrar.operations;
+    RegistrarFields {
+        name: registrar.name.clone(),
+        namespaces: Vec::new(),
+        rotate_secret: operations.allows(Operation::RotateSecret),
+        publishers: operations.allows(Operation::Publishers),
+        delete: operations.allows(Operation::Delete),
+        service_scopes: ceiling
+            .service_scopes
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        device: ceiling
+            .capabilities
+            .iter()
+            .any(|c| *c == oath_types::Scope::BASTION_DEVICE),
+        redirect_hosts: ceiling.redirect_hosts.clone(),
+        confidential: ceiling.confidential,
+        public: ceiling.public,
+        expires_in_days: String::new(),
+        credential_days: String::new(),
+    }
+}
+
+fn render_edit(
+    state: &AppState,
+    user: &AdminUser,
+    csrf: &CsrfToken,
+    registrar: &Registrar,
+    fields: RegistrarFields,
+    error: Option<Cow<'static, str>>,
+) -> Result<Response> {
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let html = state.templates.view(&EditRegistrarView {
+        error,
+        registrar: summary(registrar, 0, state.db.clock().now()),
+        fields,
+        csrf: csrf.generate(),
+        user,
+        page: "registrar",
+    })?;
+    Ok((status, html).into_response())
+}
+
+/// The form which edits a registrar's operations and ceiling.
+pub async fn edit_registrar_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let registrar = find(&state, &id).await?;
+    render_edit(
+        &state,
+        &user,
+        &csrf,
+        &registrar,
+        fields_of(&registrar),
+        None,
+    )
+}
+
+/// Replace the registrar's operations and ceiling with what the form says. An administrator may
+/// raise either: the ceiling is checked against what the registrar writes from now on, and
+/// clients it already made are left as they are.
+pub async fn edit_registrar_form(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response> {
+    let form = NewRegistrarForm::parse(&body);
+    csrf.verify(&form.csrf)?;
+    let registrar = find(&state, &id).await?;
+
+    let refused = |error: Error, mut fields: RegistrarFields| {
+        fields.name = registrar.name.clone();
+        render_edit(
+            &state,
+            &user,
+            &csrf,
+            &registrar,
+            fields,
+            Some(message(error)),
+        )
+    };
+    let ceiling = match form.ceiling().and_then(|ceiling| {
+        registrar::check_ceiling(&ceiling)?;
+        Ok(ceiling)
+    }) {
+        Ok(ceiling) => ceiling,
+        Err(error) => return refused(error, form.fields),
+    };
+    let operations = Operations::new(form.operations());
+
+    if !state
+        .db
+        .registrars()
+        .set_policy(registrar.id, &operations, &ceiling)
+        .await?
+    {
+        return Err(not_found("no such registrar"));
+    }
+    tracing::info!(account_id = %user.id(), registrar = %registrar.name, "Edited registrar");
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::RegistrarUpdate,
+            format!("registrar {}", registrar.name),
+            Some(format!(
+                "operations {} -> {}; ceiling {} -> {}",
+                registrar.operations,
+                operations,
+                describe(&registrar.ceiling),
+                describe(&ceiling),
+            )),
+        )
+        .await;
+    Ok(Redirect::to(&format!("/registrars/{}", registrar.id)).into_response())
+}
+
+/// A ceiling in a line, for the audit log.
+fn describe(ceiling: &Ceiling) -> String {
+    let list = |scopes: &ScopeSet| {
+        scopes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!(
+        "[hosts: {}; confidential: {}; public: {}; service scopes: {}; capabilities: {}]",
+        ceiling.redirect_hosts.join(" "),
+        ceiling.confidential,
+        ceiling.public,
+        list(&ceiling.service_scopes),
+        list(&ceiling.capabilities),
+    )
 }
 
 /// A form which carries nothing but its CSRF token.

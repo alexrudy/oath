@@ -20,7 +20,10 @@
                     </h2>
                     <small class="text-muted">registered {{ registrar.created_at }}{% if registrar.status_detail %} &middot; {{ registrar.status_detail }}{% endif %}</small>
                 </div>
-                <a href="/registrars/{{ registrar.id }}/revoke" class="btn btn-sm btn-outline-danger">Revoke&hellip;</a>
+                <div class="d-flex gap-2">
+                    <a href="/registrars/{{ registrar.id }}/edit" class="btn btn-sm btn-outline-primary">Edit</a>
+                    <a href="/registrars/{{ registrar.id }}/revoke" class="btn btn-sm btn-outline-danger">Revoke&hellip;</a>
+                </div>
             </div>
             <div class="card-body">
                 <dl class="row mb-0">

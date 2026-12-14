@@ -113,6 +113,10 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         )
         .route("/registrars/{id}", get(registrar_web::registrar_page))
         .route(
+            "/registrars/{id}/edit",
+            get(registrar_web::edit_registrar_page).post(registrar_web::edit_registrar_form),
+        )
+        .route(
             "/registrars/{id}/credentials",
             post(registrar_web::add_credential_form),
         )

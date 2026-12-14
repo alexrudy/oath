@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "rows.html" as rows %}
+
+{% block title %}Edit {{ registrar.name }} - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-7">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-4">Edit {{ registrar.name }}</h2>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <p class="text-muted small">
+                    What it may do, and the most its clients may have. Raising either takes effect at once: the registrar's
+                    next request is judged against what is saved here. Clients it already made are not changed.
+                </p>
+
+                <form method="post">
+                    {% include "registrar-policy.html" %}
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    {% include "row-editor.html" %}
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary">Save</button>
+                        <a href="/registrars/{{ registrar.id }}" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
