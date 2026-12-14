@@ -137,6 +137,14 @@ with no I/O. `oath-resource` re-exports it and adds the step that reads the clai
 - Minted tokens carry `authorization_details`. `forward_claims` stays, for an app that still
   wants a forwarded claim to decide something a grant cannot say.
 
+### Registrars and schemas
+
+A registrar may define the schema of its own clients, and set publisher grants under a schema a
+registrar set. Bastion records whether a registrar or an administrator set each schema. A
+registrar cannot replace an administrator's schema, or change grants under it, because its
+ceiling is in service scopes and does not bound grants. An administrator setting a schema takes
+it back. Schemas that existed before this record are administrator-owned.
+
 ## Migration
 
 1. Extract `oath-grants` from bintainer's `permission.rs` and sysdmon's `auth/grant.rs`, porting

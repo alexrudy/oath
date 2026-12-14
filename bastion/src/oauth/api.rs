@@ -18,7 +18,6 @@ use oath_types::token::OAuthErrorCode;
 use oath_types::token::OAuthErrorResponse;
 use secret::Secret;
 
-use crate::auth::access::ClientsAdmin;
 use crate::auth::registrar::ClientAccess;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
@@ -519,26 +518,39 @@ fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result<(), Respon
     }
 }
 
-/// For a registrar, refuse any change to a publisher's grants.
+/// For a registrar, refuse a change to a publisher's grants, unless the client's schema is
+/// one a registrar set.
 ///
-/// A registrar's ceiling is in service scopes, and grants are not bounded by it: a registrar
-/// could grant itself any action the client's schema has. Until grants have a ceiling of their
-/// own, only an administrator sets them. A registrar replacing a publisher must send its grants
-/// back as they are, since leaving them out would clear them.
-#[allow(clippy::result_large_err)]
-fn grants_unchanged_for_registrar(
+/// A registrar's ceiling is in service scopes, and grants are not bounded by it: under a schema
+/// an administrator wrote, a registrar could grant itself any action in it. So a registrar sets
+/// grants only under a schema that a registrar set, which is its own to define, and which
+/// only reaches the client's own tokens. A registrar replacing a publisher under an
+/// administrator's schema must send its grants back as they are, since leaving them out would
+/// clear them.
+async fn grants_unchanged_for_registrar(
+    state: &AppState,
     access: &ClientAccess,
+    client_id: &str,
     current: &[Detail],
     requested: &[Detail],
-) -> Result<(), Response> {
+) -> Result<Result<(), Response>, Error> {
     if access.registrar().is_none() || current == requested {
-        return Ok(());
+        return Ok(Ok(()));
     }
-    Err(error_message(
+    let owned = state
+        .db
+        .grant_schemas()
+        .get_owned(client_id)
+        .await?
+        .is_some_and(|(_, registrar_owned)| registrar_owned);
+    if owned {
+        return Ok(Ok(()));
+    }
+    Ok(Err(error_message(
         StatusCode::FORBIDDEN,
         "access_denied",
-        "only an administrator may change a publisher's grants",
-    ))
+        "only an administrator may change a publisher's grants under a schema that an administrator set",
+    )))
 }
 
 /// Change a client
@@ -742,7 +754,9 @@ pub async fn create_publisher(
         return Ok(response);
     }
 
-    if let Err(response) = grants_unchanged_for_registrar(&admin, &[], &request.grants) {
+    if let Err(response) =
+        grants_unchanged_for_registrar(&state, &admin, &client_id, &[], &request.grants).await?
+    {
         admin
             .rejected(
                 &state,
@@ -796,10 +810,13 @@ pub async fn create_publisher(
 )]
 pub async fn get_grants_schema(
     State(state): State<AppState>,
-    _: ClientsAdmin,
+    access: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
-    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    if let Err(response) = visible_client(&state, &access, &client_id).await? {
         return Ok(response);
     }
     Ok(match state.db.grant_schemas().get(&client_id).await? {
@@ -814,7 +831,8 @@ pub async fn get_grants_schema(
 
 /// Set the schema of a client's grants
 ///
-/// Replaces any schema the client had. It is refused if a publisher of the client holds a
+/// Replaces any schema the client had. A registrar may replace only a schema that none set or
+/// that a registrar set, and then owns it: it may set publisher grants under it. It is refused if a publisher of the client holds a
 /// grant which the new schema does not allow, so that a stored grant is always one which fits.
 #[utoipa::path(
     put,
@@ -832,13 +850,45 @@ pub async fn get_grants_schema(
 )]
 pub async fn put_grants_schema(
     State(state): State<AppState>,
-    admin: ClientsAdmin,
+    admin: ClientAccess,
     Path(client_id): Path<String>,
     body: Result<Json<Schema>, JsonRejection>,
 ) -> Result<Response> {
     let schema = json_body(body)?;
-    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+    if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
+
+    // A registrar may define a schema which none has, or which a registrar set. Replacing an
+    // administrator's would let it grant what the administrator did not allow.
+    let registrar = admin.registrar().is_some();
+    if registrar
+        && state
+            .db
+            .grant_schemas()
+            .get_owned(&client_id)
+            .await?
+            .is_some_and(|(_, registrar_owned)| !registrar_owned)
+    {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "grants schema of an administrator replaced",
+            )
+            .await;
+        return Ok(error_message(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "this schema was set by an administrator: only an administrator may replace it",
+        ));
     }
 
     for publisher in state.db.trusted_publishers().for_client(&client_id).await? {
@@ -850,7 +900,11 @@ pub async fn put_grants_schema(
         })?;
     }
 
-    state.db.grant_schemas().set(&client_id, &schema).await?;
+    state
+        .db
+        .grant_schemas()
+        .set(&client_id, &schema, registrar)
+        .await?;
     state
         .audit(
             admin.caller(),
@@ -982,8 +1036,14 @@ pub async fn put_publisher(
             .await;
         return Ok(response);
     }
-    if let Err(response) =
-        grants_unchanged_for_registrar(&admin, &publisher.grants, &request.grants)
+    if let Err(response) = grants_unchanged_for_registrar(
+        &state,
+        &admin,
+        &client_id,
+        &publisher.grants,
+        &request.grants,
+    )
+    .await?
     {
         admin
             .rejected(

@@ -670,7 +670,7 @@ async fn a_registrar_cannot_change_a_publishers_grants() {
         .state
         .db
         .grant_schemas()
-        .set("bintainer.pub", &schema)
+        .set("bintainer.pub", &schema, false)
         .await
         .unwrap();
 
@@ -740,6 +740,98 @@ async fn a_registrar_cannot_change_a_publishers_grants() {
 
     let kept = fx.app.state.db.trusted_publishers().get(id).await.unwrap();
     assert_eq!(kept.unwrap().grants.len(), 1);
+}
+
+/// A registrar defines the grants schema of its own clients, and no one else's.
+#[tokio::test]
+async fn a_registrar_sets_the_schema_of_its_own_clients() {
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let schema = json!({
+        "kinds": {
+            "repository": { "pattern": "repository", "actions": ["read", "publish"] },
+        },
+        "default_kind": "repository",
+    });
+
+    let path = "/api/clients/bintainer.pub/grants-schema";
+    let (status, _) = fx.call(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = fx.call(Method::PUT, path, Some(schema.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = fx.call(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, schema);
+
+    // A client outside its namespace is not found, as for every other client route.
+    let (status, _) = fx
+        .call(
+            Method::PUT,
+            "/api/clients/other.theirs/grants-schema",
+            Some(schema),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A registrar sets grants under a schema it set, and only under one: an administrator's schema
+/// is not the registrar's to replace, and grants under it stay the administrator's.
+#[tokio::test]
+async fn a_registrar_sets_grants_only_under_its_own_schema() {
+    use oath_grants::{PatternKind, Schema};
+
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let schema = json!({
+        "kinds": {
+            "repository": { "pattern": "repository", "actions": ["read", "publish"] },
+        },
+        "default_kind": "repository",
+    });
+    let publisher = json!({
+        "issuer": "github",
+        "claims": [{ "key": "repository", "value": "me/repo" }],
+        "scope": "read",
+        "grants": [{ "type": "repository", "identifier": "me/*", "actions": ["publish"] }],
+        "lifetime": 600,
+    });
+    let publishers = "/api/clients/bintainer.pub/trusted-publishers";
+    let path = "/api/clients/bintainer.pub/grants-schema";
+
+    // Under a schema the registrar set, its grants are accepted.
+    let (status, _) = fx.call(Method::PUT, path, Some(schema.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = fx
+        .call(Method::POST, publishers, Some(publisher.clone()))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // An administrator setting the schema takes it back, and the registrar can neither
+    // replace it nor set grants under it.
+    let admin_schema = Schema::new()
+        .kind("repository", PatternKind::Repository, ["read", "publish"])
+        .default_kind("repository");
+    fx.app
+        .state
+        .db
+        .grant_schemas()
+        .set("bintainer.pub", &admin_schema, false)
+        .await
+        .unwrap();
+    let (status, _) = fx.call(Method::PUT, path, Some(schema)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "replacing");
+    let (status, _) = fx.call(Method::POST, publishers, Some(publisher)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "granting");
 }
 
 #[tokio::test]
