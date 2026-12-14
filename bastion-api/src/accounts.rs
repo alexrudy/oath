@@ -53,6 +53,10 @@ pub struct AccountInfo {
     /// Email address of the account
     pub email: String,
 
+    /// The name the person gave for the account, if any
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+
     /// Is this user an admin
     pub admin: bool,
 

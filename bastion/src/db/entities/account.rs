@@ -26,6 +26,10 @@ pub struct AccountRow {
 
     pub admin: bool,
 
+    /// What the person calls themselves; `NULL` when never set. Not unique and
+    /// not an identifier.
+    pub display_name: Option<String>,
+
     /// PHC-format password hash (`$argon2id$...`); `NULL` when no password is
     /// set. See `PasswordHash::as_phc` and `PasswordHash::from_phc`.
     pub password: Option<String>,
