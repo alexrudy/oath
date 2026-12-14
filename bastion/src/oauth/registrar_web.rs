@@ -149,11 +149,15 @@ impl NewRegistrarForm {
             let checked = matches!(value.as_str(), "on" | "true");
             match key.as_str() {
                 "name" => fields.name = value,
-                "namespaces" => fields.namespaces = value,
+                "namespace" if !value.trim().is_empty() => {
+                    fields.namespaces.push(value.trim().to_owned());
+                }
                 "rotate_secret" => fields.rotate_secret = checked,
                 "publishers" => fields.publishers = checked,
                 "delete" => fields.delete = checked,
-                "service_scopes" => fields.service_scopes = value,
+                "service_scope" if !value.trim().is_empty() => {
+                    fields.service_scopes.push(value.trim().to_owned());
+                }
                 "device" => fields.device = checked,
                 "redirect_host" if !value.trim().is_empty() => {
                     fields.redirect_hosts.push(value.trim().to_owned());
@@ -185,12 +189,23 @@ impl NewRegistrarForm {
     fn build(&self) -> Result<NewRegistrar> {
         let fields = &self.fields;
         let mut service_scopes = ScopeSet::default();
-        for scope in fields.service_scopes.split_whitespace() {
+        for scope in &fields.service_scopes {
             service_scopes.push(
                 scope
                     .parse()
                     .map_err(|error| Error::invalid_request(format!("Invalid scope: {error}")))?,
             );
+        }
+        // Each input is one name: the registrar takes a list, so a space or comma in one would
+        // quietly make it two.
+        if let Some(namespace) = fields
+            .namespaces
+            .iter()
+            .find(|namespace| namespace.contains(|c: char| c.is_whitespace() || c == ','))
+        {
+            return Err(Error::invalid_request(format!(
+                "Namespace {namespace:?} must be one name: add a row for each"
+            )));
         }
         let mut capabilities = ScopeSet::default();
         if fields.device {
@@ -208,7 +223,7 @@ impl NewRegistrarForm {
         }
         Ok(NewRegistrar {
             name: fields.name.clone(),
-            namespaces: fields.namespaces.clone(),
+            namespaces: fields.namespaces.join(" "),
             operations,
             ceiling: Ceiling {
                 service_scopes,
@@ -264,9 +279,10 @@ pub async fn new_registrar_form(
     )
 }
 
-/// The text of a refusal, for the form.
+/// The text of a refusal, for the form. What was wrong with the request is said, as on the client
+/// form; anything else is reduced to a general description.
 fn message(error: Error) -> Cow<'static, str> {
-    error.user_description()
+    error.public_description()
 }
 
 fn show_credential(

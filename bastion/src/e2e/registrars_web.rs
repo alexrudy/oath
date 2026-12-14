@@ -84,13 +84,13 @@ async fn admin(app: &TestApp) {
 fn form<'a>(csrf: &'a str, name: &'a str) -> Vec<(&'a str, &'a str)> {
     vec![
         ("name", name),
-        ("namespaces", "bintainer"),
+        ("namespace", "bintainer"),
         ("rotate_secret", "on"),
         ("redirect_host", "app.example.com"),
         ("redirect_host", "*.apps.example.com"),
         ("redirect_host", " "),
         ("confidential", "on"),
-        ("service_scopes", "read"),
+        ("service_scope", "read"),
         ("credential_days", "30"),
         ("csrf", csrf),
     ]
@@ -148,6 +148,62 @@ async fn an_administrator_sets_up_a_registrar_and_sees_its_credential_once() {
     ));
 }
 
+/// A list is one input to a name, so a row of two names is refused and not quietly split, and
+/// each row is its own namespace and scope.
+#[tokio::test]
+async fn each_namespace_and_scope_is_its_own_input() {
+    let app = TestApp::spawn().await;
+    admin(&app).await;
+
+    let csrf = app.csrf();
+    for crowded in [("namespace", "one two"), ("namespace", "one,two")] {
+        let mut bad = form(&csrf, "host-a");
+        bad.push(crowded);
+        let refused = app.server.post("/registrars/new").form(&bad).await;
+        assert_eq!(
+            refused.status_code(),
+            StatusCode::BAD_REQUEST,
+            "{crowded:?}"
+        );
+        assert!(refused.text().contains("must be one name"), "{crowded:?}");
+    }
+    let mut scopes = form(&csrf, "host-a");
+    scopes.push(("service_scope", "read publish"));
+    let refused = app.server.post("/registrars/new").form(&scopes).await;
+    assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST);
+    assert!(app.state.db.registrars().list().await.unwrap().is_empty());
+
+    // The refused form is shown again with a row for each.
+    let mut again = form(&csrf, "host-a");
+    again.push(("namespace", "second"));
+    again.push(("namespace", "not a name"));
+    let refused = app.server.post("/registrars/new").form(&again).await.text();
+    assert!(
+        refused.contains(r#"name="namespace" value="bintainer""#),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(r#"name="namespace" value="second""#),
+        "{refused}"
+    );
+
+    let mut good = form(&csrf, "host-a");
+    good.push(("namespace", "second"));
+    good.push(("service_scope", "publish"));
+    let made = app.server.post("/registrars/new").form(&good).await;
+    assert_eq!(made.status_code(), StatusCode::OK);
+    let held = app
+        .state
+        .db
+        .registrars()
+        .get_by_name("host-a")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.namespaces.to_string(), "bintainer second");
+    assert_eq!(held.ceiling.service_scopes.to_string(), "read publish");
+}
+
 #[tokio::test]
 async fn a_refused_form_is_shown_again_and_makes_nothing() {
     let app = TestApp::spawn().await;
@@ -155,8 +211,8 @@ async fn a_refused_form_is_shown_again_and_makes_nothing() {
 
     let csrf = app.csrf();
     let mut bad = form(&csrf, "host-a");
-    bad.push(("namespaces", "Not A Namespace"));
-    bad.retain(|(key, value)| *key != "namespaces" || *value != "bintainer");
+    bad.push(("namespace", "Not A Namespace"));
+    bad.retain(|(key, value)| *key != "namespace" || *value != "bintainer");
     let refused = app.server.post("/registrars/new").form(&bad).await;
     assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST);
     assert!(refused.text().contains("host-a"));

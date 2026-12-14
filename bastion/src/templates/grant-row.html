@@ -1,0 +1,29 @@
+{# One grant of the editor: pick a kind, name what it covers, tick the actions. The kind
+   select asks for that kind's actions when it changes, and nothing else needs scripting.
+   Needs `client`, `schema` and `grant`. #}
+<div class="card card-body py-2 mb-2" data-grant-row>
+    <div class="row g-2 align-items-start">
+        <div class="col-sm-4">
+            <select class="form-select" name="grant-kind" aria-label="Kind"
+                    hx-get="/clients/{{ client.client_id }}/grants/actions"
+                    hx-trigger="change"
+                    hx-target="next .grant-actions"
+                    hx-swap="innerHTML">
+                {% for name, kind in schema.kinds|items %}
+                <option value="{{ name }}" {% if name == grant.kind %}selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-sm-6">
+            <input type="text" class="form-control font-monospace" name="grant-pattern" value="{{ grant.pattern }}" placeholder="what it covers, such as acme/*" aria-label="Pattern">
+        </div>
+        <div class="col-sm-2 text-end">
+            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-grant-row]').remove()" aria-label="Remove grant">&times;</button>
+        </div>
+    </div>
+    <div class="grant-actions mt-2">
+        {% set actions = schema.kinds[grant.kind].actions if grant.kind in schema.kinds else [] %}
+        {% set selected = grant.actions %}
+        {% include "grant-actions.html" %}
+    </div>
+</div>

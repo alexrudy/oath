@@ -15,11 +15,12 @@ use crate::server::AppState;
 
 use super::tailscale::handlers as tailscale;
 use super::{
-    account_page, accounts_page, api, api_token_handlers, delete_account_form, forgot_post,
-    hx_revoke_authorization, hx_revoke_passkey, hx_revoke_password, hx_toggle_account_status,
-    hx_toggle_account_status_detail, hx_toggle_admin_status, hx_toggle_admin_status_detail,
-    login_page, logout_page, management, new_passkey, post_login, register_page, register_post,
-    registration_link_page, reset_passkey_page, reset_password_page, set_password_page,
+    account_page, accounts_page, api, api_token_handlers, delete_account_form, display_name_form,
+    forgot_post, hx_revoke_authorization, hx_revoke_passkey, hx_revoke_password,
+    hx_toggle_account_status, hx_toggle_account_status_detail, hx_toggle_admin_status,
+    hx_toggle_admin_status_detail, login_page, logout_page, management, new_passkey, post_login,
+    register_page, register_post, registration_link_page, reset_passkey_page, reset_password_page,
+    set_password_page,
 };
 
 /// Create the authentication API router
@@ -89,6 +90,7 @@ pub fn create_auth_web_router() -> Router<AppState> {
             post(api_token_handlers::revoke_api_token_page),
         )
         .route("/account/{account}/delete", post(delete_account_form))
+        .route("/account/{account}/display-name", post(display_name_form))
         .route("/accounts", get(accounts_page))
         .route("/audit", get(super::audit::audit_page))
         .route("/new-passkey", get(new_passkey))

@@ -11,6 +11,28 @@
             </div>
         </div>
 
+        {% if user.id == account.id or user.admin %}
+        <div class="card shadow mb-4">
+            <div class="card-header">
+                <h3 class="h5 mb-0">Display name</h3>
+            </div>
+            <div class="card-body">
+                <form action="/account/{{ account.id }}/display-name" method="post" class="row g-2 align-items-center">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <div class="col-sm">
+                        <label for="display_name" class="visually-hidden">Display name</label>
+                        <input type="text" class="form-control" id="display_name" name="display_name"
+                               value="{{ account.display_name or '' }}" maxlength="100" placeholder="{{ account.email }}" />
+                    </div>
+                    <div class="col-sm-auto">
+                        <button type="submit" class="btn btn-outline-primary">Save</button>
+                    </div>
+                </form>
+                <div class="form-text">Shown instead of the email address. Leave blank to clear it.</div>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="card shadow mb-4">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h3 class="h5 mb-0">Passkeys</h3>

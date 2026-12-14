@@ -23,6 +23,25 @@ pub fn normalize_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
+/// The longest display name, in characters.
+pub const MAX_DISPLAY_NAME_CHARS: usize = 100;
+
+/// Clean up a typed display name. Returns `None` for a blank name, which clears
+/// it, and an error message if the name is too long or has control characters.
+pub fn normalize_display_name(name: &str) -> std::result::Result<Option<String>, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > MAX_DISPLAY_NAME_CHARS {
+        return Err("display name is too long");
+    }
+    if name.chars().any(char::is_control) {
+        return Err("display name can't contain control characters");
+    }
+    Ok(Some(name.to_string()))
+}
+
 /// User account
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
@@ -32,6 +51,11 @@ pub struct Account {
     /// Email address. Unique, and normalized; see [`normalize_email`]. Used to
     /// find an account at login and for display, not as an identifier.
     pub email: String,
+
+    /// Name to show for this account instead of its email, if the person set
+    /// one. Free text, not unique, and never an identifier.
+    #[serde(default)]
+    pub display_name: Option<String>,
 
     /// Registered passkeys for this account
     pub passkeys: Vec<StoredPasskey>,
@@ -61,6 +85,7 @@ impl Account {
         Self {
             id,
             email: normalize_email(&email),
+            display_name: None,
             password: None,
             passkeys: Vec::new(),
             created_at: Timestamp::now(),
@@ -96,6 +121,7 @@ impl Account {
     pub fn info(&self) -> AccountInfo {
         AccountInfo {
             email: self.email.clone(),
+            display_name: self.display_name.clone(),
             id: self.id,
             passkeys: self.passkeys.iter().map(|pk| pk.info()).collect(),
             admin: self.admin,

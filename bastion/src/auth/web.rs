@@ -583,6 +583,32 @@ pub async fn accounts_page(
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct DisplayNameForm {
+    csrf: String,
+    #[serde(default)]
+    display_name: String,
+}
+
+/// Change a display name: the signed-in person's own, or, for an administrator,
+/// anyone's (see `AuthenticatedUser::manage`).
+#[tracing::instrument(skip_all)]
+pub async fn display_name_form(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    csrf: CsrfToken,
+    Path(account): Path<String>,
+    Form(form): Form<DisplayNameForm>,
+) -> Result<Redirect> {
+    csrf.verify(&form.csrf)?;
+    let account = user.manage(&account)?;
+    state
+        .account_manager
+        .set_display_name(&state.db, account.id(), &form.display_name)
+        .await?;
+    Ok(Redirect::to(&format!("/account/{}", account.id())))
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct DeleteAccountForm {
     csrf: String,
 }
