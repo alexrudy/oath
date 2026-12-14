@@ -58,6 +58,14 @@ pub struct TrustedPublisher {
 }
 
 impl TrustedPublisher {
+    /// Whether `other` is the same publisher of the same client: it has the same issuer and
+    /// claims, and so would match the same tokens. Its id and settings may differ.
+    pub fn is_same_publisher(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && self.issuer == other.issuer
+            && self.claims == other.claims
+    }
+
     /// The `sub` of the tokens minted for this publisher.
     ///
     /// It names the publisher and no account, so it is never mistaken for a

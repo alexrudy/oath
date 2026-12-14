@@ -57,6 +57,42 @@ impl<'a> TrustedPublishers<'a> {
         Ok(())
     }
 
+    /// Store a new publisher, unless the client has one with the same issuer and claims, which
+    /// is returned instead.
+    ///
+    /// The check and the write share one write transaction, so two requests for the same
+    /// publisher cannot both pass the check: the second sees the first's.
+    pub async fn create_unless_same(
+        &self,
+        publisher: &TrustedPublisher,
+    ) -> Result<Option<TrustedPublisher>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+
+        let rows = TrustedPublisherRow::filter_by_client_id(&publisher.client_id)
+            .exec(&mut tx)
+            .await?;
+        for row in rows {
+            let existing = publisher_from_row(row)?;
+            if existing.is_same_publisher(publisher) {
+                return Ok(Some(existing));
+            }
+        }
+
+        TrustedPublisherRow::upsert_by_id(publisher.id.uuid())
+            .client_id(&publisher.client_id)
+            .claims(&publisher.claims)
+            .created_at(time::to_db(publisher.created_at))
+            .issuer(publisher.issuer.to_string())
+            .lifetime(publisher.lifetime.as_secs())
+            .scopes(publisher.scopes.to_vec_string())
+            .grants(&publisher.grants)
+            .exec(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(None)
+    }
+
     /// Delete the publisher, revoking the tokens minted for it, along with the
     /// record of every token it has handled.
     pub async fn delete(&self, publisher_id: PublisherId) -> Result<()> {

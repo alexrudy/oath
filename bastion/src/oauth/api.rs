@@ -6,9 +6,9 @@ use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use bastion_api::{
-    ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PatchClientRequest,
+    CeilingInfo, ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PatchClientRequest,
     PublisherDetail, PutClientRequest, PutPublisher, RegisterClientRequest, RegisterClientResponse,
-    TrustedTokenInfo,
+    RegistrarInfo, TrustedTokenInfo,
 };
 use http::StatusCode;
 use jiff::Timestamp;
@@ -23,7 +23,7 @@ use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{AuditAction, OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
-use crate::models::{Grant, Operation};
+use crate::models::{Grant, Namespaces, Operation};
 use crate::oauth::flows::{ClientScopes, UpsertClient};
 use crate::oauth::trust::PublisherValues;
 use crate::server::AppState;
@@ -48,14 +48,23 @@ pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -
     let client_infos: Vec<ClientInfo> = clients
         .into_iter()
         .filter(|c| access.sees(c))
-        .map(|c| ClientInfo {
-            client_id: c.client_id,
-            name: c.name,
-            created_at: c.created_at,
-        })
+        .map(ClientInfo::from)
         .collect();
 
     Ok(Json(client_infos).into_response())
+}
+
+impl From<OAuthClient> for ClientInfo {
+    fn from(client: OAuthClient) -> Self {
+        ClientInfo {
+            created_by_registrar: client.registrar.is_some(),
+            disabled_at: client.disabled_at,
+            client_id: client.client_id,
+            name: client.name,
+            created_at: client.created_at,
+            namespace: client.namespace,
+        }
+    }
 }
 
 impl From<TrustedPublisher> for PublisherDetail {
@@ -95,6 +104,21 @@ async fn check_grants(state: &AppState, client_id: &str, grants: &[Detail]) -> R
         .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))
 }
 
+/// What a request says of itself when it was a dry run: every check was made and nothing was
+/// changed.
+const DRY_RUN_HEADER: &str = "Bastion-Dry-Run";
+
+/// Mark the answer to a dry run, so that it is not taken for a change. Whatever the request
+/// would have answered is otherwise unchanged, except that no secret is made.
+fn answered(access: &ClientAccess, mut response: Response) -> Response {
+    if access.dry_run() {
+        response
+            .headers_mut()
+            .insert(DRY_RUN_HEADER, http::HeaderValue::from_static("true"));
+    }
+    response
+}
+
 fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }
@@ -103,6 +127,22 @@ fn client_not_found() -> Response {
 /// no such publisher, so it cannot tell the two apart.
 fn publisher_or_client_missing(_client_missing: Response) -> Response {
     publisher_not_found()
+}
+
+/// The `409` for a publisher which the client already has: the same issuer and claims.
+fn publisher_exists(existing: &TrustedPublisher) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(serde_json::json!({
+            "error": "conflict",
+            "error_description": format!(
+                "the client already has publisher {} with this issuer and these claims",
+                existing.id
+            ),
+            "publisher_id": existing.id,
+        })),
+    )
+        .into_response()
 }
 
 fn publisher_not_found() -> Response {
@@ -184,6 +224,15 @@ pub async fn get_client_details(
     Ok((
         StatusCode::OK,
         Json(ClientDetails {
+            confidential: client.is_confidential(),
+            created_by_registrar: client.registrar.is_some(),
+            domains: client.domains,
+            service_scopes: client.service_scopes,
+            capabilities: client.capabilities,
+            secret_set_at: client.secret_set_at,
+            disabled_at: client.disabled_at,
+            disabled_reason: client.disabled_reason,
+            namespace: client.namespace,
             client_id: client.client_id,
             name: client.name,
             created_at: client.created_at,
@@ -200,7 +249,7 @@ pub async fn get_client_details(
     delete,
     path = "/clients/{id}",
     tag = "clients",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 204, description = "Deleted"),
@@ -223,6 +272,9 @@ pub async fn delete_client(
     };
     if let Err(response) = admin.writable(&client) {
         return Ok(response);
+    }
+    if admin.dry_run() {
+        return Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()));
     }
     if state
         .oauth_manager
@@ -250,7 +302,7 @@ pub async fn delete_client(
     post,
     path = "/clients/{id}/secret",
     tag = "clients",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 200, description = "The new secret", body = RegisterClientResponse),
@@ -273,6 +325,21 @@ pub async fn rotate_client_secret(
     };
     if let Err(response) = admin.writable(&client) {
         return Ok(response);
+    }
+    if admin.dry_run() {
+        // The new secret is not made, so there is none to show.
+        return Ok(answered(
+            &admin,
+            if client.is_confidential() {
+                Json(RegisterClientResponse {
+                    client_id,
+                    client_secret: None,
+                })
+                .into_response()
+            } else {
+                public_client_has_no_secret()
+            },
+        ));
     }
     match state
         .oauth_manager
@@ -297,12 +364,16 @@ pub async fn rotate_client_secret(
             )
                 .into_response())
         }
-        None => Ok(error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_client",
-            "a public client has no secret",
-        )),
+        None => Ok(public_client_has_no_secret()),
     }
+}
+
+fn public_client_has_no_secret() -> Response {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        "invalid_client",
+        "a public client has no secret",
+    )
 }
 
 /// Register a client
@@ -313,6 +384,7 @@ pub async fn rotate_client_secret(
     post,
     path = "/clients",
     tag = "clients",
+    params(("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = RegisterClientRequest,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
@@ -363,26 +435,32 @@ pub async fn register_client(
                 capabilities: req.capabilities,
             },
             actor.owner().as_ref(),
+            actor.dry_run(),
         )
         .await?;
 
-    state
-        .audit(
-            actor.caller(),
-            AuditAction::ClientRegister,
-            format!("client {}", req.client_id),
-            None,
-        )
-        .await;
+    if !actor.dry_run() {
+        state
+            .audit(
+                actor.caller(),
+                AuditAction::ClientRegister,
+                format!("client {}", req.client_id),
+                None,
+            )
+            .await;
+    }
 
-    Ok((
-        StatusCode::CREATED,
-        Json(RegisterClientResponse {
-            client_id: req.client_id,
-            client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
-        }),
-    )
-        .into_response())
+    Ok(answered(
+        &actor,
+        (
+            StatusCode::CREATED,
+            Json(RegisterClientResponse {
+                client_id: req.client_id,
+                client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
+            }),
+        )
+            .into_response(),
+    ))
 }
 
 /// Register a client, if it is not registered
@@ -393,7 +471,7 @@ pub async fn register_client(
     put,
     path = "/clients/{id}",
     tag = "clients",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = PutClientRequest,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
@@ -464,6 +542,7 @@ pub async fn register_client_idempotent(
                 capabilities: req.capabilities,
             },
             actor.owner().as_ref(),
+            actor.dry_run(),
         )
         .await?
     {
@@ -478,7 +557,7 @@ pub async fn register_client_idempotent(
         }
     };
 
-    if status == StatusCode::CREATED {
+    if status == StatusCode::CREATED && !actor.dry_run() {
         state
             .audit(
                 actor.caller(),
@@ -489,14 +568,17 @@ pub async fn register_client_idempotent(
             .await;
     }
 
-    Ok((
-        status,
-        Json(RegisterClientResponse {
-            client_id,
-            client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
-        }),
-    )
-        .into_response())
+    Ok(answered(
+        &actor,
+        (
+            status,
+            Json(RegisterClientResponse {
+                client_id,
+                client_secret: secret.map(|s| Secret::from(s.as_ref().to_string())),
+            }),
+        )
+            .into_response(),
+    ))
 }
 
 /// For a registrar, refuse publisher scopes beyond the ceiling's service scopes.
@@ -560,7 +642,7 @@ async fn grants_unchanged_for_registrar(
     patch,
     path = "/clients/{id}",
     tag = "clients",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = PatchClientRequest,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
@@ -633,26 +715,28 @@ pub async fn patch_client(
             patch.domains.as_deref(),
             patch.service_scopes.clone(),
             patch.capabilities.clone(),
+            access.dry_run(),
         )
         .await?;
-    state
-        .audit(
-            access.caller(),
-            AuditAction::ClientUpdate,
-            format!("client {client_id}"),
-            None,
-        )
-        .await;
+    if !access.dry_run() {
+        state
+            .audit(
+                access.caller(),
+                AuditAction::ClientUpdate,
+                format!("client {client_id}"),
+                None,
+            )
+            .await;
+    }
 
+    // After a dry run, this is the client as it still is.
     let Some(client) = state.db.clients().get(&client_id).await? else {
         return Ok(client_not_found());
     };
-    Ok(Json(ClientInfo {
-        client_id: client.client_id,
-        name: client.name,
-        created_at: client.created_at,
-    })
-    .into_response())
+    Ok(answered(
+        &access,
+        Json(ClientInfo::from(client)).into_response(),
+    ))
 }
 
 /// List a client's trusted publishers
@@ -695,13 +779,14 @@ pub async fn list_publishers(
     post,
     path = "/clients/{id}/trusted-publishers",
     tag = "trusted publishers",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = CreatePublisherRequest,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 201, description = "Created", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
+        (status = 409, description = "The client has a publisher with this issuer and these claims. The answer has its `publisher_id`", body = OAuthErrorResponse),
         crate::openapi::AccessErrors,
     ),
 )]
@@ -780,7 +865,33 @@ pub async fn create_publisher(
     };
     tracing::info!(client_id = %publisher.client_id, publisher = %publisher.id,
         "Registering trusted publisher");
-    state.db.trusted_publishers().store(&publisher).await?;
+    if admin.dry_run() {
+        // The same check, which is not followed by a write.
+        let same = state
+            .db
+            .trusted_publishers()
+            .for_client(&publisher.client_id)
+            .await?
+            .into_iter()
+            .find(|existing| existing.is_same_publisher(&publisher));
+        return Ok(answered(
+            &admin,
+            match same {
+                Some(existing) => publisher_exists(&existing),
+                None => {
+                    (StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response()
+                }
+            },
+        ));
+    }
+    if let Some(existing) = state
+        .db
+        .trusted_publishers()
+        .create_unless_same(&publisher)
+        .await?
+    {
+        return Ok(publisher_exists(&existing));
+    }
     state
         .audit(
             admin.caller(),
@@ -793,9 +904,15 @@ pub async fn create_publisher(
     Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
 }
 
+/// The header which says who set a client's grants schema: `administrator` or `registrar`. A
+/// registrar may replace only a schema that a registrar set.
+pub const SCHEMA_OWNER_HEADER: &str = "Bastion-Schema-Owner";
+
 /// Get the schema of a client's grants
 ///
 /// The kinds of thing and the actions which the client's trusted publishers may be granted.
+/// The `Bastion-Schema-Owner` header says who set it: `administrator`, or `registrar`, which
+/// may then replace it.
 #[utoipa::path(
     get,
     path = "/clients/{id}/grants-schema",
@@ -803,7 +920,7 @@ pub async fn create_publisher(
     params(("id" = String, Path, description = "Client id")),
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
-        (status = 200, description = "The schema", body = Schema),
+        (status = 200, description = "The schema", body = Schema, headers(("Bastion-Schema-Owner" = String, description = "`administrator` or `registrar`"))),
         (status = 404, description = "No such client, or it has no schema", body = OAuthErrorResponse),
         crate::openapi::AccessErrors,
     ),
@@ -819,14 +936,27 @@ pub async fn get_grants_schema(
     if let Err(response) = visible_client(&state, &access, &client_id).await? {
         return Ok(response);
     }
-    Ok(match state.db.grant_schemas().get(&client_id).await? {
-        Some(schema) => Json(schema).into_response(),
-        None => error_response(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "the client has no grants schema",
-        ),
-    })
+    Ok(
+        match state.db.grant_schemas().get_owned(&client_id).await? {
+            Some((schema, registrar_owned)) => (
+                [(
+                    SCHEMA_OWNER_HEADER,
+                    if registrar_owned {
+                        "registrar"
+                    } else {
+                        "administrator"
+                    },
+                )],
+                Json(schema),
+            )
+                .into_response(),
+            None => error_response(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the client has no grants schema",
+            ),
+        },
+    )
 }
 
 /// Set the schema of a client's grants
@@ -838,7 +968,7 @@ pub async fn get_grants_schema(
     put,
     path = "/clients/{id}/grants-schema",
     tag = "trusted publishers",
-    params(("id" = String, Path, description = "Client id")),
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = Schema,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
@@ -900,21 +1030,23 @@ pub async fn put_grants_schema(
         })?;
     }
 
-    state
-        .db
-        .grant_schemas()
-        .set(&client_id, &schema, registrar)
-        .await?;
-    state
-        .audit(
-            admin.caller(),
-            AuditAction::GrantsSchemaSet,
-            format!("client {client_id}"),
-            None,
-        )
-        .await;
+    if !admin.dry_run() {
+        state
+            .db
+            .grant_schemas()
+            .set(&client_id, &schema, registrar)
+            .await?;
+        state
+            .audit(
+                admin.caller(),
+                AuditAction::GrantsSchemaSet,
+                format!("client {client_id}"),
+                None,
+            )
+            .await;
+    }
 
-    Ok(Json(schema).into_response())
+    Ok(answered(&admin, Json(schema).into_response()))
 }
 
 /// Get a trusted publisher
@@ -961,7 +1093,7 @@ pub async fn get_publisher(
     put,
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
-    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = PutPublisher,
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
@@ -1062,17 +1194,22 @@ pub async fn put_publisher(
     publisher.grants = request.grants;
     publisher.lifetime = lifetime;
 
-    state.db.trusted_publishers().store(&publisher).await?;
-    state
-        .audit(
-            admin.caller(),
-            AuditAction::PublisherUpdate,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
+    if !admin.dry_run() {
+        state.db.trusted_publishers().store(&publisher).await?;
+        state
+            .audit(
+                admin.caller(),
+                AuditAction::PublisherUpdate,
+                format!("client {client_id}"),
+                Some(format!("issuer {}", publisher.issuer)),
+            )
+            .await;
+    }
 
-    Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
+    Ok(answered(
+        &admin,
+        (StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response(),
+    ))
 }
 
 /// Delete a trusted publisher
@@ -1080,7 +1217,7 @@ pub async fn put_publisher(
     delete,
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
-    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
+    params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
     responses(
         (status = 204, description = "Deleted"),
@@ -1113,17 +1250,19 @@ pub async fn delete_publisher(
         return Ok(publisher_not_found());
     }
 
-    state.db.trusted_publishers().delete(publisher_id).await?;
-    state
-        .audit(
-            admin.caller(),
-            AuditAction::PublisherDelete,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
+    if !admin.dry_run() {
+        state.db.trusted_publishers().delete(publisher_id).await?;
+        state
+            .audit(
+                admin.caller(),
+                AuditAction::PublisherDelete,
+                format!("client {client_id}"),
+                Some(format!("issuer {}", publisher.issuer)),
+            )
+            .await;
+    }
 
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()))
 }
 
 impl From<TrustedToken> for TrustedTokenInfo {
@@ -1443,6 +1582,16 @@ mod tests {
         })
     }
 
+    /// A new publisher which is not the one `store_target` stores: it has other claims.
+    fn another_publisher() -> Value {
+        json!({
+            "issuer": "github",
+            "claims": [{ "key": "repository", "value": "me/another" }],
+            "scope": "publish read",
+            "lifetime": 600,
+        })
+    }
+
     /// The body of a request to change a trusted publisher.
     fn publisher_change() -> Value {
         json!({
@@ -1505,7 +1654,7 @@ mod tests {
             (
                 Method::POST,
                 "/api/clients/app/trusted-publishers",
-                Some(new_publisher()),
+                Some(another_publisher()),
                 StatusCode::CREATED,
             ),
             (
@@ -2015,8 +2164,14 @@ mod tests {
         assert_eq!(
             response.json::<Value>(),
             json!([
-                { "client_id": "app", "name": "app", "created_at": app.created_at },
-                { "client_id": "spa", "name": "spa", "created_at": spa.created_at },
+                {
+                    "client_id": "app", "name": "app", "created_at": app.created_at,
+                    "created_by_registrar": false,
+                },
+                {
+                    "client_id": "spa", "name": "spa", "created_at": spa.created_at,
+                    "created_by_registrar": false,
+                },
             ])
         );
     }
@@ -2040,6 +2195,11 @@ mod tests {
                 "client_id": "app",
                 "name": "app",
                 "created_at": created_at,
+                "created_by_registrar": false,
+                "domains": [DOMAIN],
+                "confidential": true,
+                // A secret made with the client was set when the client was.
+                "secret_set_at": created_at,
                 "trusted_publishers": [],
             })
         );
@@ -2060,6 +2220,31 @@ mod tests {
                 "lifetime": 600,
             }])
         );
+    }
+
+    #[tokio::test]
+    async fn a_disabled_client_says_so_and_why() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        let mut client = fx.stored("app").await.expect("stored");
+        client.disabled_at = Some(client.created_at);
+        client.disabled_reason = Some("credential leaked".into());
+        fx.app.state.db.clients().save(&client).await.expect("save");
+
+        let body = fx
+            .script(Method::GET, "/api/clients/app")
+            .await
+            .await
+            .json::<Value>();
+        assert_eq!(body["disabled_at"], json!(client.created_at));
+        assert_eq!(body["disabled_reason"], "credential leaked");
+
+        let list = fx
+            .script(Method::GET, "/api/clients")
+            .await
+            .await
+            .json::<Value>();
+        assert_eq!(list[0]["disabled_at"], json!(client.created_at));
     }
 
     #[tokio::test]
@@ -3050,4 +3235,53 @@ mod tests {
         assert_eq!(after.len(), 1, "{after:?}");
         assert_eq!(after[0]["minted"], before[0]["minted"]);
     }
+}
+
+/// Describe the registrar
+///
+/// What the calling registrar is: its namespaces, operations and ceiling, and when its
+/// credential ends, so a host can warn before it is refused and can check what it declares
+/// before sending it. Only a registrar's credential reaches it.
+#[utoipa::path(
+    get,
+    path = "/registrar",
+    tag = "clients",
+    security(("registrar" = [])),
+    responses(
+        (status = 200, description = "The registrar", body = RegistrarInfo),
+        (status = 403, description = "The caller is not a registrar", body = OAuthErrorResponse),
+        (status = 401, description = "No credential, or a bad one", body = OAuthErrorResponse),
+    ),
+)]
+pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
+    let Some((registrar, _)) = access.registrar() else {
+        return Ok(error_response(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            "only a registrar has this",
+        ));
+    };
+    let ceiling = &registrar.ceiling;
+    Ok(Json(RegistrarInfo {
+        name: registrar.name.clone(),
+        namespaces: match &registrar.namespaces {
+            Namespaces::Any => vec!["*".to_owned()],
+            Namespaces::Only(names) => names.iter().cloned().collect(),
+        },
+        operations: registrar
+            .operations
+            .iter()
+            .map(|operation| operation.to_string())
+            .collect(),
+        ceiling: CeilingInfo {
+            service_scopes: ceiling.service_scopes.clone(),
+            capabilities: ceiling.capabilities.clone(),
+            redirect_hosts: ceiling.redirect_hosts.clone(),
+            confidential: ceiling.confidential,
+            public: ceiling.public,
+        },
+        expires_at: registrar.expires_at,
+        credential_expires_at: access.credential().and_then(|c| c.expires_at),
+    })
+    .into_response())
 }

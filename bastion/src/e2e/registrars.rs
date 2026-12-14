@@ -56,6 +56,24 @@ impl Fixture {
         )
         .await
     }
+
+    /// As [`call`](Self::call), and the headers of the answer.
+    async fn call_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, http::HeaderMap, Value) {
+        send_raw(
+            &self.app,
+            method,
+            path,
+            Some(&self.token),
+            Some("bintainer"),
+            body,
+        )
+        .await
+    }
 }
 
 async fn make(
@@ -90,6 +108,19 @@ async fn send(
     namespace: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    let (status, _, body) = send_raw(app, method, path, token, namespace, body).await;
+    (status, body)
+}
+
+/// As [`send`], and the headers of the answer.
+async fn send_raw(
+    app: &TestApp,
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    namespace: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, http::HeaderMap, Value) {
     let mut request = http::Request::builder()
         .method(method)
         .uri(path)
@@ -108,11 +139,13 @@ async fn send(
         .await
         .unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
     (
         status,
+        headers,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
 }
@@ -1118,5 +1151,379 @@ async fn lowering_a_ceiling_revokes_nothing() {
         Some(json!({ "domains": ["elsewhere.example.org"] })),
     )
     .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// A registrar can ask what it is: what to warn about, and what to check before sending.
+#[tokio::test]
+async fn a_registrar_describes_itself_and_its_credential() {
+    let fx = Fixture::new().await;
+
+    let (status, body) = fx.call(Method::GET, "/api/registrar", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "name": "host-a",
+            "namespaces": ["bintainer"],
+            "operations": ["register", "rotate_secret", "publishers", "delete"],
+            "ceiling": {
+                "service_scopes": "read",
+                "capabilities": "bastion:admin:device",
+                "redirect_hosts": [DOMAIN, "*.example.org"],
+                "confidential": true,
+                "public": true,
+            },
+        })
+    );
+
+    // A credential which ends says when.
+    let (_, short) = {
+        let (credential, secret) = registrar::issue(
+            &fx.app.state.db,
+            &fx.registrar,
+            "short",
+            Some(std::time::Duration::from_secs(3600)),
+        )
+        .await
+        .unwrap();
+        (credential, secret.revealed().to_owned())
+    };
+    let (status, body) = send(
+        &fx.app,
+        Method::GET,
+        "/api/registrar",
+        Some(&short),
+        Some("bintainer"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["credential_expires_at"].is_string(), "{body}");
+
+    // It is for registrars: nobody else has one to describe.
+    let (status, _) = send(&fx.app, Method::GET, "/api/registrar", None, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A client's details say what it is, so a registrar can tell whether it differs.
+#[tokio::test]
+async fn a_client_says_what_it_is() {
+    let fx = Fixture::new().await;
+    let declared = json!({
+        "client_id": "bintainer.web", "name": "Web", "domains": [DOMAIN, "b.example.org"],
+        "confidential": true, "service_scopes": "read", "capabilities": "bastion:admin:device",
+    });
+    let (status, _) = fx.call(Method::POST, "/api/clients", Some(declared)).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, body) = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["domains"], json!([DOMAIN, "b.example.org"]));
+    assert_eq!(body["confidential"], true);
+    assert_eq!(body["service_scopes"], "read");
+    assert_eq!(body["capabilities"], "bastion:admin:device");
+    assert_eq!(body["namespace"], "bintainer");
+    assert_eq!(body["created_by_registrar"], true);
+    assert!(body.get("disabled_at").is_none());
+    let made = body["secret_set_at"].as_str().expect("a secret was made");
+
+    // A new secret moves the time, and nothing in the details is the secret.
+    let (status, rotated) = fx
+        .call(Method::POST, "/api/clients/bintainer.web/secret", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await;
+    let again = body["secret_set_at"].as_str().expect("still has a secret");
+    assert!(again >= made, "{again} before {made}");
+    assert!(
+        !body
+            .to_string()
+            .contains(rotated["client_secret"].as_str().unwrap())
+    );
+
+    // A public client has no secret to have set.
+    let public = json!({ "client_id": "bintainer.spa", "name": "Spa", "domains": [DOMAIN] });
+    fx.call(Method::POST, "/api/clients", Some(public)).await;
+    let (_, body) = fx
+        .call(Method::GET, "/api/clients/bintainer.spa", None)
+        .await;
+    assert_eq!(body["confidential"], false);
+    assert!(body.get("secret_set_at").is_none());
+
+    // The list says which clients a registrar made, and not an administrator.
+    fx.app
+        .register_client("bintainer.admin", DOMAIN, "By an administrator", false)
+        .await;
+    let (_, list) = fx.call(Method::GET, "/api/clients", None).await;
+    let ids: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["client_id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"bintainer.web"), "{list}");
+    assert!(!ids.contains(&"bintainer.admin"), "{list}");
+}
+
+/// A second request for the publisher a client has is refused, and says which it is.
+#[tokio::test]
+async fn a_publisher_the_client_has_is_a_conflict_which_names_it() {
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let publisher = json!({
+        "issuer": "github",
+        "claims": [{ "key": "repository", "value": "me/repo" }],
+        "scope": "read",
+        "lifetime": 600,
+    });
+    let path = "/api/clients/bintainer.pub/trusted-publishers";
+
+    let (status, first) = fx.call(Method::POST, path, Some(publisher.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+
+    // Different settings do not make a different publisher: the claims do.
+    let mut other_settings = publisher.clone();
+    other_settings["lifetime"] = json!(60);
+    let (status, body) = fx.call(Method::POST, path, Some(other_settings)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["publisher_id"], first["id"]);
+    assert!(
+        body["error_description"]
+            .as_str()
+            .unwrap()
+            .contains(first["id"].as_str().unwrap())
+    );
+
+    let mut other_claims = publisher;
+    other_claims["claims"] = json!([{ "key": "repository", "value": "me/other" }]);
+    let (status, _) = fx.call(Method::POST, path, Some(other_claims)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, all) = fx.call(Method::GET, path, None).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+}
+
+/// The schema says who set it, which decides whether a registrar may replace it.
+#[tokio::test]
+async fn a_schema_says_who_set_it() {
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let schema = json!({
+        "kinds": { "repository": { "pattern": "repository", "actions": ["read"] } },
+        "default_kind": "repository",
+    });
+    let path = "/api/clients/bintainer.pub/grants-schema";
+    fx.call(Method::PUT, path, Some(schema.clone())).await;
+
+    let (status, headers, body) = fx.call_raw(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, schema, "the body is still only the schema");
+    assert_eq!(headers["bastion-schema-owner"], "registrar");
+
+    let admin = serde_json::from_value(schema).unwrap();
+    fx.app
+        .state
+        .db
+        .grant_schemas()
+        .set("bintainer.pub", &admin, false)
+        .await
+        .unwrap();
+    let (_, headers, _) = fx.call_raw(Method::GET, path, None).await;
+    assert_eq!(headers["bastion-schema-owner"], "administrator");
+}
+
+/// A dry run makes every check of the real request, and changes nothing.
+#[tokio::test]
+async fn a_dry_run_checks_everything_and_changes_nothing() {
+    let fx = Fixture::new().await;
+    let dry = |path: &str| format!("{path}?dry_run=true");
+
+    // A client which would be made is answered as it would be, with no secret.
+    let (status, headers, body) = fx
+        .call_raw(
+            Method::POST,
+            &dry("/api/clients"),
+            Some(client_body("bintainer.web")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(headers["bastion-dry-run"], "true");
+    assert!(body.get("client_secret").is_none(), "{body}");
+    let (status, _) = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "nothing was made");
+
+    // And as the idempotent route would answer.
+    let (status, _, _) = fx
+        .call_raw(
+            Method::PUT,
+            &dry("/api/clients/bintainer.web"),
+            Some(client_body("bintainer.web")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // What a real request would refuse, it refuses: the ceiling, the id, a bad scope.
+    let mut over = client_body("bintainer.web");
+    over["domains"] = json!(["evil.example.net"]);
+    let (status, _, _) = fx
+        .call_raw(Method::POST, &dry("/api/clients"), Some(over))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = fx
+        .call_raw(
+            Method::POST,
+            &dry("/api/clients"),
+            Some(client_body("other.web")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut reserved = client_body("bintainer.web");
+    reserved["service_scopes"] = json!("bastion:admin:clients");
+    let (status, _, _) = fx
+        .call_raw(Method::POST, &dry("/api/clients"), Some(reserved))
+        .await;
+    assert!(status.is_client_error(), "{status}");
+
+    // A client which exists makes the id taken.
+    let (status, made) = fx
+        .call(
+            Method::POST,
+            "/api/clients",
+            Some(client_body("bintainer.web")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let secret = made["client_secret"].clone();
+    let (status, _, _) = fx
+        .call_raw(
+            Method::POST,
+            &dry("/api/clients"),
+            Some(client_body("bintainer.web")),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let events = audit(&fx.app).await.len();
+    let before = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await
+        .1;
+
+    // A change is checked, and not made.
+    let (status, headers, _) = fx
+        .call_raw(
+            Method::PATCH,
+            &dry("/api/clients/bintainer.web"),
+            Some(json!({ "name": "Renamed" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["bastion-dry-run"], "true");
+    let (status, _, _) = fx
+        .call_raw(
+            Method::PATCH,
+            &dry("/api/clients/bintainer.web"),
+            Some(json!({ "domains": ["evil.example.net"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // So are a new secret and a deletion.
+    let (status, _, body) = fx
+        .call_raw(
+            Method::POST,
+            &dry("/api/clients/bintainer.web/secret"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("client_secret").is_none(), "{body}");
+    let (status, _, _) = fx
+        .call_raw(Method::DELETE, &dry("/api/clients/bintainer.web"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // And a publisher: made, and refused when over the ceiling.
+    let publisher = json!({
+        "issuer": "github",
+        "claims": [{ "key": "repository", "value": "me/repo" }],
+        "scope": "read",
+        "lifetime": 600,
+    });
+    let publishers = "/api/clients/bintainer.web/trusted-publishers";
+    let (status, _, _) = fx
+        .call_raw(Method::POST, &dry(publishers), Some(publisher.clone()))
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let mut over = publisher.clone();
+    over["scope"] = json!("publish");
+    let (status, _, _) = fx
+        .call_raw(Method::POST, &dry(publishers), Some(over))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, none) = fx.call(Method::GET, publishers, None).await;
+    assert_eq!(none, json!([]), "no publisher was made");
+    let (_, made) = fx
+        .call(Method::POST, publishers, Some(publisher.clone()))
+        .await;
+    let (status, _, _) = fx
+        .call_raw(Method::POST, &dry(publishers), Some(publisher))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "the same publisher, as for real"
+    );
+    let one = format!("{publishers}/{}", made["id"].as_str().unwrap());
+    let (status, _, _) = fx.call_raw(Method::DELETE, &dry(&one), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = fx.call(Method::GET, &one, None).await;
+    assert_eq!(status, StatusCode::OK, "the publisher is still there");
+
+    // Nothing changed, and nothing was recorded but the real requests above.
+    // (The one publisher made for real is the only difference.)
+    let mut after = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await
+        .1;
+    assert_eq!(after["trusted_publishers"].as_array().unwrap().len(), 1);
+    after["trusted_publishers"] = json!([]);
+    assert_eq!(before, after);
+    assert!(secret.is_string());
+    let recorded = audit(&fx.app).await.len();
+    assert_eq!(recorded, events + 1, "only the publisher made for real");
+
+    // A value which is not a boolean is refused, so a typo cannot be a real change.
+    let (status, _, _) = fx
+        .call_raw(
+            Method::DELETE,
+            "/api/clients/bintainer.web?dry_run=yes",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = fx
+        .call(Method::GET, "/api/clients/bintainer.web", None)
+        .await;
     assert_eq!(status, StatusCode::OK);
 }

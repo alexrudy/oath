@@ -209,6 +209,36 @@ pub enum ClientScope {
 pub struct ClientAccess {
     caller: Caller,
     scope: ClientScope,
+    /// The registrar's credential, for a registrar.
+    credential: Option<RegistrarCredential>,
+    /// Whether the request is a dry run (`?dry_run=true`): every check is made and nothing
+    /// is changed.
+    dry_run: bool,
+}
+
+/// Whether the query asks for a dry run. A value which is neither `true` nor `false` is
+/// refused, since a typo must not turn a dry run into a real change.
+#[allow(clippy::result_large_err)]
+fn dry_run_requested(query: Option<&str>) -> std::result::Result<bool, Response> {
+    let mut dry_run = false;
+    for pair in query.unwrap_or_default().split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name != "dry_run" {
+            continue;
+        }
+        dry_run = match value {
+            "true" => true,
+            "false" => false,
+            _ => {
+                return Err(error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "dry_run must be true or false",
+                ));
+            }
+        };
+    }
+    Ok(dry_run)
 }
 
 impl ClientAccess {
@@ -226,6 +256,16 @@ impl ClientAccess {
                 namespace,
             } => Some((registrar, namespace)),
         }
+    }
+
+    /// Whether this is a dry run: the handler makes every check, and changes nothing.
+    pub fn dry_run(&self) -> bool {
+        self.dry_run
+    }
+
+    /// The credential this request used, if the caller is a registrar.
+    pub fn credential(&self) -> Option<&RegistrarCredential> {
+        self.credential.as_ref()
     }
 
     /// Whether the caller may see and change `client`.
@@ -308,7 +348,8 @@ impl ClientAccess {
     /// Record a refusal a registrar earned, which is the first sign of a host that has been
     /// taken over. Nothing is recorded for an administrator.
     pub async fn rejected(&self, state: &AppState, target: impl Into<String>, reason: &str) {
-        if self.registrar().is_some() {
+        // A dry run changes nothing, and a record of it would be one.
+        if self.registrar().is_some() && !self.dry_run {
             state
                 .audit(
                     &self.caller,
@@ -328,6 +369,7 @@ impl FromRequestParts<AppState> for ClientAccess {
         parts: &mut Parts,
         state: &AppState,
     ) -> std::result::Result<Self, Self::Rejection> {
+        let dry_run = dry_run_requested(parts.uri.query())?;
         let bearer = bearer_token(&parts.headers).map_err(|e| e.into_response())?;
         let Some(token) = bearer.filter(|token| token.starts_with(PREFIX)) else {
             let admin = ClientsAdmin::from_request_parts(parts, state)
@@ -336,11 +378,13 @@ impl FromRequestParts<AppState> for ClientAccess {
             return Ok(Self {
                 caller: admin.caller().clone(),
                 scope: ClientScope::All,
+                credential: None,
+                dry_run,
             });
         };
         mark_checked(parts);
 
-        let (registrar, _) = authenticate(&state.db, token)
+        let (registrar, credential) = authenticate(&state.db, token)
             .await
             .map_err(|e| e.into_response())?;
 
@@ -390,6 +434,8 @@ impl FromRequestParts<AppState> for ClientAccess {
                 registrar: Box::new(registrar),
                 namespace,
             },
+            credential: Some(credential),
+            dry_run,
         })
     }
 }

@@ -59,3 +59,8 @@ snapshot_name = "0010_snapshot.toml"
 id = 9108142288941650157
 name = "0011_schema_ownership.sql"
 snapshot_name = "0011_snapshot.toml"
+
+[[migrations]]
+id = 781002194164189290
+name = "0012_secret_set_at.sql"
+snapshot_name = "0012_snapshot.toml"
