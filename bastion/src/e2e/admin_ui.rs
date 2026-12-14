@@ -20,7 +20,8 @@ async fn admin_with_client() -> TestApp {
             ("name", "An app"),
             ("domain", "app.example.com"),
             ("confidential", "true"),
-            ("service_scopes", "read publish"),
+            ("service_scope", "read"),
+            ("service_scope", "publish"),
             ("csrf", &app.csrf()),
         ])
         .await;
@@ -172,7 +173,14 @@ async fn an_administrator_can_edit_a_client() {
 
     let page = app.server.get("/clients/app/").await.text();
     assert!(page.contains(r#"value="app.example.com""#), "{page}");
-    assert!(page.contains(r#"value="read publish""#), "{page}");
+    assert!(
+        page.contains(r#"name="service_scope" value="read""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"name="service_scope" value="publish""#),
+        "{page}"
+    );
 
     let saved = app
         .server
@@ -181,7 +189,7 @@ async fn an_administrator_can_edit_a_client() {
             ("name", "Renamed"),
             ("domain", "new.example.com"),
             ("domain", "other.example.com"),
-            ("service_scopes", "read"),
+            ("service_scope", "read"),
             ("csrf", &app.csrf()),
         ])
         .await;
@@ -223,7 +231,7 @@ async fn a_refused_edit_changes_nothing_and_is_shown_back() {
             .form(&[
                 ("name", name),
                 ("domain", domain),
-                ("service_scopes", scopes),
+                ("service_scope", scopes),
                 ("csrf", &app.csrf()),
             ])
             .await;

@@ -33,6 +33,13 @@ impl<'a> TrustedPublishers<'a> {
         rows.into_iter().map(publisher_from_row).collect()
     }
 
+    /// Every publisher, of every client.
+    pub async fn all(&self) -> Result<Vec<TrustedPublisher>> {
+        let mut db = self.database.handle();
+        let rows = TrustedPublisherRow::all().exec(&mut db).await?;
+        rows.into_iter().map(publisher_from_row).collect()
+    }
+
     pub async fn get(&self, publisher_id: PublisherId) -> Result<Option<TrustedPublisher>> {
         let mut db = self.database.handle();
         let row = TrustedPublisherRow::filter_by_id(publisher_id.uuid())

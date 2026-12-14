@@ -65,7 +65,8 @@ impl Schema {
         self.kinds.iter().map(|(name, kind)| (name.as_str(), kind))
     }
 
-    pub(crate) fn default_name(&self) -> Option<&str> {
+    /// The name of the default kind, if the schema has one.
+    pub fn default_name(&self) -> Option<&str> {
         self.default_kind.as_deref()
     }
 }

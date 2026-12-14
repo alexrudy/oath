@@ -1,0 +1,22 @@
+{# A list of values, one input per value, which the row editor adds to and removes from.
+   Import it and call `list`, then include "row-editor.html" once inside the <form>.
+
+   id: the container's id.  name: the input name, which repeats.  values: what to fill in.
+   label: what a screen reader calls an input.  add: the text of the button after "+ ". #}
+{% macro list(id, name, values, placeholder, label, add) %}
+<div id="{{ id }}" data-rows>
+    {% for value in values %}
+    <div class="input-group mb-2" data-row>
+        <input type="text" class="form-control font-monospace" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" aria-label="{{ label }}">
+        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}">&times;</button>
+    </div>
+    {% endfor %}
+</div>
+<button type="button" class="btn btn-sm btn-outline-primary" data-add="{{ id }}">+ {{ add }}</button>
+<template id="{{ id }}-template">
+    <div class="input-group mb-2" data-row>
+        <input type="text" class="form-control font-monospace" name="{{ name }}" placeholder="{{ placeholder }}" aria-label="{{ label }}">
+        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}">&times;</button>
+    </div>
+</template>
+{% endmacro %}

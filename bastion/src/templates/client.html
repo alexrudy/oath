@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "rows.html" as rows %}
 
 {% block title %}{{ client.name }} - {{ site.name }}{% endblock %}
 
@@ -89,10 +90,10 @@
                     </div>
                     {% if client.client_secret %}
                     <div class="row mb-3">
-                        <label for="service_scopes" class="col-sm-3 col-form-label">Service scopes</label>
+                        <span class="col-sm-3 col-form-label">Service scopes</span>
                         <div class="col-sm-9">
-                            <input type="text" class="form-control font-monospace" id="service_scopes" name="service_scopes" value="{{ fields.service_scopes }}">
-                            <div class="form-text">Space-separated, for the client credentials grant. Blank forbids the grant. Issued tokens keep their scopes until they expire.</div>
+                            {{ rows.list("service-scopes", "service_scope", fields.service_scopes, "read", "Service scope", "Add scope") }}
+                            <div class="form-text">For the client credentials grant. No scopes forbids the grant. Issued tokens keep their scopes until they expire.</div>
                         </div>
                     </div>
                     {% endif %}
@@ -118,6 +119,25 @@
             </div>
         </div>
 
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="h5 mb-0">Grants schema</h3>
+                <a href="/clients/{{ client.client_id }}/grants-schema" class="btn btn-sm btn-outline-primary">{% if schema %}View{% else %}Set{% endif %} schema</a>
+            </div>
+            {% if schema %}
+            <ul class="list-group list-group-flush">
+                {% for name, kind in schema.kinds|items %}
+                <li class="list-group-item">
+                    <kbd>{{ name }}</kbd> <small class="text-muted">({{ kind.pattern }})</small>:
+                    {{ kind.actions|join(", ") }}
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <div class="card-body text-muted">No grants schema, so this client's publishers cannot have grants.</div>
+            {% endif %}
+        </div>
+
         <div class="card shadow">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h3 class="h5 mb-0">Trusted publishers</h3>
@@ -133,6 +153,9 @@
                             <span class="me-3"><kbd>{{ name }}</kbd> = {{ value }}</span>
                             {% endfor %}
                             <span class="me-3">Scopes: <kbd>{{ publisher.scopes }}</kbd></span>
+                            {% for grant in publisher.grants %}
+                            <span class="me-3" title="Grant">{{ grant.type }}: <kbd>{{ grant.identifier }}</kbd> = {{ grant.actions|join(", ") }}</span>
+                            {% endfor %}
                             <span class="text-muted">Registered {{ publisher.created_at }}</span>
                         </small>
                     </div>

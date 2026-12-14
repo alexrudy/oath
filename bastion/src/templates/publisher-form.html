@@ -62,6 +62,30 @@
 </div>
 
 <div class="mb-4">
+    <label class="form-label">Grants</label>
+    {% if schema %}
+    <div class="form-text mb-2">
+        What the minted token may do. Each grant is a kind of thing, a pattern for the names it
+        covers, and the actions it allows.
+    </div>
+    <div id="grants">
+        {% for grant in fields.grants %}
+        {% include "grant-row.html" %}
+        {% endfor %}
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-primary"
+            hx-get="/clients/{{ client.client_id }}/grants/row"
+            hx-target="#grants"
+            hx-swap="beforeend">+ Add grant</button>
+    {% else %}
+    <div class="form-text">
+        This client has no grants schema, so its publishers cannot have grants.
+        <a href="/clients/{{ client.client_id }}/grants-schema">Set the schema</a> to enable them.
+    </div>
+    {% endif %}
+</div>
+
+<div class="mb-4">
     <label for="lifetime" class="form-label">Token Lifetime</label>
     <input type="text" class="form-control" id="lifetime" name="lifetime" value="{{ fields.lifetime }}" placeholder="15m" required>
     <div class="form-text">How long a minted token is valid, e.g. <code>15m</code> or <code>1h 30m</code>. At most 24 hours.</div>

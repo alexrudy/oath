@@ -1,0 +1,7 @@
+{# The actions of one kind, as checkboxes. Needs `actions` and `selected`. #}
+{% for action in actions %}
+<div class="form-check form-check-inline">
+    <input type="checkbox" class="form-check-input" id="action-{{ loop.index }}-{{ action }}" name="grant-action" value="{{ action }}" {% if action in selected %}checked{% endif %}>
+    <label class="form-check-label" for="action-{{ loop.index }}-{{ action }}">{{ action }}</label>
+</div>
+{% endfor %}
