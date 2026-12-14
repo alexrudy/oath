@@ -235,7 +235,7 @@ jobs:
         with:
           bintainer-url: https://bin.alexrudy.net
           bastion-url: https://bastion.alexrudy.net
-          client-id: bintainer-ci
+          client-id: prd.bintainer-ci
           platform: x86_64-unknown-linux-gnu
           package: ${{ matrix.binary }}
           binaries: |
