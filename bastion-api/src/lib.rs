@@ -14,6 +14,7 @@ mod clients;
 mod ids;
 mod passwords;
 mod publishers;
+mod registrar;
 mod self_service;
 mod tokens;
 mod trust;
@@ -33,6 +34,7 @@ pub use self::publishers::{
     ClaimRule, CreatePublisherRequest, OidcTokenInfo, PublisherDetail, PutPublisher, RequestInfo,
     TrustedTokenInfo,
 };
+pub use self::registrar::{CeilingInfo, RegistrarInfo};
 pub use self::self_service::{
     AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
     RevokeAuthorizationRequest, RevokeAuthorizationResponse,

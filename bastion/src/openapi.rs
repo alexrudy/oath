@@ -89,6 +89,14 @@ impl Modify for SecuritySchemes {
             ),
         );
         components.add_security_scheme(
+            "registrar",
+            http(
+                HttpAuthScheme::Bearer,
+                "A registrar's credential (`bastion_reg_...`), with the namespace it acts in \
+                 in a `Bastion-Namespace` header.",
+            ),
+        );
+        components.add_security_scheme(
             "client_basic",
             http(HttpAuthScheme::Basic, "An OAuth client's id and secret."),
         );
@@ -222,6 +230,7 @@ mod tests {
         "GET /api/clients/{id}/grants-schema",
         "GET /api/clients/{id}/trusted-publishers",
         "GET /api/oauth/userinfo",
+        "GET /api/registrar",
         "GET /api/trusted-publishers/{publisher_id}/activity",
         "GET /api/trusted-publishing/audience",
         "GET /health",

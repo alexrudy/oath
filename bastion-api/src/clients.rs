@@ -146,9 +146,23 @@ pub struct ClientInfo {
     /// When the client was registered.
     #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub created_at: Timestamp,
+
+    /// The namespace of a client a registrar made. Absent for any other.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub namespace: String,
+
+    /// Whether a registrar made the client, and not an administrator or the client itself.
+    /// A registrar which prunes clients it no longer declares removes only these.
+    #[serde(default)]
+    pub created_by_registrar: bool,
+
+    /// When the client was disabled, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub disabled_at: Option<Timestamp>,
 }
 
-/// A client and its trusted publishers
+/// A client, what it is, and its trusted publishers
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct ClientDetails {
@@ -161,6 +175,48 @@ pub struct ClientDetails {
     /// When the client was registered.
     #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub created_at: Timestamp,
+
+    /// The namespace of a client a registrar made. Absent for any other.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub namespace: String,
+
+    /// Whether a registrar made the client, and not an administrator or the client itself.
+    #[serde(default)]
+    pub created_by_registrar: bool,
+
+    /// The hosts its redirect URIs may have.
+    #[serde(default)]
+    pub domains: Vec<String>,
+
+    /// Whether the client has a secret. A client's type never changes.
+    #[serde(default)]
+    pub confidential: bool,
+
+    /// What the client may ask for itself with the client credentials grant.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub service_scopes: ScopeSet,
+
+    /// What the client may do besides the authorization code flow.
+    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub capabilities: ScopeSet,
+
+    /// When a confidential client's secret was made or last rotated. Bastion keeps only a
+    /// hash, so this is how a registrar can tell that the secret is not the one it holds.
+    /// Absent for a public client, and for a secret older than this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub secret_set_at: Option<Timestamp>,
+
+    /// When the client was disabled, if it is. A registrar cannot change a disabled client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub disabled_at: Option<Timestamp>,
+
+    /// Why it was disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_reason: Option<String>,
 
     /// The publishers whose tokens are for this client.
     pub trusted_publishers: Vec<PublisherDetail>,

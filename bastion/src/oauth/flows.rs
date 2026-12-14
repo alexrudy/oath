@@ -491,11 +491,14 @@ impl OAuth2Manager {
             confidential,
             scopes,
             None,
+            false,
         )
         .await
     }
 
-    /// Make or replace a client, for one that belongs to `owner` if there is one.
+    /// Make or replace a client, for one that belongs to `owner` if there is one. With
+    /// `dry_run`, every check is made and nothing is stored: a client which would be made is
+    /// answered as `Created` with no secret.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn upsert_client_for(
         &self,
@@ -506,6 +509,7 @@ impl OAuth2Manager {
         confidential: bool,
         scopes: ClientScopes,
         owner: Option<&Owner>,
+        dry_run: bool,
     ) -> Result<UpsertClient> {
         let (client, secret) = self
             .new_client(
@@ -518,7 +522,11 @@ impl OAuth2Manager {
             )
             .await?;
 
-        if db.clients().create(&client).await? {
+        if dry_run {
+            if db.clients().get(client_id).await?.is_none() {
+                return Ok(UpsertClient::Created(None));
+            }
+        } else if db.clients().create(&client).await? {
             self.clients.invalidate(&client.client_id).await;
             return Ok(UpsertClient::Created(secret));
         }
@@ -596,12 +604,14 @@ impl OAuth2Manager {
             confidential,
             scopes,
             None,
+            false,
         )
         .await
     }
 
     /// As [`register_service_client`](Self::register_service_client), for a client that
-    /// belongs to `owner`.
+    /// belongs to `owner`. With `dry_run`, every check is made and nothing is stored, and no
+    /// secret is returned.
     #[allow(clippy::too_many_arguments)]
     pub async fn register_client_for(
         &self,
@@ -612,6 +622,7 @@ impl OAuth2Manager {
         confidential: bool,
         scopes: ClientScopes,
         owner: Option<&Owner>,
+        dry_run: bool,
     ) -> Result<Option<Password>> {
         let (client, secret) = self
             .new_client(
@@ -624,10 +635,19 @@ impl OAuth2Manager {
             )
             .await?;
 
-        if !db.clients().create(&client).await? {
-            return Err(Error::invalid_request(format!(
+        let taken = || {
+            Error::invalid_request(format!(
                 "a client named '{client_id}' is already registered"
-            )));
+            ))
+        };
+        if dry_run {
+            return match db.clients().get(client_id).await? {
+                Some(_) => Err(taken()),
+                None => Ok(None),
+            };
+        }
+        if !db.clients().create(&client).await? {
+            return Err(taken());
         }
         // A cache entry for this id, from a client since deleted, must not outlive it.
         self.clients.invalidate(&client.client_id).await;
@@ -720,6 +740,7 @@ impl OAuth2Manager {
     /// Change only what is given of a client's name, redirect domains, service scopes and
     /// capabilities, held to the same rules as registration. Everything is checked before
     /// anything is written. Returns whether the client exists.
+    #[allow(clippy::too_many_arguments)]
     #[tracing::instrument(skip_all, fields(client_id = %client_id))]
     pub async fn patch_client(
         &self,
@@ -729,6 +750,7 @@ impl OAuth2Manager {
         domains: Option<&[String]>,
         service_scopes: Option<ScopeSet>,
         capabilities: Option<ScopeSet>,
+        dry_run: bool,
     ) -> Result<bool> {
         let Some(client) = db.clients().get(client_id).await? else {
             return Ok(false);
@@ -754,6 +776,9 @@ impl OAuth2Manager {
             )));
         }
 
+        if dry_run {
+            return Ok(true);
+        }
         db.clients()
             .update_settings(client_id, &domains, &name, &service_scopes)
             .await?;

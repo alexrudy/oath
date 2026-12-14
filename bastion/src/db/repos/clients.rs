@@ -76,6 +76,7 @@ impl<'a> Clients<'a> {
             .registered_via(client.registered_via.as_str())
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
+            .secret_set_at(client.secret_set_at.map(time::to_db))
             .disabled_at(client.disabled_at.map(time::to_db))
             .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
@@ -129,8 +130,12 @@ impl<'a> Clients<'a> {
 
     pub async fn update_secret(&self, client_id: &str, secret: Option<PasswordHash>) -> Result<()> {
         let mut db = self.database.handle();
+        let set_at = secret
+            .as_ref()
+            .map(|_| time::to_db(self.database.clock().now()));
         OAuthClientRow::update_by_client_id(client_id)
             .client_secret(secret.as_ref().map(|hash| hash.as_phc().to_string()))
+            .secret_set_at(set_at)
             .exec(&mut db)
             .await
             .map_err(|e| e.into())
@@ -157,6 +162,7 @@ impl<'a> Clients<'a> {
             .registered_via(client.registered_via.as_str())
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
+            .secret_set_at(client.secret_set_at.map(time::to_db))
             .disabled_at(client.disabled_at.map(time::to_db))
             .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
@@ -261,6 +267,7 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         registered_via,
         namespace: row.namespace,
         registrar: row.registrar_id.map(crate::models::RegistrarId::new),
+        secret_set_at: row.secret_set_at.map(time::from_db).transpose()?,
         disabled_at: row.disabled_at.map(time::from_db).transpose()?,
         disabled_reason: row.disabled_reason,
     })

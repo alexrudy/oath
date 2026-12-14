@@ -59,6 +59,7 @@ async fn make_client(app: &TestApp, registrar: &Registrar, namespace: &str, id: 
                 namespace: namespace.to_owned(),
                 registrar: registrar.id,
             }),
+            false,
         )
         .await
         .unwrap();

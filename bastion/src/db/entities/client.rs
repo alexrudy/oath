@@ -39,6 +39,10 @@ pub struct OAuthClientRow {
     #[index]
     pub registrar_id: Option<uuid::Uuid>,
 
+    /// When the secret was last made or rotated. `NULL` for a public client, and for a
+    /// confidential one whose secret was made before this was recorded.
+    pub secret_set_at: Option<i64>,
+
     /// When the client was disabled, if it is.
     pub disabled_at: Option<i64>,
 

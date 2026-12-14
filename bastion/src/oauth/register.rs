@@ -291,6 +291,7 @@ pub async fn register_oauth_client(
         registered_via: RegisteredVia::Dynamic,
         namespace: String::new(),
         registrar: None,
+        secret_set_at: None,
         disabled_at: None,
         disabled_reason: None,
     };

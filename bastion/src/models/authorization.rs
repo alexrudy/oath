@@ -187,6 +187,11 @@ pub struct OAuthClient {
     #[serde(default)]
     pub registrar: Option<crate::models::RegistrarId>,
 
+    /// When the secret was last made or rotated. `None` for a public client, and for a
+    /// confidential one whose secret is older than this record.
+    #[serde(default)]
+    pub secret_set_at: Option<Timestamp>,
+
     /// When the client was disabled, and why. A disabled client is refused by every
     /// protocol endpoint, and only an administrator can enable it.
     #[serde(default)]
@@ -252,6 +257,7 @@ impl OAuthClient {
             registered_via: RegisteredVia::Admin,
             namespace: String::new(),
             registrar: None,
+            secret_set_at: None,
             disabled_at: None,
             disabled_reason: None,
         }
@@ -269,9 +275,11 @@ impl OAuthClient {
         name: String,
         secret: &Password,
     ) -> Result<Self, crate::error::Error> {
+        let client = Self::new(client_id, domain, name);
         Ok(Self {
             client_secret: Some(secret.hash()?),
-            ..Self::new(client_id, domain, name)
+            secret_set_at: Some(client.created_at),
+            ..client
         })
     }
 
