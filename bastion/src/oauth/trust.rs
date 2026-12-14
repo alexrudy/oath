@@ -606,6 +606,18 @@ impl TrustedPublisherManager {
                 .collect();
         }
 
+        // The grants go in as RFC 9396 `authorization_details`. They were checked against the
+        // client's schema when they were set, and the service which reads them checks them
+        // again against its own.
+        if !publisher.grants.is_empty() {
+            claims.extra.insert(
+                "authorization_details".into(),
+                serde_json::to_value(&publisher.grants).map_err(|e| {
+                    Error::internal(format!("publisher grants do not serialize: {e}"))
+                })?,
+            );
+        }
+
         let claims = tokens.prepare_claims(TokenKind::Generic, claims);
         let token = tokens.issue(db, claims.clone()).await?;
 
@@ -1636,6 +1648,45 @@ mod tests {
             claims.extra["fwd:repository"], "me/repo",
             "{:?}",
             claims.extra
+        );
+    }
+
+    /// A publisher's grants are carried in the token as `authorization_details`, beside the
+    /// scopes, and a publisher without grants adds no such claim.
+    #[tokio::test]
+    async fn grants_are_carried_as_authorization_details() {
+        let fx = Fixture::new().await;
+        let grants = vec![oath_grants::Detail {
+            kind: "repository".into(),
+            identifier: "me/*".into(),
+            actions: vec!["read".into(), "publish".into()],
+        }];
+        let mut granted = fx.publisher.clone();
+        granted.grants = grants;
+        fx.db.trusted_publishers().store(&granted).await.unwrap();
+
+        let token = fx.mint(&fx.token("grants"), None).await.unwrap();
+        let claims: TokenClaims<PreserveFields<OAuthClaims>> = fx
+            .tokens
+            .verify_token(token.revealed(), &fx.db)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            claims.extra["authorization_details"],
+            serde_json::json!([
+                { "type": "repository", "identifier": "me/*", "actions": ["read", "publish"] },
+            ])
+        );
+        assert_eq!(
+            claims
+                .inner
+                .scope
+                .as_ref()
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("publish read"),
+            "the scopes are still there"
         );
     }
 

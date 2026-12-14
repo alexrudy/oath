@@ -679,6 +679,7 @@ pub async fn register_publisher_form(
         client_id: client.client_id.clone(),
         claims,
         scopes,
+        grants: Vec::new(),
         lifetime,
         created_at: Timestamp::now(),
     };

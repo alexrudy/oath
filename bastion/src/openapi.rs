@@ -219,6 +219,7 @@ mod tests {
         "GET /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "GET /api/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
         "GET /api/clients/{id}",
+        "GET /api/clients/{id}/grants-schema",
         "GET /api/clients/{id}/trusted-publishers",
         "GET /api/oauth/userinfo",
         "GET /api/trusted-publishers/{publisher_id}/activity",
@@ -253,6 +254,7 @@ mod tests {
         "POST /api/register/{token}",
         "PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "PUT /api/clients/{id}",
+        "PUT /api/clients/{id}/grants-schema",
     ];
 
     fn server(app: &TestApp) -> TestServer {

@@ -12,11 +12,13 @@ use bastion_api::{
 };
 use http::StatusCode;
 use jiff::Timestamp;
+use oath_grants::{Detail, Grants, Schema};
 use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
 use oath_types::token::OAuthErrorResponse;
 use secret::Secret;
 
+use crate::auth::access::ClientsAdmin;
 use crate::auth::registrar::ClientAccess;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
@@ -68,9 +70,30 @@ impl From<TrustedPublisher> for PublisherDetail {
                 .map(|(key, value)| ClaimRule { key, value })
                 .collect(),
             scope: publisher.scopes.to_string(),
+            grants: publisher.grants,
             lifetime: publisher.lifetime.as_secs(),
         }
     }
+}
+
+/// Check that grants fit the client's schema, which they need to have.
+async fn check_grants(state: &AppState, client_id: &str, grants: &[Detail]) -> Result<()> {
+    if grants.is_empty() {
+        return Ok(());
+    }
+    let schema = state
+        .db
+        .grant_schemas()
+        .get(client_id)
+        .await?
+        .ok_or_else(|| {
+            Error::invalid_request(
+                "The client has no grants schema, so its publishers cannot have grants",
+            )
+        })?;
+    Grants::from_details(&schema, grants)
+        .map(|_| ())
+        .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))
 }
 
 fn client_not_found() -> Response {
@@ -496,6 +519,28 @@ fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result<(), Respon
     }
 }
 
+/// For a registrar, refuse any change to a publisher's grants.
+///
+/// A registrar's ceiling is in service scopes, and grants are not bounded by it: a registrar
+/// could grant itself any action the client's schema has. Until grants have a ceiling of their
+/// own, only an administrator sets them. A registrar replacing a publisher must send its grants
+/// back as they are, since leaving them out would clear them.
+#[allow(clippy::result_large_err)]
+fn grants_unchanged_for_registrar(
+    access: &ClientAccess,
+    current: &[Detail],
+    requested: &[Detail],
+) -> Result<(), Response> {
+    if access.registrar().is_none() || current == requested {
+        return Ok(());
+    }
+    Err(error_message(
+        StatusCode::FORBIDDEN,
+        "access_denied",
+        "only an administrator may change a publisher's grants",
+    ))
+}
+
 /// Change a client
 ///
 /// Only what the body names changes. A client's type cannot: naming the other one is `409`.
@@ -697,12 +742,25 @@ pub async fn create_publisher(
         return Ok(response);
     }
 
+    if let Err(response) = grants_unchanged_for_registrar(&admin, &[], &request.grants) {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "publisher grants set by a registrar",
+            )
+            .await;
+        return Ok(response);
+    }
+    check_grants(&state, &client_id, &request.grants).await?;
+
     let publisher = TrustedPublisher {
         id: PublisherId::generate(),
         client_id,
         issuer,
         claims,
         scopes,
+        grants: request.grants,
         lifetime,
         created_at: Timestamp::now(),
     };
@@ -719,6 +777,90 @@ pub async fn create_publisher(
         .await;
 
     Ok((StatusCode::CREATED, Json(PublisherDetail::from(publisher))).into_response())
+}
+
+/// Get the schema of a client's grants
+///
+/// The kinds of thing and the actions which the client's trusted publishers may be granted.
+#[utoipa::path(
+    get,
+    path = "/clients/{id}/grants-schema",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The schema", body = Schema),
+        (status = 404, description = "No such client, or it has no schema", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn get_grants_schema(
+    State(state): State<AppState>,
+    _: ClientsAdmin,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+        return Ok(response);
+    }
+    Ok(match state.db.grant_schemas().get(&client_id).await? {
+        Some(schema) => Json(schema).into_response(),
+        None => error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the client has no grants schema",
+        ),
+    })
+}
+
+/// Set the schema of a client's grants
+///
+/// Replaces any schema the client had. It is refused if a publisher of the client holds a
+/// grant which the new schema does not allow, so that a stored grant is always one which fits.
+#[utoipa::path(
+    put,
+    path = "/clients/{id}/grants-schema",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    request_body = Schema,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The schema as set", body = Schema),
+        (status = 400, description = "The request is not valid, or a publisher's grants do not fit", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn put_grants_schema(
+    State(state): State<AppState>,
+    admin: ClientsAdmin,
+    Path(client_id): Path<String>,
+    body: Result<Json<Schema>, JsonRejection>,
+) -> Result<Response> {
+    let schema = json_body(body)?;
+    if let Err(response) = get_client_or_not_found(&state, &client_id).await? {
+        return Ok(response);
+    }
+
+    for publisher in state.db.trusted_publishers().for_client(&client_id).await? {
+        Grants::from_details(&schema, &publisher.grants).map_err(|error| {
+            Error::invalid_request(format!(
+                "The grants of publisher {} do not fit the schema: {error}",
+                publisher.id
+            ))
+        })?;
+    }
+
+    state.db.grant_schemas().set(&client_id, &schema).await?;
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::GrantsSchemaSet,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+
+    Ok(Json(schema).into_response())
 }
 
 /// Get a trusted publisher
@@ -840,9 +982,24 @@ pub async fn put_publisher(
             .await;
         return Ok(response);
     }
+    if let Err(response) =
+        grants_unchanged_for_registrar(&admin, &publisher.grants, &request.grants)
+    {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "publisher grants set by a registrar",
+            )
+            .await;
+        return Ok(response);
+    }
+    check_grants(&state, &client_id, &request.grants).await?;
+
     publisher.issuer = issuer;
     publisher.claims = claims;
     publisher.scopes = scopes;
+    publisher.grants = request.grants;
     publisher.lifetime = lifetime;
 
     state.db.trusted_publishers().store(&publisher).await?;
@@ -2128,6 +2285,195 @@ mod tests {
         );
         let listed = fx.script(Method::GET, path).await.await;
         assert_eq!(listed.json::<Value>(), json!([created]));
+    }
+
+    // ------------------------------------------------------------------------
+    // Grants
+    // ------------------------------------------------------------------------
+
+    /// A schema with one kind, as a service would describe itself.
+    fn repository_schema() -> Value {
+        json!({
+            "kinds": {
+                "repository": {
+                    "pattern": "repository",
+                    "actions": ["read", "publish"],
+                },
+            },
+            "default_kind": "repository",
+        })
+    }
+
+    async fn set_schema(fx: &Fixture, schema: &Value) -> TestResponse {
+        fx.script(Method::PUT, "/api/clients/app/grants-schema")
+            .await
+            .json(schema)
+            .await
+    }
+
+    fn with_grants(grants: Value) -> Value {
+        let mut body = new_publisher();
+        body["grants"] = grants;
+        body
+    }
+
+    #[tokio::test]
+    async fn a_client_has_no_schema_until_one_is_set() {
+        let fx = publisher_fixture().await;
+        let path = "/api/clients/app/grants-schema";
+
+        let response = fx.script(Method::GET, path).await.await;
+        assert_error(&response, StatusCode::NOT_FOUND);
+
+        let set = set_schema(&fx, &repository_schema()).await;
+        assert_eq!(set.status_code(), StatusCode::OK, "{}", set.text());
+
+        let response = fx.script(Method::GET, path).await.await;
+        assert_eq!(response.json::<Value>(), repository_schema());
+    }
+
+    #[tokio::test]
+    async fn a_schema_for_an_unknown_client_is_404() {
+        let fx = publisher_fixture().await;
+        let response = fx
+            .script(Method::PUT, "/api/clients/ghost/grants-schema")
+            .await
+            .json(&repository_schema())
+            .await;
+        assert_error(&response, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_publisher_has_grants_which_fit_the_clients_schema() {
+        let fx = publisher_fixture().await;
+        set_schema(&fx, &repository_schema()).await;
+        let grants = json!([
+            { "type": "repository", "identifier": "me/*", "actions": ["read", "publish"] },
+        ]);
+
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
+            .json(&with_grants(grants.clone()))
+            .await;
+
+        assert_eq!(
+            response.status_code(),
+            StatusCode::CREATED,
+            "{}",
+            response.text()
+        );
+        assert_eq!(response.json::<Value>()["grants"], grants);
+        assert_eq!(fx.publishers("app").await[0].grants.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn grants_which_do_not_fit_are_refused() {
+        let unknown_action = json!([
+            { "type": "repository", "identifier": "me/*", "actions": ["admin"] },
+        ]);
+        let unknown_kind = json!([
+            { "type": "volume", "identifier": "*", "actions": ["read"] },
+        ]);
+        let bad_pattern = json!([
+            { "type": "repository", "identifier": "not-a-repository", "actions": ["read"] },
+        ]);
+        let nothing = json!([
+            { "type": "repository", "identifier": "me/*", "actions": [] },
+        ]);
+
+        for grants in [unknown_action, unknown_kind, bad_pattern, nothing] {
+            let fx = publisher_fixture().await;
+            set_schema(&fx, &repository_schema()).await;
+
+            let response = fx
+                .script(Method::POST, "/api/clients/app/trusted-publishers")
+                .await
+                .json(&with_grants(grants.clone()))
+                .await;
+
+            assert_error(&response, StatusCode::BAD_REQUEST);
+            assert!(fx.publishers("app").await.is_empty(), "{grants}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_with_no_schema_takes_no_grants() {
+        let fx = publisher_fixture().await;
+        let response = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
+            .json(&with_grants(json!([
+                { "type": "repository", "identifier": "me/*", "actions": ["read"] },
+            ])))
+            .await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        assert!(fx.publishers("app").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_schema_which_a_publishers_grants_do_not_fit_is_refused() {
+        let fx = publisher_fixture().await;
+        set_schema(&fx, &repository_schema()).await;
+        fx.script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
+            .json(&with_grants(json!([
+                { "type": "repository", "identifier": "me/*", "actions": ["publish"] },
+            ])))
+            .await;
+
+        let narrower = json!({
+            "kinds": { "repository": { "pattern": "repository", "actions": ["read"] } },
+            "default_kind": "repository",
+        });
+        let response = set_schema(&fx, &narrower).await;
+
+        assert_error(&response, StatusCode::BAD_REQUEST);
+        let kept = fx
+            .script(Method::GET, "/api/clients/app/grants-schema")
+            .await
+            .await;
+        assert_eq!(kept.json::<Value>(), repository_schema());
+    }
+
+    #[tokio::test]
+    async fn replacing_a_publisher_replaces_its_grants() {
+        let fx = publisher_fixture().await;
+        set_schema(&fx, &repository_schema()).await;
+        let created = fx
+            .script(Method::POST, "/api/clients/app/trusted-publishers")
+            .await
+            .json(&with_grants(json!([
+                { "type": "repository", "identifier": "me/*", "actions": ["read"] },
+            ])))
+            .await;
+        let id = created.json::<Value>()["id"].as_str().unwrap().to_owned();
+        let path = format!("/api/clients/app/trusted-publishers/{id}");
+
+        let mut change = publisher_change();
+        change["grants"] = json!([
+            { "type": "repository", "identifier": "me/app", "actions": ["publish"] },
+        ]);
+        let response = fx.script(Method::PUT, &path).await.json(&change).await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert_eq!(response.json::<Value>()["grants"], change["grants"]);
+
+        let mut cleared = publisher_change();
+        cleared.as_object_mut().unwrap().remove("grants");
+        let response = fx.script(Method::PUT, &path).await.json(&cleared).await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert!(response.json::<Value>().get("grants").is_none());
     }
 
     #[tokio::test]

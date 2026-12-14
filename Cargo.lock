@@ -522,6 +522,7 @@ dependencies = [
  "minijinja",
  "minijinja-autoreload",
  "moka",
+ "oath-grants",
  "oath-jwks",
  "oath-pkce",
  "oath-redirect",
@@ -575,6 +576,7 @@ dependencies = [
  "http-body-util",
  "hyperdriver",
  "jiff 1.0.3",
+ "oath-grants",
  "oath-types",
  "percent-encoding",
  "secret",
@@ -2800,6 +2802,16 @@ dependencies = [
  "secret",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "oath-grants"
+version = "0.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "utoipa",
 ]
 
 [[package]]

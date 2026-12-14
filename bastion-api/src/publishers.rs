@@ -4,6 +4,7 @@
 //! change to how either serializes changes what existing rows must be read as.
 
 use jiff::Timestamp;
+use oath_grants::Detail;
 use oath_types::ScopeSet;
 use oath_types::token::{OAuthClaims, TokenClaims};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,12 @@ pub struct PublisherDetail {
     /// The scopes of the minted token, separated by spaces.
     pub scope: String,
 
+    /// What the minted token may do, as grants. They are checked against the client's grants
+    /// schema, so the client must have one. The token carries them as `authorization_details`,
+    /// next to the scopes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<Detail>,
+
     /// The lifetime of the minted token, in seconds.
     pub lifetime: u64,
 }
@@ -68,6 +75,12 @@ pub struct CreatePublisherRequest {
     /// The scopes of the minted token, separated by spaces.
     #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub scope: ScopeSet,
+
+    /// What the minted token may do, as grants. They are checked against the client's grants
+    /// schema, so the client must have one. The token carries them as `authorization_details`,
+    /// next to the scopes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<Detail>,
 
     /// The lifetime of the minted token, in seconds.
     pub lifetime: u64,
@@ -96,6 +109,12 @@ pub struct PutPublisher {
     /// The scopes of the minted token, separated by spaces.
     #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     pub scope: ScopeSet,
+
+    /// What the minted token may do, as grants. They are checked against the client's grants
+    /// schema, so the client must have one. The token carries them as `authorization_details`,
+    /// next to the scopes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<Detail>,
 
     /// The lifetime of the minted token, in seconds.
     pub lifetime: u64,

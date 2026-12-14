@@ -602,6 +602,7 @@ async fn publishers_stay_within_the_ceiling_and_the_namespace() {
         issuer: crate::models::TrustedIssuer::GITHUB,
         claims: Default::default(),
         scopes: "read".parse().unwrap(),
+        grants: Vec::new(),
         lifetime: std::time::Duration::from_secs(60),
         created_at: jiff::Timestamp::now(),
     };
@@ -647,6 +648,98 @@ async fn publishers_stay_within_the_ceiling_and_the_namespace() {
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// A registrar's ceiling is in scopes, which grants are not bounded by, so a registrar may not
+/// set grants, nor clear an administrator's by replacing a publisher without them.
+#[tokio::test]
+async fn a_registrar_cannot_change_a_publishers_grants() {
+    use oath_grants::{PatternKind, Schema};
+
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let schema = Schema::new()
+        .kind("repository", PatternKind::Repository, ["read", "publish"])
+        .default_kind("repository");
+    fx.app
+        .state
+        .db
+        .grant_schemas()
+        .set("bintainer.pub", &schema)
+        .await
+        .unwrap();
+
+    let publisher = |grants: Value| {
+        json!({
+            "issuer": "github",
+            "claims": [{ "key": "repository", "value": "me/repo" }],
+            "scope": "read",
+            "grants": grants,
+            "lifetime": 600,
+        })
+    };
+    let grant = json!([{ "type": "repository", "identifier": "me/*", "actions": ["publish"] }]);
+
+    // Setting grants on creation.
+    let (status, _) = fx
+        .call(
+            Method::POST,
+            "/api/clients/bintainer.pub/trusted-publishers",
+            Some(publisher(grant.clone())),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A publisher with none is fine, and an administrator's grants are not the registrar's to
+    // change, even by leaving them out of a replacement.
+    let (status, body) = fx
+        .call(
+            Method::POST,
+            "/api/clients/bintainer.pub/trusted-publishers",
+            Some(publisher(json!([]))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id: crate::models::PublisherId = body["id"].as_str().unwrap().parse().unwrap();
+    let mut stored = fx
+        .app
+        .state
+        .db
+        .trusted_publishers()
+        .get(id)
+        .await
+        .unwrap()
+        .unwrap();
+    stored.grants = serde_json::from_value(grant.clone()).unwrap();
+    fx.app
+        .state
+        .db
+        .trusted_publishers()
+        .store(&stored)
+        .await
+        .unwrap();
+
+    let path = format!("/api/clients/bintainer.pub/trusted-publishers/{id}");
+    let (status, _) = fx
+        .call(Method::PUT, &path, Some(publisher(json!([]))))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "clearing");
+    let (status, body) = fx
+        .call(Method::PUT, &path, Some(publisher(grant.clone())))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "sending them back as they are: {body}"
+    );
+
+    let kept = fx.app.state.db.trusted_publishers().get(id).await.unwrap();
+    assert_eq!(kept.unwrap().grants.len(), 1);
 }
 
 #[tokio::test]

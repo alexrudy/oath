@@ -52,6 +52,7 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         // The administrator's alias of `POST /clients`, which discovery no longer names,
         // described by `crate::openapi`.
         .route("/client/register", post(api::register_client))
+        .routes(routes!(api::get_grants_schema, api::put_grants_schema))
         .routes(routes!(api::list_publishers, api::create_publisher))
         .routes(routes!(
             api::get_publisher,

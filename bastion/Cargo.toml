@@ -45,6 +45,7 @@ mime_guess.workspace = true
 minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
+oath-grants = { workspace = true, features = ["utoipa"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true

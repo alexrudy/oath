@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use jaws::{Token, token::Signed};
 use jiff::Timestamp;
+use oath_grants::Detail;
 use oath_types::ScopeSet;
 use serde::Serialize;
 use sha2::Digest as _;
@@ -44,6 +45,10 @@ pub struct TrustedPublisher {
     /// interpret them: they are the vocabulary of the client that consumes the
     /// token. See [`crate::db::scope`].
     pub scopes: ScopeSet,
+
+    /// The grants of the trusted token that will be minted, in the form they take in it. They
+    /// were checked against the client's schema when they were set. Empty if there are none.
+    pub grants: Vec<Detail>,
 
     /// The lifetime of the trusted token
     /// that will be minted.

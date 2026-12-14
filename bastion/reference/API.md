@@ -400,6 +400,9 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 | `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` | Inspect, change, remove. Removing one revokes the tokens minted through it. The scopes a publisher may mint may not include reserved scopes |
 | `GET /api/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database. Today the only rejections recorded are those for scope |
 | `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | The same history, for a publisher of that client |
+| `GET`, `PUT /api/clients/{id}/grants-schema` | Exists | `bastion:admin:clients` | The kinds of thing and actions the client's publishers may be granted. A `PUT` is refused if a publisher holds a grant the new schema does not allow |
+
+A publisher may also carry `grants`, checked against its client's grants schema, which the client must have. A minted token carries them as `authorization_details` (RFC 9396), next to its scopes. A `PUT` of a publisher replaces its grants, so leaving `grants` out clears them. See [GRANTS.md](GRANTS.md).
 
 ### Accounts
 
