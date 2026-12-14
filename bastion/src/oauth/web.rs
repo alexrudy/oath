@@ -12,6 +12,7 @@ use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
 use jiff::Timestamp;
+use oath_grants::{Detail, Grant, Schema};
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
 use oath_types::{Scope, ScopeSet};
@@ -29,8 +30,9 @@ use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
-    DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, LIFETIME_PARSER, LIFETIME_PRINTER,
-    PublisherActivityView, PublisherFields, RegisterClientView, RegisterPublisherView, ScopeInfo,
+    DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, GrantFields, LIFETIME_PARSER,
+    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, RegisterClientView,
+    RegisterPublisherView, ScopeInfo,
 };
 
 /// Page for registering a new OAuth Client
@@ -117,7 +119,7 @@ impl RegisterClientForm {
         let mut name = None;
         let mut confidential = false;
         let mut device = false;
-        let mut service_scopes = ScopeSet::default();
+        let mut service_scopes = Vec::new();
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
@@ -132,7 +134,7 @@ impl RegisterClientForm {
                 }
                 // A checkbox sends `on` when checked and nothing when not.
                 "device" => device = matches!(value.as_str(), "on" | "true"),
-                "service_scopes" => service_scopes = parse_scopes(&value)?,
+                "service_scope" => service_scopes.push(value),
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -146,16 +148,20 @@ impl RegisterClientForm {
             name: name.ok_or_else(|| missing_value("name"))?,
             confidential,
             device,
-            service_scopes,
+            service_scopes: parse_scopes(&service_scopes)?,
             csrf,
         })
     }
 }
 
-/// Space-separated scopes, as a text input holds them.
-fn parse_scopes(value: &str) -> Result<ScopeSet> {
+/// Scopes, one to an input. An input left blank is skipped.
+fn parse_scopes(values: &[String]) -> Result<ScopeSet> {
     let mut scopes = ScopeSet::default();
-    for scope in value.split_whitespace() {
+    for scope in values
+        .iter()
+        .map(|scope| scope.trim())
+        .filter(|s| !s.is_empty())
+    {
         scopes.push(
             scope
                 .parse()
@@ -268,6 +274,7 @@ async fn render_client(
         .trusted_publishers()
         .for_client(&client.client_id)
         .await?;
+    let schema = state.db.grant_schemas().get(&client.client_id).await?;
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -279,6 +286,7 @@ async fn render_client(
         fields,
         error,
         publishers,
+        schema,
         user,
         page: "client",
         csrf: csrf.generate(),
@@ -350,7 +358,7 @@ impl ClientSettingsForm {
     fn parse(source: &[u8]) -> Result<Self> {
         let mut name = None;
         let mut domains = Vec::new();
-        let mut service_scopes = String::new();
+        let mut service_scopes = Vec::new();
         let mut device = false;
         let mut csrf = None;
 
@@ -358,7 +366,7 @@ impl ClientSettingsForm {
             match key.as_str() {
                 "name" => name = Some(value),
                 "domain" => domains.push(value.trim().to_string()),
-                "service_scopes" => service_scopes = value,
+                "service_scope" => service_scopes.push(value),
                 // A checkbox sends `on` when checked and nothing when not.
                 "device" => device = matches!(value.as_str(), "on" | "true"),
                 "csrf" => csrf = Some(value),
@@ -446,7 +454,7 @@ pub async fn client_form(
 /// The lifetime, in minutes, a new publisher's form starts with.
 const DEFAULT_PUBLISHER_LIFETIME: Duration = Duration::from_mins(15);
 
-fn missing_value(key: &str) -> Error {
+pub(super) fn missing_value(key: &str) -> Error {
     Error::invalid_request(format!("Missing {key}"))
 }
 
@@ -460,6 +468,9 @@ pub struct EditPublisherForm {
     /// Space separated scopes the minted token carries.
     pub scope: Vec<String>,
 
+    /// What the minted token may do.
+    pub grants: Vec<GrantFields>,
+
     /// Lifetime of the minted token.
     pub lifetime: String,
 
@@ -472,6 +483,7 @@ impl EditPublisherForm {
             issuer: self.issuer.clone(),
             claims: self.claims.clone(),
             scope: self.scope.clone(),
+            grants: self.grants.clone(),
             lifetime: self.lifetime.clone(),
         }
     }
@@ -483,6 +495,7 @@ impl EditPublisherForm {
         let mut issuer = None;
         let mut claims = Vec::new();
         let mut scope = Vec::new();
+        let mut grants: Vec<GrantFields> = Vec::new();
         let mut lifetime = None;
         let mut csrf = None;
 
@@ -502,6 +515,23 @@ impl EditPublisherForm {
                     claims.push(ClaimRule::new(claim_key, claim_value));
                 }
                 "scope" => scope.push(value),
+                // A grant is a kind, then its pattern, then each action ticked: the kind starts
+                // the next grant, as the form lists them in order.
+                "grant-kind" => grants.push(GrantFields {
+                    kind: value,
+                    ..Default::default()
+                }),
+                "grant-pattern" => {
+                    grants
+                        .last_mut()
+                        .ok_or_else(|| missing_value("grant-kind"))?
+                        .pattern = value
+                }
+                "grant-action" => grants
+                    .last_mut()
+                    .ok_or_else(|| missing_value("grant-kind"))?
+                    .actions
+                    .push(value),
                 "lifetime" => lifetime = Some(value),
                 "csrf" => csrf = Some(value),
                 _ => {}
@@ -512,6 +542,7 @@ impl EditPublisherForm {
             issuer: issuer.ok_or_else(|| missing_value("issuer"))?,
             claims,
             scope,
+            grants,
             lifetime: lifetime.ok_or_else(|| missing_value("lifetime"))?,
             csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
         })
@@ -537,6 +568,45 @@ impl EditPublisherForm {
     }
 }
 
+/// Read the grants of a publisher form against the client's schema.
+///
+/// Without a schema a publisher cannot be given grants, but the grants it already has are
+/// kept: the form has no way to show them, so its silence about them is not a request to clear
+/// them.
+fn parse_grants(
+    schema: Option<&Schema>,
+    rows: &[GrantFields],
+    current: &[Detail],
+) -> Result<Vec<Detail>, String> {
+    // A row with no pattern and no action ticked was never filled in.
+    let rows: Vec<&GrantFields> = rows
+        .iter()
+        .filter(|row| !(row.pattern.trim().is_empty() && row.actions.is_empty()))
+        .collect();
+    let Some(schema) = schema else {
+        if rows.is_empty() {
+            return Ok(current.to_vec());
+        }
+        return Err(
+            "This client has no grants schema, so its publishers cannot have grants. \
+            Set the schema first."
+                .into(),
+        );
+    };
+    rows.into_iter()
+        .map(|row| {
+            Grant::new(
+                schema,
+                &row.kind,
+                row.pattern.trim(),
+                row.actions.iter().map(String::as_str),
+            )
+            .map(|grant| grant.to_detail(schema))
+            .map_err(|error| format!("Invalid grant: {error}"))
+        })
+        .collect()
+}
+
 /// The issuers a publisher may trust: those this server is configured for.
 fn enabled_issuers(state: &AppState) -> Vec<String> {
     let mut issuers: Vec<String> = state
@@ -551,7 +621,11 @@ fn enabled_issuers(state: &AppState) -> Vec<String> {
 }
 
 /// A client that is not found, as an HTML page.
-fn client_not_found(state: &AppState, user: &AdminUser, description: String) -> Result<Response> {
+pub(super) fn client_not_found(
+    state: &AppState,
+    user: &AdminUser,
+    description: String,
+) -> Result<Response> {
     let html = state.templates.view(&ErrorView {
         error: "Client Not Found".into(),
         error_description: Some(description.into()),
@@ -624,6 +698,7 @@ pub async fn register_publisher(
             ..Default::default()
         },
         issuers,
+        schema: state.db.grant_schemas().get(&client.client_id).await?,
         error: None,
         csrf: csrf.generate(),
         user: &user,
@@ -652,18 +727,26 @@ pub async fn register_publisher_form(
 
     csrf.verify(&form.csrf)?;
 
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = match form.process(&state) {
+    let schema = state.db.grant_schemas().get(&client.client_id).await?;
+    let parsed = form
+        .process(&state)
+        .and_then(|values| Ok((values, parse_grants(schema.as_ref(), &form.grants, &[])?)));
+    let (
+        PublisherValues {
+            issuer,
+            claims,
+            scopes,
+            lifetime,
+        },
+        grants,
+    ) = match parsed {
         Ok(parsed) => parsed,
         Err(message) => {
             let html = state.templates.view(&RegisterPublisherView {
                 client: &client,
                 fields: form.fields(),
                 issuers: enabled_issuers(&state),
+                schema,
                 error: Some(message.into()),
                 csrf: csrf.generate(),
                 user: &user,
@@ -679,7 +762,7 @@ pub async fn register_publisher_form(
         client_id: client.client_id.clone(),
         claims,
         scopes,
-        grants: Vec::new(),
+        grants,
         lifetime,
         created_at: Timestamp::now(),
     };
@@ -713,11 +796,13 @@ pub async fn edit_publisher(
         return publisher_not_found(&state, &user);
     };
 
+    let schema = state.db.grant_schemas().get(&client_id).await?;
     let html = state.templates.view(&EditPublisherView {
         client: &client,
         fields: PublisherFields::from(&publisher),
         publisher: &publisher,
         issuers: enabled_issuers(&state),
+        schema,
         error: None,
         user: &user,
         csrf: csrf.generate(),
@@ -750,12 +835,22 @@ pub async fn edit_publisher_form(
         return publisher_not_found(&state, &user);
     };
 
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = match form.process(&state) {
+    let schema = state.db.grant_schemas().get(&client_id).await?;
+    let parsed = form.process(&state).and_then(|values| {
+        Ok((
+            values,
+            parse_grants(schema.as_ref(), &form.grants, &publisher.grants)?,
+        ))
+    });
+    let (
+        PublisherValues {
+            issuer,
+            claims,
+            scopes,
+            lifetime,
+        },
+        grants,
+    ) = match parsed {
         Ok(parsed) => parsed,
         Err(message) => {
             let html = state.templates.view(&EditPublisherView {
@@ -763,6 +858,7 @@ pub async fn edit_publisher_form(
                 fields: form.fields(),
                 publisher: &publisher,
                 issuers: enabled_issuers(&state),
+                schema,
                 error: Some(message.into()),
                 user: &user,
                 csrf: csrf.generate(),
@@ -776,6 +872,7 @@ pub async fn edit_publisher_form(
         issuer,
         claims,
         scopes,
+        grants,
         lifetime,
         ..publisher
     };

@@ -32,7 +32,7 @@ async fn administrative_actions_are_logged_and_shown() {
             ("name", "An app"),
             ("domain", "app.example.com"),
             ("confidential", "true"),
-            ("service_scopes", "read"),
+            ("service_scope", "read"),
             ("csrf", &app.csrf()),
         ])
         .await;

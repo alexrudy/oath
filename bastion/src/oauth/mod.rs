@@ -4,6 +4,7 @@ pub mod access;
 pub mod api;
 pub mod flows;
 pub mod gate;
+pub mod grants_web;
 pub mod guesses;
 pub mod handlers;
 pub mod jwks;

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+
+{% block title %}Grants - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-11">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title mb-1">Grants</h2>
+                <p class="text-muted">
+                    What each trusted publisher's tokens may do. A grant is set on the publisher,
+                    from its client's page, and checked against that client's schema.
+                </p>
+
+                <form method="get" action="/grants" class="row g-2 mb-4">
+                    <div class="col-md-3">
+                        <label for="client" class="form-label">Client</label>
+                        <select class="form-select" id="client" name="client">
+                            <option value="">Any</option>
+                            {% for id, name in clients %}
+                            <option value="{{ id }}" {% if id == filter_client %}selected{% endif %}>{{ name }} ({{ id }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <label for="kind" class="form-label">Kind</label>
+                        <select class="form-select" id="kind" name="kind">
+                            <option value="">Any</option>
+                            {% for kind in kinds %}
+                            <option value="{{ kind }}" {% if kind == filter_kind %}selected{% endif %}>{{ kind }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label for="target" class="form-label">Covers</label>
+                        <input type="text" class="form-control font-monospace" id="target" name="target" value="{{ filter_target }}" placeholder="a name, such as acme/app">
+                    </div>
+                    <div class="col-md-2 d-flex align-items-end gap-2">
+                        <button type="submit" class="btn btn-primary">Filter</button>
+                        <a href="/grants" class="btn btn-outline-secondary">Clear</a>
+                    </div>
+                </form>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Client</th>
+                                <th>Publisher</th>
+                                <th>Kind</th>
+                                <th>Pattern</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                            <tr>
+                                <td><a href="/clients/{{ row.client_id }}/">{{ row.client_name }}</a></td>
+                                <td class="text-break">
+                                    <a href="/clients/{{ row.client_id }}/publishers/{{ row.publisher_id }}">{{ row.issuer }}</a>
+                                    <div><small>
+                                        {% for claim in row.claims %}
+                                        <span class="me-2"><kbd>{{ claim.key }}</kbd> = {{ claim.value }}</span>
+                                        {% endfor %}
+                                    </small></div>
+                                </td>
+                                <td>{{ row.kind }}</td>
+                                <td><code>{{ row.pattern }}</code></td>
+                                <td>{% for action in row.actions %}<span class="badge text-bg-secondary me-1">{{ action }}</span>{% endfor %}</td>
+                            </tr>
+                            {% else %}
+                            <tr>
+                                <td colspan="5" class="text-muted">No grants{% if filter_client or filter_kind or filter_target %} match{% endif %}.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% if without_grants %}
+                <p class="text-muted mt-3 mb-0"><small>{{ without_grants }} trusted publisher{% if without_grants != 1 %}s hold{% else %} holds{% endif %} no grants, and carry scopes only.</small></p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

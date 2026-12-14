@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Grants Schema - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow">
+            <div class="card-body">
+
+                <h2 class="card-title text-center mb-2">Grants Schema</h2>
+                <p class="text-center text-muted mb-4">For client <kbd>{{ client.client_id }}</kbd></p>
+
+                <p class="text-muted">
+                    The kinds of thing this client's trusted publishers may be granted access to,
+                    and the actions on each. A grant that does not fit is refused, and a schema
+                    change is refused while a publisher holds a grant it would not allow.
+                </p>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <form method="post">
+                    <div class="mb-4">
+                        <label class="form-label">Kinds</label>
+                        <div class="form-text mb-2">
+                            A kind has a pattern type, which says how names are matched, and its
+                            actions in the order they are written. Leave out roles that a grant
+                            must not confer.
+                        </div>
+                        <div id="kinds">
+                            {% set client_id = client.client_id %}
+                            {% for kind in fields.kinds %}
+                            {% include "schema-kind.html" %}
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                hx-get="/clients/{{ client.client_id }}/grants-schema/kind"
+                                hx-target="#kinds"
+                                hx-swap="beforeend">+ Add kind</button>
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="default-kind" class="form-label">Default kind</label>
+                        <input type="text" class="form-control font-monospace" id="default-kind" name="default-kind" value="{{ fields.default_kind }}" placeholder="optional">
+                        <div class="form-text">
+                            The kind a grant means when it names none, so that <code>acme/*=read</code>
+                            needs no prefix. Leave it empty to always name the kind.
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary">{% if exists %}Save Schema{% else %}Create Schema{% endif %}</button>
+                        <a href="/clients/{{ client.client_id }}/" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

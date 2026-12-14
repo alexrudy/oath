@@ -1,0 +1,34 @@
+{# One kind in the schema editor: its name, how its names are matched, and its actions, one
+   to an input. Needs `client_id`, `patterns` and `kind`. #}
+<div class="card card-body py-2 mb-2" data-schema-kind>
+    <div class="row g-2 align-items-start">
+        <div class="col-sm-5">
+            <input type="text" class="form-control font-monospace" name="kind-name" value="{{ kind.name }}" placeholder="kind" aria-label="Kind name">
+        </div>
+        <div class="col-sm-5">
+            <select class="form-select" name="kind-pattern" aria-label="Pattern type">
+                {% for pattern in patterns %}
+                <option value="{{ pattern }}" {% if pattern == kind.pattern %}selected{% endif %}>{{ pattern }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-sm-2 text-end">
+            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-kind]').remove()" aria-label="Remove kind">&times;</button>
+        </div>
+    </div>
+    <div class="mt-2">
+        <span class="form-label small text-muted">Actions, in the order they are written</span>
+        <div class="kind-actions">
+            {% for action in kind.actions %}
+            <div class="input-group input-group-sm mb-1" data-schema-action>
+                <input type="text" class="form-control font-monospace" name="kind-action" value="{{ action }}" placeholder="read" aria-label="Action">
+                <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-action]').remove()" aria-label="Remove action">&times;</button>
+            </div>
+            {% endfor %}
+        </div>
+        <button type="button" class="btn btn-sm btn-link p-0"
+                hx-get="/clients/{{ client_id }}/grants-schema/action"
+                hx-target="previous .kind-actions"
+                hx-swap="beforeend">+ Add action</button>
+    </div>
+</div>

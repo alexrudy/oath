@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "rows.html" as rows %}
 
 {% block title %}New Registrar - {{ site.name }}{% endblock %}
 
@@ -21,13 +22,13 @@
                     </div>
 
                     <div class="mb-3">
-                        <label for="namespaces" class="form-label">Namespaces</label>
-                        <input type="text" class="form-control font-monospace" id="namespaces" name="namespaces" value="{{ fields.namespaces }}" placeholder="bintainer" required>
-                        <div class="form-text">
-                            Space-separated. Each is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>-</code> and <code>_</code>.
+                        <label class="form-label">Namespaces</label>
+                        <div class="form-text mb-2">
+                            Each is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>-</code> and <code>_</code>.
                             Its clients are named <code>namespace.name</code>. <code>*</code> means every namespace: avoid it where you can.
                             A namespace exists as soon as a registrar holds it.
                         </div>
+                        {{ rows.list("namespaces", "namespace", fields.namespaces, "bintainer", "Namespace", "Add namespace") }}
                     </div>
 
                     <div class="mb-3">
@@ -68,9 +69,9 @@
                     </div>
 
                     <div class="mb-3">
-                        <label for="service_scopes" class="form-label">Service scopes</label>
-                        <input type="text" class="form-control font-monospace" id="service_scopes" name="service_scopes" value="{{ fields.service_scopes }}" placeholder="read publish">
-                        <div class="form-text">Scopes its clients may get for themselves with the client credentials grant, and that its trusted publishers may mint. Administrative scopes are never allowed.</div>
+                        <label class="form-label">Service scopes</label>
+                        <div class="form-text mb-2">Scopes its clients may get for themselves with the client credentials grant, and that its trusted publishers may mint. Administrative scopes are never allowed.</div>
+                        {{ rows.list("service-scopes", "service_scope", fields.service_scopes, "read", "Service scope", "Add scope") }}
                     </div>
 
                     <div class="form-check mb-3">

@@ -20,6 +20,7 @@ mod client_credentials;
 mod clients;
 mod device;
 mod dynamic_registration;
+mod grants_web;
 mod oidc;
 mod registrars;
 mod registrars_web;

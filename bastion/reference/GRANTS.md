@@ -1,6 +1,6 @@
 # Grants: a common permissions model
 
-**Status: Partly built.** The `oath-grants` crate, and grants on Bastion's publishers and minted tokens (through the JSON API only), are built. No service reads the claim yet. Bintainer, sysdmon and systowd each have their own
+**Status: Partly built.** The `oath-grants` crate, and grants on Bastion's publishers and minted tokens, are built. An administrator manages them through the JSON API or the web UI: each client's grants schema, the grants on each publisher's form, and a `/grants` overview that filters by client, kind and a name the grants cover. No service reads the claim yet. Bintainer, sysdmon and systowd each have their own
 permissions code, and Bastion hands them only scope strings.
 
 **Scope of the first version:** workloads only, meaning CI jobs that exchange a platform token for
