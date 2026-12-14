@@ -1,12 +1,17 @@
-use crate::models::PublisherId;
+use crate::models::{AccountId, PublisherId};
+use bastion_api::AccountGrants as AccountAccessSet;
 use std::time::Duration;
+use uuid::Uuid;
 
+use bastion_api::AccountGrantsRecord;
 use oath_grants::Schema;
 
 use oath_types::{Scope, ScopeSet};
 
 use crate::db::Database;
-use crate::db::entities::{ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow};
+use crate::db::entities::{
+    AccountGrantRow, ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow,
+};
 use crate::db::repos::tokens;
 use crate::db::time;
 use crate::error::{Error, Result};
@@ -257,4 +262,141 @@ impl<'a> GrantSchemas<'a> {
             .await?;
         Ok(())
     }
+}
+
+/// What each account may do in each client.
+#[derive(Debug, Clone, Copy)]
+pub struct AccountGrants<'a> {
+    database: &'a Database,
+}
+
+impl<'a> AccountGrants<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// The record of `account` for `client_id`, if it has one.
+    pub async fn get(
+        &self,
+        account: AccountId,
+        client_id: &str,
+    ) -> Result<Option<AccountGrantsRecord>> {
+        let mut db = self.database.handle();
+        let row = AccountGrantRow::filter_by_account_id_and_client_id(account.uuid(), client_id)
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(record_from_row).transpose()
+    }
+
+    /// Every record of `account`, one for each client.
+    pub async fn for_account(&self, account: AccountId) -> Result<Vec<AccountGrantsRecord>> {
+        let mut db = self.database.handle();
+        let rows = AccountGrantRow::filter_by_account_id(account.uuid())
+            .exec(&mut db)
+            .await?;
+        sorted(rows)
+    }
+
+    /// Every record for `client_id`, one for each account.
+    pub async fn for_client(&self, client_id: &str) -> Result<Vec<AccountGrantsRecord>> {
+        let mut db = self.database.handle();
+        let rows = AccountGrantRow::filter_by_client_id(client_id)
+            .exec(&mut db)
+            .await?;
+        sorted(rows)
+    }
+
+    /// Set the record of `account` for `client_id`, replacing the one it had. Returns the record
+    /// which was replaced.
+    pub async fn set(
+        &self,
+        account: AccountId,
+        client_id: &str,
+        access: &AccountAccessSet,
+        updated_by: &str,
+    ) -> Result<Option<AccountGrantsRecord>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let before = AccountGrantRow::filter_by_account_id_and_client_id(account.uuid(), client_id)
+            .first()
+            .exec(&mut tx)
+            .await?
+            .map(record_from_row)
+            .transpose()?;
+        AccountGrantRow::upsert_by_account_id_and_client_id(account.uuid(), client_id)
+            .grants(&access.grants)
+            .roles(&access.roles)
+            .updated_at(time::to_db(jiff::Timestamp::now()))
+            .updated_by(updated_by)
+            .exec(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(before)
+    }
+
+    /// Delete the record of `account` for `client_id`. Returns the record, if there was one.
+    pub async fn delete(
+        &self,
+        account: AccountId,
+        client_id: &str,
+    ) -> Result<Option<AccountGrantsRecord>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let before = AccountGrantRow::filter_by_account_id_and_client_id(account.uuid(), client_id)
+            .first()
+            .exec(&mut tx)
+            .await?
+            .map(record_from_row)
+            .transpose()?;
+        if before.is_some() {
+            AccountGrantRow::filter_by_account_id_and_client_id(account.uuid(), client_id)
+                .delete()
+                .exec(&mut tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(before)
+    }
+}
+
+/// Delete every record of an account, within the transaction which deletes the account.
+pub(super) async fn delete_for_account(db: &mut dyn toasty::Executor, account: Uuid) -> Result<()> {
+    AccountGrantRow::filter_by_account_id(account)
+        .delete()
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+/// Delete every record for a client, within the transaction which deletes the client.
+pub(super) async fn delete_for_client(
+    db: &mut dyn toasty::Executor,
+    client_id: &str,
+) -> Result<()> {
+    AccountGrantRow::filter_by_client_id(client_id)
+        .delete()
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+fn sorted(rows: Vec<AccountGrantRow>) -> Result<Vec<AccountGrantsRecord>> {
+    let mut records = rows
+        .into_iter()
+        .map(record_from_row)
+        .collect::<Result<Vec<_>>>()?;
+    records.sort_by(|a, b| (a.account.uuid(), &a.client).cmp(&(b.account.uuid(), &b.client)));
+    Ok(records)
+}
+
+fn record_from_row(row: AccountGrantRow) -> Result<AccountGrantsRecord> {
+    Ok(AccountGrantsRecord {
+        account: AccountId::new(row.account_id),
+        client: row.client_id,
+        grants: row.grants.0,
+        roles: row.roles.0,
+        updated_at: time::from_db(row.updated_at)?,
+        updated_by: row.updated_by,
+    })
 }

@@ -161,8 +161,9 @@ not part of any step.
 
 - **People.** Accounts, invitations, per-domain account grants and web sessions stay in the apps.
   A person with many repositories could make a very large token, so a claim may not suit them,
-  and that needs its own design. Nothing in this one should make it harder: the grant type and the
-  matching are the same, and only where they come from would differ.
+  and that needs its own design, which is in [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md). Nothing in this
+  one should make it harder: the grant type and the matching are the same, and only where they
+  come from would differ.
 - **Staleness.** A changed grant does not reach a token already minted. For CI tokens that last
   minutes this is accepted, and no introspection is planned.
 

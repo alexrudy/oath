@@ -528,12 +528,25 @@ pub async fn create_account_registration(
         ));
     }
 
+    let access = crate::oauth::account_grants::fit_all(&state, &request.grants).await?;
+
     let manager = &state.registration_manager;
     let link = if request.admin {
         manager.new_admin_account(&state.db, &email).await?
     } else {
         manager.new_account(&state.db, &email).await?
     };
+
+    // The account does not exist until the link is completed, and its id is the one the link
+    // names, so the person claims what they were invited to have by completing it.
+    let by = admin.caller().to_string();
+    for (client_id, access) in &access {
+        state
+            .db
+            .account_grants()
+            .set(link.account, client_id, access, &by)
+            .await?;
+    }
 
     if request.notify {
         state

@@ -962,8 +962,9 @@ pub async fn get_grants_schema(
 /// Set the schema of a client's grants
 ///
 /// Replaces any schema the client had. A registrar may replace only a schema that none set or
-/// that a registrar set, and then owns it: it may set publisher grants under it. It is refused if a publisher of the client holds a
-/// grant which the new schema does not allow, so that a stored grant is always one which fits.
+/// that a registrar set, and then owns it: it may set publisher grants under it. It is refused if
+/// a publisher or an account holds a grant or role which the new schema does not allow, so that
+/// a stored grant is always one which fits.
 #[utoipa::path(
     put,
     path = "/clients/{id}/grants-schema",
@@ -1026,6 +1027,19 @@ pub async fn put_grants_schema(
             Error::invalid_request(format!(
                 "The grants of publisher {} do not fit the schema: {error}",
                 publisher.id
+            ))
+        })?;
+    }
+
+    for record in state.db.account_grants().for_client(&client_id).await? {
+        let access = bastion_api::AccountGrants {
+            grants: record.grants,
+            roles: record.roles,
+        };
+        super::account_grants::fit(&schema, &access).map_err(|error| {
+            Error::invalid_request(format!(
+                "The grants of account {} do not fit the schema: {error}",
+                record.account
             ))
         })?;
     }

@@ -1,6 +1,7 @@
 //! OAuth2 implementation
 
 pub mod access;
+pub mod account_grants;
 pub mod api;
 pub mod flows;
 pub mod gate;

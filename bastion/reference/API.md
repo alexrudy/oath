@@ -411,6 +411,20 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 
 A publisher may also carry `grants`, checked against its client's grants schema, which the client must have. A minted token carries them as `authorization_details` (RFC 9396), next to its scopes. A `PUT` of a publisher replaces its grants, so leaving `grants` out clears them. See [GRANTS.md](GRANTS.md).
 
+### What people may do
+
+Bastion keeps what each account may do in each client: grants, and the roles it has, checked against the client's grants schema (which lists the roles a record may hold). A service asks about the account behind a person's token and nothing is cached. See [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md).
+
+| Route | Status | Access | |
+|---|---|---|---|
+| `PUT`, `DELETE /api/accounts/{id}/grants/{client}` | Exists | `bastion:admin:accounts` | Set or delete the record. A change is audited with what it was before and after |
+| `GET /api/accounts/{id}/grants` | Exists | `bastion:admin:accounts` | Every client's record for the account |
+| `GET /api/clients/{client}/grants` | Exists | `bastion:admin:accounts` | Every account's record for the client |
+| `GET /api/account/grants` | Exists | the account, `bastion:account` | The signed-in account's own, read-only |
+| `GET /api/clients/{client}/accounts/{id}/grants` | Exists | the client itself, with its secret | `{active, grants, roles}`. A disabled or unknown account is not active |
+
+`POST /api/accounts` also takes `grants`, a map from client id to `{grants, roles}`, so that a person arrives with what they were invited to have.
+
 ### Accounts
 
 | Method and path | Status | Scope | Notes |
