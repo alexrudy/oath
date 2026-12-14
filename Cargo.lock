@@ -494,6 +494,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "base64urlsafedata"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7e34d8fcfedbfd22aedad8b3af334ce6904da256d00bb9df2595737493337f6"
+dependencies = [
+ "base64 0.21.7",
+ "pastey 0.1.1",
+ "serde",
+]
+
+[[package]]
 name = "bastion"
 version = "0.11.0"
 dependencies = [
@@ -570,7 +581,7 @@ dependencies = [
 name = "bastion-api"
 version = "0.11.0"
 dependencies = [
- "base64urlsafedata",
+ "base64urlsafedata 0.6.3",
  "http",
  "http-body",
  "http-body-util",
@@ -4686,7 +4697,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -5622,7 +5633,7 @@ version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6475c0bbd1a3f04afaa3e98880408c5be61680c5e6bd3c6f8c250990d5d3e18e"
 dependencies = [
- "base64urlsafedata",
+ "base64urlsafedata 0.5.5",
  "openssl",
  "openssl-sys",
  "serde",
@@ -5636,7 +5647,7 @@ version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c548915e0e92ee946bbf2aecf01ea21bef53d974b0793cc6732ba81a03fc422"
 dependencies = [
- "base64urlsafedata",
+ "base64urlsafedata 0.5.5",
  "serde",
  "tracing",
  "url",
@@ -5651,7 +5662,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "296d2d501feb715d80b8e186fb88bab1073bca17f460303a1013d17b673bea6a"
 dependencies = [
  "base64 0.21.7",
- "base64urlsafedata",
+ "base64urlsafedata 0.5.5",
  "der-parser",
  "hex",
  "nom",
@@ -5678,7 +5689,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c37393beac9c1ed1ca6dbb30b1e01783fb316ab3a45d90ecd48c99052dd7ef1e"
 dependencies = [
  "base64 0.21.7",
- "base64urlsafedata",
+ "base64urlsafedata 0.5.5",
  "serde",
  "serde_json",
  "url",
