@@ -59,6 +59,23 @@ pub struct NewRegistrar {
     pub credential_ttl: Option<Duration>,
 }
 
+/// Refuse a ceiling no registrar could use: one that holds what no ceiling may, or that lets it
+/// make no client at all.
+pub fn check_ceiling(ceiling: &Ceiling) -> Result<()> {
+    ceiling.validate().map_err(Error::invalid_request)?;
+    if !ceiling.confidential && !ceiling.public {
+        return Err(Error::invalid_request(
+            "a registrar needs to be allowed confidential or public clients, or it can make none",
+        ));
+    }
+    if ceiling.redirect_hosts.is_empty() {
+        return Err(Error::invalid_request(
+            "a registrar needs at least one redirect host in its ceiling",
+        ));
+    }
+    Ok(())
+}
+
 /// Make a registrar and its first credential. The [`Secret`] is the only copy.
 ///
 /// Everything the caller can get wrong is a `400` with a message for the administrator.
@@ -70,17 +87,7 @@ pub async fn create(
         .namespaces
         .parse::<Namespaces>()
         .map_err(Error::invalid_request)?;
-    new.ceiling.validate().map_err(Error::invalid_request)?;
-    if !new.ceiling.confidential && !new.ceiling.public {
-        return Err(Error::invalid_request(
-            "a registrar needs to be allowed confidential or public clients, or it can make none",
-        ));
-    }
-    if new.ceiling.redirect_hosts.is_empty() {
-        return Err(Error::invalid_request(
-            "a registrar needs at least one redirect host in its ceiling",
-        ));
-    }
+    check_ceiling(&new.ceiling)?;
     let name = new.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(Error::invalid_request(

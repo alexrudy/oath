@@ -4,7 +4,7 @@ use crate::db::entities::{AuthorizationRow, OAuthClientRow, RegistrarCredentialR
 use crate::db::repos::tokens;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
-use crate::models::{Registrar, RegistrarCredential, RegistrarId};
+use crate::models::{Ceiling, Operations, Registrar, RegistrarCredential, RegistrarId};
 
 /// How stale `last_used_at` may be, which bounds how often using a credential writes.
 const LAST_USED_PRECISION: std::time::Duration = std::time::Duration::from_secs(60);
@@ -79,6 +79,31 @@ impl<'a> Registrars<'a> {
             .await?
             .map(registrar_from_row)
             .transpose()
+    }
+
+    /// Replace what a registrar may do and the ceiling on its clients. Returns whether there is
+    /// such a registrar.
+    pub async fn set_policy(
+        &self,
+        id: RegistrarId,
+        operations: &Operations,
+        ceiling: &Ceiling,
+    ) -> Result<bool> {
+        let mut db = self.database.handle();
+        if RegistrarRow::filter_by_id(id.uuid())
+            .first()
+            .exec(&mut db)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        RegistrarRow::update_by_id(id.uuid())
+            .operations(operations.to_string())
+            .ceiling(serde_json::to_string(ceiling).map_err(|e| Error::internal(e.to_string()))?)
+            .exec(&mut db)
+            .await?;
+        Ok(true)
     }
 
     /// Every registrar, by name.
