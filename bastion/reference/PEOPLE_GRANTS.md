@@ -1,6 +1,6 @@
 # Grants for people
 
-**Status: Designed.** Nothing here is built. It continues [GRANTS.md](GRANTS.md), which covers CI
+**Status: Step 1 built.** Bastion's store, API, schema roles and the service's question exist; no service reads them yet. It continues [GRANTS.md](GRANTS.md), which covers CI
 workloads: there, a trusted publisher holds grants and Bastion puts them in the token it mints.
 This is the same for people, and it is a different problem, because a person's access changes while
 their session lasts, and their access is looked after by someone.

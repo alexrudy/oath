@@ -269,6 +269,7 @@ impl Stack {
                 email: EMAIL.into(),
                 admin: false,
                 notify: false,
+                grants: Default::default(),
             })
             .await
         {

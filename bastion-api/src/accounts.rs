@@ -2,9 +2,12 @@
 
 use crate::RegistrationToken;
 use base64urlsafedata::HumanBinaryData;
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::account_grants::AccountGrants;
 use crate::ids::AccountId;
 use crate::passwords::{Passcode, Password};
 
@@ -89,6 +92,12 @@ pub struct CreateAccountRequest {
     /// Whether to mail the link to the address.
     #[serde(default = "notify_by_default")]
     pub notify: bool,
+
+    /// What the account may do in each client, by client id, from the moment it exists. Each is
+    /// checked against the client's grants schema. The registration link is how the person
+    /// claims it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub grants: BTreeMap<String, AccountGrants>,
 }
 
 /// A credential which a reset link replaces.

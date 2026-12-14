@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +26,10 @@ pub struct Schema {
     kinds: BTreeMap<String, KindSchema>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     default_kind: Option<String>,
+    /// Names of roles a person's record may hold. A role is never part of a grant, and a
+    /// workload never has one: this service alone says what a role allows.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    roles: BTreeSet<String>,
 }
 
 impl Schema {
@@ -53,6 +57,23 @@ impl Schema {
     pub fn default_kind(mut self, name: impl Into<String>) -> Self {
         self.default_kind = Some(name.into());
         self
+    }
+
+    /// Add a role which a person's record may hold, such as `admin`. A schema stores only the
+    /// name: what a role allows is for the service to decide.
+    pub fn role(mut self, name: impl Into<String>) -> Self {
+        self.roles.insert(name.into());
+        self
+    }
+
+    /// Whether `name` is one of the roles.
+    pub fn has_role(&self, name: &str) -> bool {
+        self.roles.contains(name)
+    }
+
+    /// The roles, in name order.
+    pub fn roles(&self) -> impl Iterator<Item = &str> {
+        self.roles.iter().map(String::as_str)
     }
 
     /// The kind called `name`.

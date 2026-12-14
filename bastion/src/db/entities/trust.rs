@@ -99,3 +99,32 @@ pub struct ClientGrantSchemaRow {
     /// The timestamp when the schema was last set.
     pub updated_at: i64,
 }
+
+/// What one account may do in one client, and the roles it has there. Not a Toasty relation:
+/// deleting an account or a client deletes its records (see the accounts and clients
+/// repositories), and a record may be made for an account which a registration link has yet to
+/// create.
+#[derive(Debug, toasty::Model)]
+#[table = "account_grants"]
+#[key(account_id, client_id)]
+pub struct AccountGrantRow {
+    #[index]
+    pub account_id: Uuid,
+
+    #[index]
+    pub client_id: String,
+
+    /// The grants, checked against the client's schema when they were set.
+    #[column(type = text)]
+    pub grants: Json<Vec<Detail>>,
+
+    /// The names of the roles.
+    #[column(type = text)]
+    pub roles: Json<Vec<String>>,
+
+    /// The timestamp when the record was last set.
+    pub updated_at: i64,
+
+    /// Who set it, in words.
+    pub updated_by: String,
+}

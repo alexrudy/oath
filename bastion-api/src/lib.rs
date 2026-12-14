@@ -6,6 +6,7 @@
 //! Requests can be serialized and responses deserialized, so that either end can use them.
 //! With the `client` feature, [`client`] sends them.
 
+mod account_grants;
 mod accounts;
 mod api_tokens;
 #[cfg(feature = "client")]
@@ -19,6 +20,7 @@ mod self_service;
 mod tokens;
 mod trust;
 
+pub use self::account_grants::{AccountAccess, AccountGrants, AccountGrantsRecord};
 pub use self::accounts::{
     AccountInfo, AccountStatus, CreateAccountRequest, Credential, LinkResponse, PasskeyInfo,
     RegistrationLinkInfo, RegistrationRequest, RegistrationResponse, ResetAccountRequest,

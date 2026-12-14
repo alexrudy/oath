@@ -57,6 +57,7 @@ fn new_account() -> CreateAccountRequest {
         email: EMAIL.into(),
         admin: false,
         notify: false,
+        grants: Default::default(),
     }
 }
 

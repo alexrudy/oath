@@ -187,6 +187,7 @@ impl<'a> Accounts<'a> {
         }
 
         api_tokens::revoke_account(&mut tx, row.id).await?;
+        super::trust::delete_for_account(&mut tx, row.id).await?;
         // Toasty cascades this to the account's passkeys and authorizations.
         row.delete().exec(&mut tx).await?;
         tx.commit().await?;
@@ -208,6 +209,7 @@ impl<'a> Accounts<'a> {
         };
 
         api_tokens::revoke_account(&mut tx, row.id).await?;
+        super::trust::delete_for_account(&mut tx, row.id).await?;
         // Toasty cascades this to the account's passkeys and authorizations.
         row.delete().exec(&mut tx).await?;
         tx.commit().await?;

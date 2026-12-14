@@ -13,7 +13,7 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{grants_web, registrar_web};
+use super::{account_grants, grants_web, registrar_web};
 use crate::server::AppState;
 
 use super::{
@@ -54,6 +54,15 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         // described by `crate::openapi`.
         .route("/client/register", post(api::register_client))
         .routes(routes!(api::get_grants_schema, api::put_grants_schema))
+        // What people may do in each client
+        .routes(routes!(
+            account_grants::put_account_grants,
+            account_grants::delete_account_grants
+        ))
+        .routes(routes!(account_grants::list_account_grants))
+        .routes(routes!(account_grants::list_client_grants))
+        .routes(routes!(account_grants::own_grants))
+        .routes(routes!(account_grants::account_access))
         .routes(routes!(api::list_publishers, api::create_publisher))
         .routes(routes!(
             api::get_publisher,

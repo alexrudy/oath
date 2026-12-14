@@ -207,6 +207,7 @@ impl<'a> Clients<'a> {
                 .await?;
             publisher.delete().exec(&mut tx).await?;
         }
+        super::trust::delete_for_client(&mut tx, client_id).await?;
         ClientGrantSchemaRow::filter_by_client_id(client_id)
             .delete()
             .exec(&mut tx)
