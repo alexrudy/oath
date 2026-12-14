@@ -26,6 +26,7 @@ fn account(email: &str) -> AccountRow {
         email: email.to_string(),
         status: "active".to_string(),
         admin: false,
+        display_name: None,
         password: None,
         created_at: time::now(),
         passkeys: Default::default(),

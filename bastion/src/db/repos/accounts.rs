@@ -282,6 +282,9 @@ async fn create(db: &mut dyn toasty::Executor, account: &Account) -> Result<()> 
         .status(status_to_str(account.status))
         .admin(account.admin)
         .created_at(time::to_db(account.created_at));
+    if let Some(name) = &account.display_name {
+        row = row.display_name(name);
+    }
     if let Some(hash) = &account.password {
         row = row.password(hash.as_phc());
     }
@@ -314,6 +317,7 @@ async fn write(db: &mut dyn toasty::Executor, row: &AccountRow, account: &Accoun
     AccountRow::update_by_id(row.id)
         .status(status_to_str(account.status))
         .admin(account.admin)
+        .display_name(account.display_name.clone())
         .password(
             account
                 .password
@@ -407,6 +411,7 @@ fn account_from_row_ref(row: &AccountRow) -> Result<Account> {
     Ok(Account {
         id: AccountId::new(row.id),
         email: row.email.clone(),
+        display_name: row.display_name.clone(),
         passkeys,
         password,
         created_at: time::from_db(row.created_at)?,

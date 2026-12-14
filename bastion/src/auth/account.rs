@@ -3,6 +3,7 @@
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, Error, Result};
 use crate::models::AccountId;
+use crate::models::account::normalize_display_name;
 use crate::models::{Account, AccountStatus};
 use webauthn_rs::prelude::{CredentialID, Passkey};
 
@@ -164,6 +165,33 @@ impl AccountManager {
         Ok(())
     }
 
+    /// Set the display name of an account. A blank name clears it.
+    ///
+    /// Returns the name as stored, or `None` if it was cleared.
+    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
+    pub async fn set_display_name(
+        &self,
+        db: &Database,
+        account_id: AccountId,
+        name: &str,
+    ) -> Result<Option<String>> {
+        let name = normalize_display_name(name).map_err(Error::invalid_request)?;
+
+        self.modify(
+            db,
+            account_id,
+            "account not found to set a display name",
+            |account| {
+                account.display_name = name.clone();
+                Ok(())
+            },
+        )
+        .await?;
+
+        tracing::info!(%account_id, "Display name updated");
+        Ok(name)
+    }
+
     /// Disable an account (prevent authentication)
     #[tracing::instrument(skip_all, fields(account_id = %account_id))]
     pub async fn disable_account(&self, db: &Database, account_id: AccountId) -> Result<()> {
@@ -309,6 +337,56 @@ mod tests {
         assert!(
             manager
                 .load_account_by_email(&db, "nonexistent@example.com")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn test_set_display_name() {
+        let manager = AccountManager::new();
+        let db = test_database().await;
+        let account = save(&manager, &db, "name@example.com").await;
+
+        let stored = manager
+            .set_display_name(&db, account.id, "  Alex  ")
+            .await
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some("Alex"));
+        let loaded = manager.load_account(&db, account.id).await.unwrap();
+        assert_eq!(loaded.display_name.as_deref(), Some("Alex"));
+
+        // Too long, or with control characters: refused, and the name is unchanged.
+        let long = "x".repeat(101);
+        assert!(
+            manager
+                .set_display_name(&db, account.id, &long)
+                .await
+                .is_err()
+        );
+        assert!(
+            manager
+                .set_display_name(&db, account.id, "a\nb")
+                .await
+                .is_err()
+        );
+        let loaded = manager.load_account(&db, account.id).await.unwrap();
+        assert_eq!(loaded.display_name.as_deref(), Some("Alex"));
+
+        // Blank clears it.
+        assert_eq!(
+            manager
+                .set_display_name(&db, account.id, " ")
+                .await
+                .unwrap(),
+            None
+        );
+        let loaded = manager.load_account(&db, account.id).await.unwrap();
+        assert_eq!(loaded.display_name, None);
+
+        assert!(
+            manager
+                .set_display_name(&db, AccountId::generate(), "Nobody")
                 .await
                 .is_err()
         );
