@@ -1,7 +1,7 @@
 # Managing a client's trusted publishers without an administrator
 
-**Status: proposed. Steps 1 to 3 are built, through the API only: the role and the ceiling are
-not yet on the account or client pages. Steps 4 to 6 are not.** Written 2026-12-15. It continues
+**Status: proposed. Steps 1 to 5 are built, through the API only: the role and the ceiling are
+not yet on the account or client pages. Step 6's tests are written for what exists.** Written 2026-12-15. It continues
 [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md), which says only Bastion administrators change a person's
 access and that delegation can be added later without changing what is stored. This is that
 delegation, for one thing: a client's trusted publishers.
@@ -67,9 +67,15 @@ cannot change it. Bintainer's side is in its `docs/plans/BASTION_PUBLISHERS_PLAN
 3. The publisher ceiling on a client: stored, set by administrators and registrars through
    `/api/clients/{id}/publisher-ceiling`, shown in the client's details, with publishers over it
    flagged. Built for the API; the client pages do not show or edit it yet.
-4. A caller in `ClientAccess` for a user's token with the scope and the role, limited to the
-   `publishers` operation.
-5. Enforcement of the ceiling in `create_publisher` and `put_publisher` for that caller.
+4. A caller for a user's token with the scope and the role, limited to the `publishers`
+   operation. It is `PublisherAccess`, which the publisher routes take instead of `ClientAccess`:
+   it accepts whoever `ClientAccess` does, and also a manager. Every other client route keeps
+   `ClientAccess`, which never produces a manager, so a route reaches one only by asking for it.
+   A manager sees only the clients it holds the role on (any other is a `404`), may read but not
+   write the ceiling, and may write nothing on a client with no ceiling.
+5. Enforcement of the ceiling in `create_publisher` and `put_publisher` for that caller: a
+   publisher over it is a `403` saying why. Built with step 4, since a manager without it could
+   write anything.
 6. Tests: no ceiling is refused; a publisher over the ceiling is refused; a token without the
    role, or a role without the scope, is refused; a manager cannot change the ceiling or the
    schema or grant the role; a publisher's token and a client-credentials token are refused.

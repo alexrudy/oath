@@ -18,7 +18,7 @@ use oath_types::token::OAuthErrorCode;
 use oath_types::token::OAuthErrorResponse;
 use secret::Secret;
 
-use crate::auth::registrar::ClientAccess;
+use crate::auth::registrar::{ClientAccess, PublisherAccess};
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body, path_params};
@@ -613,6 +613,32 @@ pub async fn register_client_idempotent(
     ))
 }
 
+/// For a manager, refuse a publisher beyond the client's publisher ceiling. Anyone else is not
+/// held to it.
+#[allow(clippy::result_large_err)]
+fn within_publisher_ceiling(
+    access: &ClientAccess,
+    client: &OAuthClient,
+    values: &PublisherValues,
+) -> Result<(), Response> {
+    let Some(ceiling) = access.manager_ceiling(client) else {
+        return Ok(());
+    };
+    match ceiling.violation(
+        &values.issuer,
+        &values.claims,
+        &values.scopes,
+        values.lifetime.as_secs(),
+    ) {
+        Some(reason) => Err(error_message(
+            StatusCode::FORBIDDEN,
+            "access_denied",
+            format!("over this client's publisher ceiling: {reason}"),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// For a registrar, refuse publisher scopes beyond the ceiling's service scopes.
 #[allow(clippy::result_large_err)]
 fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result<(), Response> {
@@ -786,7 +812,7 @@ pub async fn patch_client(
     path = "/clients/{id}/trusted-publishers",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The publishers", body = Vec<PublisherDetail>),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -795,7 +821,7 @@ pub async fn patch_client(
 )]
 pub async fn list_publishers(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: PublisherAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
@@ -825,7 +851,7 @@ pub async fn list_publishers(
     path = "/clients/{id}/publisher-ceiling",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The ceiling", body = PublisherCeiling),
         (status = 404, description = "No such client, or it has no ceiling", body = OAuthErrorResponse),
@@ -834,7 +860,7 @@ pub async fn list_publishers(
 )]
 pub async fn get_publisher_ceiling(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: PublisherAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
@@ -998,7 +1024,7 @@ pub async fn delete_publisher_ceiling(
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = CreatePublisherRequest,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 201, description = "Created", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1009,7 +1035,7 @@ pub async fn delete_publisher_ceiling(
 )]
 pub async fn create_publisher(
     State(state): State<AppState>,
-    admin: ClientAccess,
+    admin: PublisherAccess,
     Path(client_id): Path<String>,
     body: Result<Json<CreatePublisherRequest>, JsonRejection>,
 ) -> Result<Response> {
@@ -1032,12 +1058,7 @@ pub async fn create_publisher(
         return Ok(response);
     }
 
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = PublisherValues::new(
+    let values = PublisherValues::new(
         &state.config,
         &request.issuer,
         &request.claims,
@@ -1045,6 +1066,16 @@ pub async fn create_publisher(
         Duration::from_secs(request.lifetime),
     )
     .map_err(Error::invalid_request)?;
+    if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
+        tracing::warn!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
+        return Ok(response);
+    }
+    let PublisherValues {
+        issuer,
+        claims,
+        scopes,
+        lifetime,
+    } = values;
     if let Err(response) = within_ceiling(&admin, &scopes) {
         admin
             .rejected(
@@ -1288,7 +1319,7 @@ pub async fn put_grants_schema(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The publisher", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1298,7 +1329,7 @@ pub async fn put_grants_schema(
 )]
 pub async fn get_publisher(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -1330,7 +1361,7 @@ pub async fn get_publisher(
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
     request_body = PutPublisher,
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The publisher as changed", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1340,7 +1371,7 @@ pub async fn get_publisher(
 )]
 pub async fn put_publisher(
     State(state): State<AppState>,
-    admin: ClientAccess,
+    admin: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
     body: Result<Json<PutPublisher>, JsonRejection>,
 ) -> Result<Response> {
@@ -1376,12 +1407,7 @@ pub async fn put_publisher(
         return Ok(publisher_not_found());
     }
 
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = PublisherValues::new(
+    let values = PublisherValues::new(
         &state.config,
         request
             .issuer
@@ -1392,6 +1418,16 @@ pub async fn put_publisher(
         Duration::from_secs(request.lifetime),
     )
     .map_err(Error::invalid_request)?;
+    if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
+        tracing::warn!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
+        return Ok(response);
+    }
+    let PublisherValues {
+        issuer,
+        claims,
+        scopes,
+        lifetime,
+    } = values;
 
     if let Err(response) = within_ceiling(&admin, &scopes) {
         admin
@@ -1453,7 +1489,7 @@ pub async fn put_publisher(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 204, description = "Deleted"),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1463,7 +1499,7 @@ pub async fn put_publisher(
 )]
 pub async fn delete_publisher(
     State(state): State<AppState>,
-    admin: ClientAccess,
+    admin: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -1520,7 +1556,7 @@ impl From<TrustedToken> for TrustedTokenInfo {
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1530,7 +1566,7 @@ impl From<TrustedToken> for TrustedTokenInfo {
 )]
 pub async fn publisher_activity(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -1568,7 +1604,7 @@ pub async fn publisher_activity(
     path = "/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -1578,7 +1614,7 @@ pub async fn publisher_activity(
 )]
 pub async fn get_publisher_activity(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: PublisherAccess,
     path: Result<Path<PublisherId>, PathRejection>,
 ) -> Result<Response> {
     let publisher_id = path_params(path)?;
@@ -2842,6 +2878,335 @@ mod tests {
         );
         // It is still there.
         assert_eq!(fx.publishers("app").await.len(), 1);
+    }
+
+    /// A person with the role `bastion:publishers` on `app`, and a token for them with the
+    /// scope. `app` has the ceiling `ceiling()` if `with_ceiling`.
+    async fn manager(fx: &Fixture, with_ceiling: bool) -> String {
+        fx.confidential("app").await;
+        let account = fx
+            .app
+            .seed_account("manager@example.com", "pw-12345678", false)
+            .await;
+        fx.app
+            .state
+            .db
+            .account_grants()
+            .set(
+                account.id,
+                "app",
+                &bastion_api::AccountGrants {
+                    grants: Vec::new(),
+                    roles: vec![super::super::account_grants::PUBLISHERS_ROLE.to_owned()],
+                },
+                "test",
+            )
+            .await
+            .expect("grant the role");
+        if with_ceiling {
+            let set = fx
+                .script(Method::PUT, "/api/clients/app/publisher-ceiling")
+                .await
+                .json(&ceiling())
+                .await;
+            assert_eq!(set.status_code(), StatusCode::OK, "{}", set.text());
+        }
+        fx.token(&account.id.to_string(), "app", "bastion:client:publishers")
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_manager_reads_and_manages_publishers_within_the_ceiling() {
+        let fx = Fixture::new().await;
+        let token = manager(&fx, true).await;
+        let list = "/api/clients/app/trusted-publishers";
+
+        let created = fx
+            .server
+            .post(list)
+            .authorization_bearer(&token)
+            .json(&new_publisher())
+            .await;
+        assert_eq!(
+            created.status_code(),
+            StatusCode::CREATED,
+            "{}",
+            created.text()
+        );
+        let id = created.json::<Value>()["id"].as_str().unwrap().to_owned();
+        assert_eq!(fx.publishers("app").await.len(), 1);
+
+        let listed = fx.server.get(list).authorization_bearer(&token).await;
+        assert_eq!(listed.status_code(), StatusCode::OK);
+        assert_eq!(listed.json::<Value>().as_array().unwrap().len(), 1);
+        let one = format!("{list}/{id}");
+        let got = fx.server.get(&one).authorization_bearer(&token).await;
+        assert_eq!(got.status_code(), StatusCode::OK);
+        let activity = fx
+            .server
+            .get(&format!("{one}/activity"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(activity.status_code(), StatusCode::OK);
+
+        let mut change = new_publisher();
+        change["scope"] = json!("read");
+        let changed = fx
+            .server
+            .put(&one)
+            .authorization_bearer(&token)
+            .json(&change)
+            .await;
+        assert_eq!(changed.status_code(), StatusCode::OK, "{}", changed.text());
+
+        let deleted = fx.server.delete(&one).authorization_bearer(&token).await;
+        assert_eq!(deleted.status_code(), StatusCode::NO_CONTENT);
+        assert!(fx.publishers("app").await.is_empty());
+
+        // The ceiling is readable, so that a page can show the limits.
+        let read = fx
+            .server
+            .get("/api/clients/app/publisher-ceiling")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(read.json::<Value>(), ceiling());
+    }
+
+    #[tokio::test]
+    async fn a_manager_may_not_go_beyond_the_ceiling() {
+        let fx = Fixture::new().await;
+        let token = manager(&fx, true).await;
+        let list = "/api/clients/app/trusted-publishers";
+
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut body = new_publisher();
+            change(&mut body);
+            body
+        };
+        let over = [
+            (
+                "another repository",
+                with(&|b| b["claims"] = json!([{ "key": "repository", "value": "evil/repo" }])),
+            ),
+            (
+                "no repository claim",
+                with(&|b| b["claims"] = json!([{ "key": "ref", "value": "main" }])),
+            ),
+            (
+                "a scope beyond",
+                with(&|b| b["scope"] = json!("publish admin")),
+            ),
+            ("a longer lifetime", with(&|b| b["lifetime"] = json!(601))),
+        ];
+        for (what, body) in over {
+            let response = fx
+                .server
+                .post(list)
+                .authorization_bearer(&token)
+                .json(&body)
+                .await;
+            assert_eq!(
+                response.status_code(),
+                StatusCode::FORBIDDEN,
+                "{what}: {}",
+                response.text()
+            );
+            assert!(response.text().contains("ceiling"), "{what}");
+        }
+        assert!(fx.publishers("app").await.is_empty());
+
+        // A change to an existing publisher is held to it as well.
+        fx.store_target("app").await;
+        let one = format!("{list}/{TARGET}");
+        let before = fx.target().await.expect("stored");
+        let mut change = new_publisher();
+        change["lifetime"] = json!(601);
+        let response = fx
+            .server
+            .put(&one)
+            .authorization_bearer(&token)
+            .json(&change)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            format!("{:?}", fx.target().await),
+            format!("{:?}", Some(before))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_manager_may_do_nothing_to_a_client_without_a_ceiling() {
+        let fx = Fixture::new().await;
+        let token = manager(&fx, false).await;
+        fx.store_target("app").await;
+        let list = "/api/clients/app/trusted-publishers";
+
+        // It may look.
+        let listed = fx.server.get(list).authorization_bearer(&token).await;
+        assert_eq!(listed.status_code(), StatusCode::OK);
+
+        for (method, path, body) in [
+            (Method::POST, list.to_owned(), Some(new_publisher())),
+            (
+                Method::PUT,
+                format!("{list}/{TARGET}"),
+                Some(publisher_change()),
+            ),
+            (Method::DELETE, format!("{list}/{TARGET}"), None),
+        ] {
+            let request = fx
+                .server
+                .method(method.clone(), &path)
+                .authorization_bearer(&token);
+            let response = match body {
+                Some(body) => request.json(&body).await,
+                None => request.await,
+            };
+            assert_eq!(
+                response.status_code(),
+                StatusCode::FORBIDDEN,
+                "{method} {path}: {}",
+                response.text()
+            );
+        }
+        assert_eq!(fx.publishers("app").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_manager_reaches_only_the_clients_it_holds_the_role_on() {
+        let fx = Fixture::new().await;
+        let token = manager(&fx, true).await;
+        fx.public("other").await;
+        fx.store_publisher("other").await;
+
+        let response = fx
+            .server
+            .get("/api/clients/other/trusted-publishers")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+        let response = fx
+            .server
+            .post("/api/clients/other/trusted-publishers")
+            .authorization_bearer(&token)
+            .json(&new_publisher())
+            .await;
+        assert_eq!(response.status_code(), StatusCode::NOT_FOUND);
+        assert_eq!(fx.publishers("other").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_manager_reaches_nothing_but_publishers() {
+        let fx = Fixture::new().await;
+        let token = manager(&fx, true).await;
+        let ceiling_before = fx
+            .script(Method::GET, "/api/clients/app/publisher-ceiling")
+            .await
+            .await
+            .json::<Value>();
+
+        for (method, path, body) in [
+            (Method::GET, "/api/clients", None),
+            (Method::GET, "/api/clients/app", None),
+            (
+                Method::PUT,
+                "/api/clients/app/publisher-ceiling",
+                Some(ceiling()),
+            ),
+            (Method::DELETE, "/api/clients/app/publisher-ceiling", None),
+            (Method::GET, "/api/clients/app/grants-schema", None),
+            (
+                Method::PUT,
+                "/api/clients/app/grants-schema",
+                Some(json!({ "kinds": {} })),
+            ),
+            (Method::POST, "/api/clients/app/secret", None),
+            (Method::DELETE, "/api/clients/app", None),
+            (Method::GET, "/api/registrar", None),
+            (Method::GET, "/api/accounts", None),
+        ] {
+            let request = fx
+                .server
+                .method(method.clone(), path)
+                .authorization_bearer(&token);
+            let response = match body {
+                Some(body) => request.json(&body).await,
+                None => request.await,
+            };
+            assert_eq!(
+                response.status_code(),
+                StatusCode::FORBIDDEN,
+                "{method} {path}: {}",
+                response.text()
+            );
+        }
+        let after = fx
+            .script(Method::GET, "/api/clients/app/publisher-ceiling")
+            .await
+            .await
+            .json::<Value>();
+        assert_eq!(after, ceiling_before);
+        assert!(
+            fx.app
+                .state
+                .db
+                .clients()
+                .get("app")
+                .await
+                .unwrap()
+                .is_some(),
+            "the client is still there"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_scope_and_the_role_are_each_needed() {
+        let fx = Fixture::new().await;
+        let _ = manager(&fx, true).await;
+        let list = "/api/clients/app/trusted-publishers";
+
+        // The role without the scope.
+        let account = fx
+            .app
+            .state
+            .db
+            .accounts()
+            .get_by_email("manager@example.com")
+            .await
+            .unwrap()
+            .expect("the manager");
+        let token = fx.token(&account.id.to_string(), "app", "openid").await;
+        let response = fx.server.get(list).authorization_bearer(&token).await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+        // The scope without the role.
+        let other = fx
+            .app
+            .seed_account("other@example.com", "pw-12345678", false)
+            .await;
+        let token = fx
+            .token(&other.id.to_string(), "app", "bastion:client:publishers")
+            .await;
+        let response = fx.server.get(list).authorization_bearer(&token).await;
+        assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
+
+        // A disabled account's token no longer does.
+        let token = fx
+            .token(&account.id.to_string(), "app", "bastion:client:publishers")
+            .await;
+        fx.app
+            .state
+            .account_manager
+            .disable_account(&fx.app.state.db, account.id)
+            .await
+            .expect("disable");
+        let response = fx.server.get(list).authorization_bearer(&token).await;
+        assert!(
+            response.status_code() == StatusCode::FORBIDDEN
+                || response.status_code() == StatusCode::UNAUTHORIZED,
+            "{}",
+            response.status_code()
+        );
     }
 
     #[tokio::test]

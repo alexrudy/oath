@@ -33,6 +33,10 @@ impl AppState {
                 format!("{} (API token {token})", self.account_label(*account).await),
             ),
             Caller::Local { token } => (None, format!("local token {token}")),
+            Caller::Manager { account } => (
+                Some(*account),
+                format!("{} (publisher manager)", self.account_label(*account).await),
+            ),
             Caller::Registrar {
                 name, namespace, ..
             } => (None, format!("registrar {name} (namespace {namespace})")),
