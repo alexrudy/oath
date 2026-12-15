@@ -133,6 +133,34 @@ async fn the_minted_token_is_for_the_publishers_resource() {
     assert_eq!(claims["iss"], AUDIENCE);
 }
 
+/// A client with resources must name one to get tokens for itself, but the exchange names
+/// the client in `resource`, not a resource server, so it is not held to that.
+#[tokio::test]
+async fn a_client_with_resources_is_still_exchanged_for_a_token_for_itself() {
+    use base64::Engine;
+
+    let (app, issuer) = app().await;
+    app.allow_resources("pkg", &["https://api.example.com"])
+        .await;
+    let token = issuer.token(AUDIENCE, "with-resources");
+
+    let (status, body) = exchange(&app, &Exchange::new(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let payload = body["access_token"]
+        .as_str()
+        .unwrap()
+        .split('.')
+        .nth(1)
+        .unwrap();
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap();
+    let claims: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(claims["aud"], "pkg");
+    assert_eq!(claims["client_id"], "pkg");
+}
+
 /// `audience` is optional. If given it must name the publisher's resource.
 #[tokio::test]
 async fn the_audience_parameter_is_optional_and_must_match_if_given() {

@@ -8,6 +8,11 @@
 //!   servers can be used at each of them, so Bastion refuses a repeat with `invalid_target`
 //!   and does not quietly keep one of them.
 //! * A client may only ask for the resources an administrator listed for it.
+//! * A client with a list must name one. Without a resource the `aud` is the client id, and a
+//!   client that has resources of its own should not also hold tokens that say it is the
+//!   audience. A client with no list has no resource to name, and its `aud` is its client id.
+//!   The token exchange grant (RFC 8693) is not held to this: its `resource` names a client,
+//!   not a resource server, and it never goes through [`permit`].
 //!
 //! A form with a repeated `resource` cannot be read into a struct (`serde_urlencoded` refuses
 //! a repeated key), so [`read_form`] and [`read_query`] take the parameter out first.
@@ -108,7 +113,8 @@ pub fn check_list(resources: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuse a resource the client may not ask for. Asking for none is always allowed.
+/// Refuse a resource the client may not ask for, and a request with none from a client that
+/// has a list of resources: it must say which one it wants.
 pub fn permit(client: &OAuthClient, resource: Option<&str>) -> Result<()> {
     match resource {
         Some(resource) if !client.may_request(resource) => {
@@ -120,6 +126,17 @@ pub fn permit(client: &OAuthClient, resource: Option<&str>) -> Result<()> {
             Err(OAuthError::builder(OAuthErrorCode::InvalidTarget)
                 .client_id(&client.client_id)
                 .context("the client may not ask for this resource")
+                .build()
+                .into())
+        }
+        None if !client.resources.is_empty() => {
+            tracing::warn!(
+                client_id = %client.client_id,
+                "Client with registered resources asked for none"
+            );
+            Err(OAuthError::builder(OAuthErrorCode::InvalidTarget)
+                .client_id(&client.client_id)
+                .context("the client must name the resource the token is for")
                 .build()
                 .into())
         }
@@ -231,10 +248,16 @@ mod tests {
     #[test]
     fn a_client_asks_only_for_its_resources() {
         let client = client(&["https://a.example"]);
-        assert!(permit(&client, None).is_ok());
         assert!(permit(&client, Some("https://a.example")).is_ok());
         let error = permit(&client, Some("https://b.example")).unwrap_err();
         assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidTarget);
+    }
+
+    #[test]
+    fn a_client_with_resources_must_name_one() {
+        let error = permit(&client(&["https://a.example"]), None).unwrap_err();
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidTarget);
+        assert!(permit(&client(&[]), None).is_ok());
     }
 
     #[test]
@@ -242,7 +265,10 @@ mod tests {
         let client = client(&["https://a.example", "https://b.example"]);
         let agreed = |granted, requested| agree(&client, granted, requested);
 
-        assert_eq!(agreed(None, None).unwrap(), None);
+        assert_eq!(
+            agreed(None, None).unwrap_err().oauth_error_code(),
+            OAuthErrorCode::InvalidTarget
+        );
         assert_eq!(
             agreed(Some("https://a.example"), None).unwrap().as_deref(),
             Some("https://a.example")
