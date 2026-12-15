@@ -20,7 +20,7 @@ pub enum Decision {
 #[derive(Debug, Clone)]
 pub enum Decided {
     /// The answer is recorded. Holds the request as it was asked.
-    Recorded(DeviceGrant),
+    Recorded(Box<DeviceGrant>),
 
     /// No request has this user code.
     Unknown,
@@ -55,7 +55,7 @@ pub enum Polled {
 
     /// The person allowed the device. The request is spent: this is the only time the
     /// device gets it.
-    Approved(DeviceGrant),
+    Approved(Box<DeviceGrant>),
 }
 
 /// Device authorization requests: a device asks, a person answers elsewhere, and the
@@ -93,6 +93,7 @@ impl<'a> DeviceGrants<'a> {
             .user_code(grant.user_code.reveal())
             .client_id(&grant.client_id)
             .scope(grant.scope.clone().map(|s| s.to_string()))
+            .resource(grant.resource.clone())
             .status(status_name(grant.status))
             .account_id(account_of(grant.status))
             .created_at(time::to_db(grant.created_at))
@@ -154,7 +155,7 @@ impl<'a> DeviceGrants<'a> {
             .exec(&mut tx)
             .await?;
         tx.commit().await?;
-        Ok(Decided::Recorded(grant))
+        Ok(Decided::Recorded(Box::new(grant)))
     }
 
     /// A device polls with the hash of its device code.
@@ -225,7 +226,7 @@ impl<'a> DeviceGrants<'a> {
             DeviceStatus::Approved(_) => {
                 row.delete().exec(&mut tx).await?;
                 tx.commit().await?;
-                Ok(Polled::Approved(grant))
+                Ok(Polled::Approved(Box::new(grant)))
             }
         }
     }
@@ -287,6 +288,7 @@ fn from_row(row: &DeviceGrantRow) -> Result<DeviceGrant> {
                     .map_err(|e| Error::internal(format!("invalid scope set {s:?} stored: {e}")))
             })
             .transpose()?,
+        resource: row.resource.clone(),
         status,
         created_at: time::from_db(row.created_at)?,
         expires_at: time::from_db(row.expires_at)?,

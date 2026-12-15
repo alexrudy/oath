@@ -72,6 +72,9 @@ pub struct DeviceAuthorizationRequest {
     /// The scope the device asks for.
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub scope: Option<ScopeSet>,
+
+    /// The resource server the tokens are for (RFC 8707). A client may name only one.
+    pub resource: Option<String>,
 }
 
 /// Response from the device authorization endpoint (RFC 8628 §3.2).

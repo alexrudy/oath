@@ -49,6 +49,12 @@ pub struct RegisterClientRequest {
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: ScopeSet,
 
+    /// The resource servers (RFC 8707) the client may ask for tokens for: absolute URIs with
+    /// no fragment. Empty, the default, means it may ask for none, and its tokens are for
+    /// itself. Only an administrator sets this, not a registrar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+
     /// What the client may do besides the authorization code flow: `bastion:admin:device`
     /// lets it issue device codes (RFC 8628). Empty, the default, means nothing. Unlike
     /// `service_scopes` it is for public clients too, and no token ever holds it.
@@ -97,6 +103,12 @@ pub struct PutClientRequest {
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: ScopeSet,
 
+    /// The resource servers (RFC 8707) the client may ask for tokens for: absolute URIs with
+    /// no fragment. Empty, the default, means it may ask for none, and its tokens are for
+    /// itself. Only an administrator sets this, not a registrar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+
     /// What the client may do besides the authorization code flow: `bastion:admin:device`
     /// lets it issue device codes (RFC 8628). Empty, the default, means nothing. Unlike
     /// `service_scopes` it is for public clients too, and no token ever holds it.
@@ -121,6 +133,11 @@ pub struct PatchClientRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: Option<ScopeSet>,
+
+    /// Replaces the resource servers (RFC 8707) it may ask for tokens for. Only an
+    /// administrator may, not a registrar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<String>>,
 
     /// Replaces what it may do besides the authorization code flow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +213,10 @@ pub struct ClientDetails {
     #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub service_scopes: ScopeSet,
+
+    /// The resource servers (RFC 8707) the client may ask for tokens for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
 
     /// What the client may do besides the authorization code flow.
     #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]

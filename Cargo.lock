@@ -526,6 +526,7 @@ dependencies = [
  "oath-jwks",
  "oath-pkce",
  "oath-redirect",
+ "oath-resource",
  "oath-testing",
  "oath-tls",
  "oath-tracing",

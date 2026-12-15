@@ -123,8 +123,9 @@ pub struct AuthenticatedActor {
     /// What the token permits. Check it with [`AuthenticatedActor::require_scope`].
     pub scope: ScopeSet,
 
-    /// The token's audience: the OAuth client it was issued to, or for a
-    /// publisher the client it was minted for. An API token's is
+    /// The token's audience: the resource it was issued for (RFC 8707), if the client asked
+    /// for one, and otherwise the OAuth client it was issued to, or for a publisher the
+    /// client it was minted for. An API token's is
     /// [`API_TOKEN_AUDIENCE`].
     pub audience: String,
 
@@ -410,6 +411,13 @@ pub async fn actor(
     // A refresh token only gets new tokens; it does not authenticate requests.
     if !claims.is_access_token() {
         tracing::debug!(jti = %claims.jti, "Bearer token is not an access token");
+        return Err(Error::unauthorized());
+    }
+
+    // A token for another resource server is that server's, and is good here only if it
+    // names Bastion (RFC 8707). Otherwise whoever receives it there could use it here.
+    if claims.is_for_resource() && claims.aud != state.token_manager.issuer() {
+        tracing::debug!(jti = %claims.jti, aud = %claims.aud, "Bearer token is for another resource");
         return Err(Error::unauthorized());
     }
 

@@ -25,6 +25,7 @@ mod oidc;
 mod people_grants_web;
 mod registrars;
 mod registrars_web;
+mod resources;
 mod serve;
 mod tailscale;
 mod tailscale_session;

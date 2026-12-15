@@ -287,6 +287,8 @@ pub struct AuthorizeView<'a> {
     pub redirect_uri: &'a str,
     pub state: Option<&'a str>,
     pub scope: Option<&'a ScopeSet>,
+    /// The resource server the tokens are for, if the client named one.
+    pub resource: Option<&'a str>,
     pub scopes: Vec<ScopeInfo>,
     pub nonce: Option<&'a str>,
     pub code_challenge: Option<&'a str>,
@@ -304,6 +306,8 @@ pub struct DeviceRequestInfo {
     /// The code, as the device shows it
     pub user_code: Secret,
     pub client_name: String,
+    /// The resource server the tokens are for, if the device named one.
+    pub resource: Option<String>,
     pub scopes: Vec<ScopeInfo>,
 }
 
@@ -373,6 +377,8 @@ pub struct ClientFields {
     pub name: String,
     pub domains: Vec<String>,
     pub service_scopes: Vec<String>,
+    /// The resource servers the client may ask for tokens for.
+    pub resources: Vec<String>,
     /// Whether the client may issue device codes.
     pub device: bool,
 }
@@ -383,6 +389,7 @@ impl From<&OAuthClient> for ClientFields {
             name: client.name.clone(),
             domains: client.domains.clone(),
             service_scopes: client.service_scopes.to_vec_string(),
+            resources: client.resources.clone(),
             device: client.may_use_device_flow(),
         }
     }
@@ -606,6 +613,7 @@ pub struct RegistrarFields {
     pub delete: bool,
     pub service_scopes: Vec<String>,
     pub device: bool,
+    pub resources: Vec<String>,
     pub redirect_hosts: Vec<String>,
     pub confidential: bool,
     pub public: bool,
@@ -623,6 +631,7 @@ impl Default for RegistrarFields {
             delete: false,
             service_scopes: Vec::new(),
             device: false,
+            resources: Vec::new(),
             redirect_hosts: Vec::new(),
             confidential: true,
             public: false,
@@ -660,6 +669,7 @@ pub struct RegistrarView<'a> {
     pub registrar: RegistrarSummary,
     pub ceiling_service_scopes: String,
     pub ceiling_capabilities: String,
+    pub ceiling_resources: String,
     pub ceiling_redirect_hosts: String,
     pub ceiling_kinds: String,
     pub credentials: Vec<CredentialRow>,

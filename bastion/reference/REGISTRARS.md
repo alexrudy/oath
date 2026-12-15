@@ -168,6 +168,7 @@ Every create and every change is checked against the registrar's ceiling:
 |---|---|
 | `service_scopes` | The scopes a client may get for itself with the client credentials grant. Each must be in the ceiling. |
 | `capabilities` | What a client may do besides the authorization code flow. `bastion:admin:device` must be in the ceiling for a client to have it. |
+| `resources` | The resource servers (RFC 8707) a client may ask for tokens for, as exact absolute URIs: not by prefix or by host. Each of a client's `resources` must be in the ceiling. |
 | `redirect_hosts` | The hosts a client's redirect URIs may have. Exact hosts, or `*.example.com` for any host below one. |
 | `confidential` / `public` | Which kinds of client it may make. |
 

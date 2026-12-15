@@ -98,7 +98,8 @@ The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
 
 Request parameters: `response_type=code`, `client_id`, `redirect_uri` (must match the client's
-registered domain), `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`.
+registered domain), `scope`, `resource` (see [Resource indicators](#resource-indicators)), `state`,
+`nonce`, `code_challenge`, `code_challenge_method`.
 
 Success redirects to `redirect_uri?code=...&state=...`. Errors that are safe to redirect carry
 `error` and `error_description`. An invalid `client_id` or `redirect_uri` is shown to the user and
@@ -107,13 +108,15 @@ never redirected to.
 A request for a reserved scope ([SCOPES.md](SCOPES.md)) is refused: `GET /authorize` shows an
 error page. **Proposed**: it redirects with `invalid_scope` instead.
 
+A `resource` the client may not ask for, or more than one, redirects with `invalid_target`.
+
 ### Device authorization
 
 RFC 8628, for a device which cannot take a browser: a command line tool, a television.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/oauth/device_authorization` | Exists | Client (confidential), or none (public) | Form-encoded: `client_id` (unless HTTP Basic carries it), `client_secret`, `scope`. A confidential client sends HTTP Basic and no body at all if it asks for no scope |
+| `POST /api/oauth/device_authorization` | Exists | Client (confidential), or none (public) | Form-encoded: `client_id` (unless HTTP Basic carries it), `client_secret`, `scope`, `resource`. A confidential client sends HTTP Basic and no body at all if it asks for no scope |
 | `GET /device` | Exists | Session | Asks for the code, or with `?user_code=` shows who is asking and for what |
 | `POST /device` | Exists | Session, CSRF | `user_code` and `action=allow` or `deny` |
 
@@ -174,8 +177,11 @@ Grants:
 | `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified |
 | `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
-| `client_credentials` | Not supported | Answers `unsupported_grant_type` |
+| `client_credentials` | Exists | For a confidential client with `service_scopes`. An access token for the client itself, or for a `resource`, and no refresh token |
 | `urn:ietf:params:oauth:grant-type:device_code` | Exists | Access token, refresh token, and an ID token if `openid` was granted (it has no `nonce`). See [Device authorization](#device-authorization). The grant is named by its URN alone |
+
+A request may carry `resource` with any grant except token exchange, which names a client with it
+(see [Resource indicators](#resource-indicators)).
 
 Response (`200`):
 
@@ -189,6 +195,36 @@ Response (`200`):
   "scope": "openid email"
 }
 ```
+
+### Resource indicators
+
+RFC 8707. A client says which resource server a token is for with `resource`, an absolute URI with
+no fragment, and the access token's `aud` is that resource. Without it `aud` is the client, as it has
+always been. Either way the token's `client_id` claim (RFC 9068) names the client it was issued to,
+and a token issued before that claim existed is read as if `client_id` were its `aud`.
+
+* **One resource per request.** The parameter may repeat in RFC 8707, but a token for several
+  servers can be used at each of them, so a request which names more than one is `invalid_target`.
+* **Only the client's own list.** A client may ask for the resources an administrator listed for it
+  (`resources` of a client: see [Clients](#clients)), and for none if the list is empty. Anything
+  else, and anything which is not an absolute URI with no fragment, is `invalid_target`.
+* **Where it can be asked.** `GET /authorize` (the code is given for that resource), the device
+  authorization endpoint, and the token endpoint for the `authorization_code`, `refresh_token`,
+  `client_credentials` and device code grants. A token request may repeat the resource its code,
+  device code or refresh token was given for, or name one if none was, and may not change it.
+  The list is checked again at the token endpoint, so a resource taken off it stops working at once.
+* **Refresh tokens stay the client's.** A refresh token's `aud` is the client, and it carries a
+  `resource` claim so that its access tokens go to the same place. An ID token is always for the client.
+* **Bastion's own API.** A token for another resource is not accepted by Bastion, since whoever
+  receives it there could use it here. A client which wants a token for Bastion lists Bastion's issuer
+  as a resource.
+* **Introspection and revocation** are for the client the token was issued to, as before, whatever its
+  audience. The response's `aud` is the resource and `client_id` is the client.
+* **Token exchange** is not affected: `resource` still names the client whose publisher vouches for
+  the caller (see [Trusted publishing](#trusted-publishing-machine-to-machine)).
+
+A service which accepts such tokens lists its resource as an audience of the issuer in
+`oath-resource`.
 
 ### Token management and user info
 
@@ -309,12 +345,19 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 | `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` | List: id, name, `created_at`, and `namespace`, `created_by_registrar` and `disabled_at` where they apply. A registrar prunes only the clients with `created_by_registrar` |
-| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), and its trusted publishers. Never the secret |
+| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), and its trusted publishers. Never the secret |
 | `GET /api/registrar` | Exists | a registrar's credential | What the calling registrar is: `name`, `namespaces` (`["*"]` for any), `operations`, `ceiling`, `expires_at` of the registrar and `credential_expires_at` of the credential in use. `403` for any other caller |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
 
-| `PATCH /api/clients/{id}` | Exists | `bastion:admin:clients`, or a registrar | Changes only the fields the body names: `name`, `domains`, `service_scopes`, `capabilities`. Naming the other `confidential` is `409`: a client's type never changes |
+| `PATCH /api/clients/{id}` | Exists | `bastion:admin:clients`, or a registrar | Changes only the fields the body names: `name`, `domains`, `service_scopes`, `resources`, `capabilities`. Naming the other `confidential` is `409`: a client's type never changes |
+
+`resources` is the list of resource servers (RFC 8707) the client may ask for tokens for, each an
+absolute URI with no fragment and none twice (`400` otherwise). It is in `POST /api/clients`,
+`PUT /api/clients/{id}` and `PATCH /api/clients/{id}`, on the client's page and registration page,
+and set with `bastion clients register --resource <uri>` or `bastion clients resources <id> [uri...]`.
+An administrator may set any. A registrar may set only those in its ceiling's `resources` (exact
+URIs), and a write over it is `403` like any other. A dynamically registered client never has any. Removing one stops it working at once, for new tokens and refreshes.
 
 #### Registrars
 
@@ -335,7 +378,7 @@ Bastion-Namespace: bintainer
 - It sees and changes only the clients of its namespace. A client it cannot see, one an
   administrator made, and one that does not exist are all the same `404`. A `PUT` of an id an
   administrator used first is `409`.
-- A write over its **ceiling** (service scopes, capabilities, redirect hosts, confidential or public)
+- A write over its **ceiling** (service scopes, capabilities, resources, redirect hosts, confidential or public)
   is `403` and is audited. The ceiling is checked on a write, not kept: lowering it revokes nothing.
 - Its **operations** are `register` (always: create, change and read), `rotate_secret`, `publishers`
   and `delete`. A route it may not use is `403`.

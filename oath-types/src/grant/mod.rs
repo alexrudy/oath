@@ -326,6 +326,10 @@ pub struct AuthorizationRequest {
     /// Requested scopes (space-delimited)
     pub scope: Option<ScopeSet>,
 
+    /// The resource server the tokens are for (RFC 8707)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+
     /// OIDC nonce, echoed into the issued ID token
     pub nonce: Option<String>,
 
@@ -507,6 +511,7 @@ mod tests {
     #[test]
     fn test_authorization_request_validation() {
         let valid_req = AuthorizationRequest {
+            resource: None,
             client_id: "my-app".to_string(),
             redirect_uri: "https://app.example.com/callback".to_string(),
             response_type: "code".to_string(),
@@ -537,6 +542,7 @@ mod tests {
     #[test]
     fn test_build_response_url() {
         let req = AuthorizationRequest {
+            resource: None,
             client_id: "my-app".to_string(),
             redirect_uri: "https://app.example.com/callback".to_string(),
             response_type: "code".to_string(),
@@ -555,6 +561,7 @@ mod tests {
     #[test]
     fn test_build_error_url() {
         let req = AuthorizationRequest {
+            resource: None,
             client_id: "my-app".to_string(),
             redirect_uri: "https://app.example.com/callback".to_string(),
             response_type: "code".to_string(),
@@ -616,6 +623,7 @@ mod tests {
 
     fn request(redirect_uri: &str, state: Option<&str>) -> AuthorizationRequest {
         AuthorizationRequest {
+            resource: None,
             client_id: "my-app".into(),
             redirect_uri: redirect_uri.into(),
             response_type: "code".into(),

@@ -17,6 +17,9 @@ pub struct AuthorizationGrantRow {
 
     pub scope: Option<String>,
 
+    /// The resource (RFC 8707) the authorization request asked for, if it did.
+    pub resource: Option<String>,
+
     pub nonce: Option<String>,
 
     pub code_challenge: Option<String>,

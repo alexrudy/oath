@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Form;
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{OriginalUri, Path, Query, State};
 use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
@@ -109,6 +109,7 @@ pub struct RegisterClientForm {
     confidential: bool,
     device: bool,
     service_scopes: ScopeSet,
+    resources: Vec<String>,
     csrf: Option<String>,
 }
 
@@ -120,11 +121,13 @@ impl RegisterClientForm {
         let mut confidential = false;
         let mut device = false;
         let mut service_scopes = Vec::new();
+        let mut resources = Vec::new();
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
             match key.as_str() {
                 "client_id" => client_id = Some(value),
+                "resource" => resources.push(value.trim().to_string()),
                 "domain" => domains.push(value.trim().to_string()),
                 "name" => name = Some(value),
                 "confidential" => {
@@ -141,6 +144,7 @@ impl RegisterClientForm {
         }
         // A row left blank is dropped, not refused.
         domains.retain(|domain| !domain.is_empty());
+        resources.retain(|resource| !resource.is_empty());
 
         Ok(Self {
             client_id: client_id.ok_or_else(|| missing_value("client_id"))?,
@@ -149,6 +153,7 @@ impl RegisterClientForm {
             confidential,
             device,
             service_scopes: parse_scopes(&service_scopes)?,
+            resources,
             csrf,
         })
     }
@@ -179,6 +184,7 @@ impl From<RegisterClientForm> for RegisterClientRequest {
             name: form.name,
             confidential: form.confidential,
             service_scopes: form.service_scopes,
+            resources: form.resources,
             capabilities: if form.device {
                 [Scope::BASTION_DEVICE].into_iter().collect()
             } else {
@@ -214,6 +220,7 @@ pub async fn register_client_form(
             ClientScopes {
                 service: req.service_scopes,
                 capabilities: req.capabilities,
+                resources: req.resources,
             },
         )
         .await?;
@@ -361,12 +368,14 @@ impl ClientSettingsForm {
         let mut name = None;
         let mut domains = Vec::new();
         let mut service_scopes = Vec::new();
+        let mut resources = Vec::new();
         let mut device = false;
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
             match key.as_str() {
                 "name" => name = Some(value),
+                "resource" => resources.push(value.trim().to_string()),
                 "domain" => domains.push(value.trim().to_string()),
                 "service_scope" => service_scopes.push(value),
                 // A checkbox sends `on` when checked and nothing when not.
@@ -376,12 +385,14 @@ impl ClientSettingsForm {
             }
         }
         domains.retain(|domain| !domain.is_empty());
+        resources.retain(|resource| !resource.is_empty());
 
         Ok(Self {
             fields: ClientFields {
                 name: name.ok_or_else(|| missing_value("name"))?,
                 domains,
                 service_scopes,
+                resources,
                 device,
             },
             csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
@@ -416,6 +427,7 @@ pub async fn client_form(
                     &form.fields.domains,
                     &form.fields.name,
                     scopes,
+                    &form.fields.resources,
                 )
                 .await
         }
@@ -960,8 +972,20 @@ pub async fn authorize_page(
     State(state): State<AppState>,
     user: AuthenticatedUser,
     csrf: CsrfToken,
-    Query(params): Query<AuthorizationRequest>,
+    OriginalUri(uri): OriginalUri,
 ) -> Result<Response> {
+    // The resource may repeat (RFC 8707), which a struct cannot read.
+    let Ok((mut params, resources)) =
+        crate::oauth::resource::read_query::<AuthorizationRequest>(uri.query())
+    else {
+        let html = state.templates.view(&ErrorView {
+            error: "Invalid Request".into(),
+            error_description: Some("The request could not be read".into()),
+            user: Some(&user),
+        })?;
+        return Ok((StatusCode::BAD_REQUEST, html).into_response());
+    };
+
     // Validate the request
     if let Err(e) = params.validate() {
         tracing::debug!(error = %e, "Invalid authorization request");
@@ -994,6 +1018,29 @@ pub async fn authorize_page(
         return Ok(Redirect::to(&error_url).into_response());
     }
 
+    // A resource the client may not ask for goes back to it, as a scope it may not ask for does.
+    let resource = match crate::oauth::resource::only(resources) {
+        Ok(resource) => match state
+            .oauth_manager
+            .client(&state.db, &params.client_id)
+            .await
+        {
+            Ok(client) => {
+                crate::oauth::resource::permit(&client, resource.as_deref()).map(|()| resource)
+            }
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    };
+    match resource {
+        Ok(resource) => params.resource = resource,
+        Err(error) => {
+            tracing::debug!(%error, client_id = %params.client_id, "Refused resource");
+            let error_url = params.build_error_url(&OAuthErrorCode::InvalidTarget, None);
+            return Ok(Redirect::to(&error_url).into_response());
+        }
+    }
+
     // Check if everything asked for is already approved
     let is_authorized = state
         .oauth_manager
@@ -1017,6 +1064,7 @@ pub async fn authorize_page(
                     .map_err(|_| Error::invalid_request("redirect uri is not a uri"))?,
                 GrantParameters {
                     scope: params.scope.clone(),
+                    resource: params.resource.clone(),
                     nonce: params.nonce.clone(),
                     code_challenge: params.code_challenge.clone(),
                     code_challenge_method: params.code_challenge_method.clone(),
@@ -1045,6 +1093,7 @@ pub async fn authorize_page(
         redirect_uri: &params.redirect_uri,
         state: params.state.as_deref(),
         scope: params.scope.as_ref(),
+        resource: params.resource.as_deref(),
         scopes: params
             .scope
             .as_ref()
@@ -1074,6 +1123,8 @@ pub struct AuthorizeForm {
     #[serde(default)]
     scope: Option<ScopeSet>,
     #[serde(default)]
+    resource: Option<String>,
+    #[serde(default)]
     nonce: Option<String>,
     #[serde(default)]
     code_challenge: Option<String>,
@@ -1091,6 +1142,7 @@ impl From<AuthorizeForm> for AuthorizationRequest {
             state: form.state,
             response_type: "code".to_string(),
             scope: form.scope,
+            resource: form.resource,
             nonce: form.nonce,
             code_challenge: form.code_challenge,
             code_challenge_method: form.code_challenge_method,
@@ -1136,6 +1188,7 @@ pub async fn authorize_post(
                             .map_err(|_| Error::invalid_request("redirect uri is not a uri"))?,
                         GrantParameters {
                             scope: authorize.scope.clone(),
+                            resource: authorize.resource.clone(),
                             nonce: authorize.nonce.clone(),
                             code_challenge: authorize.code_challenge.clone(),
                             code_challenge_method: authorize.code_challenge_method.clone(),
@@ -1213,6 +1266,7 @@ pub async fn device_page(
                 request: Some(DeviceRequestInfo {
                     user_code: display_user_code(&request.user_code).into(),
                     client_name: request.client.name,
+                    resource: request.resource,
                     scopes: request
                         .scope
                         .iter()
