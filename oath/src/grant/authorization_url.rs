@@ -21,6 +21,7 @@ use oath_types::{Scope, ScopeSet};
 pub struct AuthorizationUrl<'a> {
     endpoint: &'a TokenEndpoint,
     scopes: ScopeSet,
+    resources: Vec<String>,
     state: Option<StateToken>,
     nonce: NonceChoice,
     verifier: Option<PkceVerifier>,
@@ -48,6 +49,7 @@ impl<'a> AuthorizationUrl<'a> {
         Self {
             endpoint,
             scopes: ScopeSet::new(),
+            resources: Vec::new(),
             state: None,
             nonce: NonceChoice::Auto,
             verifier: None,
@@ -66,6 +68,16 @@ impl<'a> AuthorizationUrl<'a> {
     /// Set the full scope list, replacing any previously-appended scopes.
     pub fn scopes(mut self, scopes: ScopeSet) -> Self {
         self.scopes = scopes;
+        self
+    }
+
+    /// Ask for tokens for `resource` (RFC 8707 section 2): an absolute URI with no fragment.
+    ///
+    /// May be called more than once to name several resources; a server may accept only one.
+    /// The token request that redeems the code should name the same resources, so pass them
+    /// to [`AuthorizationCodeRequest::resource`](oath_types::grant::AuthorizationCodeRequest::resource).
+    pub fn resource(mut self, resource: impl Into<String>) -> Self {
+        self.resources.push(resource.into());
         self
     }
 
@@ -154,6 +166,9 @@ impl<'a> AuthorizationUrl<'a> {
         params.push(("client_id", self.endpoint.client_id().to_owned()));
         if !self.scopes.is_empty() {
             params.push(("scope", self.scopes.to_string()));
+        }
+        for resource in &self.resources {
+            params.push(("resource", resource.clone()));
         }
 
         let redirect_uri = self
@@ -248,6 +263,32 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn resources_are_sent_one_field_each() {
+        let endpoint = endpoint();
+        let (url, _pending) = AuthorizationUrl::new(&endpoint)
+            .resource("https://api.example.com/")
+            .resource("https://files.example.com/")
+            .begin()
+            .unwrap();
+        let query = url.query().unwrap();
+        assert!(
+            query.contains("resource=https%3A%2F%2Fapi.example.com%2F"),
+            "{query}"
+        );
+        assert!(
+            query.contains("resource=https%3A%2F%2Ffiles.example.com%2F"),
+            "{query}"
+        );
+    }
+
+    #[test]
+    fn no_resource_by_default() {
+        let endpoint = endpoint();
+        let (url, _pending) = AuthorizationUrl::new(&endpoint).begin().unwrap();
+        assert!(!url.query().unwrap().contains("resource="));
     }
 
     #[test]

@@ -51,6 +51,25 @@ mod tests {
     }
 
     #[test]
+    fn resources_are_sent_on_each_grant() {
+        let uri = "https%3A%2F%2Fapi.example.com%2F";
+        let resource = "https://api.example.com/";
+        assert_eq!(
+            fields_for(ClientCredentialsRequest::new().resource(resource), None),
+            format!("grant_type=client_credentials&resource={uri}")
+        );
+        assert_eq!(
+            fields_for(AuthorizationCodeRequest::new("c").resource(resource), None),
+            format!("grant_type=authorization_code&code=c&resource={uri}")
+        );
+        let refresh_token = Secret::from("rtok");
+        assert_eq!(
+            fields_for(RefreshRequest::new(refresh_token).resource(resource), None),
+            format!("grant_type=refresh_token&refresh_token=rtok&resource={uri}")
+        );
+    }
+
+    #[test]
     fn authorization_code_minimal() {
         let body = fields_for(AuthorizationCodeRequest::new("the-code"), None);
         assert_eq!(body, "grant_type=authorization_code&code=the-code");

@@ -23,6 +23,10 @@ pub struct AuthorizationCodeRequest {
     /// The redirect URI used to verify the code challenge.
     pub redirect_uri: Option<Uri>,
 
+    /// The resource servers the tokens are for (RFC 8707). Each is sent as its own
+    /// `resource` field; a server may accept only one.
+    pub resources: Vec<String>,
+
     /// Client credentials for the authorization code request.
     pub client_credentials: Option<ClientCredentials>,
 }
@@ -34,6 +38,7 @@ impl AuthorizationCodeRequest {
             code: code.into().into(),
             code_verifier: None,
             redirect_uri: None,
+            resources: Vec::new(),
             client_credentials: None,
         }
     }
@@ -57,6 +62,14 @@ impl AuthorizationCodeRequest {
         self.code_verifier = Some(verifier);
         self
     }
+
+    /// Ask for tokens for `resource` (RFC 8707): an absolute URI with no fragment.
+    ///
+    /// May be called more than once; a server may accept only one resource.
+    pub fn resource(mut self, resource: impl Into<String>) -> Self {
+        self.resources.push(resource.into());
+        self
+    }
 }
 
 impl IntoFields for AuthorizationCodeRequest {
@@ -66,6 +79,10 @@ impl IntoFields for AuthorizationCodeRequest {
         fields.push(("code", self.code.revealed().to_owned()));
         if let Some(verifier) = self.code_verifier {
             fields.push(("code_verifier", verifier.revealed().to_owned()));
+        }
+
+        for resource in self.resources {
+            fields.push(("resource", resource));
         }
 
         if let Some(credentials) = self.client_credentials {

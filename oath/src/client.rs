@@ -67,6 +67,8 @@ pub enum RefreshStrategy {
     ClientCredentials {
         /// Optional scope set to request on each refresh.
         scope: Option<ScopeSet>,
+        /// The resource servers (RFC 8707) to ask for tokens for on each refresh.
+        resources: Vec<String>,
     },
     /// Exchange a stored refresh token. The token may rotate on each
     /// refresh (RFC 6749 §6); when the server issues a new one, the
@@ -76,26 +78,36 @@ pub enum RefreshStrategy {
         refresh_token: RefreshToken,
         /// Optional scope set to narrow on refresh.
         scope: Option<ScopeSet>,
+        /// The resource servers (RFC 8707) to narrow to on refresh. Empty keeps the
+        /// resource the refresh token was issued for.
+        resources: Vec<String>,
     },
 }
 
 impl RefreshStrategy {
     fn to_request(&self) -> GrantRequest {
         match self {
-            Self::ClientCredentials { scope } => {
+            Self::ClientCredentials { scope, resources } => {
                 let mut r = ClientCredentialsRequest::new();
                 if let Some(s) = scope {
                     r = r.scope(s.clone());
+                }
+                for resource in resources {
+                    r = r.resource(resource.clone());
                 }
                 GrantRequest::from(r)
             }
             Self::RefreshToken {
                 refresh_token,
                 scope,
+                resources,
             } => {
                 let mut r = RefreshRequest::new(refresh_token.clone().into());
                 if let Some(s) = scope {
                     r = r.scope(s.clone());
+                }
+                for resource in resources {
+                    r = r.resource(resource.clone());
                 }
                 GrantRequest::from(r)
             }
@@ -116,6 +128,7 @@ impl RefreshStrategy {
         let strategy = RefreshStrategy::RefreshToken {
             refresh_token: token_set.refresh_token.ok_or(Error::NoRefreshToken)?,
             scope: None,
+            resources: Vec::new(),
         };
         Ok((auth, strategy))
     }
@@ -166,6 +179,7 @@ impl OAuth2Client {
             RefreshStrategy::RefreshToken {
                 refresh_token,
                 scope,
+                resources: Vec::new(),
             },
         ))
     }
@@ -178,10 +192,14 @@ impl OAuth2Client {
         endpoint: TokenEndpoint,
         api_base: Uri,
         scope: Option<ScopeSet>,
+        resources: Vec<String>,
     ) -> Result<Self, Error> {
         let mut request = ClientCredentialsRequest::new();
         if let Some(s) = &scope {
             request = request.scope(s.clone());
+        }
+        for resource in &resources {
+            request = request.resource(resource.clone());
         }
         let response = endpoint.exchange(request).await?;
         let tokens = TokenSet::from_response(response, CLOCK_DRIFT_OFFSET);
@@ -189,7 +207,7 @@ impl OAuth2Client {
         Ok(Self::new(
             endpoint,
             api,
-            RefreshStrategy::ClientCredentials { scope },
+            RefreshStrategy::ClientCredentials { scope, resources },
         ))
     }
 
