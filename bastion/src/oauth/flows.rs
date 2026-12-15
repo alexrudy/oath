@@ -61,6 +61,9 @@ pub struct ClientScopes {
 
     /// The resource servers the client may ask for tokens for (RFC 8707)
     pub resources: Vec<String>,
+
+    /// Exact redirect URIs. Empty means any URI on the client's domains.
+    pub redirect_uris: Vec<String>,
 }
 
 /// Who a client made by a registrar belongs to.
@@ -431,9 +434,11 @@ impl OAuth2Manager {
             service: service_scopes,
             capabilities,
             resources,
+            redirect_uris,
         } = scopes;
         check_resources(&resources)?;
         let redirect_domains = clean_domains(redirect_domains)?;
+        let redirect_uris = clean_redirect_uris(&redirect_uris)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
             tracing::warn!(
@@ -473,6 +478,7 @@ impl OAuth2Manager {
         client.service_scopes = service_scopes;
         client.capabilities = capabilities;
         client.resources = resources;
+        client.redirect_uris = redirect_uris;
         if let Some(owner) = owner {
             client.namespace = owner.namespace.clone();
             client.registrar = Some(owner.registrar);
@@ -550,6 +556,7 @@ impl OAuth2Manager {
             && existing.service_scopes == client.service_scopes
             && existing.capabilities == client.capabilities
             && same_domains(&existing.resources, &client.resources)
+            && same_domains(&existing.redirect_uris, &client.redirect_uris)
             && existing.namespace == client.namespace
         {
             Ok(UpsertClient::Exists)
@@ -759,6 +766,7 @@ impl OAuth2Manager {
         client_id: &str,
         name: Option<&str>,
         domains: Option<&[String]>,
+        redirect_uris: Option<&[String]>,
         service_scopes: Option<ScopeSet>,
         capabilities: Option<ScopeSet>,
         resources: Option<&[String]>,
@@ -791,6 +799,7 @@ impl OAuth2Manager {
         if let Some(resources) = resources {
             check_resources(resources)?;
         }
+        let redirect_uris = redirect_uris.map(clean_redirect_uris).transpose()?;
 
         if dry_run {
             return Ok(true);
@@ -804,6 +813,11 @@ impl OAuth2Manager {
         if let Some(capabilities) = capabilities {
             db.clients()
                 .update_capabilities(client_id, &capabilities)
+                .await?;
+        }
+        if let Some(redirect_uris) = redirect_uris {
+            db.clients()
+                .update_redirect_uris(client_id, &redirect_uris)
                 .await?;
         }
         self.clients.invalidate(client_id).await;
@@ -1245,6 +1259,20 @@ fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
         return Err(Error::invalid_request(
             "a client needs at least one redirect domain",
         ));
+    }
+    Ok(cleaned)
+}
+
+/// Check and de-duplicate the exact redirect URIs a registrar or administrator gave: the same
+/// rules as for a client that registers itself.
+fn clean_redirect_uris(uris: &[String]) -> Result<Vec<String>> {
+    let mut cleaned: Vec<String> = Vec::with_capacity(uris.len());
+    for uri in uris {
+        crate::oauth::register::check_redirect_uri(uri)
+            .map_err(|_| Error::invalid_request(format!("invalid redirect URI: {uri}")))?;
+        if !cleaned.contains(uri) {
+            cleaned.push(uri.clone());
+        }
     }
     Ok(cleaned)
 }

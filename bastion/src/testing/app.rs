@@ -110,6 +110,7 @@ impl TestApp {
                 None,
                 None,
                 None,
+                None,
                 Some(&resources),
                 false,
             )

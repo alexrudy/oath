@@ -128,6 +128,7 @@ fn refused_client() -> PutClientRequest {
         service_scopes: Default::default(),
         resources: Default::default(),
         capabilities: Default::default(),
+        redirect_uris: Default::default(),
     }
 }
 

@@ -50,6 +50,7 @@ fn web_app(domain: &str) -> PutClientRequest {
         service_scopes: Default::default(),
         resources: Default::default(),
         capabilities: Default::default(),
+        redirect_uris: Default::default(),
     }
 }
 

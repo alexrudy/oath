@@ -88,7 +88,17 @@ impl ClientsCommand {
             }
             ClientsCommand::Resources { id, resources } => {
                 if !OAuth2Manager::new(config)
-                    .patch_client(db, &id, None, None, None, None, Some(&resources), false)
+                    .patch_client(
+                        db,
+                        &id,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        Some(&resources),
+                        false,
+                    )
                     .await?
                 {
                     return Err(Error::invalid_request(format!("no client named '{id}'")));

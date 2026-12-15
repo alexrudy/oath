@@ -227,6 +227,7 @@ pub async fn get_client_details(
             confidential: client.is_confidential(),
             created_by_registrar: client.registrar.is_some(),
             domains: client.domains,
+            redirect_uris: client.redirect_uris,
             service_scopes: client.service_scopes,
             resources: client.resources,
             capabilities: client.capabilities,
@@ -412,6 +413,7 @@ pub async fn register_client(
             capabilities: &req.capabilities,
             resources: &req.resources,
             domains: &req.domains,
+            redirect_uris: &req.redirect_uris,
         })
     }) {
         actor
@@ -436,6 +438,7 @@ pub async fn register_client(
                 service: req.service_scopes,
                 capabilities: req.capabilities,
                 resources: req.resources,
+                redirect_uris: req.redirect_uris,
             },
             actor.owner().as_ref(),
             actor.dry_run(),
@@ -507,6 +510,7 @@ pub async fn register_client_idempotent(
             capabilities: &req.capabilities,
             resources: &req.resources,
             domains: &req.domains,
+            redirect_uris: &req.redirect_uris,
         })
     }) {
         actor
@@ -545,6 +549,7 @@ pub async fn register_client_idempotent(
                 service: req.service_scopes,
                 capabilities: req.capabilities,
                 resources: req.resources,
+                redirect_uris: req.redirect_uris,
             },
             actor.owner().as_ref(),
             actor.dry_run(),
@@ -696,12 +701,17 @@ pub async fn patch_client(
         .unwrap_or(&client.service_scopes);
     let capabilities = patch.capabilities.as_ref().unwrap_or(&client.capabilities);
     let resources = patch.resources.as_deref().unwrap_or(&client.resources);
+    let redirect_uris = patch
+        .redirect_uris
+        .as_deref()
+        .unwrap_or(&client.redirect_uris);
     if let Err(response) = access.check_grant(&Grant {
         confidential: client.is_confidential(),
         service_scopes,
         capabilities,
         resources,
         domains,
+        redirect_uris,
     }) {
         access
             .rejected(
@@ -720,6 +730,7 @@ pub async fn patch_client(
             &client_id,
             patch.name.as_deref(),
             patch.domains.as_deref(),
+            patch.redirect_uris.as_deref(),
             patch.service_scopes.clone(),
             patch.capabilities.clone(),
             patch.resources.as_deref(),
