@@ -153,6 +153,7 @@ fn assert_redirected_with_invalid_target(response: &TestResponse) {
 #[tokio::test]
 async fn a_token_without_a_resource_is_for_the_client() {
     let (app, secret) = app().await;
+    app.allow_resources("web-app", &[]).await;
     let code = authorization_code(&app, "web-app", REDIRECT).await;
 
     let body = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
@@ -210,7 +211,8 @@ async fn a_token_for_a_resource_does_not_open_bastions_api() {
         .await;
     assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED);
 
-    // The same client's token for itself still does.
+    // A token for the client itself does, which the client has only when it has no resources.
+    app.allow_resources("web-app", &[]).await;
     let code = authorization_code(&app, "web-app", REDIRECT).await;
     let body = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
     let response = app
@@ -269,6 +271,7 @@ async fn the_resource_server_accepts_its_token_and_no_other() {
     assert!(server("web-app").verify(token).await.is_err());
 
     // A token for the client is no good to a resource server.
+    app.allow_resources("web-app", &[]).await;
     let code = authorization_code(&app, "web-app", REDIRECT).await;
     let body = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
     assert!(
@@ -351,14 +354,27 @@ async fn a_token_request_may_name_the_resource_a_code_was_given_for_and_no_other
         redeem(&app, &secret, &code, &[]).await.status_code(),
         StatusCode::BAD_REQUEST
     );
+}
 
-    // A code given for none may be redeemed for one the client may have.
+#[tokio::test]
+async fn a_client_with_resources_must_name_one() {
+    let (app, secret) = app().await;
+
+    // Else the token would be for the client, and say nothing of who holds it.
+    assert_redirected_with_invalid_target(&authorize(&app, &[]).await);
+
+    // A code given for none, from before the client had resources, is not enough either.
+    app.allow_resources("web-app", &[]).await;
     let code = code_for(&app, &[]).await;
-    let body = tokens(redeem(&app, &secret, &code, &[OTHER]).await).await;
-    assert_eq!(
-        decode_jwt_payload(body["access_token"].as_str().unwrap())["aud"],
-        OTHER
-    );
+    app.allow_resources("web-app", &[API]).await;
+    assert_invalid_target(&redeem(&app, &secret, &code, &[]).await);
+
+    app.allow_resources("web-app", &[]).await;
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let first = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
+    app.allow_resources("web-app", &[API]).await;
+    let refresh_token = first["refresh_token"].as_str().unwrap();
+    assert_invalid_target(&refresh(&app, &secret, refresh_token, &[]).await);
 }
 
 #[tokio::test]
@@ -372,7 +388,7 @@ async fn a_token_request_for_a_resource_the_client_may_not_have_is_refused() {
         vec![API, API],
         vec![""],
     ] {
-        let code = code_for(&app, &[]).await;
+        let code = code_for(&app, &[API]).await;
         assert_invalid_target(&redeem(&app, &secret, &code, &resources).await);
     }
 }
@@ -411,9 +427,11 @@ async fn a_refresh_keeps_the_resource_and_cannot_change_it() {
 #[tokio::test]
 async fn a_refresh_of_tokens_for_the_client_may_name_a_resource() {
     let (app, secret) = app().await;
+    app.allow_resources("web-app", &[]).await;
     let code = authorization_code(&app, "web-app", REDIRECT).await;
     let first = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
     let refresh_token = first["refresh_token"].as_str().unwrap();
+    app.allow_resources("web-app", &[API]).await;
 
     // Not one the client may not have.
     assert_invalid_target(&refresh(&app, &secret, refresh_token, &[OTHER]).await);
@@ -504,14 +522,8 @@ async fn the_client_credentials_grant_takes_a_resource() {
     assert_eq!(claims["client_id"], "deploy");
     assert_eq!(claims["sub"], "client:deploy");
 
-    // Without one, it is for the client.
-    let body = tokens(grant(vec![]).await).await;
-    assert_eq!(
-        decode_jwt_payload(body["access_token"].as_str().unwrap())["aud"],
-        "deploy"
-    );
-
-    for resources in [vec![OTHER], vec!["api"], vec![API, OTHER]] {
+    // Without one, it would be for the client, which has resources of its own.
+    for resources in [vec![], vec![OTHER], vec!["api"], vec![API, OTHER]] {
         assert_invalid_target(&grant(resources).await);
     }
 }
@@ -615,8 +627,7 @@ mod device {
         for resources in [vec![OTHER], vec!["api"], vec![API, OTHER]] {
             assert_invalid_target(&start(&app, &resources).await);
         }
-        // None is as it was.
-        tokens(start(&app, &[]).await).await;
+        assert_invalid_target(&start(&app, &[]).await);
     }
 }
 

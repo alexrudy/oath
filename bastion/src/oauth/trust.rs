@@ -1092,6 +1092,21 @@ mod tests {
         assert!(records[0].minted.is_some());
     }
 
+    /// The exchange names a client in `resource`. A client with resources of its own is
+    /// still given a token for itself.
+    #[tokio::test]
+    async fn a_client_with_resources_gets_a_token_for_itself() {
+        let fx = Fixture::new().await;
+        let mut client =
+            crate::models::OAuthClient::new("pkg".into(), "pkg.example.com".into(), "Pkg".into());
+        client.resources = vec!["https://api.example.com".into()];
+        assert!(fx.db.clients().create(&client).await.unwrap());
+
+        let token = fx.mint(&fx.token("one"), None).await.unwrap();
+
+        assert_eq!(token.revealed().split('.').count(), 3);
+    }
+
     #[tokio::test]
     async fn deleting_a_publisher_revokes_its_tokens() {
         let fx = Fixture::new().await;
