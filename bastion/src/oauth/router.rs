@@ -13,7 +13,7 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{account_access_web, account_grants, grants_web, registrar_web};
+use super::{account_access_web, account_grants, ceiling_web, grants_web, registrar_web};
 use crate::server::AppState;
 
 use super::{
@@ -102,6 +102,14 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         .route(
             "/account/{account}/access/{client_id}/delete",
             post(account_access_web::delete_access_form),
+        )
+        .route(
+            "/clients/{client_id}/publisher-ceiling",
+            get(ceiling_web::ceiling_page).post(ceiling_web::ceiling_form),
+        )
+        .route(
+            "/clients/{client_id}/publisher-ceiling/delete",
+            post(ceiling_web::delete_ceiling_form),
         )
         .route(
             "/clients/{client_id}/grants/row",

@@ -350,6 +350,15 @@ impl View for RegisterClientView<'_> {
     const TEMPLATE: &'static str = "register-client.html";
 }
 
+/// A trusted publisher on the client page, with what puts it over the client's ceiling.
+#[derive(Debug, Serialize)]
+pub struct PublisherRow {
+    #[serde(flatten)]
+    pub publisher: TrustedPublisher,
+    /// Why it is over the ceiling, if it is.
+    pub over_ceiling: Option<String>,
+}
+
 /// OAuth client view (`client.html`).
 #[derive(Debug, Serialize)]
 pub struct ClientView<'a> {
@@ -357,7 +366,9 @@ pub struct ClientView<'a> {
     /// The settings form: as stored, or as submitted if that was refused.
     pub fields: ClientFields,
     pub error: Option<Cow<'a, str>>,
-    pub publishers: Vec<TrustedPublisher>,
+    pub publishers: Vec<PublisherRow>,
+    /// What the client's managers may configure for its publishers, if they may.
+    pub ceiling: Option<bastion_api::PublisherCeiling>,
     /// The client's grants schema, if it has one.
     pub schema: Option<Schema>,
     /// The accounts which hold grants or roles in this client.
@@ -757,6 +768,38 @@ impl From<&Schema> for SchemaFields {
 /// The matchers a kind may use, for a form to offer.
 pub const PATTERN_KINDS: [&str; 3] = ["repository", "dns-host", "name-prefix"];
 
+/// A client's publisher ceiling (`publisher-ceiling.html`).
+#[derive(Debug, Serialize)]
+pub struct PublisherCeilingView<'a> {
+    pub client: &'a OAuthClient,
+    pub fields: CeilingFields,
+    /// Whether the client has a ceiling stored, as opposed to the form's blank start.
+    pub exists: bool,
+    /// The issuers this server trusts, which a ceiling may name.
+    pub enabled_issuers: Vec<String>,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for PublisherCeilingView<'_> {
+    const TEMPLATE: &'static str = "publisher-ceiling.html";
+}
+
+/// The fields of the publisher ceiling form, as written.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CeilingFields {
+    /// Issuer names, separated by spaces.
+    pub issuers: String,
+    /// One claim a line, as `name=prefix`.
+    pub claims: String,
+    /// Seconds.
+    pub max_lifetime: String,
+    /// Scopes, separated by spaces.
+    pub scopes: String,
+}
+
 /// A client's grants schema (`grants-schema.html`).
 #[derive(Debug, Serialize)]
 pub struct GrantsSchemaView<'a> {
@@ -898,7 +941,10 @@ impl View for AccountAccessView<'_> {
 pub struct AccountAccessEditView<'a> {
     pub account: AccountInfo,
     pub client: &'a OAuthClient,
-    pub schema: &'a Schema,
+    /// The client's grants schema, if it has one.
+    pub schema: Option<&'a Schema>,
+    /// The roles Bastion defines, which no schema lists.
+    pub bastion_roles: [&'static str; 1],
     pub grants: Vec<GrantFields>,
     /// The roles the record holds.
     pub roles: Vec<String>,

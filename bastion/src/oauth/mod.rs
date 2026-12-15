@@ -4,6 +4,7 @@ pub mod access;
 pub mod account_access_web;
 pub mod account_grants;
 pub mod api;
+pub mod ceiling_web;
 pub mod flows;
 pub mod gate;
 pub mod grants_web;

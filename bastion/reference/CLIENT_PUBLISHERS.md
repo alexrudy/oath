@@ -1,7 +1,7 @@
 # Managing a client's trusted publishers without an administrator
 
-**Status: proposed. Steps 1 to 5 are built, through the API only: the role and the ceiling are
-not yet on the account or client pages. Step 6's tests are written for what exists.** Written 2026-12-15. It continues
+**Status: proposed. Steps 1 to 5 are built, and the role and the ceiling are on the admin pages as
+well as in the API. Step 6's tests are written for what exists.** Written 2026-12-15. It continues
 [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md), which says only Bastion administrators change a person's
 access and that delegation can be added later without changing what is stored. This is that
 delegation, for one thing: a client's trusted publishers.
@@ -49,6 +49,15 @@ An administrator sets it. A registrar that has the `publishers` operation may se
 A manager cannot edit the ceiling, the grants schema, secrets, resources or redirects, or delete
 the client. Those stay with administrators and registrars.
 
+The ceiling does not bound a publisher's **grants**, which decide what its tokens may do at the
+service, so a manager may not set or change them: a new publisher has none, and a replacement
+sends back what is there. An administrator or a registrar sets grants, within the client's schema.
+Bounding grants in the ceiling would let managers set them, and is left for when someone needs it.
+
+A registrar may set, replace and remove a ceiling, but only one that none set or a registrar set,
+as it may a grants schema. A ceiling an administrator set is the administrator's to change. Who set
+it is kept with it.
+
 ### Audience
 
 A user's token for Bastion has Bastion's issuer as `aud` (RFC 8707): Bastion refuses any token
@@ -66,7 +75,9 @@ cannot change it. Bintainer's side is in its `docs/plans/BASTION_PUBLISHERS_PLAN
    administrator.
 3. The publisher ceiling on a client: stored, set by administrators and registrars through
    `/api/clients/{id}/publisher-ceiling`, shown in the client's details, with publishers over it
-   flagged. Built for the API; the client pages do not show or edit it yet.
+   flagged. On the client page, and at `/clients/{id}/publisher-ceiling`, which edits it. The
+   account pages give the role, and a client with no grants schema may hold it (and only Bastion's
+   roles).
 4. A caller for a user's token with the scope and the role, limited to the `publishers`
    operation. It is `PublisherAccess`, which the publisher routes take instead of `ClientAccess`:
    it accepts whoever `ClientAccess` does, and also a manager. Every other client route keeps

@@ -19,6 +19,7 @@ use crate::error::{CommonError, Error, Result};
 use crate::models::AccountId;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::OAuthClient;
+use crate::oauth::account_grants::BASTION_ROLES;
 use crate::oauth::web::{client_not_found, missing_value, parse_grants};
 use crate::server::AppState;
 use crate::views::{
@@ -105,15 +106,6 @@ pub async fn account_access_page(
 
     let mut available = Vec::new();
     for client in clients.values() {
-        if state
-            .db
-            .grant_schemas()
-            .get(&client.client_id)
-            .await?
-            .is_none()
-        {
-            continue;
-        }
         available.push(AccessClient {
             client_id: client.client_id.clone(),
             client_name: client.name.clone(),
@@ -182,7 +174,9 @@ impl AccessForm {
 struct Subject {
     account: AccountInfo,
     client: OAuthClient,
-    schema: Schema,
+    /// The client's grants schema, if it has one. Without it an account can hold only Bastion's
+    /// own roles.
+    schema: Option<Schema>,
 }
 
 async fn subject(
@@ -201,18 +195,7 @@ async fn subject(
             "No such client.".into(),
         )?));
     };
-    let Some(schema) = state.db.grant_schemas().get(client_id).await? else {
-        let html = state.templates.view(&ErrorView {
-            error: "No Grants Schema".into(),
-            error_description: Some(
-                "This client has no grants schema, so its accounts cannot have grants or \
-                 roles. Set the schema first."
-                    .into(),
-            ),
-            user: Some(&user.user),
-        })?;
-        return Ok(Err((StatusCode::BAD_REQUEST, html).into_response()));
-    };
+    let schema = state.db.grant_schemas().get(client_id).await?;
     Ok(Ok(Subject {
         account: account.info(),
         client,
@@ -239,7 +222,8 @@ fn editor(
     let html = state.templates.view(&AccountAccessEditView {
         account: subject.account.clone(),
         client: &subject.client,
-        schema: &subject.schema,
+        schema: subject.schema.as_ref(),
+        bastion_roles: BASTION_ROLES,
         grants,
         roles,
         exists,
@@ -319,7 +303,7 @@ pub async fn edit_access_form(
         )
     };
 
-    let details = match parse_grants(Some(&subject.schema), &form.grants, &[]) {
+    let details = match parse_grants(subject.schema.as_ref(), &form.grants, &[]) {
         Ok(details) => details,
         Err(message) => return refuse(message, form),
     };
@@ -327,7 +311,7 @@ pub async fn edit_access_form(
         grants: details,
         roles: form.roles.clone(),
     };
-    let access = match super::account_grants::fit(Some(&subject.schema), &requested) {
+    let access = match super::account_grants::fit(subject.schema.as_ref(), &requested) {
         Ok(access) => access,
         // `fit` words its refusals for a person already.
         Err(Error::Common(CommonError::InvalidRequest(message))) => {

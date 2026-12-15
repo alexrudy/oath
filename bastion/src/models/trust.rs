@@ -66,6 +66,16 @@ impl TrustedPublisher {
             && self.claims == other.claims
     }
 
+    /// What puts the publisher over `ceiling`, in words for a person, or `None` if it is within.
+    pub fn over_ceiling(&self, ceiling: &bastion_api::PublisherCeiling) -> Option<String> {
+        ceiling.violation(
+            &self.issuer,
+            &self.claims,
+            &self.scopes,
+            self.lifetime.as_secs(),
+        )
+    }
+
     /// The `sub` of the tokens minted for this publisher.
     ///
     /// It names the publisher and no account, so it is never mistaken for a

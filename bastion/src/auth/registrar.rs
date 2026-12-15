@@ -291,6 +291,11 @@ impl ClientAccess {
         }
     }
 
+    /// Whether the caller is a publisher manager.
+    pub fn is_manager(&self) -> bool {
+        matches!(self.scope, ClientScope::Manager { .. })
+    }
+
     /// What a manager may configure for `client`'s publishers, if the caller is one. A manager
     /// of a client with no ceiling can do nothing to it (see [`ClientAccess::writable`]).
     pub fn manager_ceiling<'a>(

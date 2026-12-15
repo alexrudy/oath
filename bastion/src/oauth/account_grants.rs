@@ -43,7 +43,7 @@ pub const PUBLISHERS_ROLE: &str = "bastion:publishers";
 
 /// The roles Bastion itself defines. They are not in any client's schema, which is the client's
 /// own vocabulary: a role that changes Bastion's behaviour is Bastion's to name.
-const BASTION_ROLES: [&str; 1] = [PUBLISHERS_ROLE];
+pub const BASTION_ROLES: [&str; 1] = [PUBLISHERS_ROLE];
 
 /// Whether `name` is in Bastion's namespace of roles, `bastion:`. A client's schema may not
 /// declare one, and a service is never told of one.

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}Publisher Ceiling - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-2">Publisher Ceiling</h2>
+                <p class="text-center text-muted mb-4">
+                    For client <a href="/clients/{{ client.client_id }}/"><kbd>{{ client.client_id }}</kbd></a>
+                </p>
+
+                <p class="text-muted">
+                    How far the people who manage this client's trusted publishers may go. They hold the
+                    <kbd>bastion:publishers</kbd> role on the client (give it from an account's page), and
+                    may add or change a publisher only within this. Without a ceiling they may look and
+                    change nothing. Publishers already above it keep working and are flagged.
+                </p>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <form method="post">
+                    <div class="mb-3">
+                        <label for="issuers" class="form-label">Issuers</label>
+                        <input type="text" class="form-control font-monospace" id="issuers" name="issuers" value="{{ fields.issuers }}" required>
+                        <div class="form-text">
+                            Separated by spaces. The ones this server trusts:
+                            {% for issuer in enabled_issuers %}<kbd>{{ issuer }}</kbd> {% else %}none{% endfor %}
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="claims" class="form-label">Claims every publisher must require</label>
+                        <textarea class="form-control font-monospace" id="claims" name="claims" rows="3" placeholder="repository=acme/">{{ fields.claims }}</textarea>
+                        <div class="form-text">
+                            One a line, as <code>name=prefix</code>: the value a publisher requires must begin
+                            with the prefix. At least one needs a prefix, or a publisher could trust anyone
+                            the issuer signs for (a GitHub publisher with a <code>repository</code> of any value
+                            trusts every repository on GitHub).
+                        </div>
+                    </div>
+
+                    <div class="row mb-3">
+                        <div class="col-sm-6">
+                            <label for="max_lifetime" class="form-label">Longest token lifetime, in seconds</label>
+                            <input type="number" min="1" class="form-control" id="max_lifetime" name="max_lifetime" value="{{ fields.max_lifetime }}" required>
+                        </div>
+                        <div class="col-sm-6">
+                            <label for="scopes" class="form-label">Scopes a publisher may carry</label>
+                            <input type="text" class="form-control font-monospace" id="scopes" name="scopes" value="{{ fields.scopes }}">
+                            <div class="form-text">Separated by spaces. Bastion's own scopes are not allowed.</div>
+                        </div>
+                    </div>
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary">Save ceiling</button>
+                        <a href="/clients/{{ client.client_id }}/" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+
+                {% if exists %}
+                <hr />
+                <form method="post" action="/clients/{{ client.client_id }}/publisher-ceiling/delete"
+                      onsubmit="return confirm('Remove the ceiling? The people who manage this client will be able to change nothing. Its publishers stay as they are.')">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-outline-danger w-100">Remove the ceiling</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

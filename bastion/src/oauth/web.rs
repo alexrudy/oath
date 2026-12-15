@@ -31,7 +31,7 @@ use crate::server::AppState;
 use crate::views::{
     AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
     DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, GrantFields, LIFETIME_PARSER,
-    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, RegisterClientView,
+    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, PublisherRow, RegisterClientView,
     RegisterPublisherView, ScopeInfo,
 };
 
@@ -283,6 +283,16 @@ async fn render_client(
         .trusted_publishers()
         .for_client(&client.client_id)
         .await?;
+    let publishers = publishers
+        .into_iter()
+        .map(|publisher| PublisherRow {
+            over_ceiling: client
+                .publisher_ceiling
+                .as_ref()
+                .and_then(|ceiling| publisher.over_ceiling(ceiling)),
+            publisher,
+        })
+        .collect();
     let schema = state.db.grant_schemas().get(&client.client_id).await?;
     let accounts = super::account_access_web::rows_for_client(state, client).await?;
     let status = if error.is_some() {
@@ -296,6 +306,7 @@ async fn render_client(
         fields,
         error,
         publishers,
+        ceiling: client.publisher_ceiling.clone(),
         schema,
         accounts,
         user,
