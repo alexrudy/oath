@@ -40,6 +40,7 @@ fn make_client(
         RefreshStrategy::RefreshToken {
             refresh_token,
             scope: None,
+            resources: Vec::new(),
         },
     )
 }

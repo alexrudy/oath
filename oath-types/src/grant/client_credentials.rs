@@ -120,6 +120,10 @@ pub struct ClientCredentialsRequest {
     /// The scope of the request.
     pub scope: Option<ScopeSet>,
 
+    /// The resource servers the tokens are for (RFC 8707). Each is sent as its own
+    /// `resource` field; a server may accept only one.
+    pub resources: Vec<String>,
+
     /// The client credentials.
     pub client_credentials: Option<ClientCredentials>,
 }
@@ -135,6 +139,14 @@ impl ClientCredentialsRequest {
         self.scope = Some(scope);
         self
     }
+
+    /// Ask for tokens for `resource` (RFC 8707): an absolute URI with no fragment.
+    ///
+    /// May be called more than once; a server may accept only one resource.
+    pub fn resource(mut self, resource: impl Into<String>) -> Self {
+        self.resources.push(resource.into());
+        self
+    }
 }
 
 impl IntoFields for ClientCredentialsRequest {
@@ -143,6 +155,9 @@ impl IntoFields for ClientCredentialsRequest {
         fields.push(("grant_type", "client_credentials".to_owned()));
         if let Some(scope) = self.scope {
             fields.push(("scope", scope.to_string()));
+        }
+        for resource in self.resources {
+            fields.push(("resource", resource));
         }
         fields
     }

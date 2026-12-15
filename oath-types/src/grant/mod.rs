@@ -98,6 +98,7 @@ impl TokenRequest {
         match self.grant_type.as_str() {
             "client_credentials" => Ok(GrantRequest::ClientCredentials(ClientCredentialsRequest {
                 scope: self.scope,
+                resources: self.resource.into_iter().collect(),
                 // Usually only in the Authorization header (RFC 6749 section 2.3.1).
                 client_credentials: self.client_id.map(|client_id| ClientCredentials {
                     client_id,
@@ -107,6 +108,7 @@ impl TokenRequest {
             "authorization_code" => Ok(GrantRequest::AuthorizationCode(AuthorizationCodeRequest {
                 code: self.code.ok_or("authorization_code: code is required")?,
                 code_verifier: self.code_verifier,
+                resources: self.resource.into_iter().collect(),
                 redirect_uri: Some(
                     self.redirect_uri
                         .ok_or("authorization_code: redirect_uri is required")
@@ -127,6 +129,7 @@ impl TokenRequest {
                     .refresh_token
                     .ok_or("refresh_token: refresh_token is required")?,
                 scope: self.scope,
+                resources: self.resource.into_iter().collect(),
                 client_credentials: self.client_id.map(|cid| ClientCredentials {
                     client_id: cid,
                     client_secret: self.client_secret,

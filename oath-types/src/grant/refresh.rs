@@ -15,6 +15,10 @@ pub struct RefreshRequest {
     /// Optionally narrow the requested scopes.
     pub scope: Option<ScopeSet>,
 
+    /// The resource servers the tokens are for (RFC 8707). Each is sent as its own
+    /// `resource` field; a server may accept only one.
+    pub resources: Vec<String>,
+
     /// Client credentials for the authorization code request.
     pub client_credentials: Option<ClientCredentials>,
 }
@@ -25,6 +29,7 @@ impl RefreshRequest {
         Self {
             refresh_token,
             scope: None,
+            resources: Vec::new(),
             client_credentials: None,
         }
     }
@@ -44,6 +49,14 @@ impl RefreshRequest {
         self.scope = Some(scope);
         self
     }
+
+    /// Ask for tokens for `resource` (RFC 8707): an absolute URI with no fragment.
+    ///
+    /// May be called more than once; a server may accept only one resource.
+    pub fn resource(mut self, resource: impl Into<String>) -> Self {
+        self.resources.push(resource.into());
+        self
+    }
 }
 
 impl IntoFields for RefreshRequest {
@@ -53,6 +66,9 @@ impl IntoFields for RefreshRequest {
         fields.push(("refresh_token", self.refresh_token.revealed().to_owned()));
         if let Some(scope) = self.scope {
             fields.push(("scope", scope.to_string()));
+        }
+        for resource in self.resources {
+            fields.push(("resource", resource));
         }
         if let Some(client_credentials) = self.client_credentials {
             fields.push(("client_id", client_credentials.client_id.to_string()));
