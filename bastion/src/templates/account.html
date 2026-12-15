@@ -33,6 +33,16 @@
         </div>
         {% endif %}
 
+        {% if user.admin %}
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="h5 mb-0">Access</h3>
+                <a href="/account/{{ account.id }}/access" class="btn btn-sm btn-outline-primary">Manage access</a>
+            </div>
+            <div class="card-body text-muted">What this account may do in each service: its grants and roles.</div>
+        </div>
+        {% endif %}
+
         <div class="card shadow mb-4">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h3 class="h5 mb-0">Passkeys</h3>

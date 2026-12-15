@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Edit Access - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-2">Access</h2>
+                <p class="text-center text-muted mb-4">
+                    <a href="/account/{{ account.id }}/access">{{ account.display_name or account.email }}</a>
+                    in <kbd>{{ client.client_id }}</kbd>
+                </p>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+
+                <form method="post">
+                    <div class="mb-4">
+                        <label class="form-label">Roles</label>
+                        {% if schema.roles %}
+                        <div class="form-text mb-2">What a role allows is for the service to decide.</div>
+                        {% for role in schema.roles %}
+                        <div class="form-check form-check-inline">
+                            <input type="checkbox" class="form-check-input" id="role-{{ role }}" name="role" value="{{ role }}" {% if role in roles %}checked{% endif %}>
+                            <label class="form-check-label" for="role-{{ role }}">{{ role }}</label>
+                        </div>
+                        {% endfor %}
+                        {% else %}
+                        <div class="form-text">
+                            This client's schema lists no roles.
+                            <a href="/clients/{{ client.client_id }}/grants-schema">Edit the schema</a> to add some.
+                        </div>
+                        {% endif %}
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label">Grants</label>
+                        <div class="form-text mb-2">
+                            Each grant is a kind of thing, a pattern for the names it covers, and the
+                            actions it allows.
+                        </div>
+                        <div id="grants">
+                            {% for grant in grants %}
+                            {% include "grant-row.html" %}
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                hx-get="/clients/{{ client.client_id }}/grants/row"
+                                hx-target="#grants"
+                                hx-swap="beforeend">+ Add grant</button>
+                    </div>
+
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary">Save access</button>
+                        <a href="/account/{{ account.id }}/access" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+
+                {% if exists %}
+                <hr />
+                <form method="post" action="/account/{{ account.id }}/access/{{ client.client_id }}/delete"
+                      onsubmit="return confirm('Remove all access for this account in this client?')">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-outline-danger w-100">Remove all access in this client</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/htmx.js"></script>
+{% endblock %}

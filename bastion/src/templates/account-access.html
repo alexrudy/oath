@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+
+{% block title %}Access - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-10">
+        <div class="card shadow mb-4">
+            <div class="card-body">
+                <h2 class="card-title mb-1">Access</h2>
+                <p class="text-muted mb-0">
+                    What <a href="/account/{{ account.id }}">{{ account.display_name or account.email }}</a>
+                    may do in each service. A change takes effect on the service's next request.
+                </p>
+            </div>
+        </div>
+
+        <div class="card shadow mb-4">
+            <ul class="list-group list-group-flush">
+                {% for record in records %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                    <div class="text-break">
+                        <div class="fw-semibold">{{ record.client_name }} <small class="text-muted"><kbd>{{ record.client_id }}</kbd></small></div>
+                        <small>
+                            {% for role in record.roles %}
+                            <span class="badge text-bg-danger me-1">{{ role }}</span>
+                            {% endfor %}
+                            {% for grant in record.grants %}
+                            <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
+                            {% endfor %}
+                            {% if not record.roles and not record.grants %}<span class="text-muted">Active, with no grants or roles.</span>{% endif %}
+                        </small>
+                    </div>
+                    <div class="btn-group btn-group-sm flex-shrink-0">
+                        <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-outline-secondary">Edit</a>
+                    </div>
+                </li>
+                {% else %}
+                <li class="list-group-item text-muted">This account has no access in any client.</li>
+                {% endfor %}
+            </ul>
+        </div>
+
+        {% set addable = clients|rejectattr("has_record")|list %}
+        {% if addable %}
+        <div class="card shadow">
+            <div class="card-header"><h3 class="h5 mb-0">Give access in another client</h3></div>
+            <ul class="list-group list-group-flush">
+                {% for client in addable %}
+                <li class="list-group-item d-flex justify-content-between align-items-center">
+                    <span>{{ client.client_name }} <small class="text-muted"><kbd>{{ client.client_id }}</kbd></small></span>
+                    <a href="/account/{{ account.id }}/access/{{ client.client_id }}" class="btn btn-sm btn-outline-primary">Add</a>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/htmx.js"></script>
+{% endblock %}

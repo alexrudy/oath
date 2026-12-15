@@ -40,6 +40,7 @@ impl SchemaForm {
     fn parse(source: &[u8]) -> Result<Self> {
         let mut kinds: Vec<KindFields> = Vec::new();
         let mut default_kind = String::new();
+        let mut roles = String::new();
         let mut csrf = None;
 
         for (key, value) in form_urlencoded::parse(source).into_owned() {
@@ -61,6 +62,7 @@ impl SchemaForm {
                     .actions
                     .push(value),
                 "default-kind" => default_kind = value.trim().to_owned(),
+                "roles" => roles = value,
                 "csrf" => csrf = Some(value),
                 _ => {}
             }
@@ -74,6 +76,7 @@ impl SchemaForm {
             fields: SchemaFields {
                 kinds,
                 default_kind,
+                roles,
             },
             csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
         })
@@ -147,6 +150,19 @@ fn schema_from_fields(fields: &SchemaFields) -> Result<Schema, String> {
         }
         schema = schema.default_kind(fields.default_kind.as_str());
     }
+    // Roles are separated by spaces or commas.
+    for role in fields
+        .roles
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|role| !role.is_empty())
+    {
+        if !is_word(role) {
+            return Err(format!(
+                "{role:?} is not a role name: use letters, digits, `-`, `_` and `.`."
+            ));
+        }
+        schema = schema.role(role);
+    }
     Ok(schema)
 }
 
@@ -171,6 +187,7 @@ pub async fn grants_schema_page(
                 ..Default::default()
             }],
             default_kind: String::new(),
+            roles: String::new(),
         },
     };
     let html = state.templates.view(&GrantsSchemaView {
@@ -231,6 +248,21 @@ pub async fn grants_schema_form(
                 "The grants of publisher {} would no longer fit: {error}. \
                  Change that publisher's grants first.",
                 publisher.id
+            ))
+            .await;
+        }
+    }
+
+    for record in state.db.account_grants().for_client(&client_id).await? {
+        let access = bastion_api::AccountGrants {
+            grants: record.grants,
+            roles: record.roles,
+        };
+        if let Err(error) = super::account_grants::fit(&schema, &access) {
+            return refused(format!(
+                "The access of account {} would no longer fit: {error}. \
+                 Change that account's access first.",
+                state.account_label(record.account).await
             ))
             .await;
         }

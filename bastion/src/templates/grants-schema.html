@@ -14,7 +14,7 @@
                 <p class="text-muted">
                     The kinds of thing this client's trusted publishers may be granted access to,
                     and the actions on each. A grant that does not fit is refused, and a schema
-                    change is refused while a publisher holds a grant it would not allow.
+                    change is refused while a publisher or an account holds a grant it would not allow.
                 </p>
 
                 {% if error %}
@@ -26,8 +26,8 @@
                         <label class="form-label">Kinds</label>
                         <div class="form-text mb-2">
                             A kind has a pattern type, which says how names are matched, and its
-                            actions in the order they are written. Leave out roles that a grant
-                            must not confer.
+                            actions in the order they are written. Leave out any action
+                            that a grant must not confer.
                         </div>
                         <div id="kinds">
                             {% set client_id = client.client_id %}
@@ -47,6 +47,17 @@
                         <div class="form-text">
                             The kind a grant means when it names none, so that <code>acme/*=read</code>
                             needs no prefix. Leave it empty to always name the kind.
+                        </div>
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="roles" class="form-label">Roles</label>
+                        <input type="text" class="form-control font-monospace" id="roles" name="roles" value="{{ fields.roles }}" placeholder="optional, such as admin">
+                        <div class="form-text">
+                            Names of roles an account may hold in this client, separated by spaces.
+                            A role is never part of a grant, and a publisher never has one. Bastion
+                            keeps only the names: what a role allows is for the service to decide.
+                            Removing a role is refused while an account holds it.
                         </div>
                     </div>
 

@@ -14,7 +14,7 @@ use http::StatusCode;
 use oath_grants::{Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
-use crate::auth::access::{AccountsAdmin, SelfService};
+use crate::auth::access::{AccountsAdmin, Caller, SelfService};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response, json_body, path_params};
 use crate::models::{AccountId, AuditAction};
@@ -98,6 +98,68 @@ fn parts(record: &AccountGrantsRecord) -> AccountGrants {
     }
 }
 
+/// Set the record of `account` for `client_id` to `access`, which must already fit the client's
+/// schema, and record the change in the audit log with what it was before.
+pub(crate) async fn store(
+    state: &AppState,
+    caller: &Caller,
+    account: AccountId,
+    client_id: &str,
+    access: &AccountGrants,
+) -> Result<AccountGrantsRecord> {
+    let by = caller.to_string();
+    let before = state
+        .db
+        .account_grants()
+        .set(account, client_id, access, &by)
+        .await?;
+    state
+        .audit(
+            caller,
+            AuditAction::AccountGrantsSet,
+            format!(
+                "{} in client {client_id}",
+                state.account_label(account).await
+            ),
+            Some(format!(
+                "before: {}; after: {}",
+                describe(before.as_ref().map(parts).as_ref()),
+                describe(Some(access))
+            )),
+        )
+        .await;
+    state
+        .db
+        .account_grants()
+        .get(account, client_id)
+        .await?
+        .ok_or_else(|| Error::internal("the record just set is missing"))
+}
+
+/// Delete the record of `account` for `client_id` and audit it. Returns whether there was one.
+pub(crate) async fn remove(
+    state: &AppState,
+    caller: &Caller,
+    account: AccountId,
+    client_id: &str,
+) -> Result<bool> {
+    let Some(before) = state.db.account_grants().delete(account, client_id).await? else {
+        return Ok(false);
+    };
+    state
+        .audit(
+            caller,
+            AuditAction::AccountGrantsDelete,
+            format!(
+                "{} in client {client_id}",
+                state.account_label(account).await
+            ),
+            Some(format!("before: {}", describe(Some(&parts(&before))))),
+        )
+        .await;
+    Ok(true)
+}
+
 /// Set what an account may do in a client
 ///
 /// Replaces the account's record for the client. The grants and roles must fit the client's
@@ -136,34 +198,7 @@ pub async fn put_account_grants(
     let requests = std::collections::BTreeMap::from([(client_id.clone(), requested)]);
     let (_, access) = fit_all(&state, &requests).await?.remove(0);
 
-    let by = admin.caller().to_string();
-    let before = state
-        .db
-        .account_grants()
-        .set(account, &client_id, &access, &by)
-        .await?;
-    state
-        .audit(
-            admin.caller(),
-            AuditAction::AccountGrantsSet,
-            format!(
-                "{} in client {client_id}",
-                state.account_label(account).await
-            ),
-            Some(format!(
-                "before: {}; after: {}",
-                describe(before.as_ref().map(parts).as_ref()),
-                describe(Some(&access))
-            )),
-        )
-        .await;
-
-    let record = state
-        .db
-        .account_grants()
-        .get(account, &client_id)
-        .await?
-        .ok_or_else(|| Error::internal("the record just set is missing"))?;
+    let record = store(&state, admin.caller(), account, &client_id, &access).await?;
     Ok(Json(record).into_response())
 }
 
@@ -189,25 +224,9 @@ pub async fn delete_account_grants(
     path: Result<Path<(AccountId, String)>, PathRejection>,
 ) -> Result<Response> {
     let (account, client_id) = path_params(path)?;
-    let Some(before) = state
-        .db
-        .account_grants()
-        .delete(account, &client_id)
-        .await?
-    else {
+    if !remove(&state, admin.caller(), account, &client_id).await? {
         return Ok(record_not_found());
-    };
-    state
-        .audit(
-            admin.caller(),
-            AuditAction::AccountGrantsDelete,
-            format!(
-                "{} in client {client_id}",
-                state.account_label(account).await
-            ),
-            Some(format!("before: {}", describe(Some(&parts(&before))))),
-        )
-        .await;
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

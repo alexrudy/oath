@@ -132,11 +132,42 @@
                     {{ kind.actions|join(", ") }}
                 </li>
                 {% endfor %}
+                {% if schema.roles %}
+                <li class="list-group-item">Roles: {% for role in schema.roles %}<kbd>{{ role }}</kbd> {% endfor %}</li>
+                {% endif %}
             </ul>
             {% else %}
             <div class="card-body text-muted">No grants schema, so this client's publishers cannot have grants.</div>
             {% endif %}
         </div>
+
+        {% if schema %}
+        <div class="card shadow mb-4">
+            <div class="card-header">
+                <h3 class="h5 mb-0">Accounts with access</h3>
+            </div>
+            <ul class="list-group list-group-flush">
+                {% for record in accounts %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                    <div class="text-break">
+                        <div class="fw-semibold">{{ record.account_label }}</div>
+                        <small>
+                            {% for role in record.roles %}
+                            <span class="badge text-bg-danger me-1">{{ role }}</span>
+                            {% endfor %}
+                            {% for grant in record.grants %}
+                            <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
+                            {% endfor %}
+                        </small>
+                    </div>
+                    <a href="/account/{{ record.account_id }}/access/{{ client.client_id }}" class="btn btn-sm btn-outline-secondary flex-shrink-0">Edit</a>
+                </li>
+                {% else %}
+                <li class="list-group-item text-muted">No account has grants or roles here. Give access from an account's page.</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
 
         <div class="card shadow">
             <div class="card-header d-flex justify-content-between align-items-center">
