@@ -12,8 +12,19 @@ pub struct OAuthClaims {
     /// Subject (stable account identifier — the account UUID)
     pub sub: String,
 
-    /// Audience (client_id)
+    /// Audience: the resource server the token is for (RFC 8707) if the client asked
+    /// for one, and otherwise the client the token was issued to.
     pub aud: String,
+
+    /// The client the token was issued to (RFC 9068). A token issued before this claim
+    /// existed has none, and its `aud` is the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+
+    /// The resource a refresh token's access tokens are for. An access token has it as
+    /// its `aud`, and a refresh token's `aud` is always the client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
 
     /// Token ID
     pub jti: Uuid,
@@ -42,10 +53,12 @@ impl TokenIdentifier for OAuthClaims {
 
 impl OAuthClaims {
     /// Create new access token claims, issued now.
-    pub fn access_token(sub: String, aud: String, scope: Option<ScopeSet>) -> Self {
+    pub fn access_token(sub: String, client_id: String, scope: Option<ScopeSet>) -> Self {
         Self {
             sub,
-            aud,
+            aud: client_id.clone(),
+            client_id: Some(client_id),
+            resource: None,
             jti: Uuid::now_v7(),
             access_token_identifier: None,
             scope,
@@ -54,15 +67,49 @@ impl OAuthClaims {
     }
 
     /// Create new refresh token claims
-    pub fn refresh_token(sub: String, aud: String, scope: Option<ScopeSet>, ati: Uuid) -> Self {
+    pub fn refresh_token(
+        sub: String,
+        client_id: String,
+        scope: Option<ScopeSet>,
+        ati: Uuid,
+    ) -> Self {
         Self {
             sub,
-            aud,
+            aud: client_id.clone(),
+            client_id: Some(client_id),
+            resource: None,
             jti: Uuid::now_v7(),
             access_token_identifier: Some(ati),
             scope,
             token_type: TokenKind::RefreshToken,
         }
+    }
+
+    /// Make an access token for `resource` (RFC 8707): its audience is the resource, and no
+    /// longer the client.
+    pub fn for_resource(mut self, resource: Option<String>) -> Self {
+        if let Some(resource) = resource {
+            self.aud = resource;
+        }
+        self
+    }
+
+    /// Make a refresh token remember `resource`, which its access tokens are for.
+    pub fn remembering_resource(mut self, resource: Option<String>) -> Self {
+        self.resource = resource;
+        self
+    }
+
+    /// The client the token was issued to.
+    pub fn client(&self) -> &str {
+        self.client_id.as_deref().unwrap_or(&self.aud)
+    }
+
+    /// Whether the token is for a resource server, and not for the client it was issued to.
+    pub fn is_for_resource(&self) -> bool {
+        self.client_id
+            .as_deref()
+            .is_some_and(|client| client != self.aud)
     }
 
     /// The account this token was issued to, if its subject is an account.
@@ -106,6 +153,8 @@ mod tests {
         assert_eq!(claims.sub, "user-123");
         assert!(claims.has_scope(&Scope::OPENID));
         assert_eq!(claims.aud, "my-app");
+        assert_eq!(claims.client(), "my-app");
+        assert!(!claims.is_for_resource());
         assert!(claims.is_access_token());
         assert!(!claims.is_refresh_token());
     }

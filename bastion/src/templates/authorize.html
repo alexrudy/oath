@@ -23,6 +23,7 @@
 
                 <div class="mb-3">
                     <p><strong>Signed in as:</strong> {{ user }}</p>
+                    {% if resource %}<p><strong>For:</strong> <code class="text-break">{{ resource }}</code></p>{% endif %}
                     <p><strong>Requested permissions:</strong></p>
                     <ul>
                         {% for s in scopes %}
@@ -42,6 +43,7 @@
                     <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
                     {% if state is not none %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
                     {% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
+                    {% if resource %}<input type="hidden" name="resource" value="{{ resource }}">{% endif %}
                     {% if nonce %}<input type="hidden" name="nonce" value="{{ nonce }}">{% endif %}
                     {% if code_challenge %}<input type="hidden" name="code_challenge" value="{{ code_challenge }}">{% endif %}
                     {% if code_challenge_method %}<input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">{% endif %}

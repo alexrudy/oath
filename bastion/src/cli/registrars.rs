@@ -94,6 +94,11 @@ pub struct CreateCommand {
     #[arg(long)]
     device: bool,
 
+    /// A resource server its clients may ask for tokens for (RFC 8707): an exact absolute URI
+    /// (repeatable)
+    #[arg(long = "resource")]
+    resources: Vec<String>,
+
     /// A host its clients' redirect domains may have: `host`, or `*.host` for any below it
     /// (repeatable)
     #[arg(long = "redirect-host", required = true)]
@@ -177,6 +182,7 @@ impl CreateCommand {
             } else {
                 ScopeSet::new()
             },
+            resources: self.resources,
             redirect_hosts: self.redirect_hosts,
             confidential: self.confidential,
             public: self.public,
@@ -294,9 +300,10 @@ async fn show(db: &Database, name: &str) -> Result<()> {
     println!("  namespaces: {}", registrar.namespaces);
     println!("  operations: {}", registrar.operations);
     println!(
-        "  ceiling: service scopes [{}], capabilities [{}], redirect hosts [{}], confidential {}, public {}",
+        "  ceiling: service scopes [{}], capabilities [{}], resources [{}], redirect hosts [{}], confidential {}, public {}",
         registrar.ceiling.service_scopes,
         registrar.ceiling.capabilities,
+        registrar.ceiling.resources.join(", "),
         registrar.ceiling.redirect_hosts.join(", "),
         registrar.ceiling.confidential,
         registrar.ceiling.public,
@@ -332,6 +339,7 @@ async fn show(db: &Database, name: &str) -> Result<()> {
             confidential: client.is_confidential(),
             service_scopes: &client.service_scopes,
             capabilities: &client.capabilities,
+            resources: &client.resources,
             domains: &client.domains,
         }) {
             notes.push(format!("over the ceiling: {over}"));

@@ -18,6 +18,9 @@ pub struct DeviceGrantRow {
 
     pub scope: Option<String>,
 
+    /// The resource (RFC 8707) the device asked for, if it did.
+    pub resource: Option<String>,
+
     /// `pending`, `approved` or `denied`.
     pub status: String,
 

@@ -22,6 +22,18 @@ pub enum ClientsCommand {
         /// Let the client issue device codes (RFC 8628)
         #[arg(long)]
         device: bool,
+        /// A resource server the client may ask for tokens for (RFC 8707). May be repeated
+        #[arg(long = "resource")]
+        resources: Vec<String>,
+    },
+    /// Replace the resource servers a registered client may ask for tokens for (RFC 8707)
+    ///
+    /// Name none to take them all away. Tokens already issued keep their audience until
+    /// they expire.
+    Resources {
+        id: String,
+        /// The resources, as absolute URIs with no fragment
+        resources: Vec<String>,
     },
     /// Allow or forbid a registered client to issue device codes (RFC 8628)
     Device {
@@ -60,7 +72,34 @@ impl ClientsCommand {
                 domains,
                 confidential,
                 device,
-            } => handle_register_client(config, db, id, name, domains, confidential, device).await,
+                resources,
+            } => {
+                handle_register_client(
+                    config,
+                    db,
+                    id,
+                    name,
+                    domains,
+                    confidential,
+                    device,
+                    resources,
+                )
+                .await
+            }
+            ClientsCommand::Resources { id, resources } => {
+                if !OAuth2Manager::new(config)
+                    .patch_client(db, &id, None, None, None, None, Some(&resources), false)
+                    .await?
+                {
+                    return Err(Error::invalid_request(format!("no client named '{id}'")));
+                }
+                if resources.is_empty() {
+                    println!("Client {id} may ask for no resources");
+                } else {
+                    println!("Client {id} may ask for: {}", resources.join(" "));
+                }
+                Ok(())
+            }
             ClientsCommand::Enable {
                 id,
                 namespace,
@@ -85,6 +124,7 @@ impl ClientsCommand {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_register_client(
     config: &Config,
     db: &Database,
@@ -93,8 +133,10 @@ async fn handle_register_client(
     domains: Vec<String>,
     confidential: bool,
     device: bool,
+    resources: Vec<String>,
 ) -> Result<()> {
     let scopes = ClientScopes {
+        resources,
         capabilities: if device {
             [Scope::BASTION_DEVICE].into_iter().collect()
         } else {

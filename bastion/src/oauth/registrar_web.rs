@@ -78,6 +78,7 @@ fn over_ceiling(ceiling: &Ceiling, client: &OAuthClient) -> Option<String> {
             confidential: client.is_confidential(),
             service_scopes: &client.service_scopes,
             capabilities: &client.capabilities,
+            resources: &client.resources,
             domains: &client.domains,
         })
         .err()
@@ -161,6 +162,9 @@ impl NewRegistrarForm {
                     fields.service_scopes.push(value.trim().to_owned());
                 }
                 "device" => fields.device = checked,
+                "resource" if !value.trim().is_empty() => {
+                    fields.resources.push(value.trim().to_owned());
+                }
                 "redirect_host" if !value.trim().is_empty() => {
                     fields.redirect_hosts.push(value.trim().to_owned());
                 }
@@ -217,6 +221,7 @@ impl NewRegistrarForm {
         Ok(Ceiling {
             service_scopes,
             capabilities,
+            resources: fields.resources.clone(),
             redirect_hosts: fields.redirect_hosts.clone(),
             confidential: fields.confidential,
             public: fields.public,
@@ -389,6 +394,7 @@ pub async fn registrar_page(
         registrar: summary(&registrar, clients.len(), now),
         ceiling_service_scopes: list(&ceiling.service_scopes),
         ceiling_capabilities: list(&ceiling.capabilities),
+        ceiling_resources: ceiling.resources.join(" "),
         ceiling_redirect_hosts: ceiling.redirect_hosts.join(" "),
         ceiling_kinds: kinds.to_owned(),
         credentials,
@@ -419,6 +425,7 @@ fn fields_of(registrar: &Registrar) -> RegistrarFields {
             .capabilities
             .iter()
             .any(|c| *c == oath_types::Scope::BASTION_DEVICE),
+        resources: ceiling.resources.clone(),
         redirect_hosts: ceiling.redirect_hosts.clone(),
         confidential: ceiling.confidential,
         public: ceiling.public,
@@ -539,12 +546,13 @@ fn describe(ceiling: &Ceiling) -> String {
             .join(" ")
     };
     format!(
-        "[hosts: {}; confidential: {}; public: {}; service scopes: {}; capabilities: {}]",
+        "[hosts: {}; confidential: {}; public: {}; service scopes: {}; capabilities: {}; resources: {}]",
         ceiling.redirect_hosts.join(" "),
         ceiling.confidential,
         ceiling.public,
         list(&ceiling.service_scopes),
         list(&ceiling.capabilities),
+        ceiling.resources.join(" "),
     )
 }
 

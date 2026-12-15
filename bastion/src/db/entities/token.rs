@@ -19,7 +19,8 @@ pub struct TokenRow {
     #[index]
     pub account_id: Option<Uuid>,
 
-    /// The audience of the token.
+    /// The client the token was issued to. Not always its audience: a token for a resource
+    /// (RFC 8707) has the resource as its audience.
     #[index]
     pub client_id: String,
 

@@ -16,6 +16,7 @@ fn ceiling() -> Ceiling {
     Ceiling {
         service_scopes: "read".parse().unwrap(),
         capabilities: "bastion:admin:device".parse().unwrap(),
+        resources: vec!["https://api.example.com".into()],
         redirect_hosts: vec![DOMAIN.into(), "*.example.org".into()],
         confidential: true,
         public: true,
@@ -1170,6 +1171,7 @@ async fn a_registrar_describes_itself_and_its_credential() {
             "ceiling": {
                 "service_scopes": "read",
                 "capabilities": "bastion:admin:device",
+                "resources": ["https://api.example.com"],
                 "redirect_hosts": [DOMAIN, "*.example.org"],
                 "confidential": true,
                 "public": true,
@@ -1239,7 +1241,9 @@ async fn a_client_says_what_it_is() {
         .call(Method::GET, "/api/clients/bintainer.web", None)
         .await;
     let again = body["secret_set_at"].as_str().expect("still has a secret");
-    assert!(again >= made, "{again} before {made}");
+    // As times: written as text, a shorter fraction (`.13Z`) sorts after a longer (`.132Z`).
+    let time = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    assert!(time(again) >= time(made), "{again} before {made}");
     assert!(
         !body
             .to_string()
@@ -1526,4 +1530,139 @@ async fn a_dry_run_checks_everything_and_changes_nothing() {
         .call(Method::GET, "/api/clients/bintainer.web", None)
         .await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// The resources a client says it may ask for, as the registrar sees them.
+async fn resources_of(fx: &Fixture) -> Value {
+    fx.call(Method::GET, "/api/clients/bintainer.web", None)
+        .await
+        .1["resources"]
+        .clone()
+}
+
+/// A registrar sets the resources a client may ask for tokens for, up to its ceiling's.
+#[tokio::test]
+async fn a_registrar_sets_the_resources_of_a_client_within_its_ceiling() {
+    const API: &str = "https://api.example.com";
+    const OTHER: &str = "https://other.example.com";
+    let fx = Fixture::new().await;
+    let declared = |resources: Value| {
+        json!({
+            "client_id": "bintainer.web", "name": "Web", "domains": [DOMAIN],
+            "confidential": true, "resources": resources,
+        })
+    };
+
+    // The ceiling says what it may give, to the registrar itself.
+    let (_, me) = fx.call(Method::GET, "/api/registrar", None).await;
+    assert_eq!(me["ceiling"]["resources"], json!([API]));
+
+    // A resource beyond it is refused, by POST or PUT, and nothing is made.
+    for method in [Method::POST, Method::PUT] {
+        let path = if method == Method::POST {
+            "/api/clients"
+        } else {
+            "/api/clients/bintainer.web"
+        };
+        let (status, body) = fx
+            .call(method, path, Some(declared(json!([API, OTHER]))))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    assert!(
+        fx.app
+            .state
+            .db
+            .clients()
+            .get("bintainer.web")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // One within it is made, and shown.
+    let (status, body) = fx
+        .call(Method::POST, "/api/clients", Some(declared(json!([API]))))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(resources_of(&fx).await, json!([API]));
+
+    // Declaring it again as it is changes nothing. With other resources it is another client.
+    let (status, body) = fx
+        .call(
+            Method::PUT,
+            "/api/clients/bintainer.web",
+            Some(declared(json!([API]))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = fx
+        .call(
+            Method::PUT,
+            "/api/clients/bintainer.web",
+            Some(declared(json!([]))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Changing them is held to the ceiling too, and may take them all away.
+    let patch = |resources: Value| Some(json!({ "resources": resources }));
+    let (status, _) = fx
+        .call(
+            Method::PATCH,
+            "/api/clients/bintainer.web",
+            patch(json!([OTHER])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(resources_of(&fx).await, json!([API]));
+    let (status, body) = fx
+        .call(
+            Method::PATCH,
+            "/api/clients/bintainer.web",
+            patch(json!([])),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(resources_of(&fx).await.is_null());
+}
+
+/// A registrar whose ceiling has no resources can give a client none, and a client it made
+/// can still be declared as it is.
+#[tokio::test]
+async fn a_ceiling_without_resources_gives_none() {
+    let fx = Fixture::new().await;
+    let (_, token) = make(
+        &fx.app,
+        "no-resources",
+        "other",
+        &[],
+        Ceiling {
+            resources: Vec::new(),
+            ..ceiling()
+        },
+    )
+    .await;
+    let send_as = |body: Value| {
+        send(
+            &fx.app,
+            Method::POST,
+            "/api/clients",
+            Some(&token),
+            Some("other"),
+            Some(body),
+        )
+    };
+
+    let (status, _) = send_as(json!({
+        "client_id": "other.web", "name": "Web", "domains": [DOMAIN],
+        "confidential": true, "resources": ["https://api.example.com"],
+    }))
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send_as(json!({
+        "client_id": "other.web", "name": "Web", "domains": [DOMAIN], "confidential": true,
+    }))
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
 }

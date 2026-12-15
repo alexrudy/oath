@@ -33,6 +33,8 @@ pub const BASTION_CLIENT_PREFIX: &str = "bastion:";
 #[derive(Debug, Default, Clone)]
 pub struct GrantParameters {
     pub scope: Option<ScopeSet>,
+    /// The resource (RFC 8707) the tokens are for.
+    pub resource: Option<String>,
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
@@ -56,6 +58,9 @@ pub struct ClientScopes {
 
     /// Capabilities of the client, such as `bastion:admin:device`
     pub capabilities: ScopeSet,
+
+    /// The resource servers the client may ask for tokens for (RFC 8707)
+    pub resources: Vec<String>,
 }
 
 /// Who a client made by a registrar belongs to.
@@ -244,6 +249,7 @@ impl OAuth2Manager {
         let client = self.get_client(db, &client_id).await?;
 
         check_redirect(&client, &redirect_uri)?;
+        super::resource::permit(&client, params.resource.as_deref())?;
 
         tracing::info!(
             %account_id,
@@ -279,6 +285,7 @@ impl OAuth2Manager {
             db.clock().now(),
         );
         grant.scope = params.scope;
+        grant.resource = params.resource;
         grant.nonce = params.nonce;
         grant.code_challenge = params.code_challenge;
         grant.code_challenge_method = params.code_challenge_method;
@@ -423,7 +430,9 @@ impl OAuth2Manager {
         let ClientScopes {
             service: service_scopes,
             capabilities,
+            resources,
         } = scopes;
+        check_resources(&resources)?;
         let redirect_domains = clean_domains(redirect_domains)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
@@ -463,6 +472,7 @@ impl OAuth2Manager {
         client.domains = redirect_domains;
         client.service_scopes = service_scopes;
         client.capabilities = capabilities;
+        client.resources = resources;
         if let Some(owner) = owner {
             client.namespace = owner.namespace.clone();
             client.registrar = Some(owner.registrar);
@@ -539,6 +549,7 @@ impl OAuth2Manager {
             && existing.is_confidential() == confidential
             && existing.service_scopes == client.service_scopes
             && existing.capabilities == client.capabilities
+            && same_domains(&existing.resources, &client.resources)
             && existing.namespace == client.namespace
         {
             Ok(UpsertClient::Exists)
@@ -750,6 +761,7 @@ impl OAuth2Manager {
         domains: Option<&[String]>,
         service_scopes: Option<ScopeSet>,
         capabilities: Option<ScopeSet>,
+        resources: Option<&[String]>,
         dry_run: bool,
     ) -> Result<bool> {
         let Some(client) = db.clients().get(client_id).await? else {
@@ -776,12 +788,19 @@ impl OAuth2Manager {
             )));
         }
 
+        if let Some(resources) = resources {
+            check_resources(resources)?;
+        }
+
         if dry_run {
             return Ok(true);
         }
         db.clients()
             .update_settings(client_id, &domains, &name, &service_scopes)
             .await?;
+        if let Some(resources) = resources {
+            db.clients().update_resources(client_id, resources).await?;
+        }
         if let Some(capabilities) = capabilities {
             db.clients()
                 .update_capabilities(client_id, &capabilities)
@@ -791,11 +810,12 @@ impl OAuth2Manager {
         Ok(true)
     }
 
-    /// Change a registered client's name, redirect domains and service scopes, held to
-    /// the same rules as registration. Returns whether the client exists.
+    /// Change a registered client's name, redirect domains, service scopes and resources,
+    /// held to the same rules as registration. Returns whether the client exists.
     ///
     /// Its id, type, secret and users' authorizations are kept. Tokens already issued
-    /// keep their scopes until they expire.
+    /// keep their scopes until they expire, and a refresh token which names a resource the
+    /// client no longer has is refused.
     #[tracing::instrument(skip_all, fields(client_id = %client_id))]
     pub async fn update_client(
         &self,
@@ -804,10 +824,12 @@ impl OAuth2Manager {
         redirect_domains: &[String],
         name: &str,
         service_scopes: ScopeSet,
+        resources: &[String],
     ) -> Result<bool> {
         let Some(client) = db.clients().get(client_id).await? else {
             return Ok(false);
         };
+        check_resources(resources)?;
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::invalid_request("a client needs a name"));
@@ -825,6 +847,7 @@ impl OAuth2Manager {
         db.clients()
             .update_settings(client_id, &redirect_domains, name, &service_scopes)
             .await?;
+        db.clients().update_resources(client_id, resources).await?;
         // A removed domain or scope must stop working now, not when the entry ages out.
         self.clients.invalidate(client_id).await;
         Ok(true)
@@ -920,6 +943,9 @@ pub struct DeviceRequest {
 
     /// What the device asks for
     pub scope: Option<ScopeSet>,
+
+    /// The resource server the device asks for tokens for
+    pub resource: Option<String>,
 }
 
 /// Why a person's answer to a device's request was not recorded.
@@ -970,6 +996,7 @@ impl OAuth2Manager {
         db: &Database,
         client_id: &str,
         scope: Option<ScopeSet>,
+        resource: Option<String>,
     ) -> Result<DeviceAuthorization> {
         // An unknown client is an unauthenticated one.
         let client = self
@@ -994,11 +1021,13 @@ impl OAuth2Manager {
                 .into());
         }
 
+        super::resource::permit(&client, resource.as_deref())?;
+
         // A collision of 2.6e10 codes is rare, and a few more tries are plenty.
         for _ in 0..8 {
             let device_code = device::generate_device_code();
             let user_code = device::generate_user_code();
-            let grant = DeviceGrant::new(
+            let mut grant = DeviceGrant::new(
                 &device_code,
                 user_code.clone(),
                 client_id.to_string(),
@@ -1007,6 +1036,7 @@ impl OAuth2Manager {
                 self.device_poll_interval,
                 db.clock().now(),
             );
+            grant.resource = resource.clone();
             if db.device_grants().create(&grant).await? {
                 tracing::info!(client_id, "Device authorization started");
                 return Ok(DeviceAuthorization {
@@ -1073,6 +1103,7 @@ impl OAuth2Manager {
             user_code,
             client,
             scope: grant.scope,
+            resource: grant.resource,
         }))
     }
 
@@ -1145,7 +1176,7 @@ impl OAuth2Manager {
             .await?;
 
         let (code, context) = match polled {
-            Polled::Approved(grant) => return Ok(grant),
+            Polled::Approved(grant) => return Ok(*grant),
             Polled::Pending => (
                 OAuthErrorCode::AuthorizationPending,
                 "the person has not answered yet",
@@ -1190,6 +1221,11 @@ fn check_service_scopes(service_scopes: &ScopeSet, confidential: bool) -> Result
         ));
     }
     Ok(())
+}
+
+fn check_resources(resources: &[String]) -> Result<()> {
+    super::resource::check_list(resources)
+        .map_err(|problem| Error::invalid_request(format!("invalid resources: {problem}")))
 }
 
 fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
@@ -1477,7 +1513,7 @@ mod tests {
         let scope: ScopeSet = "openid email".parse().unwrap();
 
         let started = manager
-            .start_device_authorization(&db, &client.client_id, Some(scope.clone()))
+            .start_device_authorization(&db, &client.client_id, Some(scope.clone()), None)
             .await
             .unwrap();
         assert_eq!(started.expires_in, Config::default().oauth.device_code_ttl);
@@ -1527,7 +1563,7 @@ mod tests {
         let (manager, db, client) = setup().await;
         let id = client.client_id.as_str();
         let started = manager
-            .start_device_authorization(&db, id, None)
+            .start_device_authorization(&db, id, None, None)
             .await
             .unwrap();
         let polled = |code: &DeviceCode| {
@@ -1553,7 +1589,7 @@ mod tests {
         let (manager, db, client) = setup().await;
         let id = client.client_id.as_str();
         let started = manager
-            .start_device_authorization(&db, id, None)
+            .start_device_authorization(&db, id, None, None)
             .await
             .unwrap();
 
@@ -1581,7 +1617,7 @@ mod tests {
     async fn a_request_cannot_be_answered_twice_or_by_a_wrong_code() {
         let (manager, db, client) = setup().await;
         let started = manager
-            .start_device_authorization(&db, &client.client_id, None)
+            .start_device_authorization(&db, &client.client_id, None, None)
             .await
             .unwrap();
 
@@ -1626,7 +1662,7 @@ mod tests {
     async fn a_client_needs_the_capability_to_start_a_request() {
         let (manager, db, client) = setup().await;
         let started = manager
-            .start_device_authorization(&db, &client.client_id, None)
+            .start_device_authorization(&db, &client.client_id, None, None)
             .await
             .unwrap();
 
@@ -1638,7 +1674,7 @@ mod tests {
                 .unwrap()
         );
         let refused = manager
-            .start_device_authorization(&db, &client.client_id, None)
+            .start_device_authorization(&db, &client.client_id, None, None)
             .await
             .unwrap_err();
         assert_eq!(error_code(refused), OAuthErrorCode::UnauthorizedClient);
@@ -1727,7 +1763,7 @@ mod tests {
         let (_, db, client) = setup().await;
         let manager = OAuth2Manager::new(&config);
         let started = manager
-            .start_device_authorization(&db, &client.client_id, None)
+            .start_device_authorization(&db, &client.client_id, None, None)
             .await
             .unwrap();
 
@@ -1783,7 +1819,7 @@ mod tests {
         let (manager, db, client) = setup().await;
 
         let unknown = manager
-            .start_device_authorization(&db, "nobody", None)
+            .start_device_authorization(&db, "nobody", None, None)
             .await
             .unwrap_err();
         assert_eq!(unknown.status_code(), axum::http::StatusCode::UNAUTHORIZED);
@@ -1793,6 +1829,7 @@ mod tests {
                 &db,
                 &client.client_id,
                 Some("openid bastion:admin".parse().unwrap()),
+                None,
             )
             .await
             .unwrap_err();
@@ -1810,6 +1847,7 @@ mod tests {
                 client.client_id.clone(),
                 "https://app.example.com/callback".parse().unwrap(),
                 GrantParameters {
+                    resource: None,
                     scope: Some("openid email".parse().unwrap()),
                     nonce: Some("n-123".to_string()),
                     code_challenge: Some("chal".to_string()),

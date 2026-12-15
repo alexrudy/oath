@@ -18,6 +18,10 @@ pub struct CeilingInfo {
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
     pub capabilities: ScopeSet,
 
+    /// The resource servers (RFC 8707) a client may ask for tokens for: exact URIs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
+
     /// The hosts a client's redirect domains may be: exact, or `*.example.com` for any host
     /// below one.
     #[serde(default)]

@@ -9,11 +9,13 @@ use crate::models::{
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
+use crate::oauth::resource;
 use crate::server::AppState;
-use axum::extract::rejection::FormRejection;
+use axum::extract::RawForm;
+use axum::extract::rejection::RawFormRejection;
 use axum::response::IntoResponse;
 use axum::{
-    Form, Json,
+    Json,
     body::Bytes,
     extract::State,
     http::{HeaderMap, StatusCode, header},
@@ -62,6 +64,11 @@ use serde::{Deserialize, Serialize};
 /// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
 ///   client the token is for), and optionally `audience` and `scope`.
 ///
+/// Any grant but token exchange may also carry `resource` (RFC 8707): the one resource
+/// server the access token is for, which becomes its `aud`. It must be on the client's list.
+/// More than one, or one the client may not have, is `invalid_target`. A code, device code or
+/// refresh token which was given for a resource gives tokens for that one only.
+///
 /// A confidential client authenticates with HTTP Basic or with `client_id` and
 /// `client_secret` in the form. Token exchange needs no client authentication.
 #[utoipa::path(
@@ -80,7 +87,7 @@ use serde::{Deserialize, Serialize};
 pub async fn token(
     State(state): State<AppState>,
     headers: HeaderMap,
-    extracted: Result<Form<TokenRequest>, FormRejection>,
+    extracted: Result<RawForm, RawFormRejection>,
 ) -> Result<impl IntoResponse> {
     token_response(&state, headers, extracted)
         .await
@@ -102,15 +109,22 @@ fn no_store<T: IntoResponse>(body: T) -> impl IntoResponse {
 async fn token_response(
     state: &AppState,
     headers: HeaderMap,
-    extracted: Result<Form<TokenRequest>, FormRejection>,
+    extracted: Result<RawForm, RawFormRejection>,
 ) -> Result<Json<TokenResponse>> {
-    let req = match extracted {
-        Ok(Form(req)) => req,
-        Err(err) => {
-            tracing::trace!("Invalid token request: {:?}", err);
-            return Err(Error::unauthorized());
-        }
-    };
+    // `resource` may repeat (RFC 8707), which a struct cannot read: it is read apart.
+    let (mut req, resource) =
+        match extracted
+            .map_err(|err| format!("{err:?}"))
+            .and_then(|RawForm(form)| {
+                resource::read_form::<TokenRequest>(&form).map_err(|err| err.to_string())
+            }) {
+            Ok(read) => read,
+            Err(err) => {
+                tracing::trace!("Invalid token request: {err}");
+                return Err(Error::unauthorized());
+            }
+        };
+    req.resource = resource::single(resource)?;
 
     let span = tracing::Span::current();
     span.record("grant_type", tracing::field::display(&req.grant_type));
@@ -119,6 +133,8 @@ async fn token_response(
     }
 
     tracing::info!("Token request");
+
+    let requested_resource = req.resource.clone();
 
     // Validate the token request
     let grant_request = req.validate().map_err(|error| match error {
@@ -131,6 +147,13 @@ async fn token_response(
         }
         TokenRequestError::Invalid(message) => Error::invalid_request(message),
     })?;
+
+    // The token exchange grant names a client with `resource`. Every other grant names a
+    // resource server (RFC 8707), which is a URI.
+    let resource = match grant_request {
+        GrantRequest::TokenExchange(_) => None,
+        _ => requested_resource.map(resource::indicator).transpose()?,
+    };
 
     // Extract any presented client secret (Basic header or form body)
     let credentials = ClientCredentials::extract_any(&headers)
@@ -153,16 +176,16 @@ async fn token_response(
             if let Some(credentials) = credentials.clone() {
                 auth.client_credentials = Some(credentials);
             }
-            handle_authorization_code_grant(state, auth, presented_secret).await
+            handle_authorization_code_grant(state, auth, presented_secret, resource).await
         }
         GrantRequest::ClientCredentials(request) => {
-            handle_client_credentials_grant(state, request, credentials).await
+            handle_client_credentials_grant(state, request, credentials, resource).await
         }
         GrantRequest::Refresh(refresh) => {
-            handle_refresh_token_grant(state, refresh, presented_secret).await
+            handle_refresh_token_grant(state, refresh, presented_secret, resource).await
         }
         GrantRequest::DeviceCode(request) => {
-            handle_device_code_grant(state, request, credentials).await
+            handle_device_code_grant(state, request, credentials, resource).await
         }
         GrantRequest::TokenExchange(exchange) => {
             handle_token_exchange_grant(state, RequestInfo::default(), exchange).await
@@ -270,6 +293,7 @@ async fn handle_authorization_code_grant(
     state: &AppState,
     req: AuthorizationCodeRequest,
     presented_secret: Option<&str>,
+    requested_resource: Option<String>,
 ) -> Result<Json<TokenResponse>> {
     if req.code.revealed().is_empty() {
         return Err(Error::invalid_request(
@@ -344,6 +368,13 @@ async fn handle_authorization_code_grant(
     }
     let sub = account.id.to_string();
 
+    // The token is for the resource the code was given for. A request may name it again.
+    let resource = resource::agree(
+        &client,
+        grant.resource.as_deref(),
+        requested_resource.as_deref(),
+    )?;
+
     // Generate access + refresh tokens
     let token_pair = state
         .token_manager
@@ -352,6 +383,7 @@ async fn handle_authorization_code_grant(
             account.id,
             grant.client_id.clone(),
             grant.scope.clone(),
+            resource,
         )
         .await?
         .ok_or_else(|| {
@@ -416,10 +448,12 @@ pub async fn device_authorization(
     // Read the form by hand: a confidential client which authenticates with HTTP Basic and
     // asks for no scope has nothing to send, and `Form` refuses a request which has no
     // form content type.
-    let req: DeviceAuthorizationRequest = serde_urlencoded::from_bytes(&body).map_err(|err| {
-        tracing::trace!("Invalid device authorization request: {err}");
-        Error::invalid_request("the request is not a valid form")
-    })?;
+    let (req, resources): (DeviceAuthorizationRequest, _) =
+        resource::read_form(&body).map_err(|err| {
+            tracing::trace!("Invalid device authorization request: {err}");
+            Error::invalid_request("the request is not a valid form")
+        })?;
+    let resource = resource::only(resources)?;
 
     let credentials = ClientCredentials::extract_any(&headers)
         .map_err(|err| {
@@ -446,7 +480,7 @@ pub async fn device_authorization(
 
     let started = state
         .oauth_manager
-        .start_device_authorization(&state.db, &client.client_id, req.scope)
+        .start_device_authorization(&state.db, &client.client_id, req.scope, resource)
         .await?;
 
     let verification_uri = format!("{}/device", state.config.oauth.issuer.trim_end_matches('/'));
@@ -469,6 +503,7 @@ async fn handle_device_code_grant(
     state: &AppState,
     req: DeviceCodeRequest,
     credentials: Option<ClientCredentials>,
+    requested_resource: Option<String>,
 ) -> Result<Json<TokenResponse>> {
     let Some(credentials) = credentials else {
         return Err(Error::invalid_request(
@@ -523,6 +558,11 @@ async fn handle_device_code_grant(
     }
     let sub = account.id.to_string();
 
+    let resource = resource::agree(
+        &client,
+        grant.resource.as_deref(),
+        requested_resource.as_deref(),
+    )?;
     let token_pair = state
         .token_manager
         .generate_authorized_token_pair(
@@ -530,6 +570,7 @@ async fn handle_device_code_grant(
             account.id,
             client.client_id.clone(),
             grant.scope.clone(),
+            resource,
         )
         .await?
         .ok_or_else(|| {
@@ -572,6 +613,7 @@ async fn handle_client_credentials_grant(
     state: &AppState,
     req: ClientCredentialsRequest,
     credentials: Option<ClientCredentials>,
+    resource: Option<String>,
 ) -> Result<Json<TokenResponse>> {
     let Some(credentials) = credentials else {
         return Err(Error::invalid_request(
@@ -623,11 +665,14 @@ async fn handle_client_credentials_grant(
         None => client.service_scopes.clone(),
     };
 
+    resource::permit(&client, resource.as_deref())?;
+
     let claims = oath_types::token::OAuthClaims::access_token(
         OAuthClient::subject(&client.client_id),
         client.client_id.clone(),
         Some(scope.clone()),
-    );
+    )
+    .for_resource(resource);
     let claims = state
         .token_manager
         .prepare_claims(TokenKind::AccessToken, claims);
@@ -653,6 +698,7 @@ async fn handle_refresh_token_grant(
     state: &AppState,
     req: RefreshRequest,
     presented_secret: Option<&str>,
+    requested_resource: Option<String>,
 ) -> Result<Json<TokenResponse>> {
     if req.refresh_token.revealed().is_empty() {
         return Err(Error::invalid_request(
@@ -681,14 +727,16 @@ async fn handle_refresh_token_grant(
     // Verify it's a refresh token
     if !claims.is_refresh_token() {
         return Err(OAuthError::builder(OAuthErrorCode::InvalidTokenType)
-            .client_id(&claims.aud)
+            .client_id(claims.client())
             .context("expected refresh token, got access token")
             .build()
             .into());
     }
 
-    // Look up and authenticate the client
-    let client = state.oauth_manager.client(&state.db, &claims.aud).await?;
+    // Look up and authenticate the client. A refresh token's audience is the client, and the
+    // claim names it plainly.
+    let client_id = claims.client().to_owned();
+    let client = state.oauth_manager.client(&state.db, &client_id).await?;
     authenticate_client(&client, presented_secret)?;
 
     // Reload the account the token was issued to, to confirm it is still active.
@@ -696,7 +744,7 @@ async fn handle_refresh_token_grant(
     // does not reach a new account that took over its email.
     let account_id = claims.account_id().map(AccountId::new).ok_or_else(|| {
         OAuthError::builder(OAuthErrorCode::InvalidGrant)
-            .client_id(&claims.aud)
+            .client_id(&client_id)
             .context("refresh token subject is not an account")
             .build()
     })?;
@@ -706,7 +754,7 @@ async fn handle_refresh_token_grant(
         .await?;
     if !account.is_active() {
         return Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
-            .client_id(&claims.aud)
+            .client_id(&client_id)
             .context("account is not active")
             .build()
             .into());
@@ -717,7 +765,7 @@ async fn handle_refresh_token_grant(
         (Some(claimed), Some(requested)) => {
             if !claimed.permits_scope_set(requested) {
                 return Err(OAuthError::builder(OAuthErrorCode::InvalidScope)
-                    .client_id(&claims.aud)
+                    .client_id(&client_id)
                     .context("scope not permitted")
                     .build()
                     .into());
@@ -727,6 +775,13 @@ async fn handle_refresh_token_grant(
         _ => claims.scope.as_ref(),
     };
 
+    // The new access token is for the resource the old ones were. A request may name it again.
+    let resource = resource::agree(
+        &client,
+        claims.resource.as_deref(),
+        requested_resource.as_deref(),
+    )?;
+
     // Spend the old refresh token for a new pair
     let token_pair = state
         .token_manager
@@ -734,13 +789,14 @@ async fn handle_refresh_token_grant(
             &state.db,
             TokenId::new(claims.jti),
             sub.clone(),
-            claims.aud.clone(),
+            client_id.clone(),
             scope.cloned(),
+            resource,
         )
         .await?;
 
     // Re-issue an ID token when openid scope is present (no nonce on refresh)
-    let id_token = build_id_token(state, scope, &sub, &claims.aud, &account, None)?;
+    let id_token = build_id_token(state, scope, &sub, &client_id, &account, None)?;
 
     tracing::info!("Refresh token exchanged for new tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
@@ -860,11 +916,11 @@ pub async fn revoke(
         .verify_token::<OAuthClaims>(req.token.revealed(), &state.db)
         .await
     {
-        Ok(claims) if claims.aud != client.client_id => {
+        Ok(claims) if claims.client() != client.client_id => {
             // RFC 7009 section 2.1: only the client a token was issued to may revoke it.
             tracing::warn!(
                 jti = %claims.jti,
-                audience = %claims.aud,
+                issued_to = %claims.client(),
                 client_id = %client.client_id,
                 "Client tried to revoke a token that is not its own"
             );
@@ -926,11 +982,11 @@ pub async fn introspect(
         .verify_token::<OAuthClaims>(&request.token, &state.db)
         .await
     {
-        Ok(claims) if claims.aud == client.client_id => claims,
+        Ok(claims) if claims.client() == client.client_id => claims,
         Ok(claims) => {
             tracing::warn!(
                 jti = %claims.jti,
-                audience = %claims.aud,
+                issued_to = %claims.client(),
                 "Client asked about a token that is not for it"
             );
             return Ok(Json(TokenInformation::inactive()));
@@ -952,7 +1008,7 @@ pub async fn introspect(
         active: true,
         token: ClaimInformation {
             scope: claims.scope.clone(),
-            client_id: Some(claims.aud.clone()),
+            client_id: Some(claims.client().to_owned()),
             username: None,
             token_type: None,
             exp: Some(parts.exp),

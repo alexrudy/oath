@@ -12,6 +12,7 @@ pub mod jwks;
 pub mod metadata;
 pub mod register;
 pub mod registrar_web;
+pub mod resource;
 pub mod router;
 pub mod token;
 pub mod trust;

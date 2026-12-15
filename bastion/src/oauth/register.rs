@@ -286,6 +286,7 @@ pub async fn register_oauth_client(
         created_at: now,
         client_secret: None,
         service_scopes: ScopeSet::new(),
+        resources: Vec::new(),
         capabilities: ScopeSet::new(),
         redirect_uris: accepted.redirect_uris.clone(),
         registered_via: RegisteredVia::Dynamic,

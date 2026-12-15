@@ -212,6 +212,8 @@ pub struct Ceiling {
     pub service_scopes: ScopeSet,
     /// What a client may do besides the authorization code flow.
     pub capabilities: ScopeSet,
+    /// The resource servers (RFC 8707) a client may ask for tokens for: exact URIs.
+    pub resources: Vec<String>,
     /// The hosts a client's redirect domains may be: exact, or `*.example.com` for any host
     /// below one.
     pub redirect_hosts: Vec<String>,
@@ -227,6 +229,7 @@ pub struct Grant<'a> {
     pub confidential: bool,
     pub service_scopes: &'a ScopeSet,
     pub capabilities: &'a ScopeSet,
+    pub resources: &'a [String],
     pub domains: &'a [String],
 }
 
@@ -246,6 +249,8 @@ impl Ceiling {
         {
             return Err(format!("{other} is not a capability of a client"));
         }
+        crate::oauth::resource::check_list(&self.resources)
+            .map_err(|problem| format!("a ceiling's resources are not valid: {problem}"))?;
         for host in &self.redirect_hosts {
             let bare = host.strip_prefix("*.").unwrap_or(host);
             if bare.is_empty() || bare.contains(['*', '/', ' ']) {
@@ -280,6 +285,15 @@ impl Ceiling {
         {
             return Err(format!(
                 "capability {capability} is over this registrar's ceiling"
+            ));
+        }
+        if let Some(resource) = grant
+            .resources
+            .iter()
+            .find(|resource| !self.resources.contains(resource))
+        {
+            return Err(format!(
+                "resource {resource} is over this registrar's ceiling"
             ));
         }
         if let Some(domain) = grant.domains.iter().find(|d| !self.allows_host(d)) {
@@ -355,6 +369,7 @@ mod tests {
         Ceiling {
             service_scopes: "read".parse().unwrap(),
             capabilities: "bastion:admin:device".parse().unwrap(),
+            resources: vec!["https://api.example.com".into()],
             redirect_hosts: vec!["app.example.com".into(), "*.apps.example.com".into()],
             confidential: true,
             public: false,
@@ -366,6 +381,7 @@ mod tests {
             confidential,
             service_scopes: scopes,
             capabilities: scopes,
+            resources: &[],
             domains,
         }
     }
@@ -422,6 +438,7 @@ mod tests {
                     confidential: true,
                     service_scopes: &read,
                     capabilities: &none,
+                    resources: &[],
                     domains: &ok,
                 })
                 .is_ok()
@@ -434,6 +451,7 @@ mod tests {
                     confidential: true,
                     service_scopes: &write,
                     capabilities: &none,
+                    resources: &[],
                     domains: &ok,
                 })
                 .is_err()
@@ -449,10 +467,52 @@ mod tests {
                 confidential: true,
                 service_scopes: &none,
                 capabilities: &none,
+                resources: &[],
                 domains: &domains,
             });
             assert!(result.is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_ceiling_holds_the_resources_a_client_may_ask_for() {
+        let ceiling = ceiling();
+        let none = ScopeSet::new();
+        let ok = ["app.example.com".to_string()];
+        let within = |resources: &[&str]| {
+            let resources: Vec<String> = resources.iter().map(|r| r.to_string()).collect();
+            ceiling
+                .check(&Grant {
+                    confidential: true,
+                    service_scopes: &none,
+                    capabilities: &none,
+                    resources: &resources,
+                    domains: &ok,
+                })
+                .is_ok()
+        };
+
+        assert!(within(&[]));
+        assert!(within(&["https://api.example.com"]));
+        // Exactly, and not by prefix or by host.
+        assert!(!within(&["https://api.example.com/v2"]));
+        assert!(!within(&["https://other.example.com"]));
+        assert!(!within(&[
+            "https://api.example.com",
+            "https://other.example.com"
+        ]));
+    }
+
+    #[test]
+    fn a_ceiling_holds_only_resources_which_are_uris() {
+        for bad in ["api", "https://api.example.com/#top", "https://a b"] {
+            let ceiling = Ceiling {
+                resources: vec![bad.into()],
+                ..ceiling()
+            };
+            assert!(ceiling.validate().is_err(), "{bad}");
+        }
+        assert!(ceiling().validate().is_ok());
     }
 
     #[test]

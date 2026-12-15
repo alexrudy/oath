@@ -228,6 +228,7 @@ pub async fn get_client_details(
             created_by_registrar: client.registrar.is_some(),
             domains: client.domains,
             service_scopes: client.service_scopes,
+            resources: client.resources,
             capabilities: client.capabilities,
             secret_set_at: client.secret_set_at,
             disabled_at: client.disabled_at,
@@ -409,6 +410,7 @@ pub async fn register_client(
             confidential: req.confidential,
             service_scopes: &req.service_scopes,
             capabilities: &req.capabilities,
+            resources: &req.resources,
             domains: &req.domains,
         })
     }) {
@@ -433,6 +435,7 @@ pub async fn register_client(
             ClientScopes {
                 service: req.service_scopes,
                 capabilities: req.capabilities,
+                resources: req.resources,
             },
             actor.owner().as_ref(),
             actor.dry_run(),
@@ -502,6 +505,7 @@ pub async fn register_client_idempotent(
             confidential: req.confidential,
             service_scopes: &req.service_scopes,
             capabilities: &req.capabilities,
+            resources: &req.resources,
             domains: &req.domains,
         })
     }) {
@@ -540,6 +544,7 @@ pub async fn register_client_idempotent(
             ClientScopes {
                 service: req.service_scopes,
                 capabilities: req.capabilities,
+                resources: req.resources,
             },
             actor.owner().as_ref(),
             actor.dry_run(),
@@ -690,10 +695,12 @@ pub async fn patch_client(
         .as_ref()
         .unwrap_or(&client.service_scopes);
     let capabilities = patch.capabilities.as_ref().unwrap_or(&client.capabilities);
+    let resources = patch.resources.as_deref().unwrap_or(&client.resources);
     if let Err(response) = access.check_grant(&Grant {
         confidential: client.is_confidential(),
         service_scopes,
         capabilities,
+        resources,
         domains,
     }) {
         access
@@ -715,6 +722,7 @@ pub async fn patch_client(
             patch.domains.as_deref(),
             patch.service_scopes.clone(),
             patch.capabilities.clone(),
+            patch.resources.as_deref(),
             access.dry_run(),
         )
         .await?;
@@ -3290,6 +3298,7 @@ pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
         ceiling: CeilingInfo {
             service_scopes: ceiling.service_scopes.clone(),
             capabilities: ceiling.capabilities.clone(),
+            resources: ceiling.resources.clone(),
             redirect_hosts: ceiling.redirect_hosts.clone(),
             confidential: ceiling.confidential,
             public: ceiling.public,

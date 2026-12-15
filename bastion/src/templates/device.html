@@ -18,6 +18,7 @@
                     <p><strong>Code:</strong> <code class="fs-4">{{ request.user_code }}</code></p>
                     <p class="text-muted">The device code must match what was displayed on the original device.</p>
                     <p><strong>Signed in as:</strong> {{ user }}</p>
+                    {% if request.resource %}<p><strong>For:</strong> <code class="text-break">{{ request.resource }}</code></p>{% endif %}
                     <p><strong>Requested permissions:</strong></p>
                     <ul>
                         {% for s in request.scopes %}

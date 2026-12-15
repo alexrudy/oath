@@ -92,6 +92,11 @@ pub struct AuthorizationGrant {
     #[serde(default)]
     pub scope: Option<ScopeSet>,
 
+    /// The resource (RFC 8707) the authorization request asked for. The tokens are for it
+    /// and nothing else.
+    #[serde(default)]
+    pub resource: Option<String>,
+
     /// OIDC nonce to echo into the issued ID token
     #[serde(default)]
     pub nonce: Option<String>,
@@ -123,6 +128,7 @@ impl AuthorizationGrant {
             created_at: now,
             expires_at: now + ttl,
             scope: None,
+            resource: None,
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
@@ -164,6 +170,11 @@ pub struct OAuthClient {
     /// if it may not use that grant. Never holds a reserved scope.
     #[serde(default)]
     pub service_scopes: ScopeSet,
+
+    /// The resources (RFC 8707) the client may ask for tokens for: absolute URIs, as
+    /// [`OAuthClient::may_request`] matches them exactly. Empty if it may ask for none.
+    #[serde(default)]
+    pub resources: Vec<String>,
 
     /// What an administrator allowed the client to do besides the authorization code
     /// flow. Only [`Scope::BASTION_DEVICE`] (the device flow) exists. Never in a token.
@@ -252,6 +263,7 @@ impl OAuthClient {
             created_at: Timestamp::now(),
             client_secret: None,
             service_scopes: ScopeSet::new(),
+            resources: Vec::new(),
             capabilities: ScopeSet::new(),
             redirect_uris: Vec::new(),
             registered_via: RegisteredVia::Admin,
@@ -261,6 +273,11 @@ impl OAuthClient {
             disabled_at: None,
             disabled_reason: None,
         }
+    }
+
+    /// Whether the client may ask for tokens for `resource`.
+    pub fn may_request(&self, resource: &str) -> bool {
+        self.resources.iter().any(|allowed| allowed == resource)
     }
 
     /// Whether the client has been disabled.

@@ -13,6 +13,7 @@ fn ceiling() -> Ceiling {
     Ceiling {
         service_scopes: "read".parse().unwrap(),
         capabilities: Default::default(),
+        resources: Vec::new(),
         redirect_hosts: vec![DOMAIN.into()],
         confidential: true,
         public: false,
@@ -481,5 +482,52 @@ async fn an_administrator_edits_operations_and_ceiling_even_to_raise_them() {
             .await
             .iter()
             .any(|(_, action, target)| action == "registrar.update" && target == "registrar host-a")
+    );
+}
+
+#[tokio::test]
+async fn the_ceiling_form_takes_resources() {
+    let app = TestApp::spawn().await;
+    admin(&app).await;
+
+    let csrf = app.csrf();
+    let mut fields = form(&csrf, "host-a");
+    fields.extend([
+        ("resource", "https://api.example.com"),
+        // A row left blank is dropped.
+        ("resource", " "),
+    ]);
+    let made = app.server.post("/registrars/new").form(&fields).await;
+    assert_eq!(made.status_code(), StatusCode::OK, "{}", made.text());
+    let held = app
+        .state
+        .db
+        .registrars()
+        .get_by_name("host-a")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.ceiling.resources, ["https://api.example.com"]);
+    let page = app
+        .server
+        .get(&format!("/registrars/{}", held.id))
+        .await
+        .text();
+    assert!(page.contains("https:&#x2f;&#x2f;api.example.com"), "{page}");
+
+    // One which is not a URI is refused, and no registrar is made.
+    let csrf = app.csrf();
+    let mut fields = form(&csrf, "host-b");
+    fields.push(("resource", "api"));
+    let refused = app.server.post("/registrars/new").form(&fields).await;
+    assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST);
+    assert!(
+        app.state
+            .db
+            .registrars()
+            .get_by_name("host-b")
+            .await
+            .unwrap()
+            .is_none()
     );
 }

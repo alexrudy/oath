@@ -489,6 +489,13 @@ pub enum OAuthErrorCode {
     /// **Action**: Request a subset of the permitted scopes
     InvalidScope,
 
+    /// The requested resource (RFC 8707) is not valid, is unknown to the server, or the
+    /// client may not ask for it
+    ///
+    /// **Retryable**: No - the request names a resource it may not have
+    /// **Action**: Request a resource the client is registered for
+    InvalidTarget,
+
     /// Authorization pending - the user must complete an external authorization flow
     ///
     /// **Retryable**: Yes - indicates the server is temporarily unavailable
@@ -545,6 +552,7 @@ impl OAuthErrorCode {
             OAuthErrorCode::UnauthorizedClient
             | OAuthErrorCode::InvalidGrant
             | OAuthErrorCode::InvalidScope
+            | OAuthErrorCode::InvalidTarget
             | OAuthErrorCode::UnsupportedGrantType
             | OAuthErrorCode::InvalidRequest
             | OAuthErrorCode::InvalidRedirect
@@ -614,6 +622,7 @@ oauth_error_codes! {
     JwtError => "jwt_error" | "jwt error",
     InvalidTokenType => "invalid_token_type" | "invalid token type",
     InvalidScope => "invalid_scope" | "invalid scope",
+    InvalidTarget => "invalid_target" | "invalid target",
     AccessDenied => "access_denied" | "access denied",
     ServerError => "server_error" | "server error",
     TemporarilyUnavailable => "temporarily_unavailable" | "temporarily unavailable",
@@ -1017,6 +1026,7 @@ mod tests {
                 OAuthErrorCode::UnsupportedGrantType,
             ),
             ("invalid_scope", OAuthErrorCode::InvalidScope),
+            ("invalid_target", OAuthErrorCode::InvalidTarget),
         ] {
             let json = format!("\"{s}\"");
             let parsed: OAuthErrorCode = serde_json::from_str(&json).unwrap();

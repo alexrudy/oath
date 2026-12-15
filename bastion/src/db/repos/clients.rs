@@ -71,6 +71,7 @@ impl<'a> Clients<'a> {
             )
             .created_at(time::to_db(client.created_at))
             .service_scopes(client.service_scopes.to_string())
+            .resources(client.resources.join(" "))
             .capabilities(client.capabilities.to_string())
             .redirect_uris(client.redirect_uris.join(" "))
             .registered_via(client.registered_via.as_str())
@@ -109,6 +110,16 @@ impl<'a> Clients<'a> {
             .domain(domains.join(" "))
             .name(name)
             .service_scopes(service_scopes.to_string())
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
+    }
+
+    /// Replace the resources the client may ask for tokens for.
+    pub async fn update_resources(&self, client_id: &str, resources: &[String]) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::update_by_client_id(client_id)
+            .resources(resources.join(" "))
             .exec(&mut db)
             .await
             .map_err(|e| e.into())
@@ -157,6 +168,7 @@ impl<'a> Clients<'a> {
             )
             .created_at(time::to_db(client.created_at))
             .service_scopes(client.service_scopes.to_string())
+            .resources(client.resources.join(" "))
             .capabilities(client.capabilities.to_string())
             .redirect_uris(client.redirect_uris.join(" "))
             .registered_via(client.registered_via.as_str())
@@ -259,6 +271,11 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         created_at: time::from_db(row.created_at)?,
         client_secret,
         service_scopes,
+        resources: row
+            .resources
+            .split_whitespace()
+            .map(str::to_string)
+            .collect(),
         capabilities,
         redirect_uris: row
             .redirect_uris

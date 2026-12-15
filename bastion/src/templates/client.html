@@ -98,6 +98,13 @@
                     </div>
                     {% endif %}
                     <div class="row mb-3">
+                        <span class="col-sm-3 col-form-label">Resources</span>
+                        <div class="col-sm-9">
+                            {{ rows.list("resources", "resource", fields.resources, "https://api.example.com", "Resource", "Add resource") }}
+                            <div class="form-text">Servers the client may ask for tokens for (RFC 8707). A token for a resource is good there and nowhere else. No resources means the client's tokens are for itself.</div>
+                        </div>
+                    </div>
+                    <div class="row mb-3">
                         <span class="col-sm-3">Device flow</span>
                         <div class="col-sm-9">
                             <div class="form-check">

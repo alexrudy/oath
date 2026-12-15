@@ -176,6 +176,8 @@ async fn jwks() {
             OAuthClaims {
                 sub: "subject".into(),
                 aud: "audience".into(),
+                client_id: None,
+                resource: None,
                 jti: Uuid::new_v4(),
                 access_token_identifier: None,
                 scope: None,

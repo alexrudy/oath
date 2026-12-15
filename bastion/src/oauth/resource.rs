@@ -1,0 +1,266 @@
+//! Resource indicators (RFC 8707).
+//!
+//! A client may say which resource server a token is for, with the `resource` parameter. The
+//! token's `aud` is then that resource, and the token is no good anywhere else.
+//!
+//! * A resource is an absolute URI with no fragment.
+//! * A request may name one resource. The RFC lets a parameter repeat, and a token for several
+//!   servers can be used at each of them, so Bastion refuses a repeat with `invalid_target`
+//!   and does not quietly keep one of them.
+//! * A client may only ask for the resources an administrator listed for it.
+//!
+//! A form with a repeated `resource` cannot be read into a struct (`serde_urlencoded` refuses
+//! a repeated key), so [`read_form`] and [`read_query`] take the parameter out first.
+
+use oath_types::token::OAuthErrorCode;
+use serde::de::DeserializeOwned;
+
+use crate::error::{Error, OAuthError, Result};
+use crate::models::OAuthClient;
+
+/// Read a form without its `resource` parameters, which are returned apart: there may be
+/// any number of them.
+pub fn read_form<T: DeserializeOwned>(
+    form: &[u8],
+) -> Result<(T, Vec<String>), serde_urlencoded::de::Error> {
+    let mut resources = Vec::new();
+    let mut rest = form_urlencoded::Serializer::new(String::new());
+    for (key, value) in form_urlencoded::parse(form) {
+        if key == "resource" {
+            resources.push(value.into_owned());
+        } else {
+            rest.append_pair(&key, &value);
+        }
+    }
+    let form = serde_urlencoded::from_str(&rest.finish())?;
+    Ok((form, resources))
+}
+
+/// [`read_form`] for the query of a URI.
+pub fn read_query<T: DeserializeOwned>(
+    query: Option<&str>,
+) -> Result<(T, Vec<String>), serde_urlencoded::de::Error> {
+    read_form(query.unwrap_or_default().as_bytes())
+}
+
+/// The one resource a request names, if it names any. More than one is `invalid_target`.
+///
+/// This does not say the resource is well formed: the token exchange grant (RFC 8693) uses
+/// the parameter for something that is not a URI. See [`only`] and [`indicator`].
+pub fn single(resources: Vec<String>) -> Result<Option<String>> {
+    let mut resources = resources.into_iter();
+    let resource = resources.next();
+    if resources.next().is_some() {
+        return Err(invalid_target(
+            "more than one resource: a token is for a single resource",
+        ));
+    }
+    Ok(resource)
+}
+
+/// A resource which must be an absolute URI with no fragment, or `invalid_target`.
+pub fn indicator(resource: String) -> Result<String> {
+    match check_syntax(&resource) {
+        Ok(()) => Ok(resource),
+        Err(problem) => Err(invalid_target(problem)),
+    }
+}
+
+/// The one resource a request names, if it names any, as [`single`] and [`indicator`] allow.
+pub fn only(resources: Vec<String>) -> Result<Option<String>> {
+    single(resources)?.map(indicator).transpose()
+}
+
+/// Whether `resource` is an absolute URI with no fragment (RFC 8707 section 2).
+///
+/// Only the shape is checked: whether anything lives there is not Bastion's to know.
+pub fn check_syntax(resource: &str) -> Result<(), &'static str> {
+    let Some((scheme, rest)) = resource.split_once(':') else {
+        return Err("resource is not an absolute URI");
+    };
+    let mut scheme_chars = scheme.chars();
+    let scheme_ok = scheme_chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme_chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !scheme_ok || rest.is_empty() {
+        return Err("resource is not an absolute URI");
+    }
+    if resource.contains('#') {
+        return Err("resource must not have a fragment");
+    }
+    if resource
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("resource must not have spaces or control characters");
+    }
+    Ok(())
+}
+
+/// Check the resources an administrator lists for a client: each is well formed, and none is
+/// listed twice.
+pub fn check_list(resources: &[String]) -> Result<(), String> {
+    for (index, resource) in resources.iter().enumerate() {
+        check_syntax(resource).map_err(|problem| format!("{resource:?}: {problem}"))?;
+        if resources[..index].contains(resource) {
+            return Err(format!("{resource:?} is listed twice"));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a resource the client may not ask for. Asking for none is always allowed.
+pub fn permit(client: &OAuthClient, resource: Option<&str>) -> Result<()> {
+    match resource {
+        Some(resource) if !client.may_request(resource) => {
+            tracing::warn!(
+                client_id = %client.client_id,
+                resource,
+                "Client asked for a resource it is not registered for"
+            );
+            Err(OAuthError::builder(OAuthErrorCode::InvalidTarget)
+                .client_id(&client.client_id)
+                .context("the client may not ask for this resource")
+                .build()
+                .into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The resource a token is for, when a grant was given for `granted` and the token request
+/// names `requested`. A request may repeat what was granted, and may name one if the grant
+/// named none, but may not change it.
+pub fn agree(
+    client: &OAuthClient,
+    granted: Option<&str>,
+    requested: Option<&str>,
+) -> Result<Option<String>> {
+    let resource = match (granted, requested) {
+        (Some(granted), Some(requested)) if granted != requested => {
+            return Err(OAuthError::builder(OAuthErrorCode::InvalidTarget)
+                .client_id(&client.client_id)
+                .context("the resource is not the one that was authorized")
+                .build()
+                .into());
+        }
+        (Some(resource), _) | (None, Some(resource)) => Some(resource),
+        (None, None) => None,
+    };
+    // The list may have changed since the grant was made.
+    permit(client, resource)?;
+    Ok(resource.map(str::to_owned))
+}
+
+fn invalid_target(context: &str) -> Error {
+    OAuthError::builder(OAuthErrorCode::InvalidTarget)
+        .context(context)
+        .build()
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[derive(Debug, Deserialize)]
+    struct Form {
+        scope: Option<String>,
+    }
+
+    fn client(resources: &[&str]) -> OAuthClient {
+        let mut client = OAuthClient::new("app".into(), "app.example".into(), "App".into());
+        client.resources = resources.iter().map(|r| r.to_string()).collect();
+        client
+    }
+
+    #[test]
+    fn a_form_may_repeat_the_resource() {
+        let (form, resources): (Form, _) = read_form(
+            b"scope=read&resource=https%3A%2F%2Fa.example&resource=https%3A%2F%2Fb.example",
+        )
+        .unwrap();
+        assert_eq!(form.scope.as_deref(), Some("read"));
+        assert_eq!(resources, ["https://a.example", "https://b.example"]);
+    }
+
+    #[test]
+    fn one_resource_is_one_resource() {
+        assert_eq!(only(vec![]).unwrap(), None);
+        assert_eq!(
+            only(vec!["https://a.example/api".into()])
+                .unwrap()
+                .as_deref(),
+            Some("https://a.example/api")
+        );
+        let error = only(vec!["https://a.example".into(), "https://b.example".into()]).unwrap_err();
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidTarget);
+    }
+
+    #[test]
+    fn a_resource_is_an_absolute_uri_without_a_fragment() {
+        for good in [
+            "https://a.example",
+            "https://a.example/api?x=1",
+            "urn:example:thing",
+        ] {
+            assert_eq!(check_syntax(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "a.example",
+            "/api",
+            "https://a.example/#top",
+            "https://a b",
+            "1http://x",
+            "https:",
+        ] {
+            assert!(check_syntax(bad).is_err(), "{bad:?}");
+            assert!(only(vec![bad.into()]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_has_no_repeats() {
+        assert!(check_list(&["https://a.example".into(), "https://b.example".into()]).is_ok());
+        assert!(check_list(&["https://a.example".into(), "https://a.example".into()]).is_err());
+        assert!(check_list(&["nope".into()]).is_err());
+    }
+
+    #[test]
+    fn a_client_asks_only_for_its_resources() {
+        let client = client(&["https://a.example"]);
+        assert!(permit(&client, None).is_ok());
+        assert!(permit(&client, Some("https://a.example")).is_ok());
+        let error = permit(&client, Some("https://b.example")).unwrap_err();
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidTarget);
+    }
+
+    #[test]
+    fn a_token_request_may_not_change_the_resource_of_a_grant() {
+        let client = client(&["https://a.example", "https://b.example"]);
+        let agreed = |granted, requested| agree(&client, granted, requested);
+
+        assert_eq!(agreed(None, None).unwrap(), None);
+        assert_eq!(
+            agreed(Some("https://a.example"), None).unwrap().as_deref(),
+            Some("https://a.example")
+        );
+        assert_eq!(
+            agreed(Some("https://a.example"), Some("https://a.example"))
+                .unwrap()
+                .as_deref(),
+            Some("https://a.example")
+        );
+        assert_eq!(
+            agreed(None, Some("https://b.example")).unwrap().as_deref(),
+            Some("https://b.example")
+        );
+        assert!(agreed(Some("https://a.example"), Some("https://b.example")).is_err());
+
+        // Taken off the list since the grant.
+        let narrowed = super::tests::client(&["https://b.example"]);
+        assert!(agree(&narrowed, Some("https://a.example"), None).is_err());
+    }
+}

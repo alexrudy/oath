@@ -44,6 +44,12 @@
                         {{ rows.list("service-scopes", "service_scope", fields.service_scopes, "read", "Service scope", "Add scope") }}
                     </div>
 
+                    <div class="mb-3">
+                        <label class="form-label">Resources</label>
+                        <div class="form-text mb-2">The resource servers (RFC 8707) its clients may ask for tokens for, as exact absolute URIs. Leave empty if its clients' tokens are only for themselves.</div>
+                        {{ rows.list("resources", "resource", fields.resources, "https://api.example.com", "Resource", "Add resource") }}
+                    </div>
+
                     <div class="form-check mb-3">
                         <input class="form-check-input" type="checkbox" name="device" id="device" {% if fields.device %}checked{% endif %}>
                         <label class="form-check-label" for="device">Its clients may use the device flow</label>

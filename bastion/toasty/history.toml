@@ -79,3 +79,8 @@ snapshot_name = "0014_snapshot.toml"
 id = 5412280164921103174
 name = "0015_account_grants.sql"
 snapshot_name = "0015_snapshot.toml"
+
+[[migrations]]
+id = 3764283785720893150
+name = "0016_resource_indicators.sql"
+snapshot_name = "0016_snapshot.toml"

@@ -22,6 +22,10 @@ pub struct OAuthClientRow {
     /// credentials grant. Empty if it may not use that grant.
     pub service_scopes: String,
 
+    /// Space-separated resources (RFC 8707) the client may ask for tokens for. A resource is
+    /// an absolute URI with no spaces. Empty if it may ask for none.
+    pub resources: String,
+
     /// Space-separated capabilities an administrator gave the client, such as
     /// `bastion:admin:device`. Empty if it has none.
     pub capabilities: String,

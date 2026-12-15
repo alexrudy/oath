@@ -172,7 +172,7 @@ async fn insert(
             .kind(claims.token_type.to_string())
             .subject(&claims.sub)
             .account_id(claims.account_id())
-            .client_id(&claims.aud)
+            .client_id(claims.client())
             .grant_id(grant_id)
             .scopes(
                 claims
