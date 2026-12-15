@@ -292,9 +292,8 @@ async fn an_authorization_request_for_a_resource_the_client_may_not_have_is_refu
         // Not a URI, or with a fragment.
         vec!["api"],
         vec!["https://api.example.com/#top"],
-        // More than one, even when each is allowed.
+        // One of several which is not on the list spoils them all.
         vec![API, OTHER],
-        vec![API, API],
     ] {
         let response = authorize(&app, &resources).await;
         assert_redirected_with_invalid_target(&response);
@@ -381,13 +380,7 @@ async fn a_client_with_resources_must_name_one() {
 async fn a_token_request_for_a_resource_the_client_may_not_have_is_refused() {
     let (app, secret) = app().await;
 
-    for resources in [
-        vec![OTHER],
-        vec!["api"],
-        vec![API, OTHER],
-        vec![API, API],
-        vec![""],
-    ] {
+    for resources in [vec![OTHER], vec!["api"], vec![API, OTHER], vec![""]] {
         let code = code_for(&app, &[API]).await;
         assert_invalid_target(&redeem(&app, &secret, &code, &resources).await);
     }
@@ -528,6 +521,168 @@ async fn the_client_credentials_grant_takes_a_resource() {
     }
 }
 
+/// A client which may ask for [`API`] and [`OTHER`].
+async fn app_with_two_resources() -> (TestApp, String) {
+    let (app, secret) = app().await;
+    app.allow_resources("web-app", &[API, OTHER]).await;
+    (app, secret)
+}
+
+fn audience_of(body: &Value) -> Value {
+    decode_jwt_payload(body["access_token"].as_str().unwrap())["aud"].clone()
+}
+
+#[tokio::test]
+async fn a_token_for_several_resources_has_them_all_as_its_audience() {
+    let (app, secret) = app_with_two_resources().await;
+    let code = code_for(&app, &[API, OTHER]).await;
+
+    let body = tokens(redeem(&app, &secret, &code, &[]).await).await;
+
+    assert_eq!(audience_of(&body), json!([API, OTHER]));
+    let refresh = decode_jwt_payload(body["refresh_token"].as_str().unwrap());
+    assert_eq!(refresh["aud"], "web-app");
+    assert_eq!(refresh["resource"], json!([API, OTHER]));
+    // Its client is still the one it was issued to.
+    assert_eq!(
+        decode_jwt_payload(body["access_token"].as_str().unwrap())["client_id"],
+        "web-app"
+    );
+}
+
+#[tokio::test]
+async fn a_resource_named_twice_is_named_once() {
+    let (app, secret) = app_with_two_resources().await;
+    let code = code_for(&app, &[API, API]).await;
+
+    let body = tokens(redeem(&app, &secret, &code, &[API, API]).await).await;
+
+    assert_eq!(audience_of(&body), API);
+}
+
+#[tokio::test]
+async fn the_consent_page_says_every_resource_the_tokens_are_for() {
+    let (app, _) = app_with_two_resources().await;
+
+    let response = authorize(&app, &[API, OTHER]).await;
+
+    assert_eq!(response.status_code(), StatusCode::OK);
+    let page = response.text();
+    assert!(page.contains(&escaped(API)), "{page}");
+    assert!(page.contains(&escaped(OTHER)), "{page}");
+    assert_eq!(
+        page.matches(r#"name="resource""#).count(),
+        2,
+        "the answer must carry each resource back"
+    );
+}
+
+#[tokio::test]
+async fn a_token_request_may_ask_for_fewer_resources_than_the_code_was_given_for() {
+    let (app, secret) = app_with_two_resources().await;
+
+    // The same ones, in any order, or some of them. Not one more.
+    for (asked, audience) in [
+        (vec![OTHER, API], json!([OTHER, API])),
+        (vec![OTHER], json!(OTHER)),
+    ] {
+        let code = code_for(&app, &[API, OTHER]).await;
+        let body = tokens(redeem(&app, &secret, &code, &asked).await).await;
+        assert_eq!(audience_of(&body), audience);
+    }
+
+    let code = code_for(&app, &[API]).await;
+    assert_invalid_target(&redeem(&app, &secret, &code, &[API, OTHER]).await);
+}
+
+#[tokio::test]
+async fn a_refresh_keeps_several_resources_and_may_narrow_them() {
+    let (app, secret) = app_with_two_resources().await;
+    let code = code_for(&app, &[API, OTHER]).await;
+    let first = tokens(redeem(&app, &secret, &code, &[]).await).await;
+
+    let second =
+        tokens(refresh(&app, &secret, first["refresh_token"].as_str().unwrap(), &[]).await).await;
+    assert_eq!(audience_of(&second), json!([API, OTHER]));
+
+    // Narrowing for one token narrows the ones which follow it.
+    let third = tokens(
+        refresh(
+            &app,
+            &secret,
+            second["refresh_token"].as_str().unwrap(),
+            &[OTHER],
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(audience_of(&third), OTHER);
+
+    // And what was dropped does not come back.
+    let refresh_token = third["refresh_token"].as_str().unwrap();
+    assert_invalid_target(&refresh(&app, &secret, refresh_token, &[API, OTHER]).await);
+}
+
+#[tokio::test]
+async fn each_resource_server_accepts_a_token_for_several() {
+    let (app, secret) = app_with_two_resources().await;
+    let jwks: JwkSet<PublicWebKey> = app.server.get("/.well-known/jwks.json").await.json();
+    let server = |audience: &str| {
+        JwtVerifier::new(
+            [Issuer::new("bastion", "http://localhost").audience(audience)],
+            Arc::new(Keys(Arc::new(jwks.clone()))),
+        )
+        .unwrap()
+    };
+    let code = code_for(&app, &[API, OTHER]).await;
+    let body = tokens(redeem(&app, &secret, &code, &[]).await).await;
+    let token = body["access_token"].as_str().unwrap();
+
+    for audience in [API, OTHER] {
+        server(audience).verify(token).await.expect(audience);
+    }
+    assert!(
+        server("https://third.example.com")
+            .verify(token)
+            .await
+            .is_err()
+    );
+    assert!(server("web-app").verify(token).await.is_err());
+}
+
+#[tokio::test]
+async fn bastion_accepts_a_token_for_several_resources_only_if_it_is_one() {
+    let (app, secret) = app().await;
+    app.allow_resources("web-app", &["http://localhost", OTHER])
+        .await;
+    let userinfo = |token: String| {
+        let app = &app;
+        async move {
+            app.server
+                .get("/api/oauth/userinfo")
+                .authorization_bearer(token)
+                .await
+                .status_code()
+        }
+    };
+
+    let code = code_for(&app, &["http://localhost", OTHER]).await;
+    let body = tokens(redeem(&app, &secret, &code, &[]).await).await;
+    assert_eq!(
+        userinfo(body["access_token"].as_str().unwrap().into()).await,
+        StatusCode::OK
+    );
+
+    // Another resource server's token is not Bastion's, however many it is for.
+    app.allow_resources("web-app", &[API, OTHER]).await;
+    let code = code_for(&app, &[API, OTHER]).await;
+    let body = tokens(redeem(&app, &secret, &code, &[]).await).await;
+    assert_eq!(
+        userinfo(body["access_token"].as_str().unwrap().into()).await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
 mod device {
     use std::time::Duration;
 
@@ -618,6 +773,18 @@ mod device {
             decode_jwt_payload(body["refresh_token"].as_str().unwrap())["resource"],
             API
         );
+    }
+
+    #[tokio::test]
+    async fn a_device_may_ask_for_several_resources() {
+        let app = app().await;
+        app.allow_resources("cli", &[API, OTHER]).await;
+        let codes = tokens(start(&app, &[API, OTHER]).await).await;
+        approve(&app, codes["user_code"].as_str().unwrap()).await;
+
+        let body = tokens(poll(&app, codes["device_code"].as_str().unwrap(), &[]).await).await;
+
+        assert_eq!(audience_of(&body), json!([API, OTHER]));
     }
 
     #[tokio::test]

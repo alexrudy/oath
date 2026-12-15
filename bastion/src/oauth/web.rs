@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Form;
 use axum::body::Bytes;
-use axum::extract::{OriginalUri, Path, Query, State};
+use axum::extract::{OriginalUri, Path, Query, RawForm, State};
 use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
@@ -977,7 +977,7 @@ pub async fn authorize_page(
     OriginalUri(uri): OriginalUri,
 ) -> Result<Response> {
     // The resource may repeat (RFC 8707), which a struct cannot read.
-    let Ok((mut params, resources)) =
+    let Ok((params, resources)) =
         crate::oauth::resource::read_query::<AuthorizationRequest>(uri.query())
     else {
         let html = state.templates.view(&ErrorView {
@@ -1021,27 +1021,25 @@ pub async fn authorize_page(
     }
 
     // A resource the client may not ask for goes back to it, as a scope it may not ask for does.
-    let resource = match crate::oauth::resource::only(resources) {
-        Ok(resource) => match state
+    let resources = match crate::oauth::resource::many(resources) {
+        Ok(resources) => match state
             .oauth_manager
             .client(&state.db, &params.client_id)
             .await
         {
-            Ok(client) => {
-                crate::oauth::resource::permit(&client, resource.as_deref()).map(|()| resource)
-            }
+            Ok(client) => crate::oauth::resource::permit(&client, &resources).map(|()| resources),
             Err(error) => Err(error),
         },
         Err(error) => Err(error),
     };
-    match resource {
-        Ok(resource) => params.resource = resource,
+    let resources = match resources {
+        Ok(resources) => resources,
         Err(error) => {
             tracing::debug!(%error, client_id = %params.client_id, "Refused resource");
             let error_url = params.build_error_url(&OAuthErrorCode::InvalidTarget, None);
             return Ok(Redirect::to(&error_url).into_response());
         }
-    }
+    };
 
     // Check if everything asked for is already approved
     let is_authorized = state
@@ -1066,7 +1064,7 @@ pub async fn authorize_page(
                     .map_err(|_| Error::invalid_request("redirect uri is not a uri"))?,
                 GrantParameters {
                     scope: params.scope.clone(),
-                    resource: params.resource.clone(),
+                    resources: resources.clone(),
                     nonce: params.nonce.clone(),
                     code_challenge: params.code_challenge.clone(),
                     code_challenge_method: params.code_challenge_method.clone(),
@@ -1095,7 +1093,7 @@ pub async fn authorize_page(
         redirect_uri: &params.redirect_uri,
         state: params.state.as_deref(),
         scope: params.scope.as_ref(),
-        resource: params.resource.as_deref(),
+        resources: &resources,
         scopes: params
             .scope
             .as_ref()
@@ -1124,8 +1122,9 @@ pub struct AuthorizeForm {
     state: Option<String>,
     #[serde(default)]
     scope: Option<ScopeSet>,
-    #[serde(default)]
-    resource: Option<String>,
+    /// Not read by serde: the parameter repeats, which a struct cannot read.
+    #[serde(skip)]
+    resources: Vec<String>,
     #[serde(default)]
     nonce: Option<String>,
     #[serde(default)]
@@ -1144,7 +1143,7 @@ impl From<AuthorizeForm> for AuthorizationRequest {
             state: form.state,
             response_type: "code".to_string(),
             scope: form.scope,
-            resource: form.resource,
+            resource: None,
             nonce: form.nonce,
             code_challenge: form.code_challenge,
             code_challenge_method: form.code_challenge_method,
@@ -1156,8 +1155,16 @@ pub async fn authorize_post(
     State(state): State<AppState>,
     user: AuthenticatedUser,
     csrf: CsrfToken,
-    Form(authorize): Form<AuthorizeForm>,
+    RawForm(form): RawForm,
 ) -> Result<Response> {
+    // The resource may repeat (RFC 8707), which a struct cannot read.
+    let (mut authorize, resources) = crate::oauth::resource::read_form::<AuthorizeForm>(&form)
+        .map_err(|error| {
+            tracing::debug!(%error, "Invalid authorization form");
+            Error::invalid_request("the request is not a valid form")
+        })?;
+    authorize.resources = crate::oauth::resource::many(resources)?;
+
     // Both answers redirect to the client, so check it first.
     state
         .oauth_manager
@@ -1190,7 +1197,7 @@ pub async fn authorize_post(
                             .map_err(|_| Error::invalid_request("redirect uri is not a uri"))?,
                         GrantParameters {
                             scope: authorize.scope.clone(),
-                            resource: authorize.resource.clone(),
+                            resources: authorize.resources.clone(),
                             nonce: authorize.nonce.clone(),
                             code_challenge: authorize.code_challenge.clone(),
                             code_challenge_method: authorize.code_challenge_method.clone(),
@@ -1268,7 +1275,7 @@ pub async fn device_page(
                 request: Some(DeviceRequestInfo {
                     user_code: display_user_code(&request.user_code).into(),
                     client_name: request.client.name,
-                    resource: request.resource,
+                    resources: request.resources,
                     scopes: request
                         .scope
                         .iter()

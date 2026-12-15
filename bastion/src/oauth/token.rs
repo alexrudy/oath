@@ -113,7 +113,7 @@ impl TokenManager {
         client_id: String,
         scope: Option<ScopeSet>,
     ) -> Result<TokenSet> {
-        let pair = self.sign_pair(sub, client_id, scope, None)?;
+        let pair = self.sign_pair(sub, client_id, scope, Vec::new())?;
         db.tokens().record(&pair.claims()).await?;
         Ok(pair.tokens)
     }
@@ -121,18 +121,18 @@ impl TokenManager {
     /// Issue a token pair for a client to act for `account`, or `None` if the
     /// account does not (or does no longer) authorize the client.
     ///
-    /// The access token is for `resource` (RFC 8707) if there is one, and for the client
+    /// The access token is for `resources` (RFC 8707) if there are any, and for the client
     /// if not. The caller has checked that the client may have it.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope, resource = ?resource))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope, resources = ?resources))]
     pub async fn generate_authorized_token_pair(
         &self,
         db: &Database,
         account: AccountId,
         client_id: String,
         scope: Option<ScopeSet>,
-        resource: Option<String>,
+        resources: Vec<String>,
     ) -> Result<Option<TokenSet>> {
-        let pair = self.sign_pair(account.to_string(), client_id.clone(), scope, resource)?;
+        let pair = self.sign_pair(account.to_string(), client_id.clone(), scope, resources)?;
         let authorized = db
             .tokens()
             .record_authorized(account, &client_id, &pair.claims())
@@ -145,7 +145,7 @@ impl TokenManager {
     /// The caller has verified the signature and claims of `spent`, and that the
     /// client presenting it may. A spent token which is presented again ends the
     /// whole grant, and is refused with `invalid_grant`.
-    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, scope = ?scope, resource = ?resource))]
+    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, scope = ?scope, resources = ?resources))]
     pub async fn rotate_token_pair(
         &self,
         db: &Database,
@@ -153,9 +153,9 @@ impl TokenManager {
         sub: String,
         client_id: String,
         scope: Option<ScopeSet>,
-        resource: Option<String>,
+        resources: Vec<String>,
     ) -> Result<TokenSet> {
-        let pair = self.sign_pair(sub, client_id, scope, resource)?;
+        let pair = self.sign_pair(sub, client_id, scope, resources)?;
         match db.tokens().rotate(spent, &pair.claims()).await? {
             Rotation::Rotated => return Ok(pair.tokens),
             Rotation::Reused => {
@@ -188,19 +188,19 @@ impl TokenManager {
         sub: String,
         client_id: String,
         scope: Option<ScopeSet>,
-        resource: Option<String>,
+        resources: Vec<String>,
     ) -> Result<SignedPair> {
         tracing::info!(sub = %sub, client_id = %client_id, "Generating token pair");
 
-        // Create access token claims. Only the access token is for the resource: the
+        // Create access token claims. Only the access token is for the resources: the
         // refresh token is for Bastion's client, and remembers where its access tokens go.
         let access_claims =
             OAuthClaims::access_token(sub.clone(), client_id.clone(), scope.clone())
-                .for_resource(resource.clone());
+                .for_resources(resources.clone());
 
         // Create refresh token claims
         let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope, access_claims.jti)
-            .remembering_resource(resource);
+            .remembering_resources(resources);
 
         // Sign tokens
         let now = self.clock.now();

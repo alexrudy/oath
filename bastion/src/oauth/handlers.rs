@@ -64,10 +64,11 @@ use serde::{Deserialize, Serialize};
 /// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
 ///   client the token is for), and optionally `audience` and `scope`.
 ///
-/// Any grant but token exchange may also carry `resource` (RFC 8707): the one resource
-/// server the access token is for, which becomes its `aud`. It must be on the client's list.
-/// More than one, or one the client may not have, is `invalid_target`. A code, device code or
-/// refresh token which was given for a resource gives tokens for that one only.
+/// Any grant but token exchange may also carry `resource` (RFC 8707), once for each resource
+/// server the access token is for. They become its `aud`, and each must be on the client's
+/// list: one the client may not have is `invalid_target`. A code, device code or refresh token
+/// which was given for resources gives tokens for those only, or for some of them if the
+/// request names fewer.
 ///
 /// A confidential client authenticates with HTTP Basic or with `client_id` and
 /// `client_secret` in the form. Token exchange needs no client authentication.
@@ -112,7 +113,7 @@ async fn token_response(
     extracted: Result<RawForm, RawFormRejection>,
 ) -> Result<Json<TokenResponse>> {
     // `resource` may repeat (RFC 8707), which a struct cannot read: it is read apart.
-    let (mut req, resource) =
+    let (mut req, resources) =
         match extracted
             .map_err(|err| format!("{err:?}"))
             .and_then(|RawForm(form)| {
@@ -124,7 +125,14 @@ async fn token_response(
                 return Err(Error::unauthorized());
             }
         };
-    req.resource = resource::single(resource)?;
+    // Token exchange names a client with a single `resource`. Every other grant names resource
+    // servers, which are read below.
+    if matches!(
+        req.grant_type.as_str(),
+        "urn:ietf:params:oauth:grant-type:token-exchange" | "token-exchange"
+    ) {
+        req.resource = resource::single(resources.clone())?;
+    }
 
     let span = tracing::Span::current();
     span.record("grant_type", tracing::field::display(&req.grant_type));
@@ -133,8 +141,6 @@ async fn token_response(
     }
 
     tracing::info!("Token request");
-
-    let requested_resource = req.resource.clone();
 
     // Validate the token request
     let grant_request = req.validate().map_err(|error| match error {
@@ -148,11 +154,11 @@ async fn token_response(
         TokenRequestError::Invalid(message) => Error::invalid_request(message),
     })?;
 
-    // The token exchange grant names a client with `resource`. Every other grant names a
-    // resource server (RFC 8707), which is a URI.
-    let resource = match grant_request {
-        GrantRequest::TokenExchange(_) => None,
-        _ => requested_resource.map(resource::indicator).transpose()?,
+    // The token exchange grant names a client with `resource`. Every other grant names
+    // resource servers (RFC 8707), which are URIs.
+    let resources = match grant_request {
+        GrantRequest::TokenExchange(_) => Vec::new(),
+        _ => resource::many(resources)?,
     };
 
     // Extract any presented client secret (Basic header or form body)
@@ -176,16 +182,16 @@ async fn token_response(
             if let Some(credentials) = credentials.clone() {
                 auth.client_credentials = Some(credentials);
             }
-            handle_authorization_code_grant(state, auth, presented_secret, resource).await
+            handle_authorization_code_grant(state, auth, presented_secret, resources).await
         }
         GrantRequest::ClientCredentials(request) => {
-            handle_client_credentials_grant(state, request, credentials, resource).await
+            handle_client_credentials_grant(state, request, credentials, resources).await
         }
         GrantRequest::Refresh(refresh) => {
-            handle_refresh_token_grant(state, refresh, presented_secret, resource).await
+            handle_refresh_token_grant(state, refresh, presented_secret, resources).await
         }
         GrantRequest::DeviceCode(request) => {
-            handle_device_code_grant(state, request, credentials, resource).await
+            handle_device_code_grant(state, request, credentials, resources).await
         }
         GrantRequest::TokenExchange(exchange) => {
             handle_token_exchange_grant(state, RequestInfo::default(), exchange).await
@@ -293,7 +299,7 @@ async fn handle_authorization_code_grant(
     state: &AppState,
     req: AuthorizationCodeRequest,
     presented_secret: Option<&str>,
-    requested_resource: Option<String>,
+    requested_resources: Vec<String>,
 ) -> Result<Json<TokenResponse>> {
     if req.code.revealed().is_empty() {
         return Err(Error::invalid_request(
@@ -368,12 +374,9 @@ async fn handle_authorization_code_grant(
     }
     let sub = account.id.to_string();
 
-    // The token is for the resource the code was given for. A request may name it again.
-    let resource = resource::agree(
-        &client,
-        grant.resource.as_deref(),
-        requested_resource.as_deref(),
-    )?;
+    // The token is for the resources the code was given for. A request may name them again,
+    // or only some of them.
+    let resources = resource::agree(&client, &grant.resources, &requested_resources)?;
 
     // Generate access + refresh tokens
     let token_pair = state
@@ -383,7 +386,7 @@ async fn handle_authorization_code_grant(
             account.id,
             grant.client_id.clone(),
             grant.scope.clone(),
-            resource,
+            resources,
         )
         .await?
         .ok_or_else(|| {
@@ -453,7 +456,7 @@ pub async fn device_authorization(
             tracing::trace!("Invalid device authorization request: {err}");
             Error::invalid_request("the request is not a valid form")
         })?;
-    let resource = resource::only(resources)?;
+    let resources = resource::many(resources)?;
 
     let credentials = ClientCredentials::extract_any(&headers)
         .map_err(|err| {
@@ -480,7 +483,7 @@ pub async fn device_authorization(
 
     let started = state
         .oauth_manager
-        .start_device_authorization(&state.db, &client.client_id, req.scope, resource)
+        .start_device_authorization(&state.db, &client.client_id, req.scope, resources)
         .await?;
 
     let verification_uri = format!("{}/device", state.config.oauth.issuer.trim_end_matches('/'));
@@ -503,7 +506,7 @@ async fn handle_device_code_grant(
     state: &AppState,
     req: DeviceCodeRequest,
     credentials: Option<ClientCredentials>,
-    requested_resource: Option<String>,
+    requested_resources: Vec<String>,
 ) -> Result<Json<TokenResponse>> {
     let Some(credentials) = credentials else {
         return Err(Error::invalid_request(
@@ -558,11 +561,7 @@ async fn handle_device_code_grant(
     }
     let sub = account.id.to_string();
 
-    let resource = resource::agree(
-        &client,
-        grant.resource.as_deref(),
-        requested_resource.as_deref(),
-    )?;
+    let resources = resource::agree(&client, &grant.resources, &requested_resources)?;
     let token_pair = state
         .token_manager
         .generate_authorized_token_pair(
@@ -570,7 +569,7 @@ async fn handle_device_code_grant(
             account.id,
             client.client_id.clone(),
             grant.scope.clone(),
-            resource,
+            resources,
         )
         .await?
         .ok_or_else(|| {
@@ -613,7 +612,7 @@ async fn handle_client_credentials_grant(
     state: &AppState,
     req: ClientCredentialsRequest,
     credentials: Option<ClientCredentials>,
-    resource: Option<String>,
+    resources: Vec<String>,
 ) -> Result<Json<TokenResponse>> {
     let Some(credentials) = credentials else {
         return Err(Error::invalid_request(
@@ -665,14 +664,14 @@ async fn handle_client_credentials_grant(
         None => client.service_scopes.clone(),
     };
 
-    resource::permit(&client, resource.as_deref())?;
+    resource::permit(&client, &resources)?;
 
     let claims = oath_types::token::OAuthClaims::access_token(
         OAuthClient::subject(&client.client_id),
         client.client_id.clone(),
         Some(scope.clone()),
     )
-    .for_resource(resource);
+    .for_resources(resources);
     let claims = state
         .token_manager
         .prepare_claims(TokenKind::AccessToken, claims);
@@ -698,7 +697,7 @@ async fn handle_refresh_token_grant(
     state: &AppState,
     req: RefreshRequest,
     presented_secret: Option<&str>,
-    requested_resource: Option<String>,
+    requested_resources: Vec<String>,
 ) -> Result<Json<TokenResponse>> {
     if req.refresh_token.revealed().is_empty() {
         return Err(Error::invalid_request(
@@ -775,12 +774,9 @@ async fn handle_refresh_token_grant(
         _ => claims.scope.as_ref(),
     };
 
-    // The new access token is for the resource the old ones were. A request may name it again.
-    let resource = resource::agree(
-        &client,
-        claims.resource.as_deref(),
-        requested_resource.as_deref(),
-    )?;
+    // The new access token is for the resources the old ones were. A request may name them
+    // again, or only some of them.
+    let resources = resource::agree(&client, &claims.resources(), &requested_resources)?;
 
     // Spend the old refresh token for a new pair
     let token_pair = state
@@ -791,7 +787,7 @@ async fn handle_refresh_token_grant(
             sub.clone(),
             client_id.clone(),
             scope.cloned(),
-            resource,
+            resources,
         )
         .await?;
 
@@ -1015,7 +1011,7 @@ pub async fn introspect(
             iat: Some(parts.iat),
             nbf: parts.nbf,
             sub: Some(claims.sub),
-            aud: Some(claims.aud.clone().into()),
+            aud: Some(claims.aud.clone()),
             iss: Some(parts.iss),
             jti: Some(claims.jti.to_string()),
         },

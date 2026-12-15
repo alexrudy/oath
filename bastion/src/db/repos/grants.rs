@@ -25,7 +25,7 @@ impl<'a> Grants<'a> {
             .client_id(&grant.client_id)
             .redirect_uri(&grant.redirect_uri)
             .scope(grant.scope.clone().map(|s| s.to_string()))
-            .resource(grant.resource.clone())
+            .resource(super::resources::join(&grant.resources))
             .nonce(grant.nonce.clone())
             .code_challenge(grant.code_challenge.clone())
             .code_challenge_method(grant.code_challenge_method.clone())
@@ -91,7 +91,7 @@ fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
                     .map_err(|e| Error::internal(format!("invalid scope set {s:?} stored: {e}")))
             })
             .transpose()?,
-        resource: row.resource.clone(),
+        resources: super::resources::split(row.resource.as_deref()),
         nonce: row.nonce.clone(),
         code_challenge: row.code_challenge.clone(),
         code_challenge_method: row.code_challenge_method.clone(),

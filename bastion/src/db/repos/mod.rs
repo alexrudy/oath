@@ -19,6 +19,7 @@ mod keys;
 mod outbox;
 mod registrars;
 mod registration_links;
+mod resources;
 mod sessions;
 mod tailscale;
 mod tokens;

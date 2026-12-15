@@ -92,10 +92,10 @@ pub struct AuthorizationGrant {
     #[serde(default)]
     pub scope: Option<ScopeSet>,
 
-    /// The resource (RFC 8707) the authorization request asked for. The tokens are for it
+    /// The resources (RFC 8707) the authorization request asked for. The tokens are for them
     /// and nothing else.
     #[serde(default)]
-    pub resource: Option<String>,
+    pub resources: Vec<String>,
 
     /// OIDC nonce to echo into the issued ID token
     #[serde(default)]
@@ -128,7 +128,7 @@ impl AuthorizationGrant {
             created_at: now,
             expires_at: now + ttl,
             scope: None,
-            resource: None,
+            resources: Vec::new(),
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,

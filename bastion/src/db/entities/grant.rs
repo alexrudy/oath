@@ -17,7 +17,8 @@ pub struct AuthorizationGrantRow {
 
     pub scope: Option<String>,
 
-    /// The resource (RFC 8707) the authorization request asked for, if it did.
+    /// The resources (RFC 8707) the authorization request asked for, if it did: space-separated
+    /// (a resource is a URI with no space in it). The column is named for when it held one.
     pub resource: Option<String>,
 
     pub nonce: Option<String>,

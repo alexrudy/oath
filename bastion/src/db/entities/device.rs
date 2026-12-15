@@ -18,7 +18,8 @@ pub struct DeviceGrantRow {
 
     pub scope: Option<String>,
 
-    /// The resource (RFC 8707) the device asked for, if it did.
+    /// The resources (RFC 8707) the device asked for, if it did: space-separated, as in
+    /// the authorization grant.
     pub resource: Option<String>,
 
     /// `pending`, `approved` or `denied`.

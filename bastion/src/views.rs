@@ -287,8 +287,8 @@ pub struct AuthorizeView<'a> {
     pub redirect_uri: &'a str,
     pub state: Option<&'a str>,
     pub scope: Option<&'a ScopeSet>,
-    /// The resource server the tokens are for, if the client named one.
-    pub resource: Option<&'a str>,
+    /// The resource servers the tokens are for, if the client named any.
+    pub resources: &'a [String],
     pub scopes: Vec<ScopeInfo>,
     pub nonce: Option<&'a str>,
     pub code_challenge: Option<&'a str>,
@@ -306,8 +306,8 @@ pub struct DeviceRequestInfo {
     /// The code, as the device shows it
     pub user_code: Secret,
     pub client_name: String,
-    /// The resource server the tokens are for, if the device named one.
-    pub resource: Option<String>,
+    /// The resource servers the tokens are for, if the device named any.
+    pub resources: Vec<String>,
     pub scopes: Vec<ScopeInfo>,
 }
 
