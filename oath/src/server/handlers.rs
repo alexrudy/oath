@@ -90,6 +90,9 @@ where
 {
     let mut auth_uri =
         AuthorizationUrl::new(provider.endpoint()).scopes(provider.effective_scopes(&state.config));
+    for resource in provider.resources() {
+        auth_uri = auth_uri.resource(resource.clone());
+    }
     if provider.validate_nonce() {
         auth_uri = auth_uri.with_nonce();
     }
