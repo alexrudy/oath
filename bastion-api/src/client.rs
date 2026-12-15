@@ -28,6 +28,7 @@
 //!             confidential: true,
 //!             service_scopes: Default::default(),
 //!             resources: Default::default(),
+//!             redirect_uris: Default::default(),
 //!             capabilities: Default::default(),
 //!         },
 //!     )

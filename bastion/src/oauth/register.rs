@@ -74,7 +74,7 @@ struct Accepted {
 }
 
 /// Check a redirect URI of a client that names itself.
-fn check_redirect_uri(uri: &str) -> std::result::Result<Uri, Refusal> {
+pub(crate) fn check_redirect_uri(uri: &str) -> std::result::Result<Uri, Refusal> {
     if uri.len() > MAX_URI_LEN {
         return Err(redirect("a redirect URI is too long"));
     }

@@ -341,6 +341,7 @@ async fn show(db: &Database, name: &str) -> Result<()> {
             capabilities: &client.capabilities,
             resources: &client.resources,
             domains: &client.domains,
+            redirect_uris: &client.redirect_uris,
         }) {
             notes.push(format!("over the ceiling: {over}"));
         }

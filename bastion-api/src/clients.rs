@@ -36,6 +36,12 @@ pub struct RegisterClientRequest {
     #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
     pub domains: Vec<String>,
 
+    /// Exact redirect URIs (`https` with a host, or `http` loopback), each on one of the
+    /// `domains`. Empty, the default, means any URI on those hosts. A client with some is
+    /// sent only to these, and a registrar's ceiling judges their hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_uris: Vec<String>,
+
     /// The name shown to people.
     pub name: String,
 
@@ -90,6 +96,12 @@ pub struct PutClientRequest {
     #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
     pub domains: Vec<String>,
 
+    /// Exact redirect URIs (`https` with a host, or `http` loopback), each on one of the
+    /// `domains`. Empty, the default, means any URI on those hosts. A client with some is
+    /// sent only to these, and a registrar's ceiling judges their hosts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_uris: Vec<String>,
+
     /// The name shown to people.
     pub name: String,
 
@@ -128,6 +140,10 @@ pub struct PatchClientRequest {
     /// Replaces the hosts its redirect URIs may have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domains: Option<Vec<String>>,
+
+    /// Replaces its exact redirect URIs. An empty list returns it to any URI on its hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uris: Option<Vec<String>>,
 
     /// Replaces what it may ask for itself with the client credentials grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,6 +221,11 @@ pub struct ClientDetails {
     #[serde(default)]
     pub domains: Vec<String>,
 
+    /// The exact redirect URIs it is sent to. Absent if it has none, and then any URI on its
+    /// hosts will do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_uris: Vec<String>,
+
     /// Whether the client has a secret. A client's type never changes.
     #[serde(default)]
     pub confidential: bool,
@@ -274,6 +295,27 @@ mod tests {
 
         let wire = serde_json::to_value(&many).unwrap();
         assert_eq!(wire["domains"], json!(["a.example.com", "b.example.com"]));
+    }
+
+    #[test]
+    fn redirect_uris_are_optional_and_kept_off_the_wire_when_empty() {
+        let without: PutClientRequest =
+            serde_json::from_value(json!({"name": "App", "domains": ["a.example.com"]})).unwrap();
+        assert!(without.redirect_uris.is_empty());
+        assert!(
+            serde_json::to_value(&without)
+                .unwrap()
+                .get("redirect_uris")
+                .is_none()
+        );
+
+        let with: PutClientRequest = serde_json::from_value(json!({
+            "name": "App",
+            "domains": ["a.example.com"],
+            "redirect_uris": ["https://a.example.com/cb"],
+        }))
+        .unwrap();
+        assert_eq!(with.redirect_uris, ["https://a.example.com/cb"]);
     }
 
     #[test]

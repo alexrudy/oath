@@ -80,6 +80,7 @@ fn over_ceiling(ceiling: &Ceiling, client: &OAuthClient) -> Option<String> {
             capabilities: &client.capabilities,
             resources: &client.resources,
             domains: &client.domains,
+            redirect_uris: &client.redirect_uris,
         })
         .err()
 }

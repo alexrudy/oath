@@ -239,6 +239,7 @@ impl Stack {
             service_scopes: Default::default(),
             resources: Default::default(),
             capabilities: Default::default(),
+            redirect_uris: Default::default(),
         };
         let registered = match api.put_client(CLIENT_ID, &client).await {
             Ok(registered) => registered,

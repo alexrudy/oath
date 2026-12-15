@@ -181,6 +181,7 @@ impl From<RegisterClientForm> for RegisterClientRequest {
         Self {
             client_id: form.client_id,
             domains: form.domains,
+            redirect_uris: Vec::new(),
             name: form.name,
             confidential: form.confidential,
             service_scopes: form.service_scopes,
@@ -221,6 +222,7 @@ pub async fn register_client_form(
                 service: req.service_scopes,
                 capabilities: req.capabilities,
                 resources: req.resources,
+                ..Default::default()
             },
         )
         .await?;

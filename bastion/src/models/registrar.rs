@@ -231,6 +231,8 @@ pub struct Grant<'a> {
     pub capabilities: &'a ScopeSet,
     pub resources: &'a [String],
     pub domains: &'a [String],
+    /// Exact redirect URIs. Each one's host is judged like a domain.
+    pub redirect_uris: &'a [String],
 }
 
 impl Ceiling {
@@ -300,6 +302,19 @@ impl Ceiling {
             return Err(format!(
                 "redirect domain {domain} is over this registrar's ceiling"
             ));
+        }
+        for uri in grant.redirect_uris {
+            // A URI with no host (a private-use scheme) names nothing the ceiling can judge.
+            let allowed = uri
+                .parse::<http::Uri>()
+                .ok()
+                .and_then(|uri| uri.host().map(|host| self.allows_host(host)))
+                .unwrap_or(false);
+            if !allowed {
+                return Err(format!(
+                    "redirect URI {uri} is not on a host within this registrar's ceiling"
+                ));
+            }
         }
         Ok(())
     }
@@ -383,6 +398,7 @@ mod tests {
             capabilities: scopes,
             resources: &[],
             domains,
+            redirect_uris: &[],
         }
     }
 
@@ -440,6 +456,7 @@ mod tests {
                     capabilities: &none,
                     resources: &[],
                     domains: &ok,
+                    redirect_uris: &[],
                 })
                 .is_ok()
         );
@@ -453,6 +470,7 @@ mod tests {
                     capabilities: &none,
                     resources: &[],
                     domains: &ok,
+                    redirect_uris: &[],
                 })
                 .is_err()
         );
@@ -469,9 +487,42 @@ mod tests {
                 capabilities: &none,
                 resources: &[],
                 domains: &domains,
+                redirect_uris: &[],
             });
             assert!(result.is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_ceiling_judges_the_host_of_each_exact_redirect_uri() {
+        let ceiling = ceiling();
+        let none = ScopeSet::new();
+        let ok = ["app.example.com".to_string()];
+        let within = |uris: &[&str]| {
+            let uris: Vec<String> = uris.iter().map(|u| u.to_string()).collect();
+            ceiling
+                .check(&Grant {
+                    confidential: true,
+                    service_scopes: &none,
+                    capabilities: &none,
+                    resources: &[],
+                    domains: &ok,
+                    redirect_uris: &uris,
+                })
+                .is_ok()
+        };
+
+        assert!(within(&[]));
+        assert!(within(&["https://app.example.com/callback"]));
+        assert!(within(&["https://x.apps.example.com:8443/cb?a=b"]));
+        assert!(!within(&["https://evil.com/callback"]));
+        assert!(!within(&["https://app.example.com.evil.com/cb"]));
+        // One bad URI refuses the lot, and a URI with no host cannot be judged.
+        assert!(!within(&[
+            "https://app.example.com/cb",
+            "https://evil.com/cb"
+        ]));
+        assert!(!within(&["com.example.app:/cb"]));
     }
 
     #[test]
@@ -488,6 +539,7 @@ mod tests {
                     capabilities: &none,
                     resources: &resources,
                     domains: &ok,
+                    redirect_uris: &[],
                 })
                 .is_ok()
         };

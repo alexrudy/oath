@@ -125,6 +125,16 @@ impl<'a> Clients<'a> {
             .map_err(|e| e.into())
     }
 
+    /// Replace the client's exact redirect URIs. Empty means any URI on its domains.
+    pub async fn update_redirect_uris(&self, client_id: &str, uris: &[String]) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::update_by_client_id(client_id)
+            .redirect_uris(uris.join(" "))
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
+    }
+
     /// Replace what the client may do besides the authorization code flow.
     pub async fn update_capabilities(
         &self,
