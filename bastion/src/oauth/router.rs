@@ -63,6 +63,11 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(account_grants::list_client_grants))
         .routes(routes!(account_grants::own_grants))
         .routes(routes!(account_grants::account_access))
+        .routes(routes!(
+            api::get_publisher_ceiling,
+            api::put_publisher_ceiling,
+            api::delete_publisher_ceiling
+        ))
         .routes(routes!(api::list_publishers, api::create_publisher))
         .routes(routes!(
             api::get_publisher,

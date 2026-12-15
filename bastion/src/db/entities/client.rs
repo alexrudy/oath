@@ -47,6 +47,10 @@ pub struct OAuthClientRow {
     /// confidential one whose secret was made before this was recorded.
     pub secret_set_at: Option<i64>,
 
+    /// What the managers of the client may configure for its trusted publishers, as JSON
+    /// (`bastion_api::PublisherCeiling`). `NULL` if they may do nothing.
+    pub publisher_ceiling: Option<String>,
+
     /// When the client was disabled, if it is.
     pub disabled_at: Option<i64>,
 

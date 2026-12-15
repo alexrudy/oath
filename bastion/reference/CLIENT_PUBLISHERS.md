@@ -1,7 +1,7 @@
 # Managing a client's trusted publishers without an administrator
 
-**Status: proposed. Steps 1 and 2 are built, with the role assignable through the API only (not
-yet on the account pages). Steps 3 to 6 are not.** Written 2026-12-15. It continues
+**Status: proposed. Steps 1 to 3 are built, through the API only: the role and the ceiling are
+not yet on the account or client pages. Steps 4 to 6 are not.** Written 2026-12-15. It continues
 [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md), which says only Bastion administrators change a person's
 access and that delegation can be added later without changing what is stored. This is that
 delegation, for one thing: a client's trusted publishers.
@@ -44,7 +44,7 @@ when a manager writes, and not retroactive.
 It holds the issuers a publisher may use, claims every publisher must require (at least these
 keys, optionally pinned to a value or prefix), a longest lifetime, and the scopes a publisher
 may carry. **Without a ceiling a manager may do nothing**, so existing clients do not change.
-An administrator sets it; a registrar may set it only within its own ceiling.
+An administrator sets it. A registrar that has the `publishers` operation may set it for its own clients, and the scopes in it are bounded by the registrar's service scopes, as a publisher's scopes already are. (A registrar's ceiling holds nothing else that applies, and it could already create any publisher it likes.)
 
 A manager cannot edit the ceiling, the grants schema, secrets, resources or redirects, or delete
 the client. Those stay with administrators and registrars.
@@ -64,8 +64,9 @@ cannot change it. Bintainer's side is in its `docs/plans/BASTION_PUBLISHERS_PLAN
 2. The reserved role `bastion:publishers`: accepted in a record without the client having a
    schema, refused in a schema, left out of the service-facing answer, assignable only by an
    administrator.
-3. The publisher ceiling on a client: stored, set by administrators and registrars, shown on the
-   client pages, with publishers over it flagged.
+3. The publisher ceiling on a client: stored, set by administrators and registrars through
+   `/api/clients/{id}/publisher-ceiling`, shown in the client's details, with publishers over it
+   flagged. Built for the API; the client pages do not show or edit it yet.
 4. A caller in `ClientAccess` for a user's token with the scope and the role, limited to the
    `publishers` operation.
 5. Enforcement of the ceiling in `create_publisher` and `put_publisher` for that caller.

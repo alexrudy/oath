@@ -7,8 +7,8 @@ use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use bastion_api::{
     CeilingInfo, ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PatchClientRequest,
-    PublisherDetail, PutClientRequest, PutPublisher, RegisterClientRequest, RegisterClientResponse,
-    RegistrarInfo, TrustedTokenInfo,
+    PublisherCeiling, PublisherDetail, PutClientRequest, PutPublisher, RegisterClientRequest,
+    RegisterClientResponse, RegistrarInfo, TrustedTokenInfo,
 };
 use http::StatusCode;
 use jiff::Timestamp;
@@ -26,6 +26,7 @@ use crate::models::{AuditAction, OAuthClient, PublisherId, TrustedPublisher, Tru
 use crate::models::{Grant, Namespaces, Operation};
 use crate::oauth::flows::{ClientScopes, UpsertClient};
 use crate::oauth::trust::PublisherValues;
+use crate::scope::BastionScopeSet as _;
 use crate::server::AppState;
 
 /// List clients
@@ -80,7 +81,27 @@ impl From<TrustedPublisher> for PublisherDetail {
             scope: publisher.scopes.to_string(),
             grants: publisher.grants,
             lifetime: publisher.lifetime.as_secs(),
+            over_ceiling: None,
         }
+    }
+}
+
+/// A publisher as the API shows it, flagged if it is over the client's ceiling.
+fn publisher_detail(
+    publisher: TrustedPublisher,
+    ceiling: Option<&PublisherCeiling>,
+) -> PublisherDetail {
+    let over_ceiling = ceiling.and_then(|ceiling| {
+        ceiling.violation(
+            &publisher.issuer,
+            &publisher.claims,
+            &publisher.scopes,
+            publisher.lifetime.as_secs(),
+        )
+    });
+    PublisherDetail {
+        over_ceiling,
+        ..publisher.into()
     }
 }
 
@@ -218,7 +239,7 @@ pub async fn get_client_details(
 
     let pubinfo = publishers
         .into_iter()
-        .map(Into::into)
+        .map(|publisher| publisher_detail(publisher, client.publisher_ceiling.as_ref()))
         .collect::<Vec<PublisherDetail>>();
 
     Ok((
@@ -234,6 +255,7 @@ pub async fn get_client_details(
             secret_set_at: client.secret_set_at,
             disabled_at: client.disabled_at,
             disabled_reason: client.disabled_reason,
+            publisher_ceiling: client.publisher_ceiling,
             namespace: client.namespace,
             client_id: client.client_id,
             name: client.name,
@@ -779,18 +801,194 @@ pub async fn list_publishers(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state, &access, &client_id).await? {
-        return Ok(response);
-    }
+    let client = match visible_client(&state, &access, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
 
     let publishers = state
         .trusted_publisher_manager
         .list_publishers(&client_id)
         .await?
         .into_iter()
-        .map(Into::into)
+        .map(|publisher| publisher_detail(publisher, client.publisher_ceiling.as_ref()))
         .collect::<Vec<PublisherDetail>>();
     Ok(Json(publishers).into_response())
+}
+
+/// Get the ceiling on a client's trusted publishers
+///
+/// What the people who manage the client may configure for its publishers. A client without one
+/// has no managers: they may do nothing.
+#[utoipa::path(
+    get,
+    path = "/clients/{id}/publisher-ceiling",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The ceiling", body = PublisherCeiling),
+        (status = 404, description = "No such client, or it has no ceiling", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn get_publisher_ceiling(
+    State(state): State<AppState>,
+    access: ClientAccess,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = access.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &access, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    Ok(match client.publisher_ceiling {
+        Some(ceiling) => Json(ceiling).into_response(),
+        None => error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the client has no publisher ceiling",
+        ),
+    })
+}
+
+/// Set the ceiling on a client's trusted publishers
+///
+/// Replaces it. It needs at least one issuer which this server trusts, one claim whose value is
+/// pinned to a prefix, and a longest lifetime. Publishers already above it keep working and are
+/// flagged `over_ceiling`. A registrar's own service scopes bound the scopes it may put in one.
+#[utoipa::path(
+    put,
+    path = "/clients/{id}/publisher-ceiling",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, and has `Bastion-Dry-Run: true`")),
+    request_body = PublisherCeiling,
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The ceiling as set", body = PublisherCeiling),
+        (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn put_publisher_ceiling(
+    State(state): State<AppState>,
+    admin: ClientAccess,
+    Path(client_id): Path<String>,
+    body: Result<Json<PublisherCeiling>, JsonRejection>,
+) -> Result<Response> {
+    let ceiling = json_body(body)?;
+    if let Err(response) = admin.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
+
+    ceiling.validate().map_err(Error::invalid_request)?;
+    if let Some(issuer) = ceiling
+        .issuers
+        .iter()
+        .find(|issuer| !state.config.trusted.issuers.contains_key(*issuer))
+    {
+        return Err(Error::invalid_request(format!(
+            "The issuer {issuer} is not enabled on this server"
+        )));
+    }
+    if let Some(reserved) = ceiling.scopes.reserved() {
+        return Err(Error::invalid_request(format!(
+            "Reserved scope {reserved} is not allowed"
+        )));
+    }
+    if let Err(response) = within_ceiling(&admin, &ceiling.scopes) {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "publisher ceiling scopes over the registrar's ceiling",
+            )
+            .await;
+        return Ok(response);
+    }
+
+    if !admin.dry_run() {
+        state
+            .db
+            .clients()
+            .update_publisher_ceiling(&client_id, Some(&ceiling))
+            .await?;
+        // The manager keeps clients in a cache, which now holds the old one.
+        state.oauth_manager.forget_client(&client_id).await;
+        state
+            .audit(
+                admin.caller(),
+                AuditAction::PublisherCeilingSet,
+                format!("client {client_id}"),
+                serde_json::to_string(&ceiling).ok(),
+            )
+            .await;
+    }
+    Ok(answered(&admin, Json(ceiling).into_response()))
+}
+
+/// Remove the ceiling on a client's trusted publishers
+///
+/// The client's managers may then do nothing. Its publishers are unchanged.
+#[utoipa::path(
+    delete,
+    path = "/clients/{id}/publisher-ceiling",
+    tag = "trusted publishers",
+    params(("id" = String, Path, description = "Client id")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 204, description = "Done"),
+        (status = 404, description = "No such client, or it has no ceiling", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn delete_publisher_ceiling(
+    State(state): State<AppState>,
+    admin: ClientAccess,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = admin.require(Operation::Publishers) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
+    if client.publisher_ceiling.is_none() {
+        return Ok(error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the client has no publisher ceiling",
+        ));
+    }
+    state
+        .db
+        .clients()
+        .update_publisher_ceiling(&client_id, None)
+        .await?;
+    state.oauth_manager.forget_client(&client_id).await;
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::PublisherCeilingSet,
+            format!("client {client_id}"),
+            Some("removed".into()),
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Create a trusted publisher
@@ -1107,9 +1305,10 @@ pub async fn get_publisher(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state, &access, &client_id).await? {
-        return Ok(publisher_or_client_missing(response));
-    }
+    let client = match visible_client(&state, &access, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(publisher_or_client_missing(response)),
+    };
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
@@ -1118,7 +1317,8 @@ pub async fn get_publisher(
         return Ok(publisher_not_found());
     }
 
-    Ok((StatusCode::OK, Json(PublisherDetail::from(publisher))).into_response())
+    let detail = publisher_detail(publisher, client.publisher_ceiling.as_ref());
+    Ok((StatusCode::OK, Json(detail)).into_response())
 }
 
 /// Replace a trusted publisher's settings
@@ -1617,6 +1817,16 @@ mod tests {
         })
     }
 
+    /// A ceiling that holds the publishers above: GitHub, repositories of `me/`, publish and read.
+    fn ceiling() -> Value {
+        json!({
+            "issuers": ["github"],
+            "claims": [{ "key": "repository", "prefix": "me/" }],
+            "max_lifetime": 600,
+            "scopes": "publish read",
+        })
+    }
+
     /// A new publisher which is not the one `store_target` stores: it has other claims.
     fn another_publisher() -> Value {
         json!({
@@ -1658,7 +1868,7 @@ mod tests {
 
     /// Every endpoint in this module, with a body if it takes one. Made in this
     /// order against a client named `app`, each succeeds for an administrator.
-    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 14] {
+    fn endpoints() -> [(Method, &'static str, Option<Value>, StatusCode); 17] {
         [
             (Method::GET, "/api/clients", None, StatusCode::OK),
             (
@@ -1719,6 +1929,24 @@ mod tests {
             (
                 Method::DELETE,
                 "/api/clients/app/trusted-publishers/00000000-0000-7000-8000-000000000001",
+                None,
+                StatusCode::NO_CONTENT,
+            ),
+            (
+                Method::PUT,
+                "/api/clients/app/publisher-ceiling",
+                Some(ceiling()),
+                StatusCode::OK,
+            ),
+            (
+                Method::GET,
+                "/api/clients/app/publisher-ceiling",
+                None,
+                StatusCode::OK,
+            ),
+            (
+                Method::DELETE,
+                "/api/clients/app/publisher-ceiling",
                 None,
                 StatusCode::NO_CONTENT,
             ),
@@ -2481,6 +2709,139 @@ mod tests {
                 "lifetime": 600,
             }])
         );
+    }
+
+    #[tokio::test]
+    async fn a_ceiling_is_set_read_and_removed() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        let path = "/api/clients/app/publisher-ceiling";
+
+        let none = fx.script(Method::GET, path).await.await;
+        assert_eq!(none.status_code(), StatusCode::NOT_FOUND);
+
+        let set = fx.script(Method::PUT, path).await.json(&ceiling()).await;
+        assert_eq!(set.status_code(), StatusCode::OK, "{}", set.text());
+        assert_eq!(set.json::<Value>(), ceiling());
+
+        let got = fx.script(Method::GET, path).await.await;
+        assert_eq!(got.json::<Value>(), ceiling());
+        let details = fx.script(Method::GET, "/api/clients/app").await.await;
+        assert_eq!(details.json::<Value>()["publisher_ceiling"], ceiling());
+
+        let removed = fx.script(Method::DELETE, path).await.await;
+        assert_eq!(removed.status_code(), StatusCode::NO_CONTENT);
+        let again = fx.script(Method::DELETE, path).await.await;
+        assert_eq!(again.status_code(), StatusCode::NOT_FOUND);
+        let details = fx.script(Method::GET, "/api/clients/app").await.await;
+        assert!(details.json::<Value>().get("publisher_ceiling").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_ceiling_changes_nothing() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        let path = "/api/clients/app/publisher-ceiling";
+
+        let dry = fx
+            .script(Method::PUT, &format!("{path}?dry_run=true"))
+            .await
+            .json(&ceiling())
+            .await;
+        assert_eq!(dry.status_code(), StatusCode::OK, "{}", dry.text());
+        assert_eq!(dry.header("Bastion-Dry-Run"), "true");
+        let got = fx.script(Method::GET, path).await.await;
+        assert_eq!(got.status_code(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_ceiling_which_could_not_do_its_job_is_refused() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        let path = "/api/clients/app/publisher-ceiling";
+
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut body = ceiling();
+            change(&mut body);
+            body
+        };
+        let bad = [
+            ("no issuer", with(&|b| b["issuers"] = json!([]))),
+            (
+                "an issuer which is not enabled",
+                with(&|b| b["issuers"] = json!(["gitlab"])),
+            ),
+            (
+                "no pinned claim",
+                with(&|b| b["claims"] = json!([{ "key": "repository" }])),
+            ),
+            ("no lifetime", with(&|b| b["max_lifetime"] = json!(0))),
+            (
+                "a reserved scope",
+                with(&|b| b["scopes"] = json!("publish bastion:admin:clients")),
+            ),
+        ];
+        for (what, body) in bad {
+            let response = fx.script(Method::PUT, path).await.json(&body).await;
+            assert_eq!(
+                response.status_code(),
+                StatusCode::BAD_REQUEST,
+                "{what}: {}",
+                response.text()
+            );
+        }
+        let got = fx.script(Method::GET, path).await.await;
+        assert_eq!(
+            got.status_code(),
+            StatusCode::NOT_FOUND,
+            "nothing was stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_publisher_over_the_ceiling_is_flagged_and_keeps_working() {
+        let fx = Fixture::new().await;
+        fx.confidential("app").await;
+        fx.store_publisher("app").await;
+        let id = fx.publishers("app").await[0].id;
+        let list = "/api/clients/app/trusted-publishers";
+        let one = format!("{list}/{id}");
+
+        // No ceiling, nothing to be over.
+        let before = fx.script(Method::GET, list).await.await.json::<Value>();
+        assert!(before[0].get("over_ceiling").is_none());
+
+        // Within it.
+        let set = fx
+            .script(Method::PUT, "/api/clients/app/publisher-ceiling")
+            .await
+            .json(&ceiling())
+            .await;
+        assert_eq!(set.status_code(), StatusCode::OK);
+        let within = fx.script(Method::GET, &one).await.await.json::<Value>();
+        assert!(within.get("over_ceiling").is_none(), "{within}");
+
+        // Lowered below it: flagged in the list, the one, and the client's details.
+        let mut lower = ceiling();
+        lower["scopes"] = json!("read");
+        let set = fx
+            .script(Method::PUT, "/api/clients/app/publisher-ceiling")
+            .await
+            .json(&lower)
+            .await;
+        assert_eq!(set.status_code(), StatusCode::OK);
+        let listed = fx.script(Method::GET, list).await.await.json::<Value>();
+        let reason = listed[0]["over_ceiling"].as_str().expect("flagged");
+        assert!(reason.contains("publish"), "{reason}");
+        let single = fx.script(Method::GET, &one).await.await.json::<Value>();
+        assert_eq!(single["over_ceiling"], listed[0]["over_ceiling"]);
+        let details = fx.script(Method::GET, "/api/clients/app").await.await;
+        assert_eq!(
+            details.json::<Value>()["trusted_publishers"][0]["over_ceiling"],
+            listed[0]["over_ceiling"]
+        );
+        // It is still there.
+        assert_eq!(fx.publishers("app").await.len(), 1);
     }
 
     #[tokio::test]

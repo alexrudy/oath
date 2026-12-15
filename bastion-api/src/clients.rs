@@ -260,6 +260,11 @@ pub struct ClientDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled_reason: Option<String>,
 
+    /// What the people who manage the client may configure for its publishers. Absent if they
+    /// may do nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_ceiling: Option<crate::PublisherCeiling>,
+
     /// The publishers whose tokens are for this client.
     pub trusted_publishers: Vec<PublisherDetail>,
 }

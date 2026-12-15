@@ -78,6 +78,7 @@ impl<'a> Clients<'a> {
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
             .secret_set_at(client.secret_set_at.map(time::to_db))
+            .publisher_ceiling(ceiling_to_db(client.publisher_ceiling.as_ref())?)
             .disabled_at(client.disabled_at.map(time::to_db))
             .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
@@ -110,6 +111,21 @@ impl<'a> Clients<'a> {
             .domain(domains.join(" "))
             .name(name)
             .service_scopes(service_scopes.to_string())
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
+    }
+
+    /// Replace the ceiling on what the client's managers may configure for its publishers, or
+    /// remove it with `None`.
+    pub async fn update_publisher_ceiling(
+        &self,
+        client_id: &str,
+        ceiling: Option<&bastion_api::PublisherCeiling>,
+    ) -> Result<()> {
+        let mut db = self.database.handle();
+        OAuthClientRow::update_by_client_id(client_id)
+            .publisher_ceiling(ceiling_to_db(ceiling)?)
             .exec(&mut db)
             .await
             .map_err(|e| e.into())
@@ -185,6 +201,7 @@ impl<'a> Clients<'a> {
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
             .secret_set_at(client.secret_set_at.map(time::to_db))
+            .publisher_ceiling(ceiling_to_db(client.publisher_ceiling.as_ref())?)
             .disabled_at(client.disabled_at.map(time::to_db))
             .disabled_reason(client.disabled_reason.clone())
             .exec(&mut db)
@@ -274,6 +291,18 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         ))
     })?;
 
+    let publisher_ceiling = row
+        .publisher_ceiling
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| {
+            Error::internal(format!(
+                "Stored publisher ceiling for client {} is invalid: {error}",
+                row.client_id
+            ))
+        })?;
+
     Ok(OAuthClient {
         client_id: row.client_id,
         domains: row.domain.split_whitespace().map(str::to_string).collect(),
@@ -296,9 +325,17 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         namespace: row.namespace,
         registrar: row.registrar_id.map(crate::models::RegistrarId::new),
         secret_set_at: row.secret_set_at.map(time::from_db).transpose()?,
+        publisher_ceiling,
         disabled_at: row.disabled_at.map(time::from_db).transpose()?,
         disabled_reason: row.disabled_reason,
     })
+}
+
+fn ceiling_to_db(ceiling: Option<&bastion_api::PublisherCeiling>) -> Result<Option<String>> {
+    ceiling
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| Error::internal(format!("Could not store a publisher ceiling: {error}")))
 }
 
 #[cfg(test)]
@@ -352,6 +389,46 @@ mod tests {
         assert!(!confidential.verify_secret("wrong"));
 
         assert!(clients.get("missing").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_publisher_ceiling_is_stored_replaced_and_removed() {
+        use bastion_api::{ClaimBound, PublisherCeiling, TrustedIssuer};
+
+        let database = database().await;
+        let clients = database.clients();
+        clients
+            .create(&OAuthClient::new(
+                "app".into(),
+                "app.example.com".into(),
+                "App".into(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            clients.get("app").await.unwrap().unwrap().publisher_ceiling,
+            None
+        );
+
+        let ceiling = PublisherCeiling {
+            issuers: vec![TrustedIssuer::GITHUB],
+            claims: vec![ClaimBound {
+                key: "repository".into(),
+                prefix: "acme/".into(),
+            }],
+            max_lifetime: 600,
+            scopes: "publish".parse().unwrap(),
+        };
+        clients
+            .update_publisher_ceiling("app", Some(&ceiling))
+            .await
+            .unwrap();
+        let stored = clients.get("app").await.unwrap().unwrap();
+        assert_eq!(stored.publisher_ceiling.as_ref(), Some(&ceiling));
+
+        clients.update_publisher_ceiling("app", None).await.unwrap();
+        let stored = clients.get("app").await.unwrap().unwrap();
+        assert_eq!(stored.publisher_ceiling, None);
     }
 
     #[tokio::test]

@@ -14,6 +14,7 @@ pub mod client;
 mod clients;
 mod ids;
 mod passwords;
+mod publisher_ceiling;
 mod publishers;
 mod registrar;
 mod self_service;
@@ -32,6 +33,7 @@ pub use self::clients::{
 };
 pub use self::ids::{AccountId, PublisherId, TokenId};
 pub use self::passwords::{Passcode, Password};
+pub use self::publisher_ceiling::{ClaimBound, PublisherCeiling};
 pub use self::publishers::{
     ClaimRule, CreatePublisherRequest, OidcTokenInfo, PublisherDetail, PutPublisher, RequestInfo,
     TrustedTokenInfo,

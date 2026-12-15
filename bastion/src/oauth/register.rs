@@ -294,6 +294,7 @@ pub async fn register_oauth_client(
         registrar: None,
         secret_set_at: None,
         disabled_at: None,
+        publisher_ceiling: None,
         disabled_reason: None,
     };
     if !state.db.clients().create(&client).await? {
