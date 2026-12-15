@@ -199,6 +199,18 @@ impl TokenEndpoint {
         &self,
         scope: Option<ScopeSet>,
     ) -> Result<DeviceAuthorizationResponse, Error> {
+        self.start_device_flow_for(scope, &[]).await
+    }
+
+    /// Initiate the device authorization grant for `resources` (RFC 8707): each is sent as
+    /// its own `resource` field. A server may accept only one. The tokens it issues for the
+    /// device code are for the same resource, so the token requests need not name it again.
+    #[tracing::instrument(skip_all)]
+    pub async fn start_device_flow_for(
+        &self,
+        scope: Option<ScopeSet>,
+        resources: &[String],
+    ) -> Result<DeviceAuthorizationResponse, Error> {
         let device_uri = self
             .inner
             .endpoints
@@ -208,6 +220,9 @@ impl TokenEndpoint {
         let mut fields = Vec::with_capacity(1);
         if let Some(scope) = scope {
             fields.push(("scope", scope.to_string()));
+        }
+        for resource in resources {
+            fields.push(("resource", resource.clone()));
         }
         self.post_form_for(&device_uri, fields).await
     }

@@ -198,6 +198,7 @@ impl<'a> AuthorizationUrl<'a> {
                 nonce,
                 verifier,
                 redirect_uri,
+                resources: self.resources,
             },
         ))
     }
@@ -282,6 +283,23 @@ mod tests {
             query.contains("resource=https%3A%2F%2Ffiles.example.com%2F"),
             "{query}"
         );
+    }
+
+    #[test]
+    fn pending_remembers_resources_for_the_exchange() {
+        let endpoint = endpoint();
+        let (_url, pending) = AuthorizationUrl::new(&endpoint)
+            .resource("https://api.example.com/")
+            .begin()
+            .unwrap();
+        assert_eq!(pending.resources, ["https://api.example.com/"]);
+        let json = serde_json::to_value(&pending).unwrap();
+        let parsed: PendingAuthorization = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.resources, pending.resources);
+
+        let (_url, plain) = AuthorizationUrl::new(&endpoint).begin().unwrap();
+        let json = serde_json::to_value(&plain).unwrap();
+        assert!(json.get("resources").is_none());
     }
 
     #[test]

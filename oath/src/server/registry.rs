@@ -185,6 +185,7 @@ pub struct Provider {
     id: ProviderId,
     endpoint: TokenEndpoint,
     scopes: Option<ScopeSet>,
+    resources: Vec<String>,
     display_name: Option<String>,
     validate_issuer: bool,
     iss_parameter: IssParameter,
@@ -203,6 +204,7 @@ impl Provider {
             id,
             endpoint,
             scopes: None,
+            resources: Vec::new(),
             display_name: None,
             validate_issuer: true,
             iss_parameter: IssParameter::Auto,
@@ -230,6 +232,14 @@ impl Provider {
     /// [`OAuth2RouterConfig::scopes`].
     pub fn with_scopes(mut self, scopes: ScopeSet) -> Self {
         self.scopes = Some(scopes);
+        self
+    }
+
+    /// Ask for tokens for `resource` (RFC 8707) when logging in with this provider: an absolute
+    /// URI with no fragment. It is sent on the authorization request and again when the code
+    /// is exchanged. May be called more than once; a server may accept only one.
+    pub fn with_resource(mut self, resource: impl Into<String>) -> Self {
+        self.resources.push(resource.into());
         self
     }
 
@@ -303,6 +313,11 @@ impl Provider {
     /// The provider's token endpoint.
     pub fn endpoint(&self) -> &TokenEndpoint {
         &self.endpoint
+    }
+
+    /// The resources (RFC 8707) logins ask tokens for.
+    pub fn resources(&self) -> &[String] {
+        &self.resources
     }
 
     /// Scope override for this provider, if any.

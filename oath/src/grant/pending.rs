@@ -41,6 +41,10 @@ pub struct PendingAuthorization {
         with = "crate::provider::serde_uri::opt"
     )]
     pub redirect_uri: Option<Uri>,
+    /// The `resource` values (RFC 8707) sent in the authorization request. They are sent
+    /// again when the code is exchanged, so the tokens are for the same resources.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resources: Vec<String>,
 }
 
 impl PendingAuthorization {
@@ -62,6 +66,9 @@ impl PendingAuthorization {
         let mut request = AuthorizationCodeRequest::new(returned_code).pkce(self.verifier);
         if let Some(redirect_uri) = self.redirect_uri {
             request = request.redirect_uri(redirect_uri);
+        }
+        for resource in self.resources {
+            request = request.resource(resource);
         }
         let response = endpoint.exchange(request).await?;
         Ok(TokenSet::from_response(response, CLOCK_DRIFT_OFFSET))

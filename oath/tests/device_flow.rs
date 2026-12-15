@@ -129,3 +129,28 @@ async fn missing_device_uri_errors() {
         oath::Error::Metadata(MetadataError::MissingField("device_uri"))
     ));
 }
+
+#[tokio::test]
+async fn the_device_request_names_its_resource() {
+    let mock = ScriptedMock::new();
+    mock.enqueue_json(
+        "/oauth/device_authorization",
+        StatusCode::OK,
+        br#"{
+            "device_code": "dev-abc",
+            "user_code": "WDJB-MJHT",
+            "verification_uri": "https://example.com/device",
+            "expires_in": 60
+        }"#,
+    );
+    let endpoint = endpoint(mock.clone());
+    endpoint
+        .start_device_flow_for(None, &["https://api.example.com".to_owned()])
+        .await
+        .unwrap();
+    let body = String::from_utf8(mock.requests()[0].body.to_vec()).unwrap();
+    assert!(
+        body.contains("resource=https%3A%2F%2Fapi.example.com"),
+        "{body}"
+    );
+}
