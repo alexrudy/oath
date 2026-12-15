@@ -37,18 +37,70 @@ fn record_not_found() -> Response {
     )
 }
 
+/// The role which lets an account manage a client's trusted publishers, within the client's
+/// ceiling (see `reference/CLIENT_PUBLISHERS.md`).
+pub const PUBLISHERS_ROLE: &str = "bastion:publishers";
+
+/// The roles Bastion itself defines. They are not in any client's schema, which is the client's
+/// own vocabulary: a role that changes Bastion's behaviour is Bastion's to name.
+const BASTION_ROLES: [&str; 1] = [PUBLISHERS_ROLE];
+
+/// Whether `name` is in Bastion's namespace of roles, `bastion:`. A client's schema may not
+/// declare one, and a service is never told of one.
+pub fn is_bastion_role(name: &str) -> bool {
+    name.starts_with(crate::scope::NAMESPACE)
+}
+
+/// Refuse a schema that declares a role in Bastion's namespace. The schema is what a client's
+/// managers can't change, but the client itself can, and a role it could name would be a role it
+/// could define the meaning of.
+pub(crate) fn check_schema_roles(schema: &Schema) -> std::result::Result<(), String> {
+    match schema.roles().find(|role| is_bastion_role(role)) {
+        Some(role) => Err(format!(
+            "Role {role:?} is in Bastion's namespace, `{}`, which a schema may not use",
+            crate::scope::NAMESPACE
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Check that `access` fits `schema`: the grants are valid for it, and each role is one of its
-/// roles. Returns it with the roles sorted and without repeats, which is how it is kept.
-pub(crate) fn fit(schema: &Schema, access: &AccountGrants) -> Result<AccountGrants> {
-    Grants::from_details(schema, &access.grants)
-        .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))?;
+/// roles, or one of Bastion's own, which no schema lists. Returns it with the roles sorted and
+/// without repeats, which is how it is kept.
+///
+/// A client without a schema may only hold Bastion's roles: grants and the schema's roles need
+/// it.
+pub(crate) fn fit(schema: Option<&Schema>, access: &AccountGrants) -> Result<AccountGrants> {
+    match schema {
+        Some(schema) => {
+            Grants::from_details(schema, &access.grants)
+                .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))?;
+        }
+        None if !access.grants.is_empty() => {
+            return Err(Error::invalid_request(
+                "The client has no grants schema, so its accounts cannot have grants",
+            ));
+        }
+        None => {}
+    }
     let mut roles = access.roles.clone();
     roles.sort();
     roles.dedup();
-    if let Some(role) = roles.iter().find(|role| !schema.has_role(role)) {
-        return Err(Error::invalid_request(format!(
-            "The client's grants schema has no role {role:?}"
-        )));
+    for role in &roles {
+        if is_bastion_role(role) {
+            if !BASTION_ROLES.contains(&role.as_str()) {
+                return Err(Error::invalid_request(format!(
+                    "{role:?} is not a role of Bastion's"
+                )));
+            }
+        } else if !schema.is_some_and(|schema| schema.has_role(role)) {
+            return Err(Error::invalid_request(match schema {
+                Some(_) => format!("The client's grants schema has no role {role:?}"),
+                None => format!(
+                    "The client has no grants schema, so its accounts cannot have the role {role:?}"
+                ),
+            }));
+        }
     }
     Ok(AccountGrants {
         grants: access.grants.clone(),
@@ -57,7 +109,7 @@ pub(crate) fn fit(schema: &Schema, access: &AccountGrants) -> Result<AccountGran
 }
 
 /// Check each requested record against its client's schema, and return them fitted. Refuses a
-/// client which does not exist or has no schema.
+/// client which does not exist.
 pub(crate) async fn fit_all(
     state: &AppState,
     requested: &std::collections::BTreeMap<String, AccountGrants>,
@@ -69,17 +121,8 @@ pub(crate) async fn fit_all(
                 "There is no client {client_id:?}"
             )));
         }
-        let schema = state
-            .db
-            .grant_schemas()
-            .get(client_id)
-            .await?
-            .ok_or_else(|| {
-                Error::invalid_request(format!(
-                    "Client {client_id:?} has no grants schema, so its accounts cannot have grants"
-                ))
-            })?;
-        fitted.push((client_id.clone(), fit(&schema, access)?));
+        let schema = state.db.grant_schemas().get(client_id).await?;
+        fitted.push((client_id.clone(), fit(schema.as_ref(), access)?));
     }
     Ok(fitted)
 }
@@ -361,7 +404,13 @@ pub async fn account_access(
             .as_ref()
             .map(|r| r.grants.clone())
             .unwrap_or_default(),
-        roles: record.map(|r| r.roles).unwrap_or_default(),
+        // Bastion's own roles are Bastion's business: the service is not told of them.
+        roles: record
+            .map(|r| r.roles)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|role| !is_bastion_role(role))
+            .collect(),
     })
     .into_response())
 }
@@ -590,6 +639,124 @@ mod tests {
             .await
             .json::<Value>();
         assert_eq!(body, json!({ "active": true, "grants": [], "roles": [] }));
+    }
+
+    #[tokio::test]
+    async fn a_bastion_role_needs_no_schema_and_is_not_told_to_the_service() {
+        let fx = Fixture::new().await;
+        let secret = fx
+            .app
+            .register_client("bare", "bare.example.com", "bare", true)
+            .await
+            .expect("a secret");
+        let path = format!("/api/accounts/{}/grants/bare", fx.account);
+        let id = fx.account.to_string();
+
+        let response = fx
+            .admin(Method::PUT, &path)
+            .await
+            .json(&json!({ "roles": ["bastion:publishers"] }))
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
+        assert_eq!(
+            response.json::<Value>()["roles"],
+            json!(["bastion:publishers"])
+        );
+
+        // The client's service is not told of it.
+        let body = fx.ask("bare", &secret, "bare", &id).await.json::<Value>();
+        assert_eq!(body, json!({ "active": true, "grants": [], "roles": [] }));
+
+        // With a schema, the service still hears of its own roles only.
+        let both = fx
+            .put(&json!({ "roles": ["admin", "bastion:publishers"] }))
+            .await;
+        assert_eq!(both.status_code(), StatusCode::OK, "{}", both.text());
+        let body = fx.ask("app", &fx.secret, "app", &id).await.json::<Value>();
+        assert_eq!(body["roles"], json!(["admin"]));
+    }
+
+    #[tokio::test]
+    async fn without_a_schema_only_bastions_roles_are_allowed() {
+        let fx = Fixture::new().await;
+        fx.app
+            .register_client("bare", "bare.example.com", "bare", true)
+            .await
+            .expect("a secret");
+        let path = format!("/api/accounts/{}/grants/bare", fx.account);
+
+        for body in [
+            json!({ "roles": ["admin"] }),
+            json!({ "grants": [{ "type": "repository", "identifier": "me/*", "actions": ["read"] }] }),
+            json!({ "roles": ["bastion:something-else"] }),
+        ] {
+            let response = fx.admin(Method::PUT, &path).await.json(&body).await;
+            assert_eq!(
+                response.status_code(),
+                StatusCode::BAD_REQUEST,
+                "{body}: {}",
+                response.text()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_schema_may_not_declare_a_role_in_bastions_namespace() {
+        let fx = Fixture::new().await;
+        let mut schema = schema();
+        schema["roles"] = json!(["admin", "bastion:publishers"]);
+        let response = fx
+            .admin(Method::PUT, "/api/clients/app/grants-schema")
+            .await
+            .json(&schema)
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::BAD_REQUEST,
+            "{}",
+            response.text()
+        );
+    }
+
+    #[tokio::test]
+    async fn replacing_a_schema_keeps_a_record_with_a_bastion_role() {
+        let fx = Fixture::new().await;
+        let held = fx
+            .put(&json!({ "roles": ["admin", "bastion:publishers"] }))
+            .await;
+        assert_eq!(held.status_code(), StatusCode::OK, "{}", held.text());
+
+        // The record fits a schema with no `admin` only if its Bastion role is left out of the
+        // comparison, and it is not: `admin` is gone, so this is refused for that alone.
+        let mut changed = schema();
+        changed["roles"] = json!([]);
+        let response = fx
+            .admin(Method::PUT, "/api/clients/app/grants-schema")
+            .await
+            .json(&changed)
+            .await;
+        assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
+        assert!(response.text().contains("admin"), "{}", response.text());
+
+        // And one which keeps `admin` is fine.
+        let mut changed = schema();
+        changed["roles"] = json!(["admin", "viewer"]);
+        let response = fx
+            .admin(Method::PUT, "/api/clients/app/grants-schema")
+            .await
+            .json(&changed)
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{}",
+            response.text()
+        );
     }
 
     #[tokio::test]

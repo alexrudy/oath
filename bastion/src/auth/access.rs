@@ -157,6 +157,9 @@ scopes! {
     Email => Scope::EMAIL, ProtocolScope, Protocol;
     /// `bastion:account`: a user's token managing the user's own account.
     AccountSelf => Scope::BASTION_ACCOUNT, AccountScope, SelfService;
+    /// `bastion:client:publishers`: a user's token managing the trusted publishers of clients
+    /// the user looks after.
+    ClientPublishers => Scope::BASTION_CLIENT_PUBLISHERS, AccountScope, SelfService;
     /// `bastion:admin:clients`: OAuth clients and their trusted publishers.
     Clients => Scope::BASTION_CLIENTS, AdminScope, Administrative;
     /// `bastion:admin:accounts`: accounts and their registration links.

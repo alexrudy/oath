@@ -1016,6 +1016,8 @@ pub async fn put_grants_schema(
         return Ok(response);
     }
 
+    super::account_grants::check_schema_roles(&schema).map_err(Error::invalid_request)?;
+
     // A registrar may define a schema which none has, or which a registrar set. Replacing an
     // administrator's would let it grant what the administrator did not allow.
     let registrar = admin.registrar().is_some();
@@ -1055,7 +1057,7 @@ pub async fn put_grants_schema(
             grants: record.grants,
             roles: record.roles,
         };
-        super::account_grants::fit(&schema, &access).map_err(|error| {
+        super::account_grants::fit(Some(&schema), &access).map_err(|error| {
             Error::invalid_request(format!(
                 "The grants of account {} do not fit the schema: {error}",
                 record.account

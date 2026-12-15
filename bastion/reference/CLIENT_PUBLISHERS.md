@@ -1,0 +1,81 @@
+# Managing a client's trusted publishers without an administrator
+
+**Status: proposed. Steps 1 and 2 are built, with the role assignable through the API only (not
+yet on the account pages). Steps 3 to 6 are not.** Written 2026-12-15. It continues
+[PEOPLE_GRANTS.md](PEOPLE_GRANTS.md), which says only Bastion administrators change a person's
+access and that delegation can be added later without changing what is stored. This is that
+delegation, for one thing: a client's trusted publishers.
+
+## Problem
+
+Only an administrator (a session, the local token, an API token) or a registrar with the
+`publishers` operation may create, change or delete a client's trusted publishers. A registrar's
+namespace is broad, and there are no nested namespaces, so it is the wrong tool for "this person
+looks after this one service". The person who runs a service should be able to say which CI
+systems may publish to it, within limits an administrator sets.
+
+## Decisions
+
+### A person manages a client if their record for it holds a Bastion role
+
+A record is `(account, client) -> { grants, roles }`. A role named `bastion:publishers` in it
+means the account may manage that client's trusted publishers. It is not in the client's grants
+schema and a schema may not declare it: the schema is the client's vocabulary and is what bounds a
+publisher's grants, so a manager must not be able to rename or add roles. Roles in the
+`bastion:` namespace are Bastion's, are never listed in the service-facing answer, and only an
+administrator may put one in a record.
+
+This reuses the account grants API, its audit trail and its pages, instead of a second table of
+managers.
+
+### A scope says the person let the application act, the role says they may
+
+`bastion:client:publishers` is a self-service scope (not reserved), granted by the person on the
+consent page, like `bastion:account`. A request needs both: a user's token holding the scope, and a
+record holding the role for the client in the path. The token's audience does not pick the
+client. See "Audience" below.
+
+### A client has a ceiling for its own publishers
+
+A registrar's ceiling bounds what it may give a client. A *publisher ceiling* on a client bounds
+what its managers may configure, and has the same shape of rule: set by someone above it, checked
+when a manager writes, and not retroactive.
+
+It holds the issuers a publisher may use, claims every publisher must require (at least these
+keys, optionally pinned to a value or prefix), a longest lifetime, and the scopes a publisher
+may carry. **Without a ceiling a manager may do nothing**, so existing clients do not change.
+An administrator sets it; a registrar may set it only within its own ceiling.
+
+A manager cannot edit the ceiling, the grants schema, secrets, resources or redirects, or delete
+the client. Those stay with administrators and registrars.
+
+### Audience
+
+A user's token for Bastion has Bastion's issuer as `aud` (RFC 8707): Bastion refuses any token
+for another resource. A client lists Bastion's issuer among its `resources` to ask for one, and
+must make a separate authorization request, since a token names one resource and a refresh
+cannot change it. Bintainer's side is in its `docs/plans/BASTION_PUBLISHERS_PLAN.md`.
+
+## Steps
+
+1. The scope `bastion:client:publishers`: defined, described on the consent page, and written up
+   in `SCOPES.md`. Like `bastion:account` it is not advertised in `scopes_supported`, which lists
+   only `openid` and `email`.
+2. The reserved role `bastion:publishers`: accepted in a record without the client having a
+   schema, refused in a schema, left out of the service-facing answer, assignable only by an
+   administrator.
+3. The publisher ceiling on a client: stored, set by administrators and registrars, shown on the
+   client pages, with publishers over it flagged.
+4. A caller in `ClientAccess` for a user's token with the scope and the role, limited to the
+   `publishers` operation.
+5. Enforcement of the ceiling in `create_publisher` and `put_publisher` for that caller.
+6. Tests: no ceiling is refused; a publisher over the ceiling is refused; a token without the
+   role, or a role without the scope, is refused; a manager cannot change the ceiling or the
+   schema or grant the role; a publisher's token and a client-credentials token are refused.
+
+## Not decided
+
+- Whether a client may also be limited to certain managers' *own* publishers. Not needed yet.
+- Finer roles (reading publisher activity apart from editing). The namespace leaves room.
+- Whether a record for a client with no schema should be allowed at all besides Bastion roles.
+  Step 2 allows only Bastion roles there.

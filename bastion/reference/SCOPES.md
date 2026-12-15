@@ -18,7 +18,7 @@ Scopes fall into three groups, by how a token comes to hold them.
 | Group | Granted by | Examples |
 |---|---|---|
 | **Protocol** | The user, on the consent page, to an OAuth client | `openid`, `email` |
-| **Self-service** | The user, on the consent page, to an OAuth client | `bastion:account` |
+| **Self-service** | The user, on the consent page, to an OAuth client | `bastion:account`, `bastion:client:publishers` |
 | **Administrative** | Bastion itself, to the local token or an administrator's API token. **Reserved**: no OAuth flow can grant them | `bastion:admin:clients`, `bastion:admin:accounts`, `bastion:admin:keys` |
 
 Every scope in the `bastion:` namespace is Bastion's. A third party's scopes must not use it, and
@@ -44,6 +44,7 @@ Exist today. Advertised in `scopes_supported`.
 | Scope | Grants |
 |---|---|
 | `bastion:account` | The token's own account, and only that. List its authorizations and passkeys, read its info, revoke an authorization (`/api/account/...`) |
+| `bastion:client:publishers` | The trusted publishers of the clients the token's account holds the `bastion:publishers` role for, within each client's ceiling (see [CLIENT_PUBLISHERS.md](CLIENT_PUBLISHERS.md)). The scope alone grants nothing: the role says the account may |
 
 The consent page describes this plainly ("manage your Bastion account"), since it is a stronger
 grant than `openid`. It can reach only the account the token is for. An administrator's token with
@@ -129,6 +130,7 @@ publisher's configured scopes.
 | `openid` | Protocol | Exists | Yes | Yes |
 | `email` | Protocol | Exists | Yes | Yes |
 | `bastion:account` | Self-service | Proposed | Yes | Yes |
+| `bastion:client:publishers` | Self-service | Proposed | Yes | No |
 | `bastion:admin:clients` | Administrative | Proposed | **No** | No |
 | `bastion:admin:accounts` | Administrative | Proposed | **No** | No |
 | `bastion:admin:keys` | Administrative | Reserved for later | **No** | No |

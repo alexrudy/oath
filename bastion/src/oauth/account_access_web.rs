@@ -327,7 +327,7 @@ pub async fn edit_access_form(
         grants: details,
         roles: form.roles.clone(),
     };
-    let access = match super::account_grants::fit(&subject.schema, &requested) {
+    let access = match super::account_grants::fit(Some(&subject.schema), &requested) {
         Ok(access) => access,
         // `fit` words its refusals for a person already.
         Err(Error::Common(CommonError::InvalidRequest(message))) => {

@@ -34,6 +34,13 @@ pub trait BastionScope {
     /// grant it to an OAuth client, so it is not [reserved](BastionScope::is_reserved).
     const BASTION_ACCOUNT: Scope;
 
+    /// `bastion:client:publishers`: a user's token manages the trusted publishers of the clients
+    /// the user's account has the `bastion:publishers` role for, within each client's ceiling.
+    /// **Self-service**: a user may grant it to an OAuth client, so it is not
+    /// [reserved](BastionScope::is_reserved). The scope says the user let the application act;
+    /// the role says the user may.
+    const BASTION_CLIENT_PUBLISHERS: Scope;
+
     /// `bastion:admin:clients`: register, inspect, delete and manage OAuth clients and their
     /// trusted publishers. **Administrative and [reserved](BastionScope::is_reserved)**: no OAuth
     /// flow grants it.
@@ -69,6 +76,7 @@ pub trait BastionScope {
 
 impl BastionScope for Scope {
     const BASTION_ACCOUNT: Scope = Scope::from_static("bastion:account");
+    const BASTION_CLIENT_PUBLISHERS: Scope = Scope::from_static("bastion:client:publishers");
     const BASTION_CLIENTS: Scope = Scope::from_static("bastion:admin:clients");
     const BASTION_ACCOUNTS: Scope = Scope::from_static("bastion:admin:accounts");
     const BASTION_DEVICE: Scope = Scope::from_static("bastion:admin:device");
@@ -81,6 +89,9 @@ impl BastionScope for Scope {
     fn consent_description(&self) -> Option<&'static str> {
         if *self == Self::BASTION_ACCOUNT {
             return Some("Manage your Bastion account");
+        }
+        if *self == Self::BASTION_CLIENT_PUBLISHERS {
+            return Some("Manage the trusted publishers of the clients you look after");
         }
         self.description()
     }
@@ -106,6 +117,7 @@ mod tests {
     fn bastions_own_scopes_are_valid_tokens_in_its_namespace() {
         for scope in [
             Scope::BASTION_ACCOUNT,
+            Scope::BASTION_CLIENT_PUBLISHERS,
             Scope::BASTION_CLIENTS,
             Scope::BASTION_ACCOUNTS,
             Scope::BASTION_DEVICE,
@@ -121,6 +133,10 @@ mod tests {
         assert!(Scope::BASTION_ACCOUNTS.is_reserved());
         assert!(Scope::BASTION_DEVICE.is_reserved());
         assert!(!Scope::BASTION_ACCOUNT.is_reserved(), "self-service");
+        assert!(
+            !Scope::BASTION_CLIENT_PUBLISHERS.is_reserved(),
+            "self-service"
+        );
         assert!(!Scope::OPENID.is_reserved());
         assert!(!Scope::EMAIL.is_reserved());
         assert!(!Scope::from_static("publish:library").is_reserved());
@@ -132,6 +148,11 @@ mod tests {
             assert!(scope.as_str().starts_with(ADMIN_NAMESPACE), "{scope}");
         }
         assert!(!Scope::BASTION_ACCOUNT.as_str().starts_with(ADMIN_NAMESPACE));
+        assert!(
+            !Scope::BASTION_CLIENT_PUBLISHERS
+                .as_str()
+                .starts_with(ADMIN_NAMESPACE)
+        );
     }
 
     #[test]
@@ -182,6 +203,11 @@ mod tests {
         assert_eq!(
             Scope::BASTION_ACCOUNT.consent_description(),
             Some("Manage your Bastion account")
+        );
+        assert!(
+            Scope::BASTION_CLIENT_PUBLISHERS
+                .consent_description()
+                .is_some()
         );
         assert_eq!(
             Scope::OPENID.consent_description(),
