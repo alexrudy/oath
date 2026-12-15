@@ -23,6 +23,8 @@ mod dynamic_registration;
 mod grants_web;
 mod oidc;
 mod people_grants_web;
+mod publisher_ceiling_web;
+mod publisher_managers;
 mod registrars;
 mod registrars_web;
 mod resources;

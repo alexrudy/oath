@@ -203,6 +203,16 @@ pub struct OAuthClient {
     #[serde(default)]
     pub secret_set_at: Option<Timestamp>,
 
+    /// What the people who manage the client may configure for its trusted publishers. `None`
+    /// if they may do nothing: self-service is off until someone sets one.
+    #[serde(default)]
+    pub publisher_ceiling: Option<bastion_api::PublisherCeiling>,
+
+    /// Whether a registrar set the ceiling. A registrar may replace or remove one only if a
+    /// registrar set it: an administrator's is the administrator's to change.
+    #[serde(default)]
+    pub publisher_ceiling_by_registrar: bool,
+
     /// When the client was disabled, and why. A disabled client is refused by every
     /// protocol endpoint, and only an administrator can enable it.
     #[serde(default)]
@@ -271,6 +281,8 @@ impl OAuthClient {
             registrar: None,
             secret_set_at: None,
             disabled_at: None,
+            publisher_ceiling: None,
+            publisher_ceiling_by_registrar: false,
             disabled_reason: None,
         }
     }

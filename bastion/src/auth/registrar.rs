@@ -9,6 +9,8 @@
 // A refusal is a ready-made response, which the handlers return as it is.
 #![allow(clippy::result_large_err)]
 
+use std::collections::BTreeSet;
+use std::ops::Deref;
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
@@ -22,7 +24,7 @@ use secret::Secret;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::access::{Caller, ClientsAdmin, mark_checked};
+use super::access::{Account, Caller, ClientPublishers, ClientsAdmin, Via, mark_checked};
 use super::middleware::bearer_token;
 use crate::db::Database;
 use crate::error::{Error, Result};
@@ -204,6 +206,9 @@ pub enum ClientScope {
         registrar: Box<Registrar>,
         namespace: String,
     },
+    /// The clients on which one account holds the `bastion:publishers` role. Only the
+    /// publisher routes ([`PublisherAccess`]) ever make this, and it may do nothing else.
+    Manager { clients: BTreeSet<String> },
 }
 
 /// A caller of the client routes, and what it may reach. Take this instead of
@@ -257,7 +262,7 @@ impl ClientAccess {
     /// The registrar and namespace, if the caller is a registrar.
     pub fn registrar(&self) -> Option<(&Registrar, &str)> {
         match &self.scope {
-            ClientScope::All => None,
+            ClientScope::All | ClientScope::Manager { .. } => None,
             ClientScope::Namespace {
                 registrar,
                 namespace,
@@ -282,6 +287,24 @@ impl ClientAccess {
             ClientScope::Namespace { namespace, .. } => {
                 !client.namespace.is_empty() && client.namespace == *namespace
             }
+            ClientScope::Manager { clients, .. } => clients.contains(&client.client_id),
+        }
+    }
+
+    /// Whether the caller is a publisher manager.
+    pub fn is_manager(&self) -> bool {
+        matches!(self.scope, ClientScope::Manager { .. })
+    }
+
+    /// What a manager may configure for `client`'s publishers, if the caller is one. A manager
+    /// of a client with no ceiling can do nothing to it (see [`ClientAccess::writable`]).
+    pub fn manager_ceiling<'a>(
+        &self,
+        client: &'a OAuthClient,
+    ) -> Option<&'a bastion_api::PublisherCeiling> {
+        match &self.scope {
+            ClientScope::Manager { .. } => client.publisher_ceiling.as_ref(),
+            _ => None,
         }
     }
 
@@ -295,6 +318,13 @@ impl ClientAccess {
                     format!("this registrar may not {operation}"),
                 ))
             }
+            ClientScope::Manager { .. } if operation != Operation::Publishers => {
+                Err(error_message(
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    "a publisher manager may only manage publishers",
+                ))
+            }
             _ => Ok(()),
         }
     }
@@ -302,11 +332,21 @@ impl ClientAccess {
     /// Refuse a registrar's change to a client that is disabled. Only an administrator
     /// can enable it again.
     pub fn writable(&self, client: &OAuthClient) -> std::result::Result<(), Response> {
-        if self.registrar().is_some() && client.is_disabled() {
+        let not_an_administrator =
+            self.registrar().is_some() || matches!(self.scope, ClientScope::Manager { .. });
+        if not_an_administrator && client.is_disabled() {
             return Err(error_response(
                 StatusCode::FORBIDDEN,
                 "access_denied",
                 "this client is disabled: an administrator must enable it",
+            ));
+        }
+        // A manager may do nothing until an administrator has said how far it may go.
+        if matches!(self.scope, ClientScope::Manager { .. }) && client.publisher_ceiling.is_none() {
+            return Err(error_response(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this client has no publisher ceiling, so its publishers are not yours to change",
             ));
         }
         Ok(())
@@ -444,6 +484,89 @@ impl FromRequestParts<AppState> for ClientAccess {
             credential: Some(credential),
             dry_run,
         })
+    }
+}
+
+/// The caller of a publisher route: whoever may use the client routes ([`ClientAccess`]), or a
+/// person's token which holds `bastion:client:publishers`, for an account that has the
+/// `bastion:publishers` role on the client in question.
+///
+/// A manager reaches only the clients it holds the role on (anything else is a `404`, as it is
+/// for a registrar), may only manage publishers, and cannot write to a client without a
+/// ceiling. A route which takes [`ClientAccess`] instead refuses a manager outright, so the
+/// ceiling, the grants schema, secrets and everything else stay out of its reach: a handler has
+/// to ask for this type to be reachable by one.
+#[derive(Debug)]
+pub struct PublisherAccess(ClientAccess);
+
+impl Deref for PublisherAccess {
+    type Target = ClientAccess;
+
+    fn deref(&self) -> &ClientAccess {
+        &self.0
+    }
+}
+
+impl FromRequestParts<AppState> for PublisherAccess {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let dry_run = dry_run_requested(parts.uri.query())?;
+        // Whoever the client routes accept is accepted here, and a refusal is theirs.
+        let refused = match ClientAccess::from_request_parts(parts, state).await {
+            Ok(access) => return Ok(Self(access)),
+            Err(refused) => refused,
+        };
+
+        // Otherwise, a person's token with the scope: never a session, whose reach is an
+        // administrator's.
+        let Ok(account) = Account::<ClientPublishers>::from_request_parts(parts, state).await
+        else {
+            return Err(refused);
+        };
+        if account.via() != Via::Token {
+            return Err(refused);
+        }
+        let account = account.id();
+        let active = state
+            .db
+            .accounts()
+            .get_by_id(account)
+            .await
+            .map_err(|e| e.into_response())?
+            .is_some_and(|account| account.is_active());
+        if !active {
+            return Err(refused);
+        }
+        let clients: BTreeSet<String> = state
+            .db
+            .account_grants()
+            .for_account(account)
+            .await
+            .map_err(|e| e.into_response())?
+            .into_iter()
+            .filter(|record| {
+                record
+                    .roles
+                    .iter()
+                    .any(|role| role == crate::oauth::account_grants::PUBLISHERS_ROLE)
+            })
+            .map(|record| record.client)
+            .collect();
+        // A token with the scope and the role on nothing is what it was before: refused.
+        if clients.is_empty() {
+            return Err(refused);
+        }
+
+        Ok(Self(ClientAccess {
+            caller: Caller::Manager { account },
+            scope: ClientScope::Manager { clients },
+            credential: None,
+            dry_run,
+        }))
     }
 }
 

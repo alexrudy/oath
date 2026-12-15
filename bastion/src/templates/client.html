@@ -148,7 +148,6 @@
             {% endif %}
         </div>
 
-        {% if schema %}
         <div class="card shadow mb-4">
             <div class="card-header">
                 <h3 class="h5 mb-0">Accounts with access</h3>
@@ -174,7 +173,29 @@
                 {% endfor %}
             </ul>
         </div>
-        {% endif %}
+
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="h5 mb-0">Publisher ceiling</h3>
+                <a href="/clients/{{ client.client_id }}/publisher-ceiling" class="btn btn-sm btn-outline-primary">{% if ceiling %}Edit{% else %}Set{% endif %} ceiling</a>
+            </div>
+            {% if ceiling %}
+            <ul class="list-group list-group-flush">
+                <li class="list-group-item">Issuers: {% for issuer in ceiling.issuers %}<kbd>{{ issuer }}</kbd> {% endfor %}</li>
+                <li class="list-group-item">
+                    Claims every publisher must require:
+                    {% for bound in ceiling.claims %}<kbd>{{ bound.key }}</kbd>{% if bound.prefix %} begins <kbd>{{ bound.prefix }}</kbd>{% endif %} {% endfor %}
+                </li>
+                <li class="list-group-item">Longest lifetime: {{ ceiling.max_lifetime }} seconds</li>
+                <li class="list-group-item">Scopes: {% if ceiling.scopes %}<kbd>{{ ceiling.scopes }}</kbd>{% else %}none{% endif %}</li>
+            </ul>
+            {% else %}
+            <div class="card-body text-muted">
+                No ceiling, so the people who hold the <kbd>bastion:publishers</kbd> role here may look at its
+                publishers and change nothing.
+            </div>
+            {% endif %}
+        </div>
 
         <div class="card shadow">
             <div class="card-header d-flex justify-content-between align-items-center">
@@ -185,7 +206,9 @@
                 {% for publisher in publishers %}
                 <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
                     <div class="text-break">
-                        <div class="fw-semibold">{{ publisher.issuer }}</div>
+                        <div class="fw-semibold">{{ publisher.issuer }}
+                            {% if publisher.over_ceiling %}<span class="badge text-bg-warning" title="{{ publisher.over_ceiling }}">over the ceiling</span>{% endif %}
+                        </div>
                         <small>
                             {% for name, value in publisher.claims|items %}
                             <span class="me-3"><kbd>{{ name }}</kbd> = {{ value }}</span>

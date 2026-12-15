@@ -1666,3 +1666,58 @@ async fn a_ceiling_without_resources_gives_none() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
 }
+
+/// An administrator's ceiling is the administrator's to change, though a registrar may set and
+/// change its own.
+#[tokio::test]
+async fn a_registrar_cannot_replace_or_remove_a_publisher_ceiling_an_administrator_set() {
+    let fx = Fixture::new().await;
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    let path = "/api/clients/bintainer.pub/publisher-ceiling";
+    let ceiling = |prefix: &str| {
+        json!({
+            "issuers": ["github"],
+            "claims": [{ "key": "repository", "prefix": prefix }],
+            "max_lifetime": 600,
+            "scopes": "read",
+        })
+    };
+
+    // Its own, it may change and remove.
+    let (status, body) = fx.call(Method::PUT, path, Some(ceiling("mine/"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _) = fx
+        .call(Method::PUT, path, Some(ceiling("also-mine/")))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = fx.call(Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // An administrator's, it may not.
+    let admins: bastion_api::PublisherCeiling = serde_json::from_value(ceiling("acme/")).unwrap();
+    fx.app
+        .state
+        .db
+        .clients()
+        .update_publisher_ceiling("bintainer.pub", Some(&admins), false)
+        .await
+        .unwrap();
+    fx.app
+        .state
+        .oauth_manager
+        .forget_client("bintainer.pub")
+        .await;
+
+    let (status, _) = fx.call(Method::PUT, path, Some(ceiling("a"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = fx.call(Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = fx.call(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["claims"][0]["prefix"], "acme/");
+}

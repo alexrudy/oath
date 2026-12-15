@@ -157,6 +157,9 @@ scopes! {
     Email => Scope::EMAIL, ProtocolScope, Protocol;
     /// `bastion:account`: a user's token managing the user's own account.
     AccountSelf => Scope::BASTION_ACCOUNT, AccountScope, SelfService;
+    /// `bastion:client:publishers`: a user's token managing the trusted publishers of clients
+    /// the user looks after.
+    ClientPublishers => Scope::BASTION_CLIENT_PUBLISHERS, AccountScope, SelfService;
     /// `bastion:admin:clients`: OAuth clients and their trusted publishers.
     Clients => Scope::BASTION_CLIENTS, AdminScope, Administrative;
     /// `bastion:admin:accounts`: accounts and their registration links.
@@ -365,6 +368,13 @@ pub enum Caller {
         /// The token's id.
         token: TokenId,
     },
+    /// A person's token holding `bastion:client:publishers`, for an account that has the
+    /// `bastion:publishers` role on the client. Never an [`Admin`], and only
+    /// [`PublisherAccess`](super::registrar::PublisherAccess) makes one.
+    Manager {
+        /// The account.
+        account: AccountId,
+    },
     /// A host holding a registrar's credential, acting in one namespace. Never an
     /// [`Admin`]: see [`super::registrar`].
     Registrar {
@@ -385,6 +395,7 @@ impl fmt::Display for Caller {
             Caller::ApiToken { account, token } => {
                 write!(f, "api-token:{token} account:{account}")
             }
+            Caller::Manager { account } => write!(f, "manager:{account}"),
             Caller::Registrar {
                 registrar,
                 name,
@@ -423,7 +434,7 @@ impl<S: AdminScope> Admin<S> {
     pub fn account(&self) -> Option<AccountId> {
         match self.caller {
             Caller::Session { account } | Caller::ApiToken { account, .. } => Some(account),
-            Caller::Local { .. } | Caller::Registrar { .. } => None,
+            Caller::Local { .. } | Caller::Registrar { .. } | Caller::Manager { .. } => None,
         }
     }
 
@@ -432,7 +443,7 @@ impl<S: AdminScope> Admin<S> {
     pub fn refuse_api_token(&self) -> Result<(), Error> {
         match self.caller {
             Caller::Session { .. } | Caller::Local { .. } => Ok(()),
-            Caller::ApiToken { .. } | Caller::Registrar { .. } => {
+            Caller::ApiToken { .. } | Caller::Registrar { .. } | Caller::Manager { .. } => {
                 tracing::warn!(
                     caller = %self.caller,
                     "An API token may not create or take over an administrator"

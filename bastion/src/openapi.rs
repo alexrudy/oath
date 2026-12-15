@@ -214,6 +214,7 @@ mod tests {
         "DELETE /api/api-tokens/{id}",
         "DELETE /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "DELETE /api/clients/{id}",
+        "DELETE /api/clients/{id}/publisher-ceiling",
         "GET /.well-known/jwks.json",
         "GET /.well-known/oauth-authorization-server",
         "GET /.well-known/openid-configuration",
@@ -233,6 +234,7 @@ mod tests {
         "GET /api/clients/{client}/grants",
         "GET /api/clients/{id}",
         "GET /api/clients/{id}/grants-schema",
+        "GET /api/clients/{id}/publisher-ceiling",
         "GET /api/clients/{id}/trusted-publishers",
         "GET /api/oauth/userinfo",
         "GET /api/registrar",
@@ -270,6 +272,7 @@ mod tests {
         "PUT /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "PUT /api/clients/{id}",
         "PUT /api/clients/{id}/grants-schema",
+        "PUT /api/clients/{id}/publisher-ceiling",
     ];
 
     fn server(app: &TestApp) -> TestServer {
