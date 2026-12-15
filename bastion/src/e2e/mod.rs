@@ -22,6 +22,7 @@ mod device;
 mod dynamic_registration;
 mod grants_web;
 mod oidc;
+mod people_grants_web;
 mod registrars;
 mod registrars_web;
 mod serve;

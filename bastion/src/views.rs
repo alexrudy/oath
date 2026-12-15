@@ -356,6 +356,8 @@ pub struct ClientView<'a> {
     pub publishers: Vec<TrustedPublisher>,
     /// The client's grants schema, if it has one.
     pub schema: Option<Schema>,
+    /// The accounts which hold grants or roles in this client.
+    pub accounts: Vec<AccountAccessRow>,
     pub user: &'a AdminUser,
     pub page: &'static str,
     pub csrf: String,
@@ -721,6 +723,8 @@ pub struct KindFields {
 pub struct SchemaFields {
     pub kinds: Vec<KindFields>,
     pub default_kind: String,
+    /// The roles a person's record may hold, as one line of names the form can edit.
+    pub roles: String,
 }
 
 impl From<&Schema> for SchemaFields {
@@ -735,6 +739,7 @@ impl From<&Schema> for SchemaFields {
                 })
                 .collect(),
             default_kind: schema.default_name().unwrap_or_default().to_owned(),
+            roles: schema.roles().collect::<Vec<_>>().join(" "),
         }
     }
 }
@@ -836,4 +841,65 @@ pub struct SchemaActionView {}
 
 impl View for SchemaActionView {
     const TEMPLATE: &'static str = "schema-action.html";
+}
+
+// ----------------------------------------------------------------------------
+// Grants and roles of accounts
+// ----------------------------------------------------------------------------
+
+/// What one account may do in one client, as a line of a list.
+#[derive(Debug, Serialize)]
+pub struct AccountAccessRow {
+    pub account_id: String,
+    /// What names the account: its display name, else its email address.
+    pub account_label: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub grants: Vec<GrantFields>,
+    pub roles: Vec<String>,
+}
+
+/// A client an account may be given access in, with the schema that says what it may be given.
+#[derive(Debug, Serialize)]
+pub struct AccessClient {
+    pub client_id: String,
+    pub client_name: String,
+    /// Whether the account has a record there already.
+    pub has_record: bool,
+}
+
+/// The access of one account, across clients (`account-access.html`).
+#[derive(Debug, Serialize)]
+pub struct AccountAccessView<'a> {
+    pub account: AccountInfo,
+    pub records: Vec<AccountAccessRow>,
+    /// The clients with a grants schema, for adding a record.
+    pub clients: Vec<AccessClient>,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for AccountAccessView<'_> {
+    const TEMPLATE: &'static str = "account-access.html";
+}
+
+/// The editor for one account's record in one client (`account-access-edit.html`).
+#[derive(Debug, Serialize)]
+pub struct AccountAccessEditView<'a> {
+    pub account: AccountInfo,
+    pub client: &'a OAuthClient,
+    pub schema: &'a Schema,
+    pub grants: Vec<GrantFields>,
+    /// The roles the record holds.
+    pub roles: Vec<String>,
+    /// Whether a record is stored, so that it may be deleted.
+    pub exists: bool,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for AccountAccessEditView<'_> {
+    const TEMPLATE: &'static str = "account-access-edit.html";
 }

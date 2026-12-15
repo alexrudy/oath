@@ -284,6 +284,11 @@ Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 /account/{account}/authorizations/{id}`, `DELETE /account/{account}/passkeys/{id}`, `DELETE
 /account/{account}/password`) are session-only and not part of the API.
 
+Administrators set what an account may do in a client on web pages too: `/account/{account}/access`
+lists it, and `/account/{account}/access/{client}` edits one record. They use the same checks and
+audit as the account grants API. A client's roles are set with its grants schema, at
+`/clients/{client}/grants-schema`.
+
 ---
 
 ## 4. Administration

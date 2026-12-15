@@ -275,6 +275,7 @@ async fn render_client(
         .for_client(&client.client_id)
         .await?;
     let schema = state.db.grant_schemas().get(&client.client_id).await?;
+    let accounts = super::account_access_web::rows_for_client(state, client).await?;
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -287,6 +288,7 @@ async fn render_client(
         error,
         publishers,
         schema,
+        accounts,
         user,
         page: "client",
         csrf: csrf.generate(),
@@ -573,7 +575,7 @@ impl EditPublisherForm {
 /// Without a schema a publisher cannot be given grants, but the grants it already has are
 /// kept: the form has no way to show them, so its silence about them is not a request to clear
 /// them.
-fn parse_grants(
+pub(super) fn parse_grants(
     schema: Option<&Schema>,
     rows: &[GrantFields],
     current: &[Detail],

@@ -13,7 +13,7 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{account_grants, grants_web, registrar_web};
+use super::{account_access_web, account_grants, grants_web, registrar_web};
 use crate::server::AppState;
 
 use super::{
@@ -85,6 +85,19 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         // OAuth client management web pages
         .route("/clients", get(clients_page))
         .route("/grants", get(grants_web::grants_page))
+        // What people may do: their grants and roles in each client
+        .route(
+            "/account/{account}/access",
+            get(account_access_web::account_access_page),
+        )
+        .route(
+            "/account/{account}/access/{client_id}",
+            get(account_access_web::edit_access_page).post(account_access_web::edit_access_form),
+        )
+        .route(
+            "/account/{account}/access/{client_id}/delete",
+            post(account_access_web::delete_access_form),
+        )
         .route(
             "/clients/{client_id}/grants/row",
             get(grants_web::grant_row_fragment),
