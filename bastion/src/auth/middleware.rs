@@ -123,11 +123,11 @@ pub struct AuthenticatedActor {
     /// What the token permits. Check it with [`AuthenticatedActor::require_scope`].
     pub scope: ScopeSet,
 
-    /// The token's audience: the resource it was issued for (RFC 8707), if the client asked
-    /// for one, and otherwise the OAuth client it was issued to, or for a publisher the
+    /// The token's audience: the resources it was issued for (RFC 8707), if the client asked
+    /// for any, and otherwise the OAuth client it was issued to, or for a publisher the
     /// client it was minted for. An API token's is
     /// [`API_TOKEN_AUDIENCE`].
-    pub audience: String,
+    pub audience: oath_types::token::Audience,
 
     /// The token's id, which revokes it.
     pub token: TokenId,
@@ -373,7 +373,7 @@ async fn api_token_actor(token: &str, state: &AppState) -> Result<AuthenticatedA
     Ok(AuthenticatedActor {
         principal: Principal::Administrator(info.account),
         scope: info.scope,
-        audience: API_TOKEN_AUDIENCE.to_owned(),
+        audience: API_TOKEN_AUDIENCE.to_owned().into(),
         token: info.id,
     })
 }
@@ -416,8 +416,8 @@ pub async fn actor(
 
     // A token for another resource server is that server's, and is good here only if it
     // names Bastion (RFC 8707). Otherwise whoever receives it there could use it here.
-    if claims.is_for_resource() && claims.aud != state.token_manager.issuer() {
-        tracing::debug!(jti = %claims.jti, aud = %claims.aud, "Bearer token is for another resource");
+    if claims.is_for_resource() && !claims.aud.contains(state.token_manager.issuer()) {
+        tracing::debug!(jti = %claims.jti, aud = ?claims.aud, "Bearer token is for another resource");
         return Err(Error::unauthorized());
     }
 
@@ -425,8 +425,8 @@ pub async fn actor(
         // Bastion's own local-access token (see `Principal::Local`). It is named by its
         // subject *and* audience, so a token that has only one of them is nobody's.
         None if claims.sub == LOCAL_SUBJECT => {
-            if claims.aud != LOCAL_AUDIENCE {
-                tracing::debug!(aud = %claims.aud, "Local token has the wrong audience");
+            if !claims.aud.is_only(LOCAL_AUDIENCE) {
+                tracing::debug!(aud = ?claims.aud, "Local token has the wrong audience");
                 return Err(Error::unauthorized());
             }
             // The same refusal as for a bad token, so that nothing is learned from it.
@@ -444,7 +444,8 @@ pub async fn actor(
             };
             // The token was minted for the publisher's client. One that names
             // another is not the publisher's, whatever it says it is.
-            let Some(publisher) = publisher.filter(|publisher| publisher.client_id == claims.aud)
+            let Some(publisher) =
+                publisher.filter(|publisher| claims.aud.is_only(&publisher.client_id))
             else {
                 tracing::debug!(sub = %claims.sub, "Bearer token names no trusted publisher");
                 return Err(Error::unauthorized());

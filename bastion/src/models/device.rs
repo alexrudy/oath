@@ -99,8 +99,8 @@ pub struct DeviceGrant {
     /// What the device asked for
     pub scope: Option<ScopeSet>,
 
-    /// The resource (RFC 8707) the device asked for tokens for
-    pub resource: Option<String>,
+    /// The resources (RFC 8707) the device asked for tokens for
+    pub resources: Vec<String>,
 
     /// Whether anyone has answered
     pub status: DeviceStatus,
@@ -135,7 +135,7 @@ impl DeviceGrant {
             user_code,
             client_id,
             scope,
-            resource: None,
+            resources: Vec::new(),
             status: DeviceStatus::Pending,
             created_at: now,
             expires_at: now + ttl,

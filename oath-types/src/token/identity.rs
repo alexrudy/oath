@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// The audience of the token, either a single string or a list of strings.
@@ -12,6 +14,15 @@ pub enum Audience {
     Many(Vec<String>),
 }
 
+impl fmt::Display for Audience {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Audience::One(one) => write!(f, "{}", one),
+            Audience::Many(many) => write!(f, "{}", many.join(" ")),
+        }
+    }
+}
+
 impl Audience {
     /// Whether `audience` is the audience, or one of them.
     pub fn contains(&self, audience: &str) -> bool {
@@ -19,6 +30,33 @@ impl Audience {
             Audience::One(one) => one == audience,
             Audience::Many(many) => many.iter().any(|one| one == audience),
         }
+    }
+
+    /// The audience made of `audiences`: a lone one is a string, as it is in most tokens, and
+    /// more than one is a list. `None` if there are none.
+    pub fn of(mut audiences: Vec<String>) -> Option<Self> {
+        match audiences.len() {
+            0 => None,
+            1 => audiences.pop().map(Audience::One),
+            _ => Some(Audience::Many(audiences)),
+        }
+    }
+
+    /// Whether `audience` is the only audience.
+    pub fn is_only(&self, audience: &str) -> bool {
+        match self {
+            Audience::One(one) => one == audience,
+            Audience::Many(many) => matches!(many.as_slice(), [one] if one == audience),
+        }
+    }
+
+    /// The audiences, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        let (one, many) = match self {
+            Audience::One(one) => (Some(one), &[][..]),
+            Audience::Many(many) => (None, many.as_slice()),
+        };
+        one.into_iter().chain(many).map(String::as_str)
     }
 
     /// Converts the audience to a vector of strings.

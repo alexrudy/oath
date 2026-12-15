@@ -93,7 +93,7 @@ impl<'a> DeviceGrants<'a> {
             .user_code(grant.user_code.reveal())
             .client_id(&grant.client_id)
             .scope(grant.scope.clone().map(|s| s.to_string()))
-            .resource(grant.resource.clone())
+            .resource(super::resources::join(&grant.resources))
             .status(status_name(grant.status))
             .account_id(account_of(grant.status))
             .created_at(time::to_db(grant.created_at))
@@ -288,7 +288,7 @@ fn from_row(row: &DeviceGrantRow) -> Result<DeviceGrant> {
                     .map_err(|e| Error::internal(format!("invalid scope set {s:?} stored: {e}")))
             })
             .transpose()?,
-        resource: row.resource.clone(),
+        resources: super::resources::split(row.resource.as_deref()),
         status,
         created_at: time::from_db(row.created_at)?,
         expires_at: time::from_db(row.expires_at)?,

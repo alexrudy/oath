@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::scopes::{Scope, ScopeSet};
 
-use super::{TokenIdentifier, TokenKind};
+use super::{Audience, TokenIdentifier, TokenKind};
 
 /// JWT token claims
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -12,19 +12,21 @@ pub struct OAuthClaims {
     /// Subject (stable account identifier — the account UUID)
     pub sub: String,
 
-    /// Audience: the resource server the token is for (RFC 8707) if the client asked
-    /// for one, and otherwise the client the token was issued to.
-    pub aud: String,
+    /// Audience: the resource servers the token is for (RFC 8707) if the client asked
+    /// for any, and otherwise the client the token was issued to. A token for one
+    /// audience has a string, and one for several has a list.
+    pub aud: Audience,
 
     /// The client the token was issued to (RFC 9068). A token issued before this claim
     /// existed has none, and its `aud` is the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
 
-    /// The resource a refresh token's access tokens are for. An access token has it as
-    /// its `aud`, and a refresh token's `aud` is always the client.
+    /// The resources a refresh token's access tokens are for. An access token has them as
+    /// its `aud`, and a refresh token's `aud` is always the client. A token issued when
+    /// a token could have only one resource has a string here, as it has in `aud`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resource: Option<String>,
+    pub resource: Option<Audience>,
 
     /// Token ID
     pub jti: Uuid,
@@ -56,7 +58,7 @@ impl OAuthClaims {
     pub fn access_token(sub: String, client_id: String, scope: Option<ScopeSet>) -> Self {
         Self {
             sub,
-            aud: client_id.clone(),
+            aud: client_id.clone().into(),
             client_id: Some(client_id),
             resource: None,
             jti: Uuid::now_v7(),
@@ -75,7 +77,7 @@ impl OAuthClaims {
     ) -> Self {
         Self {
             sub,
-            aud: client_id.clone(),
+            aud: client_id.clone().into(),
             client_id: Some(client_id),
             resource: None,
             jti: Uuid::now_v7(),
@@ -85,31 +87,42 @@ impl OAuthClaims {
         }
     }
 
-    /// Make an access token for `resource` (RFC 8707): its audience is the resource, and no
-    /// longer the client.
-    pub fn for_resource(mut self, resource: Option<String>) -> Self {
-        if let Some(resource) = resource {
-            self.aud = resource;
+    /// Make an access token for `resources` (RFC 8707): its audience is them, and no
+    /// longer the client. With none, the audience stays the client.
+    pub fn for_resources(mut self, resources: Vec<String>) -> Self {
+        if let Some(audience) = Audience::of(resources) {
+            self.aud = audience;
         }
         self
     }
 
-    /// Make a refresh token remember `resource`, which its access tokens are for.
-    pub fn remembering_resource(mut self, resource: Option<String>) -> Self {
-        self.resource = resource;
+    /// Make a refresh token remember `resources`, which its access tokens are for.
+    pub fn remembering_resources(mut self, resources: Vec<String>) -> Self {
+        self.resource = Audience::of(resources);
         self
+    }
+
+    /// The resources a refresh token's access tokens are for, if it remembers any.
+    pub fn resources(&self) -> Vec<String> {
+        self.resource
+            .clone()
+            .map(Audience::into_vec)
+            .unwrap_or_default()
     }
 
     /// The client the token was issued to.
     pub fn client(&self) -> &str {
-        self.client_id.as_deref().unwrap_or(&self.aud)
+        self.client_id
+            .as_deref()
+            .or_else(|| self.aud.iter().next())
+            .unwrap_or_default()
     }
 
     /// Whether the token is for a resource server, and not for the client it was issued to.
     pub fn is_for_resource(&self) -> bool {
         self.client_id
             .as_deref()
-            .is_some_and(|client| client != self.aud)
+            .is_some_and(|client| !self.aud.is_only(client))
     }
 
     /// The account this token was issued to, if its subject is an account.
@@ -153,6 +166,7 @@ mod tests {
         assert_eq!(claims.sub, "user-123");
         assert!(claims.has_scope(&Scope::OPENID));
         assert_eq!(claims.aud, "my-app");
+        assert!(claims.aud.is_only("my-app"));
         assert_eq!(claims.client(), "my-app");
         assert!(!claims.is_for_resource());
         assert!(claims.is_access_token());

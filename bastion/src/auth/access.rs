@@ -805,7 +805,7 @@ impl FromRequestParts<AppState> for StandardAccount {
 pub struct UserToken<S: ProtocolScope> {
     account: AccountId,
     scope: ScopeSet,
-    audience: String,
+    audience: oath_types::token::Audience,
     token: TokenId,
     _scope: PhantomData<fn() -> S>,
 }
@@ -831,8 +831,8 @@ impl<S: ProtocolScope> UserToken<S> {
         &self.scope
     }
 
-    /// The client the token was issued to.
-    pub fn audience(&self) -> &str {
+    /// The token's audience: the client it was issued to, or the resources it is for.
+    pub fn audience(&self) -> &oath_types::token::Audience {
         &self.audience
     }
 
