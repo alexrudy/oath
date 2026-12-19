@@ -1,7 +1,6 @@
 //! Web server setup and routing
 
 use axum::Router;
-use axum::extract::MatchedPath;
 use axum::extract::{FromRef, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -11,8 +10,6 @@ use oath_redirect::encode_return_to;
 use std::ops::Deref;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
-use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, Span};
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
@@ -239,25 +236,23 @@ pub fn create_router(state: AppState) -> Router {
         .merge(oauth_metadata_router)
         .merge(general_router);
 
-    crate::openapi::serve(documented, &state)
-        .merge(auth_web_router)
-        .merge(oauth_web_router)
-        // Render any `Error` returned by a handler or extractor according to the
-        // request (JSON for `/api`, login redirect, HTMX fragment, or HTML page).
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            render_errors,
-        ))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            render_not_found,
-        ))
-        // Add state and tracing layer
-        .with_state(state)
-        .layer(TraceLayer::new_for_http()
-            .make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), route=route(req), version=?req.version()))
-            .on_request(|_: &'_ Request<axum::body::Body>, _: &'_ Span| tracing::debug!("processing request"))
-            .on_response(DefaultOnResponse::new().level(Level::INFO)))
+    oath_tracing::trace_router(
+        crate::openapi::serve(documented, &state)
+            .merge(auth_web_router)
+            .merge(oauth_web_router)
+            // Render any `Error` returned by a handler or extractor according to the
+            // request (JSON for `/api`, login redirect, HTMX fragment, or HTML page).
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                render_errors,
+            ))
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                render_not_found,
+            ))
+            // Add state and tracing layer
+            .with_state(state),
+    )
 }
 
 /// Header HTMX sets on every request it issues.
@@ -510,15 +505,6 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
         bootstrap.shutdown().await;
     }
     served
-}
-
-/// The route template a request matched, such as `/register/{token}`.
-///
-/// Telemetry gets this rather than the path or query, which can carry secrets.
-fn route(req: &Request<axum::body::Body>) -> &str {
-    req.extensions()
-        .get::<MatchedPath>()
-        .map_or("<unmatched>", MatchedPath::as_str)
 }
 
 /// Resolves when the process is asked to stop, by Ctrl-C or (on unix) `SIGTERM`.
