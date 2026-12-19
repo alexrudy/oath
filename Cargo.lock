@@ -2951,6 +2951,8 @@ dependencies = [
 name = "oath-tracing"
 version = "0.11.0"
 dependencies = [
+ "axum",
+ "http",
  "logrolling",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -2960,6 +2962,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tower",
+ "tower-http 0.7.1",
  "tracing",
  "tracing-appender",
  "tracing-journald",
