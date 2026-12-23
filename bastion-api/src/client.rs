@@ -4,6 +4,9 @@
 //! transport of its own: a `hyperdriver` client reaches a server, and the server's own router
 //! can be used in its tests.
 //!
+//! [`Client`] administers Bastion with a bearer token. [`PeopleClient`] is for a service, which
+//! asks what a person may do in it.
+//!
 //! ```no_run
 //! # use bastion_api::client::{Client, TokenSource};
 //! # use bastion_api::PutClientRequest;
@@ -36,6 +39,10 @@
 //! # Ok(())
 //! # }
 //! ```
+
+mod people;
+
+pub use self::people::PeopleClient;
 
 use std::path::{Path, PathBuf};
 
