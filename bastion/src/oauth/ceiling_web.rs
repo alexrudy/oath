@@ -212,11 +212,9 @@ pub async fn ceiling_form(
 
     tracing::info!(admin = %user.id(), "Setting a publisher ceiling");
     state
-        .db
-        .clients()
-        .update_publisher_ceiling(&client_id, Some(&ceiling), false)
+        .clients
+        .set_publisher_ceiling(&client_id, Some(&ceiling), false)
         .await?;
-    state.oauth_manager.forget_client(&client_id).await;
     state
         .audit(
             &user.caller(),
@@ -247,11 +245,9 @@ pub async fn delete_ceiling_form(
     };
     if client.publisher_ceiling.is_some() {
         state
-            .db
-            .clients()
-            .update_publisher_ceiling(&client_id, None, false)
+            .clients
+            .set_publisher_ceiling(&client_id, None, false)
             .await?;
-        state.oauth_manager.forget_client(&client_id).await;
         state
             .audit(
                 &user.caller(),

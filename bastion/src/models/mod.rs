@@ -5,6 +5,7 @@ pub mod credential;
 pub mod device;
 pub mod keys;
 pub mod mail;
+pub mod redirect;
 pub mod registrar;
 pub mod registration;
 pub mod resource;

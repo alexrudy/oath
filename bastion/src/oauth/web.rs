@@ -19,13 +19,14 @@ use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
+use crate::clients::ClientScopes;
 use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{CommonError, Error, Result};
 use crate::lifetime::{LIFETIME_PARSER, LIFETIME_PRINTER};
 use crate::models::OAuthClient;
 use crate::models::TrustedPublisher;
 use crate::models::device::display_user_code;
-use crate::oauth::flows::{ClientScopes, DeviceAnswerError, DeviceLookup, GrantParameters};
+use crate::oauth::flows::{DeviceAnswerError, DeviceLookup, GrantParameters};
 use crate::oauth::trust::PublisherValues;
 use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
@@ -78,11 +79,7 @@ pub async fn hx_revoke_client(
     user: AdminUser,
     Path(client_id): Path<String>,
 ) -> Result<StatusCode> {
-    if !state
-        .oauth_manager
-        .delete_client(&state.db, &client_id)
-        .await?
-    {
+    if !state.clients.delete_client(&client_id).await? {
         return Ok(StatusCode::NOT_FOUND);
     }
 
@@ -217,9 +214,8 @@ pub async fn register_client_form(
     client_id = %req.client_id,
     "Registering client {}", req.client_id);
     let secret = state
-        .oauth_manager
+        .clients
         .register_service_client(
-            &state.db,
             &req.client_id,
             &req.domains,
             &req.name,
@@ -350,11 +346,7 @@ pub async fn rotate_secret_form(
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Rotating client secret");
-    let Some(secret) = state
-        .oauth_manager
-        .rotate_secret(&state.db, &client_id)
-        .await?
-    else {
+    let Some(secret) = state.clients.rotate_secret(&client_id).await? else {
         return Err(Error::invalid_request("a public client has no secret"));
     };
 
@@ -393,11 +385,7 @@ pub async fn service_secret_form(
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Setting service secret");
-    let Some(secret) = state
-        .oauth_manager
-        .set_service_secret(&state.db, &client_id)
-        .await?
-    else {
+    let Some(secret) = state.clients.set_service_secret(&client_id).await? else {
         return Err(Error::invalid_request("there is no such client"));
     };
 
@@ -436,11 +424,7 @@ pub async fn delete_service_secret_form(
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Removing service secret");
-    if state
-        .oauth_manager
-        .remove_service_secret(&state.db, &client_id)
-        .await?
-    {
+    if state.clients.remove_service_secret(&client_id).await? {
         state
             .audit(
                 &user.caller(),
@@ -517,9 +501,8 @@ pub async fn client_form(
     let outcome = match parse_scopes(&form.fields.service_scopes) {
         Ok(scopes) => {
             state
-                .oauth_manager
+                .clients
                 .update_client(
-                    &state.db,
                     &client_id,
                     &form.fields.domains,
                     &form.fields.name,
@@ -543,8 +526,8 @@ pub async fn client_form(
     }
     // Only after the rest was accepted, so a refused form changes nothing.
     state
-        .oauth_manager
-        .set_device_flow(&state.db, &client_id, form.fields.device)
+        .clients
+        .set_device_flow(&client_id, form.fields.device)
         .await?;
     state
         .audit(
@@ -767,7 +750,7 @@ async fn client_or_not_found(
     user: &AdminUser,
     client_id: &str,
 ) -> Result<std::result::Result<OAuthClient, Response>> {
-    match state.oauth_manager.client_any(&state.db, client_id).await {
+    match state.clients.client_any(client_id).await {
         Ok(client) => Ok(Ok(client)),
         Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
             tracing::debug!("Invalid client: {:?}", error.kind());
@@ -1123,11 +1106,7 @@ pub async fn authorize_page(
 
     // A resource the client may not ask for goes back to it, as a scope it may not ask for does.
     let resources = match crate::oauth::resource::many(resources) {
-        Ok(resources) => match state
-            .oauth_manager
-            .client(&state.db, &params.client_id)
-            .await
-        {
+        Ok(resources) => match state.clients.client(&params.client_id).await {
             Ok(client) => crate::oauth::resource::permit(&client, &resources).map(|()| resources),
             Err(error) => Err(error),
         },

@@ -4,9 +4,9 @@ use axum::http::StatusCode;
 
 use super::support::TestApp;
 use crate::auth::registrar;
+use crate::clients::ClientScopes;
 use crate::models::Owner;
 use crate::models::{Ceiling, Namespaces, Operation, Operations, Registrar, RegistrarId};
-use crate::oauth::flows::ClientScopes;
 
 const DOMAIN: &str = "app.example.com";
 
@@ -50,9 +50,8 @@ async fn make(
 /// A client as the registrar would have made it.
 async fn make_client(app: &TestApp, registrar: &Registrar, namespace: &str, id: &str) {
     app.state
-        .oauth_manager
+        .clients
         .register_client_for(
-            &app.state.db,
             id,
             &[DOMAIN.to_owned()],
             "A client",

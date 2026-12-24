@@ -61,7 +61,7 @@ async fn app() -> (TestApp, String) {
         .update_publisher_ceiling("web-app", Some(&ceiling), false)
         .await
         .expect("set the ceiling");
-    app.state.oauth_manager.forget_client("web-app").await;
+    app.state.clients.forget_client("web-app").await;
 
     app.login("ivy@example.com", "pw-12345678").await;
     (app, secret)

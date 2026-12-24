@@ -64,7 +64,7 @@ pub async fn get_publisher_ceiling(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -107,7 +107,7 @@ pub async fn put_publisher_ceiling(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -139,12 +139,9 @@ pub async fn put_publisher_ceiling(
 
     if !admin.dry_run() {
         state
-            .db
-            .clients()
-            .update_publisher_ceiling(&client_id, Some(&ceiling), admin.registrar().is_some())
+            .clients
+            .set_publisher_ceiling(&client_id, Some(&ceiling), admin.registrar().is_some())
             .await?;
-        // The manager keeps clients in a cache, which now holds the old one.
-        state.clients.forget_client(&client_id).await;
         state
             .audit
             .record(
@@ -181,7 +178,7 @@ pub async fn delete_publisher_ceiling(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -207,11 +204,9 @@ pub async fn delete_publisher_ceiling(
     }
     if !admin.dry_run() {
         state
-            .db
-            .clients()
-            .update_publisher_ceiling(&client_id, None, false)
+            .clients
+            .set_publisher_ceiling(&client_id, None, false)
             .await?;
-        state.clients.forget_client(&client_id).await;
         state
             .audit
             .record(

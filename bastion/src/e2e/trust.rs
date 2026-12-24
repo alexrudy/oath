@@ -303,13 +303,7 @@ async fn deleting_the_client_ends_its_publishers() {
     let (status, body) = exchange(&app, &Exchange::new(&token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    assert!(
-        app.state
-            .oauth_manager
-            .delete_client(&app.state.db, "pkg")
-            .await
-            .unwrap()
-    );
+    assert!(app.state.clients.delete_client("pkg").await.unwrap());
 
     let token = issuer.token(AUDIENCE, "after");
     let (status, body) = exchange(&app, &Exchange::new(&token)).await;

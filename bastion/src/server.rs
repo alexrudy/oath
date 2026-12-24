@@ -27,6 +27,7 @@ use crate::auth::{
     create_auth_web_router,
 };
 use crate::bootstrap::BootstrapManager;
+use crate::clients::ClientRegistry;
 use crate::config::Config;
 use crate::csrf::CsrfManager;
 use crate::db::Database;
@@ -57,6 +58,7 @@ pub struct AppStateInner {
     pub passkey_manager: PasskeyManager,
     pub session_manager: SessionManager,
     pub oauth_manager: OAuth2Manager,
+    pub clients: ClientRegistry,
     pub token_manager: Arc<TokenManager>,
     pub trusted_publisher_manager: TrustedPublisherManager,
     pub registration_manager: RegistrationManager,
@@ -108,7 +110,8 @@ impl AppState {
         let account_manager = AccountManager::new();
         let passkey_manager = PasskeyManager::new(&config)?;
         let session_manager = SessionManager::new(&config);
-        let oauth_manager = OAuth2Manager::new(&config);
+        let clients = ClientRegistry::new(db.clone());
+        let oauth_manager = OAuth2Manager::new(&config, clients.clone());
         let key_ring = KeyRing::load(&db).await?;
         let token_manager = Arc::new(TokenManager::with_keys(
             &config,
@@ -134,8 +137,7 @@ impl AppState {
             api_tokens: config.api_tokens.clone(),
             cookie_key: cookie_key.clone(),
         });
-        let publishing =
-            PublishingState::new(db.clone(), oauth_manager.clone(), config.trusted.clone());
+        let publishing = PublishingState::new(db.clone(), clients.clone(), config.trusted.clone());
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -145,6 +147,7 @@ impl AppState {
                 passkey_manager,
                 session_manager,
                 oauth_manager,
+                clients,
                 token_manager,
                 trusted_publisher_manager,
                 registration_manager,

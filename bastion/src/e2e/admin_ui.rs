@@ -195,11 +195,7 @@ async fn an_administrator_can_edit_a_client() {
     let app = admin_with_client().await;
     let before = app.state.db.clients().get("app").await.unwrap().unwrap();
     // Prime the cache the token and authorization endpoints read.
-    app.state
-        .oauth_manager
-        .client(&app.state.db, "app")
-        .await
-        .unwrap();
+    app.state.clients.client("app").await.unwrap();
 
     let page = app.server.get("/clients/app/").await.text();
     assert!(page.contains(r#"value="app.example.com""#), "{page}");
@@ -225,12 +221,7 @@ async fn an_administrator_can_edit_a_client() {
         .await;
     assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
 
-    let client = app
-        .state
-        .oauth_manager
-        .client(&app.state.db, "app")
-        .await
-        .unwrap();
+    let client = app.state.clients.client("app").await.unwrap();
     assert_eq!(client.name, "Renamed");
     assert_eq!(client.domains, ["new.example.com", "other.example.com"]);
     assert_eq!(client.service_scopes.to_string(), "read");

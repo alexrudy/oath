@@ -89,8 +89,8 @@ impl TestApp {
         confidential: bool,
     ) -> Option<String> {
         self.state
-            .oauth_manager
-            .register_client(&self.state.db, client_id, domain, name, confidential)
+            .clients
+            .register_client(client_id, domain, name, confidential)
             .await
             .expect("register client")
             .map(|secret| secret.as_ref().to_string())
@@ -102,9 +102,8 @@ impl TestApp {
         let resources: Vec<String> = resources.iter().map(|r| r.to_string()).collect();
         let existed = self
             .state
-            .oauth_manager
+            .clients
             .patch_client(
-                &self.state.db,
                 client_id,
                 None,
                 None,
@@ -123,8 +122,8 @@ impl TestApp {
     pub async fn allow_device_flow(&self, client_id: &str) {
         let existed = self
             .state
-            .oauth_manager
-            .set_device_flow(&self.state.db, client_id, true)
+            .clients
+            .set_device_flow(client_id, true)
             .await
             .expect("allow the device flow");
         assert!(existed, "no client {client_id}");

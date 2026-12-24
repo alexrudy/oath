@@ -8,23 +8,23 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::{ceiling, grants_schema, publishers};
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
+use crate::clients::ClientRegistry;
 use crate::config::TrustedPublishingConfig;
 use crate::db::Database;
-use crate::oauth::OAuth2Manager;
 
 /// What the trusted publishing routes use.
 #[derive(Debug, Clone)]
 pub struct PublishingState {
     pub(super) db: Database,
     /// Looks clients up, and forgets what it cached of one that changed.
-    pub(super) clients: OAuth2Manager,
+    pub(super) clients: ClientRegistry,
     pub(super) trusted: Arc<TrustedPublishingConfig>,
     pub(super) audit: AuditLog,
 }
 
 impl PublishingState {
     /// Gather what the routes need.
-    pub fn new(db: Database, clients: OAuth2Manager, trusted: TrustedPublishingConfig) -> Self {
+    pub fn new(db: Database, clients: ClientRegistry, trusted: TrustedPublishingConfig) -> Self {
         Self {
             audit: AuditLog::new(db.clone()),
             trusted: Arc::new(trusted),

@@ -12,6 +12,7 @@ compile_error!(
 mod auth;
 mod bootstrap;
 mod cli;
+mod clients;
 pub mod clock;
 mod config;
 mod csrf;

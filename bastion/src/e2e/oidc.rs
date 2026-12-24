@@ -488,13 +488,7 @@ async fn deleting_a_client_revokes_consent_and_blocks_new_codes() {
         .await
         .unwrap();
 
-    assert!(
-        app.state
-            .oauth_manager
-            .delete_client(&app.state.db, "web-app")
-            .await
-            .unwrap()
-    );
+    assert!(app.state.clients.delete_client("web-app").await.unwrap());
 
     // Consent went with the client...
     assert!(

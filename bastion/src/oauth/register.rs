@@ -22,6 +22,7 @@ use rand::rngs::SysRng;
 
 use super::gate::RegistrationGate;
 use crate::error::Result;
+use crate::models::redirect::check_redirect_uri;
 use crate::models::{AuditAction, NewAuditEvent, OAuthClient, RegisteredVia};
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
@@ -31,22 +32,9 @@ const GRANT_TYPES: [&str; 2] = ["authorization_code", "refresh_token"];
 
 /// The most redirect URIs a client may register, and the longest of them.
 const MAX_REDIRECT_URIS: usize = 10;
-const MAX_URI_LEN: usize = 2048;
 
 /// The longest name a client may give itself.
 const MAX_NAME_LEN: usize = 100;
-
-/// Schemes which are never a place to send a person back to.
-const REFUSED_SCHEMES: [&str; 8] = [
-    "javascript",
-    "data",
-    "file",
-    "vbscript",
-    "about",
-    "blob",
-    "ftp",
-    "ws",
-];
 
 type Refusal = Box<RegistrationErrorResponse>;
 
@@ -73,50 +61,6 @@ struct Accepted {
     grant_types: Vec<String>,
 }
 
-/// Check a redirect URI of a client that names itself.
-pub(crate) fn check_redirect_uri(uri: &str) -> std::result::Result<Uri, Refusal> {
-    if uri.len() > MAX_URI_LEN {
-        return Err(redirect("a redirect URI is too long"));
-    }
-    if uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(redirect(
-            "a redirect URI may not hold spaces or control characters",
-        ));
-    }
-    if uri.contains('#') {
-        return Err(redirect("a redirect URI may not have a fragment"));
-    }
-    let parsed: Uri = uri
-        .parse()
-        .map_err(|_| redirect(format!("{uri:?} is not a URI")))?;
-    let scheme = parsed
-        .scheme_str()
-        .ok_or_else(|| redirect(format!("{uri:?} has no scheme")))?
-        .to_ascii_lowercase();
-
-    match scheme.as_str() {
-        "https" => {
-            if parsed.host().is_none() {
-                return Err(redirect("an https redirect URI needs a host"));
-            }
-        }
-        // RFC 8252 §7.3: a native client listens on a loopback address, on any port.
-        "http" => {
-            if !matches!(parsed.host(), Some("127.0.0.1" | "[::1]")) {
-                return Err(redirect(
-                    "an http redirect URI must be 127.0.0.1 or [::1]: anything else needs https",
-                ));
-            }
-        }
-        scheme if REFUSED_SCHEMES.contains(&scheme) => {
-            return Err(redirect(format!("the scheme {scheme} is not allowed")));
-        }
-        // RFC 8252 §7.1: a private-use scheme, which the client's app handles.
-        _ => {}
-    }
-    Ok(parsed)
-}
-
 /// Check what a client asked to register, and say what it gets.
 fn validate(request: &ClientRegistrationRequest) -> std::result::Result<Accepted, Refusal> {
     if request.redirect_uris.is_empty() {
@@ -129,7 +73,7 @@ fn validate(request: &ClientRegistrationRequest) -> std::result::Result<Accepted
     }
     let mut redirect_uris: Vec<String> = Vec::new();
     for uri in &request.redirect_uris {
-        check_redirect_uri(uri)?;
+        check_redirect_uri(uri).map_err(redirect)?;
         if !redirect_uris.contains(uri) {
             redirect_uris.push(uri.clone());
         }
@@ -300,7 +244,7 @@ pub async fn register_oauth_client(
         publisher_ceiling_by_registrar: false,
         disabled_reason: None,
     };
-    if !state.db.clients().create(&client).await? {
+    if !state.clients.create(&client).await? {
         // 128 random bits do not collide: this is a fault, not a refusal.
         return Err(crate::error::Error::internal("a new client id was taken"));
     }

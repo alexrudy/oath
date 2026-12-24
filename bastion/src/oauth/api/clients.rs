@@ -16,11 +16,11 @@ use secret::Secret;
 use super::common::{answered, client_not_found, visible_client};
 use super::publishers::publisher_detail;
 use crate::auth::registrar::ClientAccess;
+use crate::clients::{ClientScopes, UpsertClient, check_service_secret_allowed};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
 use crate::models::{AuditAction, OAuthClient};
 use crate::models::{Grant, Operation};
-use crate::oauth::flows::{ClientScopes, UpsertClient, check_service_secret_allowed};
 use crate::server::AppState;
 
 /// List clients
@@ -85,7 +85,7 @@ pub async fn get_client_details(
     if let Err(response) = access.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &access, &client_id).await? {
         Ok(client) => client,
         Err(err) => return Ok(err),
     };
@@ -155,7 +155,7 @@ pub async fn delete_client(
     if let Err(response) = admin.require(Operation::Delete) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -165,11 +165,7 @@ pub async fn delete_client(
     if admin.dry_run() {
         return Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()));
     }
-    if state
-        .oauth_manager
-        .delete_client(&state.db, &client_id)
-        .await?
-    {
+    if state.clients.delete_client(&client_id).await? {
         state
             .audit(
                 admin.caller(),
@@ -208,7 +204,7 @@ pub async fn rotate_client_secret(
     if let Err(response) = admin.require(Operation::RotateSecret) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -230,11 +226,7 @@ pub async fn rotate_client_secret(
             },
         ));
     }
-    match state
-        .oauth_manager
-        .rotate_secret(&state.db, &client_id)
-        .await?
-    {
+    match state.clients.rotate_secret(&client_id).await? {
         Some(secret) => {
             state
                 .audit(
@@ -282,7 +274,7 @@ pub async fn set_service_secret(
     if let Err(response) = admin.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -316,11 +308,7 @@ pub async fn set_service_secret(
             .into_response(),
         ));
     }
-    let Some(secret) = state
-        .oauth_manager
-        .set_service_secret(&state.db, &client_id)
-        .await?
-    else {
+    let Some(secret) = state.clients.set_service_secret(&client_id).await? else {
         return Ok(client_not_found());
     };
     state
@@ -361,7 +349,7 @@ pub async fn delete_service_secret(
     if let Err(response) = admin.require(Operation::RotateSecret) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -381,11 +369,7 @@ pub async fn delete_service_secret(
     if admin.dry_run() {
         return Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()));
     }
-    if !state
-        .oauth_manager
-        .remove_service_secret(&state.db, &client_id)
-        .await?
-    {
+    if !state.clients.remove_service_secret(&client_id).await? {
         return Ok(none());
     }
     state
@@ -456,9 +440,8 @@ pub async fn register_client(
     }
     tracing::info!(client_id = %req.client_id, "Registering client {}", req.client_id);
     let secret = state
-        .oauth_manager
+        .clients
         .register_client_for(
-            &state.db,
             &req.client_id,
             &req.domains,
             &req.name,
@@ -567,9 +550,8 @@ pub async fn register_client_idempotent(
 
     tracing::info!(%client_id, "Registering client {client_id}");
     let (status, secret) = match state
-        .oauth_manager
+        .clients
         .upsert_client_for(
-            &state.db,
             &client_id,
             &req.domains,
             &req.name,
@@ -650,7 +632,7 @@ pub async fn patch_client(
     if let Err(response) = access.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state.oauth_manager, &state.db, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -699,9 +681,8 @@ pub async fn patch_client(
     }
 
     state
-        .oauth_manager
+        .clients
         .patch_client(
-            &state.db,
             &client_id,
             patch.name.as_deref(),
             patch.domains.as_deref(),

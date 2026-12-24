@@ -479,14 +479,13 @@ async fn the_client_credentials_grant_takes_a_resource() {
     let app = TestApp::spawn().await;
     let secret = app
         .state
-        .oauth_manager
+        .clients
         .register_service_client(
-            &app.state.db,
             "deploy",
             &["deploy.example.com".to_string()],
             "Deploy",
             true,
-            crate::oauth::flows::ClientScopes {
+            crate::clients::ClientScopes {
                 service: "publish:library".parse().unwrap(),
                 resources: vec![API.to_string()],
                 ..Default::default()

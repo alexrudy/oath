@@ -21,10 +21,10 @@ use axum::extract::{FromRequest, FromRequestParts, RawForm, Request};
 use axum::response::{IntoResponse, Response};
 use http::request::Parts;
 use oath_types::grant::ClientCredentials;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::auth::middleware::{AuthenticatedActor, actor, bearer_token};
+pub use crate::clients::{AuthenticatedClient, ValidatedClient};
 use crate::error::{Error, Result};
 use crate::server::AppState;
 
@@ -50,17 +50,6 @@ impl From<Error> for BearerRejection {
     fn from(error: Error) -> Self {
         BearerRejection(error)
     }
-}
-
-/// A registered client that has authenticated with its secret.
-///
-/// This is a client acting as itself (a resource server asking about a token it
-/// was sent, say), not for a user: see [`AuthenticatedActor`] for that. Only
-/// confidential clients can authenticate, with HTTP Basic (`client_secret_basic`,
-/// RFC 6749 §2.3.1).
-#[derive(Debug, Clone, Serialize)]
-pub struct AuthenticatedClient {
-    pub client_id: String,
 }
 
 /// Why a client was not authenticated. It is `401` with a `Basic` challenge,
@@ -100,8 +89,8 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
 
         // A client that does not exist is refused like one with the wrong secret.
         let client = state
-            .oauth_manager
-            .authenticate_client(&state.db, &creds)
+            .clients
+            .authenticate_client(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
 
@@ -129,19 +118,13 @@ impl FromRequestParts<AppState> for ServiceClient {
             .ok_or_else(Error::unauthorized)?;
 
         let client = state
-            .oauth_manager
-            .authenticate_service(&state.db, &creds)
+            .clients
+            .authenticate_service(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
 
         Ok(ServiceClient(client))
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct ValidatedClient {
-    pub client_id: String,
-    pub confidential: bool,
 }
 
 impl FromRequestParts<AppState> for ValidatedClient {
@@ -157,8 +140,8 @@ impl FromRequestParts<AppState> for ValidatedClient {
 
         // A client that does not exist is refused like one with the wrong secret.
         let client = state
-            .oauth_manager
-            .validate_client(&state.db, &creds)
+            .clients
+            .validate_client(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
 
@@ -186,8 +169,8 @@ impl ClientAuthentication {
             Error::unauthorized()
         })?;
         Ok(state
-            .oauth_manager
-            .authenticate_client(&state.db, creds)
+            .clients
+            .authenticate_client(creds)
             .await
             .map_err(|_| {
                 tracing::trace!("client authentication failed");
@@ -277,10 +260,7 @@ where
             return Err(Error::unauthorized().into());
         };
 
-        let client = state
-            .oauth_manager
-            .authenticate_client(&state.db, &creds)
-            .await?;
+        let client = state.clients.authenticate_client(&creds).await?;
         Ok(AuthenticatedOAuthClient(client, payload))
     }
 }
@@ -302,10 +282,7 @@ where
             return Err(Error::unauthorized().into());
         };
 
-        let client = state
-            .oauth_manager
-            .validate_client(&state.db, &creds)
-            .await?;
+        let client = state.clients.validate_client(&creds).await?;
         Ok(ValidatedOAuthClient(client, payload))
     }
 }

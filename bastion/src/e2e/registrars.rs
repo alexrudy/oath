@@ -1062,7 +1062,7 @@ async fn a_credential_stops_when_it_is_revoked_expired_or_its_registrar_is() {
 async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_enables_them() {
     let fx = Fixture::new().await;
     let db = &fx.app.state.db;
-    let manager = &fx.app.state.oauth_manager;
+    let manager = &fx.app.state.clients;
 
     fx.call(
         Method::POST,
@@ -1119,7 +1119,7 @@ async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_ena
         fx.call(Method::GET, "/api/clients", None).await.0,
         StatusCode::OK
     );
-    assert!(manager.client(db, "bintainer.users").await.is_ok());
+    assert!(manager.client("bintainer.users").await.is_ok());
 
     let done = db
         .registrars()
@@ -1132,12 +1132,12 @@ async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_ena
 
     // Its clients are refused by the protocol; the others are not.
     for id in ["bintainer.users", "bintainer.device"] {
-        assert!(manager.client(db, id).await.is_err(), "{id}");
-        let disabled = manager.client_any(db, id).await.unwrap();
+        assert!(manager.client(id).await.is_err(), "{id}");
+        let disabled = manager.client_any(id).await.unwrap();
         assert_eq!(disabled.disabled_reason.as_deref(), Some("stolen"));
     }
-    assert!(manager.client(db, "other.x").await.is_ok());
-    assert!(manager.client(db, "admin-made").await.is_ok());
+    assert!(manager.client("other.x").await.is_ok());
+    assert!(manager.client("admin-made").await.is_ok());
     assert!(
         db.authorizations()
             .get(account.id, "bintainer.users")
@@ -1173,7 +1173,7 @@ async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_ena
             .unwrap()
     );
     manager.forget_client("bintainer.users").await;
-    assert!(manager.client(db, "bintainer.users").await.is_ok());
+    assert!(manager.client("bintainer.users").await.is_ok());
     let (status, _) = send(
         &fx.app,
         Method::PATCH,
@@ -1209,14 +1209,7 @@ async fn lowering_a_ceiling_revokes_nothing() {
         },
     )
     .await;
-    assert!(
-        fx.app
-            .state
-            .oauth_manager
-            .client(&fx.app.state.db, "bintainer.users")
-            .await
-            .is_ok()
-    );
+    assert!(fx.app.state.clients.client("bintainer.users").await.is_ok());
     let (status, _) = send(
         &fx.app,
         Method::PATCH,
@@ -1792,11 +1785,7 @@ async fn a_registrar_cannot_replace_or_remove_a_publisher_ceiling_an_administrat
         .update_publisher_ceiling("bintainer.pub", Some(&admins), false)
         .await
         .unwrap();
-    fx.app
-        .state
-        .oauth_manager
-        .forget_client("bintainer.pub")
-        .await;
+    fx.app.state.clients.forget_client("bintainer.pub").await;
 
     let (status, _) = fx.call(Method::PUT, path, Some(ceiling("a"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);

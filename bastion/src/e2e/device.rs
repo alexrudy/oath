@@ -739,11 +739,7 @@ async fn deleting_a_client_ends_its_requests() {
     app.login(EMAIL, PASSWORD).await;
     let codes = started(&app, "cli", None).await;
 
-    app.state
-        .oauth_manager
-        .delete_client(&app.state.db, "cli")
-        .await
-        .unwrap();
+    app.state.clients.delete_client("cli").await.unwrap();
 
     // Nobody is asked to answer for a client which is gone...
     let page = app
@@ -938,8 +934,8 @@ async fn taking_the_capability_away_ends_what_the_client_has_under_way() {
     answer(&app, user_code, "allow").await;
 
     app.state
-        .oauth_manager
-        .set_device_flow(&app.state.db, "cli", false)
+        .clients
+        .set_device_flow("cli", false)
         .await
         .unwrap();
 

@@ -1,8 +1,8 @@
+use crate::clients::ClientRegistry;
+use crate::clients::ClientScopes;
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, OAuthError, Result};
-use crate::oauth::OAuth2Manager;
-use crate::oauth::flows::ClientScopes;
 use crate::scope::BastionScope as _;
 use clap::Subcommand;
 use oath_types::Scope;
@@ -95,18 +95,8 @@ impl ClientsCommand {
                 .await
             }
             ClientsCommand::Resources { id, resources } => {
-                if !OAuth2Manager::new(config)
-                    .patch_client(
-                        db,
-                        &id,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(&resources),
-                        false,
-                    )
+                if !ClientRegistry::new(db.clone())
+                    .patch_client(&id, None, None, None, None, None, Some(&resources), false)
                     .await?
                 {
                     return Err(Error::invalid_request(format!("no client named '{id}'")));
@@ -124,8 +114,8 @@ impl ClientsCommand {
                 keep_secret,
             } => enable(config, db, id, namespace, keep_secret).await,
             ClientsCommand::Device { id, off } => {
-                if !OAuth2Manager::new(config)
-                    .set_device_flow(db, &id, !off)
+                if !ClientRegistry::new(db.clone())
+                    .set_device_flow(&id, !off)
                     .await?
                 {
                     return Err(Error::invalid_request(format!("no client named '{id}'")));
@@ -136,9 +126,7 @@ impl ClientsCommand {
                 );
                 Ok(())
             }
-            ClientsCommand::ServiceSecret { id, remove } => {
-                service_secret(config, db, &id, remove).await
-            }
+            ClientsCommand::ServiceSecret { id, remove } => service_secret(db, &id, remove).await,
             ClientsCommand::Revoke { id } => handle_revoke_client(config, db, &id).await,
             ClientsCommand::List => list_clients(db).await,
         }
@@ -147,7 +135,7 @@ impl ClientsCommand {
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_register_client(
-    config: &Config,
+    _config: &Config,
     db: &Database,
     id: String,
     name: String,
@@ -165,8 +153,8 @@ async fn handle_register_client(
         },
         ..Default::default()
     };
-    let secret = OAuth2Manager::new(config)
-        .register_service_client(db, &id, &domains, &name, confidential, scopes)
+    let secret = ClientRegistry::new(db.clone())
+        .register_service_client(&id, &domains, &name, confidential, scopes)
         .await?;
 
     println!("Registered client {name}");
@@ -177,15 +165,10 @@ async fn handle_register_client(
     Ok(())
 }
 
-async fn service_secret(
-    config: &Config,
-    db: &Database,
-    client_id: &str,
-    remove: bool,
-) -> Result<()> {
-    let manager = OAuth2Manager::new(config);
+async fn service_secret(db: &Database, client_id: &str, remove: bool) -> Result<()> {
+    let manager = ClientRegistry::new(db.clone());
     if remove {
-        if !manager.remove_service_secret(db, client_id).await? {
+        if !manager.remove_service_secret(client_id).await? {
             return Err(Error::invalid_request(format!(
                 "no client named '{client_id}' with a service secret"
             )));
@@ -193,7 +176,7 @@ async fn service_secret(
         println!("Removed the service secret of {client_id}");
     } else {
         let secret = manager
-            .set_service_secret(db, client_id)
+            .set_service_secret(client_id)
             .await?
             .ok_or_else(|| Error::invalid_request(format!("no client named '{client_id}'")))?;
         println!("Service secret (shown once): {}", secret.as_ref());
@@ -201,9 +184,9 @@ async fn service_secret(
     Ok(())
 }
 
-async fn handle_revoke_client(config: &Config, db: &Database, client_id: &str) -> Result<()> {
-    if !OAuth2Manager::new(config)
-        .delete_client(db, client_id)
+async fn handle_revoke_client(_config: &Config, db: &Database, client_id: &str) -> Result<()> {
+    if !ClientRegistry::new(db.clone())
+        .delete_client(client_id)
         .await?
     {
         return Err(Error::from(
@@ -246,7 +229,7 @@ async fn list_clients(db: &Database) -> Result<()> {
 
 /// Enable a disabled client, or every one in a namespace.
 async fn enable(
-    config: &Config,
+    _config: &Config,
     db: &Database,
     id: Option<String>,
     namespace: Option<String>,
@@ -264,10 +247,10 @@ async fn enable(
             .collect(),
         _ => return Err(Error::invalid_request("name a client, or --namespace")),
     };
-    let manager = OAuth2Manager::new(config);
+    let manager = ClientRegistry::new(db.clone());
     for id in ids {
         let secret = manager
-            .enable_client(db, &id, keep_secret)
+            .enable_client(&id, keep_secret)
             .await?
             .ok_or_else(|| Error::invalid_request(format!("no client named '{id}'")))?;
         super::registrars::record_enable(

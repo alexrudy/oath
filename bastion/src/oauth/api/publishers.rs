@@ -122,7 +122,7 @@ pub async fn list_publishers(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -171,7 +171,7 @@ pub async fn create_publisher(
     {
         return Err(Error::invalid_request("client_id does not match the path"));
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -312,7 +312,7 @@ pub async fn get_publisher(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -356,7 +356,7 @@ pub async fn put_publisher(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -494,7 +494,7 @@ pub async fn delete_publisher(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -562,7 +562,7 @@ pub async fn publisher_activity(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state.clients, &state.db, &access, &client_id).await? {
+    if let Err(response) = visible_client(&state.clients, &access, &client_id).await? {
         return Ok(publisher_or_client_missing(response));
     }
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
@@ -613,9 +613,7 @@ pub async fn get_publisher_activity(
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
-    if let Err(response) =
-        visible_client(&state.clients, &state.db, &access, &publisher.client_id).await?
-    {
+    if let Err(response) = visible_client(&state.clients, &access, &publisher.client_id).await? {
         return Ok(publisher_or_client_missing(response));
     }
 

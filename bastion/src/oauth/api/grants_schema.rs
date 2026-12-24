@@ -47,7 +47,7 @@ pub async fn get_grants_schema(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state.clients, &state.db, &access, &client_id).await? {
+    if let Err(response) = visible_client(&state.clients, &access, &client_id).await? {
         return Ok(response);
     }
     Ok(
@@ -103,7 +103,7 @@ pub async fn put_grants_schema(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
