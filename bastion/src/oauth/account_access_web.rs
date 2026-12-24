@@ -20,8 +20,8 @@ use crate::models::AccountId;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::OAuthClient;
 use crate::models::roles::BASTION_ROLES;
-use crate::oauth::web::{client_not_found, missing_value, parse_grants};
-use crate::server::AppState;
+use crate::oauth::pages::{client_not_found, missing_value, parse_grants};
+use crate::oauth::people::PeopleState;
 use crate::views::general::ErrorView;
 use crate::views::grants::GrantFields;
 use crate::views::people::{
@@ -50,7 +50,7 @@ fn row(record: AccountGrantsRecord, account: String, client: &OAuthClient) -> Ac
 /// The accounts which hold something in `client`, for its page. The accounts are read one at a
 /// time, as a client has few of them.
 pub(super) async fn rows_for_client(
-    state: &AppState,
+    state: &PeopleState,
     client: &OAuthClient,
 ) -> Result<Vec<AccountAccessRow>> {
     let mut rows = Vec::new();
@@ -60,7 +60,7 @@ pub(super) async fn rows_for_client(
         .for_client(&client.client_id)
         .await?
     {
-        let name = state.account_label(record.account).await;
+        let name = state.audit.account_label(record.account).await;
         rows.push(row(record, name, client));
     }
     rows.sort_by(|a, b| a.account_label.cmp(&b.account_label));
@@ -69,7 +69,7 @@ pub(super) async fn rows_for_client(
 
 /// What `account` holds in each client, sorted by the client's name.
 pub(crate) async fn rows_for_account(
-    state: &AppState,
+    state: &PeopleState,
     account: &AccountInfo,
     clients: &HashMap<String, OAuthClient>,
 ) -> Result<Vec<AccountAccessRow>> {
@@ -86,7 +86,7 @@ pub(crate) async fn rows_for_account(
 }
 
 /// Every client, by its id.
-pub(crate) async fn clients_by_id(state: &AppState) -> Result<HashMap<String, OAuthClient>> {
+pub(crate) async fn clients_by_id(state: &PeopleState) -> Result<HashMap<String, OAuthClient>> {
     Ok(state
         .db
         .clients()
@@ -97,7 +97,7 @@ pub(crate) async fn clients_by_id(state: &AppState) -> Result<HashMap<String, OA
         .collect())
 }
 
-fn account_not_found(state: &AppState, user: &AdminUser) -> Result<Response> {
+fn account_not_found(state: &PeopleState, user: &AdminUser) -> Result<Response> {
     let html = state.templates.view(&ErrorView {
         error: "Account Not Found".into(),
         error_description: Some("No such account.".into()),
@@ -109,7 +109,7 @@ fn account_not_found(state: &AppState, user: &AdminUser) -> Result<Response> {
 /// The page of one account's access: what it holds in each client, and the clients it could be
 /// given something in.
 pub async fn account_access_page(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     user: AdminUser,
     Path(account_id): Path<AccountId>,
 ) -> Result<Response> {
@@ -195,7 +195,7 @@ struct Subject {
 }
 
 async fn subject(
-    state: &AppState,
+    state: &PeopleState,
     user: &AdminUser,
     account_id: AccountId,
     client_id: &str,
@@ -205,7 +205,7 @@ async fn subject(
     };
     let Some(client) = state.db.clients().get(client_id).await? else {
         return Ok(Err(client_not_found(
-            state,
+            &state.templates,
             user,
             "No such client.".into(),
         )?));
@@ -220,7 +220,7 @@ async fn subject(
 
 #[allow(clippy::too_many_arguments)]
 fn editor(
-    state: &AppState,
+    state: &PeopleState,
     user: &AdminUser,
     csrf: &CsrfToken,
     subject: &Subject,
@@ -252,7 +252,7 @@ fn editor(
 
 /// The editor for what one account may do in one client.
 pub async fn edit_access_page(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path((account_id, client_id)): Path<(AccountId, String)>,
@@ -283,7 +283,7 @@ pub async fn edit_access_page(
 /// not fit the client's schema.
 #[tracing::instrument(skip_all, fields(%account_id, %client_id))]
 pub async fn edit_access_form(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path((account_id, client_id)): Path<(AccountId, String)>,
@@ -342,7 +342,7 @@ pub async fn edit_access_form(
 
 /// Delete what one account may do in one client.
 pub async fn delete_access_form(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path((account_id, client_id)): Path<(AccountId, String)>,

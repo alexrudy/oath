@@ -1017,33 +1017,6 @@ pub async fn introspect(
 }
 
 // ============================================================================
-// Audience Endpoint
-// ============================================================================
-
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct AudienceResponse {
-    audience: String,
-}
-
-/// Trusted publishing audience
-///
-/// The `aud` an external OIDC token must carry to be exchanged here.
-#[utoipa::path(
-    get,
-    path = "/trusted-publishing/audience",
-    tag = "trusted publishers",
-    responses(
-        (status = 200, description = "The audience", body = AudienceResponse),
-    ),
-)]
-#[tracing::instrument(skip_all)]
-pub async fn audience(State(state): State<AppState>) -> Result<Json<AudienceResponse>> {
-    Ok(Json(AudienceResponse {
-        audience: state.trusted_publisher_manager.audience().into(),
-    }))
-}
-
-// ============================================================================
 // JWKS Endpoint
 // ============================================================================
 

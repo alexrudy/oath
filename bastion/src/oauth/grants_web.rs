@@ -17,8 +17,8 @@ use crate::auth::middleware::AdminUser;
 use crate::csrf::CsrfToken;
 use crate::error::Result;
 use crate::models::AuditAction;
-use crate::oauth::web::{client_not_found, missing_value};
-use crate::server::AppState;
+use crate::oauth::pages::{client_not_found, missing_value};
+use crate::oauth::publishing::PublishingState;
 use crate::views::grants::{
     GrantActionsView, GrantFields, GrantRow, GrantRowView, GrantsSchemaView, GrantsView,
     KindFields, PATTERN_KINDS, SchemaActionView, SchemaFields, SchemaKindView,
@@ -168,13 +168,13 @@ fn schema_from_fields(fields: &SchemaFields) -> Result<Schema, String> {
 
 /// Page showing and editing the grants schema of a client.
 pub async fn grants_schema_page(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     let stored = state.db.grant_schemas().get(&client_id).await?;
     let fields = match &stored {
@@ -209,14 +209,14 @@ pub async fn grants_schema_page(
 /// holds a grant that the new schema does not allow, so a stored grant is always one that fits.
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn grants_schema_form(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
     form: Bytes,
 ) -> Result<Response> {
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     let form = match SchemaForm::parse(&form) {
         Ok(form) => form,
@@ -265,7 +265,7 @@ pub async fn grants_schema_form(
             return refused(format!(
                 "The access of account {} would no longer fit: {error}. \
                  Change that account's access first.",
-                state.account_label(record.account).await
+                state.audit.account_label(record.account).await
             ))
             .await;
         }
@@ -278,7 +278,8 @@ pub async fn grants_schema_form(
         .set(&client_id, &schema, false)
         .await?;
     state
-        .audit(
+        .audit
+        .record(
             &user.caller(),
             AuditAction::GrantsSchemaSet,
             format!("client {client_id}"),
@@ -308,7 +309,7 @@ pub struct GrantsQuery {
 /// Page listing the grants of every trusted publisher, which can be narrowed by client, by kind
 /// and by a name the grants must cover.
 pub async fn grants_page(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     Query(query): Query<GrantsQuery>,
 ) -> Result<Response> {
@@ -417,7 +418,7 @@ pub async fn grants_page(
 
 /// An empty row for the grants editor, for the "Add grant" button to append.
 pub async fn grant_row_fragment(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     _user: AdminUser,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
@@ -453,7 +454,7 @@ pub struct ActionsQuery {
 
 /// The actions of one kind of a client's schema, as checkboxes.
 pub async fn grant_actions_fragment(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     _user: AdminUser,
     Path(client_id): Path<String>,
     Query(query): Query<ActionsQuery>,
@@ -473,7 +474,7 @@ pub async fn grant_actions_fragment(
 
 /// An empty kind for the schema editor's "Add kind" button to append.
 pub async fn schema_kind_fragment(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     _user: AdminUser,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
@@ -491,7 +492,7 @@ pub async fn schema_kind_fragment(
 
 /// An empty action input for a kind's "Add action" button to append.
 pub async fn schema_action_fragment(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     _user: AdminUser,
 ) -> Result<Response> {
     Ok(state.templates.view(&SchemaActionView {})?.into_response())

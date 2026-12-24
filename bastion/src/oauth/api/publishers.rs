@@ -20,13 +20,13 @@ use super::policy::{
     grants_unchanged_for_manager, grants_unchanged_for_registrar, within_ceiling,
     within_publisher_ceiling,
 };
-use super::publishing::PublishingState;
 use crate::auth::registrar::PublisherAccess;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::Operation;
 use crate::models::{PublisherId, TrustedPublisher, TrustedToken};
+use crate::oauth::publishing::PublishingState;
 use crate::oauth::trust::PublisherValues;
 
 impl From<TrustedPublisher> for PublisherDetail {

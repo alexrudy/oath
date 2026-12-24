@@ -10,13 +10,13 @@ use oath_grants::{Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
-use super::publishing::PublishingState;
 use crate::auth::registrar::ClientAccess;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body};
 use crate::models::AuditAction;
 use crate::models::Operation;
+use crate::oauth::publishing::PublishingState;
 
 /// The header which says who set a client's grants schema: `administrator` or `registrar`. A
 /// registrar may replace only a schema that a registrar set.

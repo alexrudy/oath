@@ -14,12 +14,13 @@ use http::StatusCode;
 use oath_types::token::OAuthErrorResponse;
 
 use crate::auth::access::{AccountsAdmin, Caller, SelfService};
+use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response, json_body, path_params};
 use crate::models::roles::{fit, is_bastion_role};
 use crate::models::{AccountId, AuditAction};
 use crate::oauth::access::ServiceClient;
-use crate::server::AppState;
+use crate::oauth::people::PeopleState;
 
 fn account_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "account not found")
@@ -40,17 +41,17 @@ fn record_not_found() -> Response {
 /// Check each requested record against its client's schema, and return them fitted. Refuses a
 /// client which does not exist.
 pub(crate) async fn fit_all(
-    state: &AppState,
+    db: &Database,
     requested: &std::collections::BTreeMap<String, AccountGrants>,
 ) -> Result<Vec<(String, AccountGrants)>> {
     let mut fitted = Vec::new();
     for (client_id, access) in requested {
-        if state.db.clients().get(client_id).await?.is_none() {
+        if db.clients().get(client_id).await?.is_none() {
             return Err(Error::invalid_request(format!(
                 "There is no client {client_id:?}"
             )));
         }
-        let schema = state.db.grant_schemas().get(client_id).await?;
+        let schema = db.grant_schemas().get(client_id).await?;
         fitted.push((client_id.clone(), fit(schema.as_ref(), access)?));
     }
     Ok(fitted)
@@ -73,7 +74,7 @@ fn parts(record: &AccountGrantsRecord) -> AccountGrants {
 /// Set the record of `account` for `client_id` to `access`, which must already fit the client's
 /// schema, and record the change in the audit log with what it was before.
 pub(crate) async fn store(
-    state: &AppState,
+    state: &PeopleState,
     caller: &Caller,
     account: AccountId,
     client_id: &str,
@@ -86,12 +87,13 @@ pub(crate) async fn store(
         .set(account, client_id, access, &by)
         .await?;
     state
-        .audit(
+        .audit
+        .record(
             caller,
             AuditAction::AccountGrantsSet,
             format!(
                 "{} in client {client_id}",
-                state.account_label(account).await
+                state.audit.account_label(account).await
             ),
             Some(format!(
                 "before: {}; after: {}",
@@ -110,7 +112,7 @@ pub(crate) async fn store(
 
 /// Delete the record of `account` for `client_id` and audit it. Returns whether there was one.
 pub(crate) async fn remove(
-    state: &AppState,
+    state: &PeopleState,
     caller: &Caller,
     account: AccountId,
     client_id: &str,
@@ -119,12 +121,13 @@ pub(crate) async fn remove(
         return Ok(false);
     };
     state
-        .audit(
+        .audit
+        .record(
             caller,
             AuditAction::AccountGrantsDelete,
             format!(
                 "{} in client {client_id}",
-                state.account_label(account).await
+                state.audit.account_label(account).await
             ),
             Some(format!("before: {}", describe(Some(&parts(&before))))),
         )
@@ -154,7 +157,7 @@ pub(crate) async fn remove(
     ),
 )]
 pub async fn put_account_grants(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     admin: AccountsAdmin,
     path: Result<Path<(AccountId, String)>, PathRejection>,
     body: Result<Json<AccountGrants>, JsonRejection>,
@@ -168,7 +171,7 @@ pub async fn put_account_grants(
         return Ok(client_not_found());
     }
     let requests = std::collections::BTreeMap::from([(client_id.clone(), requested)]);
-    let (_, access) = fit_all(&state, &requests).await?.remove(0);
+    let (_, access) = fit_all(&state.db, &requests).await?.remove(0);
 
     let record = store(&state, admin.caller(), account, &client_id, &access).await?;
     Ok(Json(record).into_response())
@@ -191,7 +194,7 @@ pub async fn put_account_grants(
     ),
 )]
 pub async fn delete_account_grants(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     admin: AccountsAdmin,
     path: Result<Path<(AccountId, String)>, PathRejection>,
 ) -> Result<Response> {
@@ -218,7 +221,7 @@ pub async fn delete_account_grants(
     ),
 )]
 pub async fn list_account_grants(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     _: AccountsAdmin,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
@@ -246,7 +249,7 @@ pub async fn list_account_grants(
     ),
 )]
 pub async fn list_client_grants(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     _: AccountsAdmin,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response> {
@@ -271,7 +274,7 @@ pub async fn list_client_grants(
         crate::openapi::AccessErrors,
     ),
 )]
-pub async fn own_grants(State(state): State<AppState>, user: SelfService) -> Result<Response> {
+pub async fn own_grants(State(state): State<PeopleState>, user: SelfService) -> Result<Response> {
     let records = state.db.account_grants().for_account(user.id()).await?;
     Ok(Json(records).into_response())
 }
@@ -299,7 +302,7 @@ pub async fn own_grants(State(state): State<AppState>, user: SelfService) -> Res
     ),
 )]
 pub async fn account_access(
-    State(state): State<AppState>,
+    State(state): State<PeopleState>,
     ServiceClient(client): ServiceClient,
     path: Result<Path<(String, AccountId)>, PathRejection>,
 ) -> Result<Response> {

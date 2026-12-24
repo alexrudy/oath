@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Path, State};
+use axum::extract::{FromRef, Path, State};
 use axum::http::{Extensions, HeaderMap};
 use axum::response::IntoResponse;
 use axum_extra::extract::{PrivateCookieJar, cookie::Key};
@@ -10,19 +10,52 @@ use jiff::Timestamp;
 use oath_redirect::relative_redirect;
 use oath_types::token::OAuthErrorResponse;
 use serde::{Deserialize, Serialize};
+use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::auth::access::{SelfService, StandardAccount};
 use crate::auth::middleware::tailscale_cookie;
+use crate::auth::state::AccessState;
+use crate::db::Database;
 use crate::db::repos::LinkResult;
 use crate::error::{Error, Result};
 use crate::handlers::api::{json_body, path_params};
 use crate::models::{AccountId, TailscaleLink};
-use crate::server::AppState;
 
 use super::Tailscale;
 
-fn enabled(state: &AppState) -> Result<&Tailscale> {
+/// What the Tailscale routes use.
+#[derive(Debug, Clone)]
+pub struct TailscaleState {
+    db: Database,
+    /// `None` unless signing in with Tailscale is enabled.
+    tailscale: Option<Tailscale>,
+}
+
+impl TailscaleState {
+    /// Gather what the routes need.
+    pub fn new(db: Database, tailscale: Option<Tailscale>) -> Self {
+        Self { db, tailscale }
+    }
+}
+
+/// The routes for signing in with Tailscale, and for linking identities.
+///
+/// They work under any application state which can produce what they use.
+pub fn router<S>() -> OpenApiRouter<S>
+where
+    S: Clone + Send + Sync + 'static,
+    TailscaleState: FromRef<S>,
+    AccessState: FromRef<S>,
+    Key: FromRef<S>,
+{
+    OpenApiRouter::new()
+        .routes(routes!(sign_in))
+        .routes(routes!(list_links, link))
+        .routes(routes!(unlink))
+}
+
+fn enabled(state: &TailscaleState) -> Result<&Tailscale> {
     state
         .tailscale
         .as_ref()
@@ -71,7 +104,7 @@ pub struct TailscaleSignInResponse {
 )]
 #[tracing::instrument(skip_all)]
 pub async fn sign_in(
-    State(state): State<AppState>,
+    State(state): State<TailscaleState>,
     headers: HeaderMap,
     extensions: Extensions,
     jar: PrivateCookieJar<Key>,
@@ -156,7 +189,7 @@ impl From<TailscaleLink> for TailscaleLinkInfo {
 )]
 #[tracing::instrument(skip_all)]
 pub async fn list_links(
-    State(state): State<AppState>,
+    State(state): State<TailscaleState>,
     caller: SelfService,
     path: std::result::Result<Path<String>, PathRejection>,
 ) -> Result<Json<Vec<TailscaleLinkInfo>>> {
@@ -186,7 +219,7 @@ pub async fn list_links(
 )]
 #[tracing::instrument(skip_all)]
 pub async fn link(
-    State(state): State<AppState>,
+    State(state): State<TailscaleState>,
     caller: StandardAccount,
     headers: HeaderMap,
     extensions: Extensions,
@@ -239,7 +272,7 @@ pub async fn link(
 )]
 #[tracing::instrument(skip_all)]
 pub async fn unlink(
-    State(state): State<AppState>,
+    State(state): State<TailscaleState>,
     caller: StandardAccount,
     path: std::result::Result<Path<(String, Uuid)>, PathRejection>,
 ) -> Result<http::StatusCode> {

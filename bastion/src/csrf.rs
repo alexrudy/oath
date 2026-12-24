@@ -1,3 +1,4 @@
+use axum::extract::FromRef;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,6 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::keyring::KeyRing;
-use crate::server::AppState;
 
 /// JWT token claims
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,15 +146,19 @@ impl CsrfToken {
     }
 }
 
-impl FromRequestParts<AppState> for CsrfToken {
+impl<St> FromRequestParts<St> for CsrfToken
+where
+    CsrfManager: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = std::convert::Infallible;
 
     fn from_request_parts(
         _: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
         std::future::ready(Ok(CsrfToken {
-            manager: Arc::new(state.csrf_manager.clone()),
+            manager: Arc::new(CsrfManager::from_ref(state)),
         }))
     }
 }
@@ -166,12 +170,16 @@ pub struct CsrfHeader {
     _private: (),
 }
 
-impl FromRequestParts<AppState> for CsrfHeader {
+impl<St> FromRequestParts<St> for CsrfHeader
+where
+    CsrfManager: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
     fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
         let token = parts
             .headers
@@ -179,8 +187,7 @@ impl FromRequestParts<AppState> for CsrfHeader {
             .and_then(|value| value.to_str().map(|s| s.to_string()).ok());
 
         std::future::ready(match token {
-            Some(token) => state
-                .csrf_manager
+            Some(token) => CsrfManager::from_ref(state)
                 .verify_token(&token)
                 .map(|_| CsrfHeader { _private: () }),
             None => Err(Error::csrf("csrf token not found")),

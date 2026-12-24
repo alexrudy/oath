@@ -17,16 +17,17 @@
 use std::borrow::Cow;
 
 use axum::RequestExt;
-use axum::extract::{FromRequest, FromRequestParts, RawForm, Request};
+use axum::extract::{FromRef, FromRequest, FromRequestParts, RawForm, Request};
 use axum::response::{IntoResponse, Response};
 use http::request::Parts;
 use oath_types::grant::ClientCredentials;
 use serde::de::DeserializeOwned;
 
 use crate::auth::middleware::{AuthenticatedActor, actor, bearer_token};
+use crate::auth::state::AccessState;
+use crate::clients::ClientRegistry;
 pub use crate::clients::{AuthenticatedClient, ValidatedClient};
 use crate::error::{Error, Result};
-use crate::server::AppState;
 
 /// Why a bearer token was not accepted. A failure to authenticate is `401` with a
 /// `Bearer` challenge (RFC 6750); anything else keeps its own status.
@@ -76,20 +77,20 @@ impl From<Error> for ClientRejection {
     }
 }
 
-impl FromRequestParts<AppState> for AuthenticatedClient {
+impl<St> FromRequestParts<St> for AuthenticatedClient
+where
+    ClientRegistry: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = ClientRejection;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
         let creds = ClientCredentials::extract_any(&parts.headers)
             .map_err(|_| Error::unauthorized())?
             .ok_or_else(Error::unauthorized)?;
 
         // A client that does not exist is refused like one with the wrong secret.
-        let client = state
-            .clients
+        let client = ClientRegistry::from_ref(state)
             .authenticate_client(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
@@ -106,19 +107,19 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
 #[derive(Debug, Clone)]
 pub struct ServiceClient(pub AuthenticatedClient);
 
-impl FromRequestParts<AppState> for ServiceClient {
+impl<St> FromRequestParts<St> for ServiceClient
+where
+    ClientRegistry: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = ClientRejection;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
         let creds = ClientCredentials::extract_any(&parts.headers)
             .map_err(|_| Error::unauthorized())?
             .ok_or_else(Error::unauthorized)?;
 
-        let client = state
-            .clients
+        let client = ClientRegistry::from_ref(state)
             .authenticate_service(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
@@ -127,20 +128,20 @@ impl FromRequestParts<AppState> for ServiceClient {
     }
 }
 
-impl FromRequestParts<AppState> for ValidatedClient {
+impl<St> FromRequestParts<St> for ValidatedClient
+where
+    ClientRegistry: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = ClientRejection;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
         let creds = ClientCredentials::extract_any(&parts.headers)
             .map_err(|_| Error::unauthorized())?
             .ok_or_else(Error::unauthorized)?;
 
         // A client that does not exist is refused like one with the wrong secret.
-        let client = state
-            .clients
+        let client = ClientRegistry::from_ref(state)
             .validate_client(&creds)
             .await
             .map_err(|_| Error::unauthorized())?;
@@ -161,21 +162,17 @@ impl ClientAuthentication {
     #[allow(dead_code)]
     pub async fn finish(
         self,
-        state: &AppState,
+        clients: &ClientRegistry,
         body: Option<&ClientCredentials>,
     ) -> Result<AuthenticatedClient, ClientRejection> {
         let creds = self.creds.as_ref().or(body).ok_or_else(|| {
             tracing::trace!("no client credentials presented");
             Error::unauthorized()
         })?;
-        Ok(state
-            .clients
-            .authenticate_client(creds)
-            .await
-            .map_err(|_| {
-                tracing::trace!("client authentication failed");
-                Error::unauthorized()
-            })?)
+        Ok(clients.authenticate_client(creds).await.map_err(|_| {
+            tracing::trace!("client authentication failed");
+            Error::unauthorized()
+        })?)
     }
 }
 
@@ -247,20 +244,23 @@ where
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOAuthClient<T>(pub AuthenticatedClient, pub T);
 
-impl<T> FromRequest<AppState> for AuthenticatedOAuthClient<T>
+impl<T, St> FromRequest<St> for AuthenticatedOAuthClient<T>
 where
     T: DeserializeOwned + Send + 'static,
+    ClientRegistry: FromRef<St>,
+    St: Send + Sync,
 {
     type Rejection = ClientRejection;
 
-    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request(req: Request, state: &St) -> Result<Self, Self::Rejection> {
+        let clients = &ClientRegistry::from_ref(state);
         let (creds, payload) = extract_credentials(req).await?;
 
         let Some(creds) = creds else {
             return Err(Error::unauthorized().into());
         };
 
-        let client = state.clients.authenticate_client(&creds).await?;
+        let client = clients.authenticate_client(&creds).await?;
         Ok(AuthenticatedOAuthClient(client, payload))
     }
 }
@@ -269,27 +269,30 @@ where
 #[derive(Debug, Clone)]
 pub struct ValidatedOAuthClient<T>(pub ValidatedClient, pub T);
 
-impl<T> FromRequest<AppState> for ValidatedOAuthClient<T>
+impl<T, St> FromRequest<St> for ValidatedOAuthClient<T>
 where
     T: DeserializeOwned + Send + 'static,
+    ClientRegistry: FromRef<St>,
+    St: Send + Sync,
 {
     type Rejection = ClientRejection;
 
-    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request(req: Request, state: &St) -> Result<Self, Self::Rejection> {
+        let clients = &ClientRegistry::from_ref(state);
         let (creds, payload) = extract_credentials(req).await?;
 
         let Some(creds) = creds else {
             return Err(Error::unauthorized().into());
         };
 
-        let client = state.clients.validate_client(&creds).await?;
+        let client = clients.validate_client(&creds).await?;
         Ok(ValidatedOAuthClient(client, payload))
     }
 }
 
 async fn extract_actor<T>(
     req: Request,
-    state: &AppState,
+    state: &AccessState,
 ) -> Result<(Option<AuthenticatedActor>, T), Error>
 where
     T: DeserializeOwned,
@@ -315,7 +318,7 @@ where
             })?;
 
             if let Some(token) = token {
-                let actor = actor(&token, locality, &state.access).await?;
+                let actor = actor(&token, locality, state).await?;
                 Ok((actor, payload))
             } else {
                 Err(Error::unauthorized())
@@ -330,14 +333,16 @@ where
 #[derive(Debug, Clone)]
 pub struct AuthenticatedOAuthActor<T>(pub AuthenticatedActor, pub T);
 
-impl<T> FromRequest<AppState> for AuthenticatedOAuthActor<T>
+impl<T, St> FromRequest<St> for AuthenticatedOAuthActor<T>
 where
     T: DeserializeOwned + Send + 'static,
+    AccessState: FromRef<St>,
+    St: Send + Sync,
 {
     type Rejection = BearerRejection;
 
-    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-        let (actor, payload) = extract_actor(req, state).await?;
+    async fn from_request(req: Request, state: &St) -> Result<Self, Self::Rejection> {
+        let (actor, payload) = extract_actor(req, &AccessState::from_ref(state)).await?;
         if let Some(actor) = actor {
             Ok(AuthenticatedOAuthActor(actor, payload))
         } else {

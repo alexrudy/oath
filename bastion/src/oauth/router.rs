@@ -13,15 +13,13 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{account_access_web, account_grants, ceiling_web, grants_web, registrar_web};
+use super::{people, publishing, registrar_web};
 use crate::server::AppState;
 
 use super::{
     api, authorize_page, authorize_post, client_form, client_page, clients_page,
-    delete_service_secret_form, device_page, device_post, edit_publisher, edit_publisher_form,
-    handlers, hx_delete_publisher, hx_revoke_client, metadata, publisher_activity_page,
-    register_client_form, register_client_page, register_publisher, register_publisher_form,
-    rotate_secret_form, service_secret_form,
+    delete_service_secret_form, device_page, device_post, handlers, hx_revoke_client, metadata,
+    register_client_form, register_client_page, rotate_secret_form, service_secret_form,
 };
 
 /// Create the OAuth API router
@@ -37,8 +35,6 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::introspect))
         // OIDC UserInfo endpoint
         .routes(routes!(handlers::userinfo))
-        // Trusted publishing audience endpoint
-        .routes(routes!(handlers::audience))
         // Client administration
         .routes(routes!(
             api::clients::list_clients,
@@ -61,16 +57,8 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         // The administrator's alias of `POST /clients`, which discovery no longer names,
         // described by `crate::openapi`.
         .route("/client/register", post(api::clients::register_client))
-        // What people may do in each client
-        .routes(routes!(
-            account_grants::put_account_grants,
-            account_grants::delete_account_grants
-        ))
-        .routes(routes!(account_grants::list_account_grants))
-        .routes(routes!(account_grants::list_client_grants))
-        .routes(routes!(account_grants::own_grants))
-        .routes(routes!(account_grants::account_access))
-        .merge(api::publishing::router())
+        .merge(people::api_router())
+        .merge(publishing::api_router())
 }
 
 /// Create the OAuth web router
@@ -84,48 +72,8 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         .route("/device", get(device_page).post(device_post))
         // OAuth client management web pages
         .route("/clients", get(clients_page))
-        .route("/grants", get(grants_web::grants_page))
-        // What people may do: their grants and roles in each client
-        .route(
-            "/account/{account}/access",
-            get(account_access_web::account_access_page),
-        )
-        .route(
-            "/account/{account}/access/{client_id}",
-            get(account_access_web::edit_access_page).post(account_access_web::edit_access_form),
-        )
-        .route(
-            "/account/{account}/access/{client_id}/delete",
-            post(account_access_web::delete_access_form),
-        )
-        .route(
-            "/clients/{client_id}/publisher-ceiling",
-            get(ceiling_web::ceiling_page).post(ceiling_web::ceiling_form),
-        )
-        .route(
-            "/clients/{client_id}/publisher-ceiling/delete",
-            post(ceiling_web::delete_ceiling_form),
-        )
-        .route(
-            "/clients/{client_id}/grants/row",
-            get(grants_web::grant_row_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants/actions",
-            get(grants_web::grant_actions_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema/kind",
-            get(grants_web::schema_kind_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema/action",
-            get(grants_web::schema_action_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema",
-            get(grants_web::grants_schema_page).post(grants_web::grants_schema_form),
-        )
+        .merge(people::web_router())
+        .merge(publishing::web_router())
         .route(
             "/clients/register",
             get(register_client_page).post(register_client_form),
@@ -166,24 +114,10 @@ pub fn create_oauth_web_router() -> Router<AppState> {
             "/registrars/{id}/revoke",
             get(registrar_web::revoke_registrar_page).post(registrar_web::revoke_registrar_form),
         )
-        .route(
-            "/clients/{client_id}/publishers/{publisher_id}/activity",
-            get(publisher_activity_page),
-        )
         // HTMX interactive endpoints
         .route(
             "/clients/{client_id}/",
             get(client_page).post(client_form).delete(hx_revoke_client),
-        )
-        .route(
-            "/clients/{client_id}/publishers/new",
-            get(register_publisher).post(register_publisher_form),
-        )
-        .route(
-            "/clients/{client_id}/publishers/{publisher_id}",
-            get(edit_publisher)
-                .post(edit_publisher_form)
-                .delete(hx_delete_publisher),
         )
 }
 

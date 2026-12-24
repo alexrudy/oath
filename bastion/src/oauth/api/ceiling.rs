@@ -11,13 +11,13 @@ use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
 use super::policy::{ceiling_changeable, within_ceiling};
-use super::publishing::PublishingState;
 use crate::auth::registrar::{ClientAccess, PublisherAccess};
 use crate::config::TrustedPublishingConfig;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
 use crate::models::AuditAction;
 use crate::models::Operation;
+use crate::oauth::publishing::PublishingState;
 use crate::scope::BastionScopeSet as _;
 
 /// Refuse a ceiling that could not do its job, or that names what this server does not have:

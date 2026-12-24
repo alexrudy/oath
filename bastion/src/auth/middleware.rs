@@ -22,13 +22,13 @@ use super::api_tokens;
 use super::local::Locality;
 use crate::auth::state::AccessState;
 use crate::models::{AccountId, PublisherId, TokenId};
+use axum::extract::FromRef;
 use std::convert::Infallible;
 
 use crate::{
     db::{Database, entities::COOKIE_KEY},
     error::Error,
     models::TrustedPublisher,
-    server::AppState,
 };
 
 use oath_types::{Scope, ScopeSet, token::OAuthErrorCode};
@@ -210,15 +210,17 @@ impl AuthenticatedUser {
 ///
 /// This takes the session cookie only. A bearer token never makes a user: see
 /// [`AuthenticatedActor`] and [`Authenticated`].
-impl FromRequestParts<AppState> for AuthenticatedUser {
+impl<St> FromRequestParts<St> for AuthenticatedUser
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         tracing::trace!("Attempting to extract authenticated user from request");
-        cookie_user(parts, &state.access)
+        cookie_user(parts, access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
@@ -226,39 +228,51 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
 
 /// As above, for a page that serves signed-out visitors too: `None` without a usable
 /// session cookie, whatever bearer token came with the request.
-impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
+impl<St> OptionalFromRequestParts<St> for AuthenticatedUser
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> Result<Option<Self>, Self::Rejection> {
-        cookie_user(parts, &state.access).await
+        let access = &AccessState::from_ref(state);
+        cookie_user(parts, access).await
     }
 }
 
 /// Extract an actor from a bearer token.
-impl FromRequestParts<AppState> for AuthenticatedActor {
+impl<St> FromRequestParts<St> for AuthenticatedActor
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        bearer_actor(parts, &state.access)
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
+        bearer_actor(parts, access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
 }
 
-impl OptionalFromRequestParts<AppState> for AuthenticatedActor {
+impl<St> OptionalFromRequestParts<St> for AuthenticatedActor
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> Result<Option<Self>, Self::Rejection> {
-        bearer_actor(parts, &state.access).await
+        let access = &AccessState::from_ref(state);
+        bearer_actor(parts, access).await
     }
 }
 
@@ -267,27 +281,34 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedActor {
 ///
 /// A bearer token that is present is the only credential considered. If it is
 /// bad, so is the request, even if a valid cookie came with it.
-impl FromRequestParts<AppState> for Authenticated {
+impl<St> FromRequestParts<St> for Authenticated
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        authenticate(parts, &state.access)
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
+        authenticate(parts, access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
 }
 
-impl OptionalFromRequestParts<AppState> for Authenticated {
+impl<St> OptionalFromRequestParts<St> for Authenticated
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> Result<Option<Self>, Self::Rejection> {
-        authenticate(parts, &state.access).await
+        let access = &AccessState::from_ref(state);
+        authenticate(parts, access).await
     }
 }
 
@@ -519,16 +540,16 @@ impl AdminUser {
 }
 
 /// Extract an administrator from cookies
-impl FromRequestParts<AppState> for AdminUser {
+impl<St> FromRequestParts<St> for AdminUser
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
         let user =
-            <AuthenticatedUser as FromRequestParts<AppState>>::from_request_parts(parts, state)
-                .await?;
+            <AuthenticatedUser as FromRequestParts<St>>::from_request_parts(parts, state).await?;
 
         user.into_admin()
     }
@@ -551,16 +572,16 @@ impl std::ops::Deref for StandardUser {
     }
 }
 
-impl FromRequestParts<AppState> for StandardUser {
+impl<St> FromRequestParts<St> for StandardUser
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
         let user =
-            <AuthenticatedUser as FromRequestParts<AppState>>::from_request_parts(parts, state)
-                .await?;
+            <AuthenticatedUser as FromRequestParts<St>>::from_request_parts(parts, state).await?;
         match user.method {
             SignInMethod::Standard => Ok(Self { user }),
             // Authenticated, but not by a method which may do this.

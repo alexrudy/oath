@@ -62,7 +62,6 @@ use oath_types::{Scope, ScopeSet};
 use super::middleware::{AuthenticatedActor, AuthenticatedUser, Principal, actor, bearer_token};
 use crate::error::Error;
 use crate::scope::BastionScope;
-use crate::server::AppState;
 
 mod sealed {
     pub trait Sealed {}
@@ -550,26 +549,28 @@ impl RecentAdmin {
     }
 }
 
-impl FromRequestParts<AppState> for RecentAdmin {
+impl<St> FromRequestParts<St> for RecentAdmin
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         mark_checked(parts);
 
         // A bad token is a `401` as everywhere. A good one is still not a person.
-        if let Some(actor) = bearer(parts, &state.access).await? {
+        if let Some(actor) = bearer(parts, access).await? {
             tracing::debug!(principal = ?actor.principal, "A token cannot do what needs a person");
             return Err(Error::forbidden());
         }
-        let user = session(parts, &state.access).await?;
+        let user = session(parts, access).await?;
         if !user.admin {
             tracing::debug!(account = %user.id, "Session is not an administrator's");
             return Err(Error::forbidden());
         }
-        if !user.signed_in_recently(state.db.clock().now()) {
+        if !user.signed_in_recently(access.db.clock().now()) {
             tracing::debug!(account = %user.id, "Session did not sign in recently");
             return Err(Error::reauthentication_required());
         }
@@ -590,16 +591,18 @@ impl CurrentApiToken {
     }
 }
 
-impl FromRequestParts<AppState> for CurrentApiToken {
+impl<St> FromRequestParts<St> for CurrentApiToken
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         mark_checked(parts);
 
-        let actor = bearer(parts, &state.access)
+        let actor = bearer(parts, access)
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::Administrator(_) = actor.principal else {
@@ -787,20 +790,22 @@ impl StandardAccount {
     }
 }
 
-impl FromRequestParts<AppState> for StandardAccount {
+impl<St> FromRequestParts<St> for StandardAccount
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         mark_checked(parts);
 
-        if bearer(parts, &state.access).await?.is_some() {
+        if bearer(parts, access).await?.is_some() {
             tracing::debug!("A token does not change how an account is signed in to");
             return Err(Error::forbidden());
         }
-        let user = session(parts, &state.access).await?;
+        let user = session(parts, access).await?;
         if user.method != super::middleware::SignInMethod::Standard {
             tracing::debug!(method = ?user.method, "This session may not change how the account is signed in to");
             return Err(Error::forbidden());
@@ -864,16 +869,18 @@ impl<S: ProtocolScope> UserToken<S> {
     }
 }
 
-impl<S: ProtocolScope> FromRequestParts<AppState> for UserToken<S> {
+impl<S: ProtocolScope, St> FromRequestParts<St> for UserToken<S>
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         mark_checked(parts);
 
-        let actor = bearer(parts, &state.access)
+        let actor = bearer(parts, access)
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::User(account) = actor.principal else {
@@ -937,16 +944,18 @@ impl UncheckedActor {
     }
 }
 
-impl FromRequestParts<AppState> for UncheckedActor {
+impl<St> FromRequestParts<St> for UncheckedActor
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let access = &AccessState::from_ref(state);
         // Authenticating is not yet an access decision, so a success is not marked: only
         // `require` is. A failure is a refusal, and the handler never runs, so it is.
-        let actor = match bearer(parts, &state.access).await {
+        let actor = match bearer(parts, access).await {
             Ok(Some(actor)) => actor,
             Ok(None) => {
                 mark_checked(parts);

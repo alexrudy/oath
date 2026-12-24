@@ -528,7 +528,7 @@ pub async fn create_account_registration(
         ));
     }
 
-    let access = crate::oauth::account_grants::fit_all(&state, &request.grants).await?;
+    let access = crate::oauth::account_grants::fit_all(&state.db, &request.grants).await?;
 
     let manager = &state.registration_manager;
     let link = if request.admin {

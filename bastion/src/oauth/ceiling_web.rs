@@ -17,8 +17,8 @@ use crate::csrf::CsrfToken;
 use crate::error::Result;
 use crate::models::AuditAction;
 use crate::oauth::api::check_publisher_ceiling;
-use crate::oauth::web::{client_not_found, missing_value};
-use crate::server::AppState;
+use crate::oauth::pages::{client_not_found, missing_value};
+use crate::oauth::publishing::PublishingState;
 use crate::views::publishers::{CeilingFields, PublisherCeilingView};
 
 /// The form's fields, as the person wrote them.
@@ -107,8 +107,8 @@ impl From<&PublisherCeiling> for CeilingFields {
 }
 
 /// What a new ceiling starts as: GitHub if it is enabled, a short lifetime, and nothing else.
-fn blank(state: &AppState) -> CeilingFields {
-    let issuers = &state.config.trusted.issuers;
+fn blank(state: &PublishingState) -> CeilingFields {
+    let issuers = &state.trusted.issuers;
     let issuer = if issuers.contains_key(&TrustedIssuer::GITHUB) {
         Some(TrustedIssuer::GITHUB)
     } else {
@@ -123,7 +123,7 @@ fn blank(state: &AppState) -> CeilingFields {
 }
 
 fn page(
-    state: &AppState,
+    state: &PublishingState,
     user: &AdminUser,
     csrf: &CsrfToken,
     client: &crate::models::OAuthClient,
@@ -141,7 +141,6 @@ fn page(
         fields,
         exists,
         enabled_issuers: state
-            .config
             .trusted
             .issuers
             .keys()
@@ -157,13 +156,13 @@ fn page(
 
 /// The form of a client's publisher ceiling.
 pub async fn ceiling_page(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     let exists = client.publisher_ceiling.is_some();
     let fields = match &client.publisher_ceiling {
@@ -177,14 +176,14 @@ pub async fn ceiling_page(
 /// the API refuses.
 #[tracing::instrument(skip_all, fields(%client_id))]
 pub async fn ceiling_form(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
     body: Bytes,
 ) -> Result<Response> {
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     let form = match CeilingForm::parse(&body) {
         Ok(form) => form,
@@ -193,9 +192,11 @@ pub async fn ceiling_form(
     csrf.verify(&form.csrf)?;
     let exists = client.publisher_ceiling.is_some();
 
-    let ceiling = match form.fields.ceiling().and_then(|ceiling| {
-        check_publisher_ceiling(&state.config.trusted, &ceiling).map(|()| ceiling)
-    }) {
+    let ceiling = match form
+        .fields
+        .ceiling()
+        .and_then(|ceiling| check_publisher_ceiling(&state.trusted, &ceiling).map(|()| ceiling))
+    {
         Ok(ceiling) => ceiling,
         Err(message) => {
             return page(
@@ -216,7 +217,8 @@ pub async fn ceiling_form(
         .set_publisher_ceiling(&client_id, Some(&ceiling), false)
         .await?;
     state
-        .audit(
+        .audit
+        .record(
             &user.caller(),
             AuditAction::PublisherCeilingSet,
             format!("client {client_id}"),
@@ -229,7 +231,7 @@ pub async fn ceiling_form(
 /// Remove a client's publisher ceiling, so that its managers may do nothing.
 #[tracing::instrument(skip_all, fields(%client_id))]
 pub async fn delete_ceiling_form(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     user: AdminUser,
     csrf: CsrfToken,
     Path(client_id): Path<String>,
@@ -241,7 +243,7 @@ pub async fn delete_ceiling_form(
     };
     csrf.verify(&form.csrf)?;
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     if client.publisher_ceiling.is_some() {
         state
@@ -249,7 +251,8 @@ pub async fn delete_ceiling_form(
             .set_publisher_ceiling(&client_id, None, false)
             .await?;
         state
-            .audit(
+            .audit
+            .record(
                 &user.caller(),
                 AuditAction::PublisherCeilingSet,
                 format!("client {client_id}"),

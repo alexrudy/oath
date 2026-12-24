@@ -22,6 +22,7 @@ use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
 use crate::auth::state::{AccessState, AccessStateInner};
 use crate::auth::tailscale::Tailscale;
+use crate::auth::tailscale::handlers::TailscaleState;
 use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
     create_auth_web_router,
@@ -36,9 +37,10 @@ use crate::handlers::create_general_router;
 use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
-use crate::oauth::api::publishing::PublishingState;
 use crate::oauth::gate::RegistrationPolicy;
+use crate::oauth::people::PeopleState;
 use crate::oauth::publishers::PublisherRegistry;
+use crate::oauth::publishing::PublishingState;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
     create_oauth_web_router,
@@ -75,12 +77,50 @@ pub struct AppStateInner {
     pub templates: Arc<Render>,
     pub access: AccessState,
     pub publishing: PublishingState,
+    pub people: PeopleState,
+    pub tailscale_routes: TailscaleState,
     pub publishers: PublisherRegistry,
 }
 
 impl FromRef<AppState> for AccessState {
     fn from_ref(state: &AppState) -> Self {
         state.access.clone()
+    }
+}
+
+impl FromRef<AppState> for CsrfManager {
+    fn from_ref(state: &AppState) -> Self {
+        state.csrf_manager.clone()
+    }
+}
+
+impl FromRef<AppState> for ClientRegistry {
+    fn from_ref(state: &AppState) -> Self {
+        state.clients.clone()
+    }
+}
+
+impl FromRef<AppState> for RegistrationPolicy {
+    fn from_ref(state: &AppState) -> Self {
+        state.registration_policy.clone()
+    }
+}
+
+impl FromRef<AppState> for Option<Tailscale> {
+    fn from_ref(state: &AppState) -> Self {
+        state.tailscale.clone()
+    }
+}
+
+impl FromRef<AppState> for TailscaleState {
+    fn from_ref(state: &AppState) -> Self {
+        state.tailscale_routes.clone()
+    }
+}
+
+impl FromRef<AppState> for PeopleState {
+    fn from_ref(state: &AppState) -> Self {
+        state.people.clone()
     }
 }
 
@@ -145,7 +185,13 @@ impl AppState {
             clients.clone(),
             publishers.clone(),
             config.trusted.clone(),
+            trusted_publisher_manager.audience().to_owned(),
+            templates.clone(),
         );
+
+        let people = PeopleState::new(db.clone(), templates.clone());
+
+        let tailscale_routes = TailscaleState::new(db.clone(), tailscale.clone());
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -169,6 +215,8 @@ impl AppState {
                 templates,
                 access,
                 publishing,
+                people,
+                tailscale_routes,
                 publishers,
             }),
         })

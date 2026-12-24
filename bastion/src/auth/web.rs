@@ -2,9 +2,11 @@
 
 use crate::models::RegistrationToken;
 use crate::models::{AccountId, AuditAction};
+use crate::oauth::people::PeopleState;
 use std::borrow::Cow;
 
 use axum::Form;
+use axum::extract::FromRef as _;
 use axum::response::Response;
 use axum::{
     extract::{OriginalUri, Path, Query, State},
@@ -502,8 +504,9 @@ pub async fn account_page(
     let tailscale = tailscale_section(&state, &user, account.id).await?;
 
     let account = account.info();
-    let clients = clients_by_id(&state).await?;
-    let access = rows_for_account(&state, &account, &clients).await?;
+    let people = PeopleState::from_ref(&state);
+    let clients = clients_by_id(&people).await?;
+    let access = rows_for_account(&people, &account, &clients).await?;
 
     state.templates.view(&AccountView {
         access,
