@@ -144,7 +144,7 @@ impl Account {
         if let Some(stored) = self
             .passkeys
             .iter_mut()
-            .find(|sp| sp.passkey.cred_id().as_ref() == auth_result.cred_id())
+            .find(|sp| sp.passkey.cred_id() == auth_result.cred_id())
         {
             match stored.passkey.update_credential(auth_result) {
                 None => tracing::error!("Credential mismatch"),
@@ -183,7 +183,7 @@ pub struct StoredPasskey {
 impl StoredPasskey {
     pub fn info(&self) -> PasskeyInfo {
         PasskeyInfo {
-            id: self.passkey.cred_id().clone(),
+            id: self.passkey.cred_id().clone().into(),
             name: self.name.clone(),
             created_at: self.created_at,
         }

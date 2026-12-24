@@ -373,16 +373,16 @@ impl PasskeyManager {
         if !account.is_active() {
             return Err(invalid("account is disabled", Some(account_id)));
         }
-        let key: DiscoverableKey = account
+        let passkey = account
             .passkeys
             .iter()
-            .find(|stored| stored.passkey.cred_id().as_ref() == credential_id)
-            .map(|stored| DiscoverableKey::from(&stored.passkey))
+            .find(|stored| stored.passkey.cred_id().as_slice() == credential_id)
+            .map(|stored| &stored.passkey)
             .ok_or_else(|| invalid("passkey not registered to account", Some(account_id)))?;
 
         let auth_result = self
             .webauthn
-            .finish_discoverable_authentication(auth, state, &[key])?;
+            .finish_discoverable_authentication_v2(auth, state, passkey)?;
 
         let account = self
             .record_authentication(db, account_id, &auth_result)
