@@ -16,6 +16,7 @@ client = [
     "dep:hyperdriver",
     "dep:percent-encoding",
     "dep:serde_json",
+    "dep:tokio",
     "dep:tower",
 ]
 # `utoipa::ToSchema` for the types, for the server's OpenAPI document.
@@ -37,6 +38,7 @@ secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["time"], optional = true }
 tower = { workspace = true, optional = true }
 utoipa = { workspace = true, features = ["uuid"], optional = true }
 uuid = { workspace = true, features = ["v7", "serde"] }

@@ -3,8 +3,11 @@
 use std::time::Duration;
 
 use axum::Router;
-use bastion_api::client::{Client, Error, ErrorBody, PutClient, TokenSource};
-use bastion_api::{CreateAccountRequest, Password, PutClientRequest, RegistrationRequest};
+use bastion_api::client::{Client, Error, ErrorBody, PeopleClient, PutClient, TokenSource};
+use bastion_api::{
+    AccountAccess, AccountGrants, AccountId, CreateAccountRequest, Password, PutClientRequest,
+    RegistrationRequest,
+};
 use http::StatusCode;
 use oath_types::token::OAuthErrorCode;
 use oath_types::{Scope, ScopeSet};
@@ -246,4 +249,64 @@ async fn an_error_which_is_not_json_keeps_its_text() {
         }
         other => panic!("not a refusal with text: {other:?}"),
     }
+}
+
+fn people(app: &TestApp, client_id: &str, secret: &str) -> PeopleClient<Router> {
+    PeopleClient::new(
+        app.router.clone(),
+        "http://localhost/".parse().expect("base URL"),
+        client_id,
+        Secret::from(secret.to_owned()),
+    )
+}
+
+#[tokio::test]
+async fn a_service_asks_what_an_account_may_do() {
+    let app = TestApp::spawn().await;
+    // A `:` separates the id from the secret, so this one has to be encoded.
+    let id = "web:app";
+    let secret = app
+        .register_client(id, "app.example.com", "Web App", true)
+        .await
+        .expect("a secret");
+    let account = app.seed_account(EMAIL, PASSWORD, false).await.id;
+    app.state
+        .db
+        .account_grants()
+        .set(
+            account,
+            id,
+            &AccountGrants {
+                grants: Vec::new(),
+                roles: vec!["admin".into()],
+            },
+            "test",
+        )
+        .await
+        .expect("grant the role");
+    let people = people(&app, id, &secret);
+
+    let access = people.account_access(account).await.expect("ask");
+    assert!(access.active);
+    assert_eq!(access.roles, ["admin"]);
+
+    let unknown = people
+        .account_access(AccountId::generate())
+        .await
+        .expect("ask about nobody");
+    assert_eq!(unknown, AccountAccess::inactive());
+}
+
+#[tokio::test]
+async fn a_service_with_the_wrong_secret_is_refused_and_told_nothing() {
+    let app = TestApp::spawn().await;
+    app.register_client("web-app", "app.example.com", "Web App", true)
+        .await;
+
+    let error = people(&app, "web-app", "wrong")
+        .account_access(AccountId::generate())
+        .await
+        .expect_err("refused");
+
+    assert_eq!(error.status(), Some(StatusCode::UNAUTHORIZED));
 }
