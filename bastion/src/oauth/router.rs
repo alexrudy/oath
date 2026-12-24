@@ -17,10 +17,11 @@ use super::{account_access_web, account_grants, ceiling_web, grants_web, registr
 use crate::server::AppState;
 
 use super::{
-    api, authorize_page, authorize_post, client_form, client_page, clients_page, device_page,
-    device_post, edit_publisher, edit_publisher_form, handlers, hx_delete_publisher,
-    hx_revoke_client, metadata, publisher_activity_page, register_client_form,
-    register_client_page, register_publisher, register_publisher_form, rotate_secret_form,
+    api, authorize_page, authorize_post, client_form, client_page, clients_page,
+    delete_service_secret_form, device_page, device_post, edit_publisher, edit_publisher_form,
+    handlers, hx_delete_publisher, hx_revoke_client, metadata, publisher_activity_page,
+    register_client_form, register_client_page, register_publisher, register_publisher_form,
+    rotate_secret_form, service_secret_form,
 };
 
 /// Create the OAuth API router
@@ -47,6 +48,7 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
             api::delete_client
         ))
         .routes(routes!(api::rotate_client_secret))
+        .routes(routes!(api::set_service_secret, api::delete_service_secret))
         .routes(routes!(api::get_registrar))
         // RFC 7591 registration, which discovery names. Gated by `oauth.registration`.
         .routes(routes!(super::register::register_oauth_client))
@@ -136,6 +138,14 @@ pub fn create_oauth_web_router() -> Router<AppState> {
             get(register_client_page).post(register_client_form),
         )
         .route("/clients/{client_id}/secret", post(rotate_secret_form))
+        .route(
+            "/clients/{client_id}/service-secret",
+            post(service_secret_form),
+        )
+        .route(
+            "/clients/{client_id}/service-secret/delete",
+            post(delete_service_secret_form),
+        )
         .route(
             "/clients/{client_id}/enable",
             post(registrar_web::enable_client_form),

@@ -47,6 +47,13 @@ pub struct OAuthClientRow {
     /// confidential one whose secret was made before this was recorded.
     pub secret_set_at: Option<i64>,
 
+    /// PHC-format hash of the secret with which a public client's service asks about its
+    /// accounts. `NULL` if it has none.
+    pub service_secret: Option<String>,
+
+    /// When the service secret was last made or rotated.
+    pub service_secret_set_at: Option<i64>,
+
     /// What the managers of the client may configure for its trusted publishers, as JSON
     /// (`bastion_api::PublisherCeiling`). `NULL` if they may do nothing.
     pub publisher_ceiling: Option<String>,

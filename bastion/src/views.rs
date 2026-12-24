@@ -426,6 +426,8 @@ impl View for ClientsView<'_> {
 pub struct ClientSecretView<'a> {
     pub client_id: &'a str,
     pub client_secret: &'a str,
+    /// What kind of secret it is.
+    pub label: &'static str,
     pub heading: &'static str,
     pub user: &'a AdminUser,
 }
@@ -630,6 +632,7 @@ pub struct RegistrarFields {
     pub redirect_hosts: Vec<String>,
     pub confidential: bool,
     pub public: bool,
+    pub service_secret: bool,
     pub expires_in_days: String,
     pub credential_days: String,
 }
@@ -648,6 +651,7 @@ impl Default for RegistrarFields {
             redirect_hosts: Vec::new(),
             confidential: true,
             public: false,
+            service_secret: false,
             expires_in_days: String::new(),
             credential_days: "90".to_owned(),
         }
@@ -670,6 +674,8 @@ pub struct RegistrarClientRow {
     pub client_id: String,
     pub name: String,
     pub confidential: bool,
+    /// Whether it has a secret or a service secret, which enabling would replace.
+    pub has_secret: bool,
     pub disabled_reason: Option<String>,
     pub disabled: bool,
     /// What puts it over the registrar's ceiling now, if anything.

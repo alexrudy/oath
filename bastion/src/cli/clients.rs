@@ -42,9 +42,17 @@ pub enum ClientsCommand {
         #[arg(long)]
         off: bool,
     },
+    /// Give a public client a service secret, with which its service asks what accounts may
+    /// do. Replaces any it has, and prints the new one. The client stays public
+    ServiceSecret {
+        id: String,
+        /// Take the secret away instead
+        #[arg(long)]
+        remove: bool,
+    },
     /// Enable a client which a registrar's revocation disabled
     ///
-    /// A confidential client's secret is rotated, since whoever held the credential may have
+    /// A confidential client's secret, or a public one's service secret, is rotated, since whoever held the credential may have
     /// read it, and the new secret is printed. `--keep-secret` keeps it, once you have looked
     /// at what the registrar changed (`bastion registrars activity`).
     Enable {
@@ -128,6 +136,9 @@ impl ClientsCommand {
                 );
                 Ok(())
             }
+            ClientsCommand::ServiceSecret { id, remove } => {
+                service_secret(config, db, &id, remove).await
+            }
             ClientsCommand::Revoke { id } => handle_revoke_client(config, db, &id).await,
             ClientsCommand::List => list_clients(db).await,
         }
@@ -163,6 +174,30 @@ async fn handle_register_client(
         println!("Client secret (shown once): {}", secret.as_ref());
     }
 
+    Ok(())
+}
+
+async fn service_secret(
+    config: &Config,
+    db: &Database,
+    client_id: &str,
+    remove: bool,
+) -> Result<()> {
+    let manager = OAuth2Manager::new(config);
+    if remove {
+        if !manager.remove_service_secret(db, client_id).await? {
+            return Err(Error::invalid_request(format!(
+                "no client named '{client_id}' with a service secret"
+            )));
+        }
+        println!("Removed the service secret of {client_id}");
+    } else {
+        let secret = manager
+            .set_service_secret(db, client_id)
+            .await?
+            .ok_or_else(|| Error::invalid_request(format!("no client named '{client_id}'")))?;
+        println!("Service secret (shown once): {}", secret.as_ref());
+    }
     Ok(())
 }
 

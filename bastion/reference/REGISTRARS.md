@@ -238,6 +238,7 @@ Every create and every change is checked against the registrar's ceiling:
 | `resources` | The resource servers (RFC 8707) a client may ask for tokens for, as exact absolute URIs: not by prefix or by host. Each of a client's `resources` must be in the ceiling. |
 | `redirect_hosts` | The hosts a client's redirect URIs may have. Exact hosts, or `*.example.com` for any host below one. |
 | `confidential` / `public` | Which kinds of client it may make. |
+| `service_secret` | Whether it may give a public client a service secret, which reads what the client's accounts may do ([PEOPLE_GRANTS.md](PEOPLE_GRANTS.md)). |
 
 A reserved scope (`bastion:admin:*` and the others in [SCOPES.md](SCOPES.md)) is never in a
 ceiling, whatever an administrator writes. Creating or changing a registrar with one is refused.
@@ -254,7 +255,7 @@ A registrar is given any of these:
 | Operation | What it allows, on a client in its namespaces |
 |---|---|
 | `register` | Create and change clients: their name, redirect domains, scopes and capabilities, within the ceiling. Read them. |
-| `rotate_secret` | Make a new secret for a confidential client. The new secret is returned once, as it is for an administrator. |
+| `rotate_secret` | Make a new secret for a confidential client, or replace or remove a public client's service secret. The new secret is returned once, as it is for an administrator. |
 | `publishers` | Create, change and remove trusted publishers on its clients, read their activity, and set the grants schema of a client. A registrar sets a publisher's grants only under a schema that a registrar set. An administrator's schema is not the registrar's to replace, and grants under it stay the administrator's. An administrator who sets a schema takes it back. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
 | `delete` | Delete a client, which revokes its authorizations and every token issued for it. |
 | `delegate` | Ask for a short-lived credential for one of the registrar's listed units. Only for an agent's credential, which holds no other operation. |

@@ -41,7 +41,7 @@
                     <form method="post" action="/clients/{{ client.client_id }}/enable" class="d-inline-flex gap-2 align-items-center" onsubmit="return confirm('Enable this client?')">
                         <input type="hidden" name="csrf" value="{{ csrf }}">
                         <input type="hidden" name="back" value="/clients/{{ client.client_id }}/">
-                        {% if client.client_secret %}
+                        {% if client.client_secret or client.service_secret %}
                         <span class="form-check mb-0"><input class="form-check-input" type="checkbox" name="keep_secret" id="keep-secret"><label class="form-check-label small" for="keep-secret">keep secret</label></span>
                         {% endif %}
                         <button type="submit" class="btn btn-sm btn-success">Enable</button>
@@ -125,6 +125,33 @@
                 </form>
             </div>
         </div>
+
+        {% if not client.client_secret and client.registered_via != "dynamic" %}
+        <div class="card shadow mb-4">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <h3 class="h5 mb-0">Service secret</h3>
+                <div class="d-flex gap-2">
+                    <form action="/clients/{{ client.client_id }}/service-secret" method="post"
+                          {% if client.service_secret %}onsubmit="return confirm('Rotate the service secret? The current one stops working immediately.')"{% endif %}>
+                        <input type="hidden" name="csrf" value="{{ csrf }}" />
+                        <button type="submit" class="btn btn-sm btn-outline-primary">{% if client.service_secret %}Rotate{% else %}Create{% endif %} secret</button>
+                    </form>
+                    {% if client.service_secret %}
+                    <form action="/clients/{{ client.client_id }}/service-secret/delete" method="post"
+                          onsubmit="return confirm('Remove the service secret? The service can no longer ask about its accounts.')">
+                        <input type="hidden" name="csrf" value="{{ csrf }}" />
+                        <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="card-body text-muted">
+                With it the service behind this client can read the grants and roles of its accounts.
+                The client stays public, and signing in does not use it.
+                {% if client.service_secret %}This client has one.{% else %}This client has none.{% endif %}
+            </div>
+        </div>
+        {% endif %}
 
         <div class="card shadow mb-4">
             <div class="card-header d-flex justify-content-between align-items-center">

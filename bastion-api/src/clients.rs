@@ -82,6 +82,19 @@ pub struct RegisterClientResponse {
     pub client_secret: Option<Secret>,
 }
 
+/// The answer to `POST /api/clients/{id}/service-secret` (the secret is shown only once).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ServiceSecretResponse {
+    /// The client's id.
+    pub client_id: String,
+
+    /// The new secret. Absent only from the answer to a dry run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>))]
+    pub service_secret: Option<Secret>,
+}
+
 /// The body of `PUT /api/clients/{id}`: the client is named by the path.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -250,6 +263,12 @@ pub struct ClientDetails {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
     pub secret_set_at: Option<Timestamp>,
+
+    /// When a public client's service secret was made or last rotated. Absent if it has
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub service_secret_set_at: Option<Timestamp>,
 
     /// When the client was disabled, if it is. A registrar cannot change a disabled client.
     #[serde(default, skip_serializing_if = "Option::is_none")]

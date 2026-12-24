@@ -18,7 +18,7 @@ use crate::auth::access::{AccountsAdmin, Caller, SelfService};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response, json_body, path_params};
 use crate::models::{AccountId, AuditAction};
-use crate::oauth::access::AuthenticatedClient;
+use crate::oauth::access::ServiceClient;
 use crate::server::AppState;
 
 fn account_not_found() -> Response {
@@ -350,7 +350,8 @@ pub async fn own_grants(State(state): State<AppState>, user: SelfService) -> Res
 /// What an account may do in a client
 ///
 /// A service's question about the account behind a person's token. Only the client itself may
-/// ask, authenticating as itself, and only about its own record. A disabled or unknown account
+/// ask, and only about its own record: a confidential client with its secret, and a public one
+/// with its service secret. A disabled or unknown account
 /// is not active, and the service treats it as nobody. Nothing is cached: the answer is read
 /// from the database for each question.
 #[utoipa::path(
@@ -370,7 +371,7 @@ pub async fn own_grants(State(state): State<AppState>, user: SelfService) -> Res
 )]
 pub async fn account_access(
     State(state): State<AppState>,
-    client: AuthenticatedClient,
+    ServiceClient(client): ServiceClient,
     path: Result<Path<(String, AccountId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, account) = path_params(path)?;

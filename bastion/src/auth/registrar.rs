@@ -383,6 +383,18 @@ impl ClientAccess {
             .map_err(|reason| error_message(StatusCode::FORBIDDEN, "access_denied", reason))
     }
 
+    /// For a registrar, refuse to give a service secret unless its ceiling allows it.
+    pub fn check_service_secret(&self) -> std::result::Result<(), Response> {
+        match self.registrar() {
+            Some((registrar, _)) if !registrar.ceiling.service_secret => Err(error_message(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this registrar may not give clients service secrets",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// For a registrar, the namespace and registrar a new client belongs to.
     pub fn owner(&self) -> Option<crate::oauth::flows::Owner> {
         self.registrar()

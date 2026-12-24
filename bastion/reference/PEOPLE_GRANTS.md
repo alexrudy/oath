@@ -68,8 +68,9 @@ Bastion what that account may do:
 GET /api/clients/{client}/accounts/{account}/grants
 ```
 
-It is answered only to that client (a confidential client, authenticating as itself), and only
-about the client's own record. The answer says whether the account is active, and gives its grants
+It is answered only to that client's service, and only about the client's own record. A
+confidential client authenticates with its secret, and a public one with its service secret (see
+below). The answer says whether the account is active, and gives its grants
 and roles. A disabled account is inactive, and the service treats it as nobody.
 
 Neither side keeps a cache. Bastion answers from its SQLite database, which is fast enough that
@@ -84,6 +85,33 @@ This asks about an *account*, not a *token*, on purpose. Bastion's introspection
 tokens issued for the client which asks, and a person's token for the command line is issued to the
 public `bintainer-cli` client, which cannot authenticate. Looking up by account also means the
 service does not send people's bearer tokens anywhere.
+
+### A public client may hold a service secret
+
+A service wants one client for people in the browser and at the command line, and the command line
+cannot keep a secret, so that client is public. It still has a server which must ask about its
+people. A public client may therefore hold a **service secret**: a second credential which the
+server alone keeps, and which only answers the question above.
+
+It is not OAuth client authentication. The client stays public, signing in is unchanged, and the
+token, revocation and introspection endpoints never accept it, nor does it allow the client
+credentials grant. Whoever holds it can read the grants and roles of any account in that one
+client, which is what a confidential client's secret allows too.
+
+```
+POST   /api/clients/{client}/service-secret    make it, or replace it
+DELETE /api/clients/{client}/service-secret
+```
+
+An administrator may do either, also from the client's page or with `bastion clients
+service-secret <id> [--remove]`. A registrar may for its own clients if its ceiling says
+`service_secret` (`bastion registrars create --service-secret`), since it opens people's access to
+whoever holds the secret. Making the first needs only `register`, and replacing or removing it
+needs `rotate_secret`. A client which registered itself may not have one. Enabling a disabled
+client replaces it, unless told to keep it, as with a client secret.
+
+A token for the person was considered instead: the server would forward it and ask about its
+subject, with no secret at all. A browser session would then need to hold and refresh tokens.
 
 ### A token's scopes still narrow, and the service does that
 

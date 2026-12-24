@@ -112,6 +112,10 @@ pub struct CreateCommand {
     #[arg(long)]
     public: bool,
 
+    /// It may give a public client a service secret, which reads what its accounts may do
+    #[arg(long)]
+    service_secret: bool,
+
     /// When the registrar itself ends, such as `1y`. By default it does not
     #[arg(long, value_parser = humantime::parse_duration)]
     expires_in: Option<Duration>,
@@ -186,6 +190,7 @@ impl CreateCommand {
             redirect_hosts: self.redirect_hosts,
             confidential: self.confidential,
             public: self.public,
+            service_secret: self.service_secret,
         };
         let (registrar, credential, secret) = registrar::create(
             db,
@@ -300,13 +305,14 @@ async fn show(db: &Database, name: &str) -> Result<()> {
     println!("  namespaces: {}", registrar.namespaces);
     println!("  operations: {}", registrar.operations);
     println!(
-        "  ceiling: service scopes [{}], capabilities [{}], resources [{}], redirect hosts [{}], confidential {}, public {}",
+        "  ceiling: service scopes [{}], capabilities [{}], resources [{}], redirect hosts [{}], confidential {}, public {}, service secrets {}",
         registrar.ceiling.service_scopes,
         registrar.ceiling.capabilities,
         registrar.ceiling.resources.join(", "),
         registrar.ceiling.redirect_hosts.join(", "),
         registrar.ceiling.confidential,
         registrar.ceiling.public,
+        registrar.ceiling.service_secret,
     );
     println!("  credentials:");
     for credential in db.registrars().credentials(registrar.id).await? {

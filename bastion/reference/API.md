@@ -345,10 +345,12 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 | `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` | List: id, name, `created_at`, and `namespace`, `created_by_registrar` and `disabled_at` where they apply. A registrar prunes only the clients with `created_by_registrar` |
-| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), and its trusted publishers. Never the secret |
+| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), `service_secret_set_at` (when a public client's service secret was made, absent if it has none), and its trusted publishers. Never a secret |
 | `GET /api/registrar` | Exists | a registrar's credential | What the calling registrar is: `name`, `namespaces` (`["*"]` for any), `operations`, `ceiling`, `expires_at` of the registrar and `credential_expires_at` of the credential in use. `403` for any other caller |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
+| `POST /api/clients/{id}/service-secret` | Exists | `bastion:admin:clients`, or a registrar whose ceiling allows it | Makes or replaces a public client's service secret, with which its server asks what accounts may do. Returns `{client_id, service_secret}` once. `400` for a confidential or self-registered client. See [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md) |
+| `DELETE /api/clients/{id}/service-secret` | Exists | `bastion:admin:clients`, or a registrar with `rotate_secret` | Removes it. `404` if there is none |
 
 | `PATCH /api/clients/{id}` | Exists | `bastion:admin:clients`, or a registrar | Changes only the fields the body names: `name`, `domains`, `service_scopes`, `resources`, `capabilities`. Naming the other `confidential` is `409`: a client's type never changes |
 
@@ -379,7 +381,7 @@ Bastion-Namespace: bintainer
 - It sees and changes only the clients of its namespace. A client it cannot see, one an
   administrator made, and one that does not exist are all the same `404`. A `PUT` of an id an
   administrator used first is `409`.
-- A write over its **ceiling** (service scopes, capabilities, resources, redirect hosts, confidential or public)
+- A write over its **ceiling** (service scopes, capabilities, resources, redirect hosts, confidential or public, service secrets)
   is `403` and is audited. The ceiling is checked on a write, not kept: lowering it revokes nothing.
 - Its **operations** are `register` (always: create, change and read), `rotate_secret`, `publishers`
   and `delete`. A route it may not use is `403`.
@@ -396,8 +398,8 @@ Bastion-Namespace: bintainer
 namespaces**, whoever made them, and revokes their authorizations and refresh tokens, in one
 transaction (`--dry-run` lists them). A disabled client is refused by the authorization, token
 and device endpoints and trusted publishing, and a registrar's change to it is `403`. Only
-`bastion clients enable` brings it back, rotating a confidential client's secret unless told to
-keep it.
+`bastion clients enable` brings it back, rotating a confidential client's secret, or a public one's
+service secret, unless told to keep it.
 
 #### Registering a client by itself (RFC 7591)
 
@@ -471,7 +473,7 @@ Bastion keeps what each account may do in each client: grants, and the roles it 
 | `GET /api/accounts/{id}/grants` | Exists | `bastion:admin:accounts` | Every client's record for the account |
 | `GET /api/clients/{client}/grants` | Exists | `bastion:admin:accounts` | Every account's record for the client |
 | `GET /api/account/grants` | Exists | the account, `bastion:account` | The signed-in account's own, read-only |
-| `GET /api/clients/{client}/accounts/{id}/grants` | Exists | the client itself, with its secret | `{active, grants, roles}`. A disabled or unknown account is not active |
+| `GET /api/clients/{client}/accounts/{id}/grants` | Exists | the client itself: its secret, or a public client's service secret | `{active, grants, roles}`. A disabled or unknown account is not active |
 
 `POST /api/accounts` also takes `grants`, a map from client id to `{grants, roles}`, so that a person arrives with what they were invited to have.
 

@@ -242,6 +242,7 @@ pub async fn register_client_form(
             let html = state.templates.view(&ClientSecretView {
                 client_id: &req.client_id,
                 client_secret: secret.as_ref(),
+                label: "Client Secret",
                 heading: "Client Registered",
                 user: &user,
             })?;
@@ -363,10 +364,87 @@ pub async fn rotate_secret_form(
     let html = state.templates.view(&ClientSecretView {
         client_id: &client_id,
         client_secret: secret.as_ref(),
+        label: "Client Secret",
         heading: "Secret Rotated",
         user: &user,
     })?;
     Ok(html.into_response())
+}
+
+/// Make or rotate a public client's service secret, and show it once.
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn service_secret_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+    Form(form): Form<ConfirmForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+        return Ok(response);
+    }
+
+    tracing::info!(account_id = %user.id(), %client_id, "Setting service secret");
+    let Some(secret) = state
+        .oauth_manager
+        .set_service_secret(&state.db, &client_id)
+        .await?
+    else {
+        return Err(Error::invalid_request("there is no such client"));
+    };
+
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::ServiceSecretSet,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+
+    let html = state.templates.view(&ClientSecretView {
+        client_id: &client_id,
+        client_secret: secret.as_ref(),
+        label: "Service Secret",
+        heading: "Service Secret",
+        user: &user,
+    })?;
+    Ok(html.into_response())
+}
+
+/// Take away a public client's service secret.
+#[tracing::instrument(skip_all, fields(client_id = %client_id))]
+pub async fn delete_service_secret_form(
+    State(state): State<AppState>,
+    user: AdminUser,
+    csrf: CsrfToken,
+    Path(client_id): Path<String>,
+    Form(form): Form<ConfirmForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+        return Ok(response);
+    }
+
+    tracing::info!(account_id = %user.id(), %client_id, "Removing service secret");
+    if state
+        .oauth_manager
+        .remove_service_secret(&state.db, &client_id)
+        .await?
+    {
+        state
+            .audit(
+                &user.caller(),
+                AuditAction::ServiceSecretDelete,
+                format!("client {client_id}"),
+                None,
+            )
+            .await;
+    }
+    Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
 }
 
 /// The settings form of the client page. Read from the raw body because `domain` repeats.

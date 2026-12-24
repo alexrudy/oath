@@ -79,6 +79,7 @@ use crate::{
     ClientDetails, CreateAccountRequest, CreatePublisherRequest, LinkResponse, PatchClientRequest,
     PublisherCeiling, PublisherDetail, PublisherId, PutClientRequest, PutPublisher,
     RegisterClientResponse, RegistrationRequest, RegistrationResponse, RegistrationToken,
+    ServiceSecretResponse,
 };
 
 /// What is not escaped in a path segment: the unreserved characters of RFC 3986.
@@ -330,6 +331,28 @@ where
         response.client_secret.ok_or_else(|| Error::Decode {
             status,
             source: serde::de::Error::missing_field("client_secret"),
+        })
+    }
+
+    /// Give a public client a service secret, or replace the one it has, and return it. Needs
+    /// `bastion:admin:clients`.
+    ///
+    /// The service asks about its accounts with this secret (see [`people::PeopleClient`]).
+    /// The client stays public. An old secret stops working at once, and the new one is only
+    /// sent this once.
+    pub async fn rotate_service_secret(&self, client_id: &str) -> Result<Secret, Error> {
+        let path = format!(
+            "/api/clients/{}/service-secret",
+            utf8_percent_encode(client_id, SEGMENT)
+        );
+        let token = self.token.token()?;
+        let (status, body) = self
+            .send(Method::POST, &path, Some(&token), &serde_json::json!({}))
+            .await?;
+        let response: ServiceSecretResponse = decode(status, &body)?;
+        response.service_secret.ok_or_else(|| Error::Decode {
+            status,
+            source: serde::de::Error::missing_field("service_secret"),
         })
     }
 
