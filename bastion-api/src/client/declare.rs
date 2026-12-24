@@ -186,8 +186,12 @@ where
     pub async fn apply(&self, declaration: &Declaration) -> Report {
         let mut clients = Vec::with_capacity(declaration.clients.len());
         for declared in &declaration.clients {
+            let mut declared = declared.clone();
+            if let Some(namespace) = &self.namespace {
+                declared.id = declared.full_id(namespace).into_owned();
+            }
             let mut report = ClientReport::new(&declared.id);
-            if let Err(error) = self.apply_client(declared, &mut report).await {
+            if let Err(error) = self.apply_client(&declared, &mut report).await {
                 report.error = Some(error);
             }
             clients.push(report);

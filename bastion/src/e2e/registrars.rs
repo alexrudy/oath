@@ -2226,6 +2226,23 @@ mod declaration {
     }
 
     #[tokio::test]
+    async fn an_id_with_a_leading_dot_is_in_the_registrars_namespace() {
+        let directory = tempfile::tempdir().unwrap();
+        let (fx, token, mut declared) =
+            with_service_secrets(&directory.path().join("service-secret")).await;
+        declared.clients[0].id = ".web".into();
+
+        let report = as_registrar(&fx, &token).apply(&declared).await;
+        assert!(report.is_ok() && report.changed(), "{report}");
+        assert_eq!(report.clients[0].client_id, "bintainer.web");
+
+        // It is the client which the full id names, so there is nothing more to do.
+        declared.clients[0].id = "bintainer.web".into();
+        let report = as_registrar(&fx, &token).apply(&declared).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
+    }
+
+    #[tokio::test]
     async fn a_service_secret_is_made_once_and_replaced_only_when_asked_to() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("service-secret");
