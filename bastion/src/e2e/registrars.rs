@@ -1838,6 +1838,7 @@ mod declaration {
             redirect_uris: None,
             confidential: true,
             secret_file: Some(secret_file.to_owned()),
+            service_secret_file: None,
             service_scopes: Some("read".parse().unwrap()),
             resources: None,
             capabilities: None,
@@ -1867,6 +1868,7 @@ mod declaration {
             redirect_uris: None,
             confidential: false,
             secret_file: None,
+            service_secret_file: None,
             service_scopes: None,
             resources: None,
             capabilities: None,
@@ -2191,5 +2193,103 @@ mod declaration {
         let error = report.clients[0].error.as_ref().expect("refused");
         assert_eq!(error.status(), Some(StatusCode::FORBIDDEN), "{error}");
         assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), before);
+    }
+
+    /// A public client which wants a service secret, and a registrar which may give one.
+    async fn with_service_secrets(file: &std::path::Path) -> (Fixture, String, Declaration) {
+        let fx = Fixture::new().await;
+        let (_, token) = make(
+            &fx.app,
+            "secrets",
+            "bintainer",
+            &Operation::ALL,
+            Ceiling {
+                service_secret: true,
+                ..ceiling()
+            },
+        )
+        .await;
+        let declared = ClientDeclaration {
+            service_secret_file: Some(file.to_owned()),
+            ..web()
+        };
+        (fx, token, declaration(vec![declared]))
+    }
+
+    fn as_registrar(fx: &Fixture, token: &str) -> Client<Router> {
+        Client::new(
+            fx.app.router.clone(),
+            "http://localhost".parse().unwrap(),
+            TokenSource::Fixed(Secret::from(token.to_owned())),
+        )
+        .in_namespace("bintainer")
+    }
+
+    #[tokio::test]
+    async fn a_service_secret_is_made_once_and_replaced_only_when_asked_to() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("service-secret");
+        let (fx, token, declared) = with_service_secrets(&file).await;
+        let apply = |policy: SecretPolicy, dry_run: bool| {
+            let client = as_registrar(&fx, &token).secrets(policy).dry_run(dry_run);
+            let declared = &declared;
+            async move { client.apply(declared).await }
+        };
+        let read = || std::fs::read_to_string(&file).unwrap();
+
+        let report = apply(SecretPolicy::Keep, true).await;
+        assert!(report.is_ok(), "{report}");
+        assert!(report.clients[0].service_secret_created, "{report}");
+        assert!(!file.exists());
+
+        let report = apply(SecretPolicy::Keep, false).await;
+        assert!(report.is_ok() && report.changed(), "{report}");
+        assert_eq!(report.clients[0].secret_file.as_deref(), Some(&*file));
+        let first = read();
+
+        let report = apply(SecretPolicy::ReplaceMissing, false).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
+        let report = apply(SecretPolicy::Rotate, true).await;
+        assert!(report.is_ok() && report.clients[0].rotated, "{report}");
+        assert_eq!(read(), first);
+
+        std::fs::remove_file(&file).unwrap();
+        let report = apply(SecretPolicy::Keep, false).await;
+        assert!(!report.changed() && !report.clients[0].warnings.is_empty());
+        let report = apply(SecretPolicy::ReplaceMissing, false).await;
+        assert!(report.is_ok() && report.clients[0].rotated, "{report}");
+        let second = read();
+        assert_ne!(second, first);
+
+        let report = apply(SecretPolicy::Rotate, false).await;
+        assert!(report.is_ok(), "{report}");
+        assert_ne!(read(), second);
+    }
+
+    #[tokio::test]
+    async fn an_existing_client_gets_a_service_secret_if_the_ceiling_allows() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("service-secret");
+        let (fx, token, declared) = with_service_secrets(&file).await;
+        assert!(
+            client(&fx, false)
+                .apply(&declaration(vec![web()]))
+                .await
+                .is_ok()
+        );
+
+        // The fixture's registrar may not, and a dry run says so too.
+        for dry_run in [true, false] {
+            let report = client(&fx, dry_run).apply(&declared).await;
+            let error = report.clients[0].error.as_ref().expect("refused");
+            assert_eq!(error.status(), Some(StatusCode::FORBIDDEN), "{error}");
+        }
+        assert!(!file.exists());
+
+        // The one which may is not the one which made the client, but holds its namespace.
+        let report = as_registrar(&fx, &token).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert!(report.clients[0].service_secret_created, "{report}");
+        assert!(file.exists());
     }
 }

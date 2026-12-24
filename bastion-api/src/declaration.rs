@@ -73,6 +73,13 @@ pub struct ClientDeclaration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_file: Option<PathBuf>,
 
+    /// Where to write a public client's service secret, readable only by its owner. With it,
+    /// the client is given a service secret if it has none, and its service asks about its
+    /// accounts with that (see `PEOPLE_GRANTS.md`). Left out, the client's service secret is
+    /// not touched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_secret_file: Option<PathBuf>,
+
     /// What it may ask for itself with the client credentials grant. Left out, it is not
     /// touched, as for `redirect_uris`. An empty set clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,6 +187,11 @@ impl Declaration {
                 }
                 _ => {}
             }
+            if client.confidential && client.service_secret_file.is_some() {
+                return Err(format!(
+                    "client {id:?} is confidential, so its service asks with the secret in secret_file, not a service_secret_file"
+                ));
+            }
             let mut publishers = BTreeSet::new();
             for publisher in &client.publishers {
                 if publisher.claims.is_empty() {
@@ -254,6 +266,8 @@ mod tests {
         // A confidential client's secret would be lost, and a public client has none.
         assert!(refused(with("secret_file", json!(null))).contains("secret_file"));
         assert!(refused(with("confidential", json!(false))).contains("public"));
+        // Only a public client has a service secret.
+        assert!(refused(with("service_secret_file", json!("/run/app/s"))).contains("confidential"));
         assert!(
             declared(json!([ci(), ci()]))
                 .validate("prd.app")

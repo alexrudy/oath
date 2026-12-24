@@ -8,11 +8,11 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use http::StatusCode;
+use http::{Method, StatusCode};
 use oath_types::ScopeSet;
 use secret::Secret;
 
-use super::{BoxError, Client, Error, PutClient, SecretPolicy};
+use super::{BoxError, Client, Error, PutClient, SecretPolicy, client_path};
 use crate::{
     ClientDeclaration, ClientDetails, CreatePublisherRequest, Declaration, PatchClientRequest,
     PublisherDeclaration, PublisherDetail, PutClientRequest, PutPublisher,
@@ -54,11 +54,14 @@ pub struct ClientReport {
     pub ceiling: Option<Action>,
     /// Its publishers: a description of each, and what happened to it.
     pub publishers: Vec<(String, Action)>,
-    /// The file the secret of a client which was made, or whose secret was replaced, was
-    /// written to.
+    /// The file a secret was written to: of a client which was made or whose secret was
+    /// replaced, or the service secret of a public client.
     pub secret_file: Option<PathBuf>,
-    /// Whether the secret of a client which exists was replaced (or would be, in a dry run).
+    /// Whether the secret or service secret a client had was replaced (or would be, in a dry
+    /// run).
     pub rotated: bool,
+    /// Whether a public client was given its first service secret (or would be).
+    pub service_secret_created: bool,
     /// Things to know which are not failures.
     pub warnings: Vec<String>,
     /// What stopped the rest of this client, if anything did.
@@ -75,6 +78,7 @@ impl ClientReport {
             publishers: Vec::new(),
             secret_file: None,
             rotated: false,
+            service_secret_created: false,
             warnings: Vec::new(),
             error: None,
         }
@@ -83,6 +87,7 @@ impl ClientReport {
     /// Whether anything was, or would be, changed.
     pub fn changed(&self) -> bool {
         self.rotated
+            || self.service_secret_created
             || [self.client, self.schema, self.ceiling]
                 .into_iter()
                 .flatten()
@@ -133,6 +138,9 @@ impl fmt::Display for Report {
                     if dry { "would be replaced" } else { "replaced" }
                 ));
             }
+            if client.service_secret_created {
+                parts.push(format!("service secret {}", Action::Created.word(dry)));
+            }
             for (publisher, action) in &client.publishers {
                 parts.push(format!("publisher {publisher} {}", action.word(dry)));
             }
@@ -170,7 +178,9 @@ where
     /// [`Report::is_ok`].
     ///
     /// The secret of a client which is made is written to its `secret_file` as soon as it is
-    /// known, since it is sent only once. In a dry run (see [`Client::dry_run`]) the server
+    /// known, since it is sent only once. A public client with a `service_secret_file` is given
+    /// a service secret if it has none, whatever the [`SecretPolicy`], which only says when to
+    /// replace one. In a dry run (see [`Client::dry_run`]) the server
     /// makes every check, nothing is written, and what a client which would be made would
     /// need is not asked of the server.
     pub async fn apply(&self, declaration: &Declaration) -> Report {
@@ -222,6 +232,9 @@ where
             report.client = Some(self.update_client(declared, details, report).await?);
             is_new = false;
         }
+
+        self.apply_service_secret(declared, existing.as_ref(), report)
+            .await?;
 
         // What follows is about a client which exists. A dry run did not make it, so the
         // server cannot be asked, and everything declared for it would be new.
@@ -353,22 +366,7 @@ where
         if !(declared.confidential && details.confidential) {
             return Ok(());
         }
-        let missing = declared
-            .secret_file
-            .as_deref()
-            .is_some_and(|path| !path.exists());
-        let replace = match self.secrets {
-            SecretPolicy::Rotate => true,
-            SecretPolicy::ReplaceMissing => missing,
-            SecretPolicy::Keep => false,
-        };
-        if !replace {
-            if missing {
-                report.warnings.push(
-                    "the client exists, and its secret file does not: Bastion cannot send the secret again, so replace it with --secrets replace-missing"
-                        .to_owned(),
-                );
-            }
+        if !self.should_replace(declared.secret_file.as_deref(), report) {
             return Ok(());
         }
         // A dry run has no secret to write, and rotating would end the one in use.
@@ -378,6 +376,58 @@ where
         }
         let secret = self.rotate_client_secret(&declared.id).await?;
         self.keep_secret(declared, Some(secret), report)
+    }
+
+    /// Whether the policy says to replace a secret which a client has, and which should be in
+    /// the file at `path`. If it does not, and the file is gone, say so.
+    fn should_replace(&self, path: Option<&Path>, report: &mut ClientReport) -> bool {
+        let missing = path.is_some_and(|path| !path.exists());
+        let replace = match self.secrets {
+            SecretPolicy::Rotate => true,
+            SecretPolicy::ReplaceMissing => missing,
+            SecretPolicy::Keep => false,
+        };
+        if !replace && missing {
+            report.warnings.push(
+                "the client exists, and its secret file does not: Bastion cannot send the secret again, so replace it with --secrets replace-missing"
+                    .to_owned(),
+            );
+        }
+        replace
+    }
+
+    /// Give a public client the service secret its declaration asks for, or replace the one it
+    /// has if the policy says to. `existing` is the client as it was, or `None` if it was just
+    /// made, or would be.
+    async fn apply_service_secret(
+        &self,
+        declared: &ClientDeclaration,
+        existing: Option<&ClientDetails>,
+        report: &mut ClientReport,
+    ) -> Result<(), Error> {
+        let Some(path) = declared.service_secret_file.as_deref() else {
+            return Ok(());
+        };
+        if existing.is_some_and(|details| details.service_secret_set_at.is_some()) {
+            if !self.should_replace(Some(path), report) {
+                return Ok(());
+            }
+            report.rotated = true;
+        } else {
+            report.service_secret_created = true;
+        }
+
+        if self.dry_run {
+            // The server checks whether it would be allowed, if it has the client to check.
+            if existing.is_some() {
+                let path = client_path(&declared.id, "/service-secret");
+                self.call(Method::POST, &path, Some(&serde_json::json!({})))
+                    .await?;
+            }
+            return Ok(());
+        }
+        let secret = self.rotate_service_secret(&declared.id).await?;
+        write_to(path, &secret, report)
     }
 
     /// Write the secret of a client which was made.
@@ -395,12 +445,7 @@ where
                 "the client was made, but there was no secret and file to keep it in".into(),
             ));
         };
-        write_secret(path, &secret).map_err(|source| Error::SecretFile {
-            path: path.to_owned(),
-            source,
-        })?;
-        report.secret_file = Some(path.to_owned());
-        Ok(())
+        write_to(path, &secret, report)
     }
 
     /// Make one publisher so, given the client's publishers as they are.
@@ -481,6 +526,16 @@ fn describe(publisher: &PublisherDeclaration) -> String {
         .map(|claim| format!("{}={}", claim.key, claim.value))
         .collect();
     format!("{} [{}]", publisher.issuer, claims.join(", "))
+}
+
+/// Write `secret` to `path`, and say so in the report.
+fn write_to(path: &Path, secret: &Secret, report: &mut ClientReport) -> Result<(), Error> {
+    write_secret(path, secret).map_err(|source| Error::SecretFile {
+        path: path.to_owned(),
+        source,
+    })?;
+    report.secret_file = Some(path.to_owned());
+    Ok(())
 }
 
 /// Write `secret` to `path`, readable only by its owner, replacing what is there. It is

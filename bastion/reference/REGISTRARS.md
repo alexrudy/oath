@@ -64,9 +64,12 @@ must agree if both are given.
   is written there (mode `0600`, replacing the file) before anything else is done. A client that
   exists keeps its secret, and the file is not touched; if the file is missing it warns and does not
   make another secret.
+- **A public client may name `service_secret_file`.** A client with no service secret is given one,
+  new or not, and it is written there as above. This needs `service_secret` in the registrar's
+  ceiling. Left out, the client's service secret is not touched.
 - **`--secrets` replaces secrets.** `keep` is the default. `replace-missing` makes a new secret for an
   existing client whose file is gone, and writes it there. `rotate` makes a new secret for every
-  confidential client in the file and replaces its file: the old secret stops working at once, so
+  secret file the declaration names and replaces the file: the old secret stops working at once, so
   roll the service's restart in with it. Both need the registrar to hold `rotate_secret`. A dry run
   says which would be replaced, and replaces none.
 - **A client which fails does not stop the others.** What happened to each is printed, and the exit
