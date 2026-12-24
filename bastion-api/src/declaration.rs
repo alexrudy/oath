@@ -21,6 +21,7 @@
 //! lifetime = 600
 //! ```
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -48,7 +49,8 @@ pub struct Declaration {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientDeclaration {
-    /// The client's id, which is `<namespace>.<name>`.
+    /// The client's id, which is `<namespace>.<name>`. A leading dot stands for the
+    /// namespace: in `prd.app`, `.ci` is `prd.app.ci`.
     pub id: String,
 
     /// The name shown to people.
@@ -110,6 +112,17 @@ pub struct ClientDeclaration {
     pub publishers: Vec<PublisherDeclaration>,
 }
 
+impl ClientDeclaration {
+    /// The id in full, when `namespace` is the one being acted in.
+    pub fn full_id(&self, namespace: &str) -> Cow<'_, str> {
+        if self.id.starts_with('.') {
+            Cow::Owned(format!("{namespace}{}", self.id))
+        } else {
+            Cow::Borrowed(&self.id)
+        }
+    }
+}
+
 /// A trusted publisher of a client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -162,8 +175,8 @@ impl Declaration {
     pub fn validate(&self, namespace: &str) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         for client in &self.clients {
-            let id = &client.id;
-            if !seen.insert(id.as_str()) {
+            let id = client.full_id(namespace);
+            if !seen.insert(id.clone()) {
                 return Err(format!("client {id:?} is declared twice"));
             }
             let named = id
@@ -274,6 +287,25 @@ mod tests {
                 .unwrap_err()
                 .contains("twice")
         );
+    }
+
+    #[test]
+    fn a_leading_dot_stands_for_the_namespace() {
+        let mut short = ci();
+        short["id"] = json!(".ci");
+        let declaration = declared(json!([short]));
+        assert_eq!(declaration.clients[0].full_id("stg.app"), "stg.app.ci");
+        assert!(declaration.validate("prd.app").is_ok());
+
+        // The same client, written both ways.
+        assert!(
+            declared(json!([short, ci()]))
+                .validate("prd.app")
+                .unwrap_err()
+                .contains("twice")
+        );
+        short["id"] = json!(".");
+        assert!(declared(json!([short])).validate("prd.app").is_err());
     }
 
     #[test]

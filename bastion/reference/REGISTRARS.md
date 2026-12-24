@@ -43,6 +43,10 @@ scope = "publish:library"
 lifetime = 600
 ```
 
+An id which starts with a dot is in the namespace being acted in: with `namespace = "prd.bintainer"`,
+`.ci` is `prd.bintainer.ci`. Leave `namespace` out of the file and give it with `--namespace` or
+`BASTION_NAMESPACE`, and the same ids serve each environment.
+
 ```
 bastion apply bintainer.toml --url https://bastion.example.com --token-file /etc/bintainer/registrar-token
 ```
