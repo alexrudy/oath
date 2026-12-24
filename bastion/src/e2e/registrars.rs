@@ -252,6 +252,88 @@ async fn the_namespace_is_declared_and_must_be_held() {
 }
 
 #[tokio::test]
+async fn a_registrar_may_act_in_the_namespaces_inside_its_own() {
+    let fx = Fixture::new().await;
+    let (_, parent) = make(&fx.app, "prd", "prd", &Operation::ALL, ceiling()).await;
+    let (_, child) = make(
+        &fx.app,
+        "prd-bintainer",
+        "prd.bintainer",
+        &Operation::ALL,
+        ceiling(),
+    )
+    .await;
+    let call = |token: &str, namespace: &str, method: Method, path: &str, body: Option<Value>| {
+        let (app, token, namespace, path) = (
+            &fx.app,
+            token.to_owned(),
+            namespace.to_owned(),
+            path.to_owned(),
+        );
+        async move { send(app, method, &path, Some(&token), Some(&namespace), body).await }
+    };
+
+    // The registrar for `prd` makes a client in `prd.bintainer`, which is its own namespace.
+    let (status, body) = call(
+        &parent,
+        "prd.bintainer",
+        Method::POST,
+        "/api/clients",
+        Some(client_body("prd.bintainer.ci")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let client = fx
+        .app
+        .state
+        .db
+        .clients()
+        .get("prd.bintainer.ci")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(client.namespace, "prd.bintainer");
+
+    // The id must still be in the namespace the request names.
+    let (status, _) = call(
+        &parent,
+        "prd.bintainer",
+        Method::POST,
+        "/api/clients",
+        Some(client_body("prd.other")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The registrar for `prd.bintainer` sees it, and cannot reach up to `prd` or across.
+    let (status, body) = call(&child, "prd.bintainer", Method::GET, "/api/clients", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().map(Vec::len), Some(1), "{body}");
+    for namespace in [
+        "prd",
+        "prd.other",
+        "prdx",
+        "prd.bintainer.deeper.still",
+        "other",
+    ] {
+        let expected = if namespace.starts_with("prd.bintainer.") {
+            StatusCode::OK
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        let (status, _) = call(&child, namespace, Method::GET, "/api/clients", None).await;
+        assert_eq!(status, expected, "{namespace}");
+    }
+
+    // A namespace lists only its own clients, not those inside it.
+    let (status, body) = call(&parent, "prd", Method::GET, "/api/clients", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().map(Vec::len), Some(0), "{body}");
+    let (status, _) = call(&parent, "prdx", Method::GET, "/api/clients", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn what_is_over_the_ceiling_is_refused_and_recorded() {
     let fx = Fixture::new().await;
 

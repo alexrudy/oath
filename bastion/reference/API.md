@@ -372,7 +372,8 @@ Bastion-Namespace: bintainer
 ```
 
 - A request with no `Bastion-Namespace` is `400`. One for a namespace the registrar was not given is
-  `403`, and is audited.
+  `403`, and is audited. A namespace may have parts, as in `prd.bintainer`, and a registrar given
+  `prd` is given every namespace inside it too.
 - A client it makes has the id `<namespace>.<name>`, and belongs to the namespace and the
   registrar. Any other id is `403`.
 - It sees and changes only the clients of its namespace. A client it cannot see, one an
