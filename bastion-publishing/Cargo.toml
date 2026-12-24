@@ -1,0 +1,52 @@
+[package]
+name = "bastion-publishing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["tls-ring"]
+# Fixtures which stand in for an external issuer.
+testing = ["dep:oath-testing", "bastion-store/testing"]
+tls-ring = ["bastion-web/tls-ring", "oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["bastion-web/tls-aws-lc", "oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+
+[dependencies]
+axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
+base64.workspace = true
+bastion-api = { workspace = true, features = ["utoipa"] }
+bastion-store.workspace = true
+bastion-web.workspace = true
+form_urlencoded.workspace = true
+http.workspace = true
+humantime-serde.workspace = true
+hyperdriver.workspace = true
+jaws.workspace = true
+jiff = { workspace = true, features = ["serde", "alloc"] }
+oath-grants = { workspace = true, features = ["utoipa"] }
+oath-jwks.workspace = true
+oath-testing = { workspace = true, optional = true }
+oath-tls.workspace = true
+oath-types = { workspace = true, features = ["utoipa"] }
+secret.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
+utoipa-axum.workspace = true
+
+[dev-dependencies]
+bastion-store = { workspace = true, features = ["testing"] }
+oath-testing.workspace = true
+rand.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+uuid = { workspace = true, features = ["v7"] }
+
+[lints]
+workspace = true

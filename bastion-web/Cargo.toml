@@ -1,0 +1,65 @@
+[package]
+name = "bastion-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["tls-ring"]
+tls-ring = ["hyperdriver/tls-ring"]
+tls-aws-lc = ["hyperdriver/tls-aws-lc"]
+autoreload = ["dep:minijinja-autoreload"]
+
+[dependencies]
+axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
+axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
+base64.workspace = true
+bastion-api = { workspace = true, features = ["utoipa"] }
+bastion-store.workspace = true
+camino = { workspace = true, features = ["serde1"] }
+data-encoding.workspace = true
+der = { workspace = true, features = ["derive", "pem"] }
+form_urlencoded.workspace = true
+http.workspace = true
+humantime.workspace = true
+humantime-serde.workspace = true
+hyperdriver.workspace = true
+jaws.workspace = true
+jiff = { workspace = true, features = ["serde", "alloc"] }
+minijinja.workspace = true
+minijinja-autoreload = { workspace = true, optional = true }
+moka = { workspace = true, features = ["future"] }
+oath-grants = { workspace = true, features = ["utoipa"] }
+oath-jwks.workspace = true
+oath-pkce.workspace = true
+oath-redirect.workspace = true
+oath-types = { workspace = true, features = ["utoipa"] }
+rand.workspace = true
+rust-embed.workspace = true
+secret.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
+storage.workspace = true
+storage-driver.workspace = true
+thiserror.workspace = true
+time = "0.3.55"
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+tracing-error.workspace = true
+utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
+uuid = { workspace = true, features = ["v7", "serde"] }
+webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+bastion-store = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+toml.workspace = true
+
+[lints]
+workspace = true

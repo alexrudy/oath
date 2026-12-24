@@ -1,15 +1,10 @@
 //! The client administration endpoints, held to `reference/API.md`.
 
-pub mod audience;
-pub mod ceiling;
 pub mod clients;
-mod common;
-pub mod grants_schema;
-mod policy;
-pub mod publishers;
 pub mod registrar;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use ceiling::check_publisher_ceiling;
+pub(crate) use bastion_publishing::oauth::api::publishers;
+pub(crate) use bastion_web::oauth::api::common;

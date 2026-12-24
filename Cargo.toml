@@ -3,7 +3,10 @@ resolver = "2"
 members = [
     "bastion",
     "bastion-api",
+    "bastion-people",
+    "bastion-publishing",
     "bastion-store",
+    "bastion-web",
     "oath",
     "oath-e2e",
     "oath-grants",
@@ -108,7 +111,10 @@ zeroize = { version = "1", features = ["derive"] }
 # Workspace crates
 bastion = { path = "bastion" }
 bastion-api = { path = "bastion-api" }
+bastion-people = { path = "bastion-people", default-features = false }
+bastion-publishing = { path = "bastion-publishing", default-features = false }
 bastion-store = { path = "bastion-store" }
+bastion-web = { path = "bastion-web", default-features = false }
 oath = { path = "oath", default-features = false }
 oath-grants = { path = "oath-grants" }
 oath-jwks = { path = "oath-jwks" }

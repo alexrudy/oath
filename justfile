@@ -135,7 +135,7 @@ test-interop *args:
 
 [env("RUST_LOG", "axum=trace,oath_redirect=trace,toasty=info,oath=trace,bastion=trace,debug")]
 test-bastion *args:
-    cargo +{{ rust }} nextest run -p bastion -p bastion-store -p tailscale-whois --features tls-ring,testing {{ args }}
+    cargo +{{ rust }} nextest run -p bastion -p bastion-web -p bastion-publishing -p bastion-people -p bastion-store -p tailscale-whois --features tls-ring,testing {{ args }}
 
 # Run coverage tests
 coverage:

@@ -1,24 +1,23 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use axum::Router;
 use axum_extra::extract::cookie::{Cookie, Key};
 use jaws::key::{JwkSet, PublicWebKey};
-use jiff::Timestamp;
 use oath_testing::jwt::{KeySet, LazyKeySet};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
 
 use crate::auth::middleware::cookie_key_to_pem;
-use crate::config::{Config, GITHUB_ISS, TrustedIssuerConfig};
+use crate::config::Config;
 use crate::db::Database;
 use crate::db::repos::SigningKeyEntry;
 use crate::db::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::listen::Peer;
+use crate::models::Account;
 use crate::models::keys::PEMKey;
-use crate::models::{Account, TrustedIssuer, WebKeySet};
 use crate::passwords::Password;
 use crate::server::{AppState, create_router};
 
@@ -345,7 +344,7 @@ impl TestAppBuilder {
         let signing_key = signing_key.as_ref().unwrap_or_else(|| KeySet::keys());
         seed_keys(&database, signing_key).await;
         if let Some(keys) = trusted {
-            trust_keys(&mut config, &database, keys).await;
+            bastion_publishing::testing::trust_keys(&mut config.trusted, &database, keys).await;
         }
 
         let state = AppState::new(config, database)
@@ -435,26 +434,4 @@ async fn seed_keys(database: &Database, signing_key: &KeySet) {
         ])
         .await
         .expect("store neighboring keys");
-}
-
-/// Trust the GitHub issuer: add it to the configuration, and store its keys.
-pub(crate) async fn trust_keys(config: &mut Config, db: &Database, keys: JwkSet<PublicWebKey>) {
-    let claims = serde_json::from_value(serde_json::json!({})).expect("no expected claims");
-    config.trusted.issuers.insert(
-        TrustedIssuer::GITHUB,
-        TrustedIssuerConfig {
-            claims,
-            jwks_uri: Some("https://issuer.example/jwks".into()),
-            ..Default::default()
-        },
-    );
-    db.web_keys()
-        .insert(WebKeySet {
-            issuer: GITHUB_ISS.into(),
-            uri: "https://issuer.example/jwks".parse().unwrap(),
-            keys: Arc::new(keys),
-            fetched_at: Timestamp::now(),
-        })
-        .await
-        .expect("store issuer keys");
 }

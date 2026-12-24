@@ -11,13 +11,27 @@ systemd-connector.workspace = true
 
 [features]
 default = ["tls-ring"]
-testing = ["dep:oath-testing", "bastion-store/testing"]
+testing = ["dep:oath-testing", "bastion-store/testing", "bastion-publishing/testing"]
 
-autoreload = ["dep:minijinja-autoreload"]
+autoreload = ["bastion-web/autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["bastion-store/migration-tools"]
-tls-ring = ["tailscale-whois/tls-ring", "oath-tls/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["tailscale-whois/tls-aws-lc", "oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+tls-ring = [
+    "bastion-web/tls-ring",
+    "bastion-publishing/tls-ring",
+    "bastion-people/tls-ring",
+    "tailscale-whois/tls-ring",
+    "oath-tls/tls-ring",
+    "hyperdriver/tls-ring",
+]
+tls-aws-lc = [
+    "bastion-web/tls-aws-lc",
+    "bastion-publishing/tls-aws-lc",
+    "bastion-people/tls-aws-lc",
+    "tailscale-whois/tls-aws-lc",
+    "oath-tls/tls-aws-lc",
+    "hyperdriver/tls-aws-lc",
+]
 
 [dependencies]
 argon2.workspace = true
@@ -26,7 +40,10 @@ axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
 axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
 base64.workspace = true
 bastion-api = { workspace = true, features = ["utoipa", "client"] }
+bastion-people.workspace = true
+bastion-publishing.workspace = true
 bastion-store.workspace = true
+bastion-web.workspace = true
 bytes.workspace = true
 camino = { workspace = true, features = ["serde1"] }
 clap = { workspace = true, features = ["derive", "env"] }
@@ -43,7 +60,6 @@ jaws.workspace = true
 jiff = { workspace = true, features = ["serde", "alloc"] }
 mime_guess.workspace = true
 minijinja.workspace = true
-minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
 oath-grants = { workspace = true, features = ["utoipa"] }
 oath-jwks.workspace = true
@@ -87,6 +103,7 @@ vergen-gitcl.workspace = true
 [dev-dependencies]
 axum-test.workspace = true
 bastion-api = { workspace = true, features = ["client"] }
+bastion-publishing = { workspace = true, features = ["testing"] }
 bastion-store = { workspace = true, features = ["testing"] }
 oath-resource.workspace = true
 oath-testing.workspace = true
