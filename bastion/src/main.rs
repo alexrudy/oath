@@ -11,6 +11,13 @@ async fn main() -> bastion::error::Result<()> {
     // Parse CLI arguments
     let cli = Cli::parse();
 
+    // Applying a declaration is a client of a Bastion server: it has no database or
+    // configuration of its own to open.
+    if let Commands::Apply(cmd) = cli.command {
+        let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
+        return cmd.execute().await;
+    }
+
     if let Commands::Config(cmd) = cli.command {
         let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
         cmd.execute().await?;
@@ -46,6 +53,7 @@ async fn main() -> bastion::error::Result<()> {
         Commands::Clients(cmd) => cmd.execute(&config, &database).await,
         Commands::Sessions(cmd) => cmd.execute(&database).await,
         Commands::Mail(cmd) => cmd.execute(&database).await,
+        Commands::Apply(_) => unreachable!("This command ran before configuration was parsed"),
         Commands::Config(_) => unreachable!("This command ran before configuration was parsed"),
         Commands::Db(_) => unreachable!("This command ran before the database was opened"),
     }

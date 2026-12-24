@@ -14,6 +14,57 @@ since nothing yet turns it off; the audit actions are `registrar.create`, `regis
 The rest of this page is the plan for letting an application manage its own OAuth clients,
 with a single credential for each host. It has not been edited to match what was built.
 
+## Declaring clients with `bastion apply`
+
+An application does not have to call the API itself. It writes the clients it needs in a TOML or
+JSON file, and `bastion apply` makes them so, using a registrar's credential. It talks to the
+server over HTTP and opens no database or configuration, so a host needs only the credential.
+
+```toml
+namespace = "prd.bintainer"
+
+[[clients]]
+id = "prd.bintainer.ci"
+name = "Bintainer CI"
+domains = ["ci.example.com"]
+confidential = true
+secret_file = "/run/bintainer/ci-secret"
+
+[clients.publisher_ceiling]
+issuers = ["github"]
+claims = [{ key = "repository", prefix = "me/" }]
+max_lifetime = 900
+scopes = "publish:library"
+
+[[clients.publishers]]
+issuer = "github"
+claims = [{ key = "repository", value = "me/bintainer" }]
+scope = "publish:library"
+lifetime = 600
+```
+
+```
+bastion apply bintainer.toml --url https://bastion.example.com --token-file /etc/bintainer/registrar-token
+```
+
+The file holds no credential, so it can be kept with the source. The credential comes from
+`--token-file` (or `BASTION_REGISTRAR_TOKEN_FILE`), or `BASTION_REGISTRAR_TOKEN`; the address from
+`--url` (`BASTION_URL`); and the namespace from the file or `--namespace` (`BASTION_NAMESPACE`), which
+must agree if both are given.
+
+- **It is safe to run at every start.** It reads each client first and sends only what differs, so a
+  second run changes nothing. `--dry-run` makes every check the server makes and changes nothing.
+- **It never removes anything.** A client, publisher, grants schema or ceiling which the file leaves out
+  stays as it is. A publisher is found by its issuer and claims, not by an id.
+- **A confidential client names `secret_file`.** The secret is sent once, when the client is made, and
+  is written there (mode `0600`, replacing the file) before anything else is done. A client that
+  exists keeps its secret, and the file is not touched; if the file is missing it says so and does not
+  make another secret. Rotating one is a separate operation.
+- **A client which fails does not stop the others.** What happened to each is printed, and the exit
+  status is 1 if any failed.
+
+The same is `Client::apply` in `bastion-api`, for a service that would rather do it in its own code.
+
 ## Problem
 
 An application often needs several OAuth clients, one for each purpose. Bintainer has three: one
