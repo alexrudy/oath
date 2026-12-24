@@ -19,7 +19,7 @@ use crate::error::Result;
 use crate::models::AuditAction;
 use crate::oauth::web::{client_not_found, missing_value};
 use crate::server::AppState;
-use crate::views::{
+use crate::views::grants::{
     GrantActionsView, GrantFields, GrantRow, GrantRowView, GrantsSchemaView, GrantsView,
     KindFields, PATTERN_KINDS, SchemaActionView, SchemaFields, SchemaKindView,
 };

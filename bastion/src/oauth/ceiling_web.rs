@@ -19,7 +19,7 @@ use crate::models::AuditAction;
 use crate::oauth::api::check_publisher_ceiling;
 use crate::oauth::web::{client_not_found, missing_value};
 use crate::server::AppState;
-use crate::views::{CeilingFields, PublisherCeilingView};
+use crate::views::publishers::{CeilingFields, PublisherCeilingView};
 
 /// The form's fields, as the person wrote them.
 #[derive(Debug, Default)]

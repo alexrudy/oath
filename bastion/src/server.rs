@@ -16,7 +16,7 @@ use tracing::{Level, Span};
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
-use crate::views::{ErrorView, NotFoundView};
+use crate::views::general::{ErrorView, NotFoundView};
 
 use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;

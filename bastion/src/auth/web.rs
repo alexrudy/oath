@@ -28,10 +28,11 @@ use crate::models::{Account, RegistrationLink};
 use crate::oauth::account_access_web::{clients_by_id, rows_for_account};
 use crate::passwords::{Passcode, Password, PasswordError};
 use crate::server::AppState;
-use crate::views::{
-    AccountView, AccountsView, ApiTokensSection, ErrorView, ForgotView, LoginView, RegisterView,
-    RegistrationLinkView, TailscaleSection,
-};
+use crate::views::account::{AccountView, AccountsView, RegistrationLinkView};
+use crate::views::api_tokens::ApiTokensSection;
+use crate::views::general::ErrorView;
+use crate::views::sign_in::{ForgotView, LoginView, RegisterView};
+use crate::views::tailscale::TailscaleSection;
 
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {

@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{CommonError, Error, Result};
+use crate::lifetime::{LIFETIME_PARSER, LIFETIME_PRINTER};
 use crate::models::OAuthClient;
 use crate::models::TrustedPublisher;
 use crate::models::device::display_user_code;
@@ -28,11 +29,16 @@ use crate::oauth::flows::{ClientScopes, DeviceAnswerError, DeviceLookup, GrantPa
 use crate::oauth::trust::PublisherValues;
 use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
-use crate::views::{
-    AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
-    DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, GrantFields, LIFETIME_PARSER,
-    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, PublisherRow, RegisterClientView,
-    RegisterPublisherView, ScopeInfo,
+use crate::views::clients::{
+    ClientFields, ClientSecretView, ClientView, ClientsView, RegisterClientView,
+};
+use crate::views::consent::{
+    AuthorizeView, DeviceDoneView, DeviceRequestInfo, DeviceView, ScopeInfo,
+};
+use crate::views::general::ErrorView;
+use crate::views::grants::GrantFields;
+use crate::views::publishers::{
+    EditPublisherView, PublisherActivityView, PublisherFields, PublisherRow, RegisterPublisherView,
 };
 
 /// Page for registering a new OAuth Client

@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::{Error, Result};
 use crate::models::Authorization;
 use crate::server::AppState;
-use crate::views::{AccountDetailView, AccountListItemView};
+use crate::views::account::{AccountDetailView, AccountListItemView};
 
 use super::access::SelfService;
 use super::middleware::{AuthenticatedUser, StandardUser};

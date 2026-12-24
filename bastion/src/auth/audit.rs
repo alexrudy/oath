@@ -8,7 +8,7 @@ use super::middleware::AdminUser;
 use crate::error::Result;
 use crate::models::{AccountId, AuditAction, NewAuditEvent};
 use crate::server::AppState;
-use crate::views::AuditView;
+use crate::views::audit::AuditView;
 
 /// The most entries the audit page lists.
 const AUDIT_LIMIT: usize = 200;

@@ -24,10 +24,10 @@ use crate::models::{
 };
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
-use crate::views::{
-    ClientSecretView, CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow,
-    RegistrarFields, RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView,
-    RevokeRegistrarView,
+use crate::views::clients::ClientSecretView;
+use crate::views::registrars::{
+    CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow, RegistrarFields,
+    RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView,
 };
 
 const DAY: Duration = Duration::from_hours(24);

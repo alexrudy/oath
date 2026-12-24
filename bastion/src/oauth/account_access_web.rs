@@ -22,9 +22,10 @@ use crate::models::authorization::OAuthClient;
 use crate::oauth::account_grants::BASTION_ROLES;
 use crate::oauth::web::{client_not_found, missing_value, parse_grants};
 use crate::server::AppState;
-use crate::views::{
-    AccessClient, AccountAccessEditView, AccountAccessRow, AccountAccessView, ErrorView,
-    GrantFields,
+use crate::views::general::ErrorView;
+use crate::views::grants::GrantFields;
+use crate::views::people::{
+    AccessClient, AccountAccessEditView, AccountAccessRow, AccountAccessView,
 };
 
 /// What names an account to the person looking: its display name, else its email address.

@@ -20,6 +20,7 @@ pub mod error;
 mod handlers;
 mod keyring;
 mod keystore;
+mod lifetime;
 mod listen;
 mod mail;
 mod models;

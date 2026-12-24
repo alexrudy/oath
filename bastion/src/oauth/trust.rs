@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, TrustedIssuerConfig};
 use crate::db::Database;
 use crate::error::{Error, OAuthError, Result};
+use crate::lifetime::LIFETIME_PRINTER;
 use crate::models::{RequestInfo, TrustedIssuer, TrustedPublisher, TrustedToken, WebKeySet};
 use crate::parameters::{Parameters, ScalarValue};
 use crate::scope::BastionScopeSet;
-use crate::views::LIFETIME_PRINTER;
 use bastion_api::ClaimRule;
 
 use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
