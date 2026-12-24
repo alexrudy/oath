@@ -1,0 +1,46 @@
+[package]
+name = "bastion-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# In-memory databases, a clock which can be moved, and weak password hashing.
+testing = []
+# Developer-only schema tooling, which `bastion db migration` runs.
+migration-tools = ["dep:toasty-cli"]
+
+[dependencies]
+argon2.workspace = true
+bastion-api.workspace = true
+data-encoding.workspace = true
+http.workspace = true
+jaws.workspace = true
+jiff = { workspace = true, features = ["serde", "alloc"] }
+oath-grants.workspace = true
+oath-jwks.workspace = true
+oath-types.workspace = true
+rand.workspace = true
+secret.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
+thiserror.workspace = true
+toasty = { workspace = true, default-features = false, features = ["sqlite", "serde", "migration"] }
+toasty-cli = { workspace = true, optional = true }
+toasty-core.workspace = true
+toasty-driver-sqlite.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+uuid = { workspace = true, features = ["v7", "serde"] }
+webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

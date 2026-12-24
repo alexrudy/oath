@@ -16,7 +16,7 @@ pub enum DbCommand {
     ///
     /// Arguments are passed to the Toasty migration CLI, for example:
     /// `bastion db migration generate --name add_column`. Run it from the
-    /// directory containing `Toasty.toml`.
+    /// directory containing `Toasty.toml`, which is `bastion-store`.
     #[cfg(feature = "migration-tools")]
     #[command(disable_help_flag = true)]
     Migration {
@@ -41,18 +41,7 @@ impl DbCommand {
                 Ok(())
             }
             #[cfg(feature = "migration-tools")]
-            DbCommand::Migration { args } => {
-                let toasty_config = toasty_cli::Config::load()
-                    .map_err(|error| crate::error::Error::config(format!("{error:#}")))?;
-                let cli = toasty_cli::ToastyCli::with_config(database.handle(), toasty_config);
-                cli.parse_from(
-                    ["toasty".to_string(), "migration".to_string()]
-                        .into_iter()
-                        .chain(args),
-                )
-                .await
-                .map_err(|error| crate::error::Error::internal(format!("{error:#}")))
-            }
+            DbCommand::Migration { args } => Ok(database.migration_tool(args).await?),
         }
     }
 }

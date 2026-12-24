@@ -562,11 +562,7 @@ async fn a_publisher_token_does_not_outlive_its_publisher_or_its_client() {
         .publisher_token(issuer, "pkg", "publish".parse().unwrap())
         .await;
     assert_eq!(probe(token.clone()).await, StatusCode::OK);
-    state
-        .oauth_manager
-        .delete_client(&state.db, "pkg")
-        .await
-        .unwrap();
+    state.clients.delete_client("pkg").await.unwrap();
     assert_eq!(
         probe(token).await,
         StatusCode::UNAUTHORIZED,

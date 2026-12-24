@@ -6,6 +6,7 @@
 //! application router in an `axum_test::TestServer` that persists cookies between requests
 //! (so a login in one request authenticates the next).
 
+mod account_grants;
 mod support;
 
 mod account;
@@ -18,9 +19,11 @@ mod authorize;
 mod bearer;
 mod client_credentials;
 mod clients;
+mod csrf;
 mod device;
 mod dynamic_registration;
 mod grants_web;
+mod local_access;
 mod oidc;
 mod people_grants_web;
 mod publisher_ceiling_web;

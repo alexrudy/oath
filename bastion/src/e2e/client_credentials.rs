@@ -28,14 +28,13 @@ async fn app(service_scopes: &str) -> (TestApp, String, String) {
     let app = TestApp::spawn().await;
     let deploy = app
         .state
-        .oauth_manager
+        .clients
         .register_service_client(
-            &app.state.db,
             "deploy",
             &["deploy.example.com".to_string()],
             "Deploy",
             true,
-            crate::oauth::flows::ClientScopes {
+            crate::clients::ClientScopes {
                 service: service_scopes.parse().unwrap(),
                 ..Default::default()
             },
@@ -170,14 +169,13 @@ async fn service_scopes_are_checked_when_a_client_is_registered() {
         let app = &app;
         async move {
             app.state
-                .oauth_manager
+                .clients
                 .register_service_client(
-                    &app.state.db,
                     id,
                     &["app.example.com".to_string()],
                     id,
                     confidential,
-                    crate::oauth::flows::ClientScopes {
+                    crate::clients::ClientScopes {
                         service: scopes,
                         ..Default::default()
                     },

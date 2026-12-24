@@ -3,7 +3,7 @@
 use crate::auth::middleware::AuthenticatedUser;
 use crate::error::Result;
 use crate::server::AppState;
-use crate::views::IndexView;
+use crate::views::general::IndexView;
 use axum::extract::State;
 use axum::response::Html;
 

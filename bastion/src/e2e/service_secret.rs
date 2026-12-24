@@ -199,18 +199,14 @@ async fn only_a_public_client_an_administrator_provisioned_may_have_one() {
 async fn enabling_a_client_rotates_its_service_secret() {
     let fx = Fixture::new().await;
     let secret = fx.secret().await;
-    let manager = &fx.app.state.oauth_manager;
+    let clients = &fx.app.state.clients;
 
-    let kept = manager
-        .enable_client(&fx.app.state.db, "app", true)
-        .await
-        .unwrap()
-        .unwrap();
+    let kept = clients.enable_client("app", true).await.unwrap().unwrap();
     assert!(kept.is_none());
     assert_eq!(fx.ask("app", &secret).await, StatusCode::OK);
 
-    let new = manager
-        .enable_client(&fx.app.state.db, "app", false)
+    let new = clients
+        .enable_client("app", false)
         .await
         .unwrap()
         .unwrap()

@@ -1,39 +1,40 @@
 //! HTML page and HTMX handlers for the consent page and OAuth client management
-use crate::models::{AuditAction, PublisherId};
-use bastion_api::{ClaimRule, RegisterClientRequest, TrustedTokenInfo};
+use crate::models::AuditAction;
+use bastion_api::RegisterClientRequest;
 use secret::Secret;
 use std::borrow::Cow;
-use std::time::Duration;
 
 use axum::Form;
 use axum::body::Bytes;
-use axum::extract::{OriginalUri, Path, Query, RawForm, State};
+use axum::extract::{FromRef, OriginalUri, Path, Query, RawForm, State};
 use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use jiff::Timestamp;
-use oath_grants::{Detail, Grant, Schema};
+
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
 use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::middleware::{AdminUser, AuthenticatedUser};
+use crate::clients::ClientScopes;
 use crate::csrf::{CsrfHeader, CsrfToken};
 use crate::error::{CommonError, Error, Result};
 use crate::models::OAuthClient;
-use crate::models::TrustedPublisher;
 use crate::models::device::display_user_code;
-use crate::oauth::flows::{ClientScopes, DeviceAnswerError, DeviceLookup, GrantParameters};
-use crate::oauth::trust::PublisherValues;
+use crate::oauth::flows::{DeviceAnswerError, DeviceLookup, GrantParameters};
+use crate::oauth::pages::{client_not_found, client_or_not_found, missing_value};
+use crate::oauth::people::PeopleState;
 use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::AppState;
-use crate::views::{
-    AuthorizeView, ClientFields, ClientSecretView, ClientView, ClientsView, DeviceDoneView,
-    DeviceRequestInfo, DeviceView, EditPublisherView, ErrorView, GrantFields, LIFETIME_PARSER,
-    LIFETIME_PRINTER, PublisherActivityView, PublisherFields, PublisherRow, RegisterClientView,
-    RegisterPublisherView, ScopeInfo,
+use crate::views::clients::{
+    ClientFields, ClientSecretView, ClientView, ClientsView, RegisterClientView,
 };
+use crate::views::consent::{
+    AuthorizeView, DeviceDoneView, DeviceRequestInfo, DeviceView, ScopeInfo,
+};
+use crate::views::general::ErrorView;
+use crate::views::publishers::PublisherRow;
 
 /// Page for registering a new OAuth Client
 pub async fn register_client_page(
@@ -72,11 +73,7 @@ pub async fn hx_revoke_client(
     user: AdminUser,
     Path(client_id): Path<String>,
 ) -> Result<StatusCode> {
-    if !state
-        .oauth_manager
-        .delete_client(&state.db, &client_id)
-        .await?
-    {
+    if !state.clients.delete_client(&client_id).await? {
         return Ok(StatusCode::NOT_FOUND);
     }
 
@@ -211,9 +208,8 @@ pub async fn register_client_form(
     client_id = %req.client_id,
     "Registering client {}", req.client_id);
     let secret = state
-        .oauth_manager
+        .clients
         .register_service_client(
-            &state.db,
             &req.client_id,
             &req.domains,
             &req.name,
@@ -264,7 +260,7 @@ pub async fn client_page(
 ) -> Result<Response> {
     // Read the stored client: a form filled from a stale cache would write it back.
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
     let fields = ClientFields::from(&client);
     render_client(&state, &user, &csrf, &client, fields, None).await
@@ -295,7 +291,8 @@ async fn render_client(
         })
         .collect();
     let schema = state.db.grant_schemas().get(&client.client_id).await?;
-    let accounts = super::account_access_web::rows_for_client(state, client).await?;
+    let accounts =
+        super::account_access_web::rows_for_client(&PeopleState::from_ref(state), client).await?;
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -339,16 +336,14 @@ pub async fn rotate_secret_form(
 ) -> Result<Response> {
     csrf.verify(&form.csrf)?;
 
-    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+    if let Err(response) =
+        client_or_not_found(&state.clients, &state.templates, &user, &client_id).await?
+    {
         return Ok(response);
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Rotating client secret");
-    let Some(secret) = state
-        .oauth_manager
-        .rotate_secret(&state.db, &client_id)
-        .await?
-    else {
+    let Some(secret) = state.clients.rotate_secret(&client_id).await? else {
         return Err(Error::invalid_request("a public client has no secret"));
     };
 
@@ -382,16 +377,14 @@ pub async fn service_secret_form(
 ) -> Result<Response> {
     csrf.verify(&form.csrf)?;
 
-    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+    if let Err(response) =
+        client_or_not_found(&state.clients, &state.templates, &user, &client_id).await?
+    {
         return Ok(response);
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Setting service secret");
-    let Some(secret) = state
-        .oauth_manager
-        .set_service_secret(&state.db, &client_id)
-        .await?
-    else {
+    let Some(secret) = state.clients.set_service_secret(&client_id).await? else {
         return Err(Error::invalid_request("there is no such client"));
     };
 
@@ -425,16 +418,14 @@ pub async fn delete_service_secret_form(
 ) -> Result<Response> {
     csrf.verify(&form.csrf)?;
 
-    if let Err(response) = client_or_not_found(&state, &user, &client_id).await? {
+    if let Err(response) =
+        client_or_not_found(&state.clients, &state.templates, &user, &client_id).await?
+    {
         return Ok(response);
     }
 
     tracing::info!(account_id = %user.id(), %client_id, "Removing service secret");
-    if state
-        .oauth_manager
-        .remove_service_secret(&state.db, &client_id)
-        .await?
-    {
+    if state.clients.remove_service_secret(&client_id).await? {
         state
             .audit(
                 &user.caller(),
@@ -503,7 +494,7 @@ pub async fn client_form(
     let form = ClientSettingsForm::parse(&form)?;
     csrf.verify(&form.csrf)?;
     let Some(client) = state.db.clients().get(&client_id).await? else {
-        return client_not_found(&state, &user, "No such client.".into());
+        return client_not_found(&state.templates, &user, "No such client.".into());
     };
 
     tracing::info!(account_id = %user.id(), %client_id, device = form.fields.device,
@@ -511,9 +502,8 @@ pub async fn client_form(
     let outcome = match parse_scopes(&form.fields.service_scopes) {
         Ok(scopes) => {
             state
-                .oauth_manager
+                .clients
                 .update_client(
-                    &state.db,
                     &client_id,
                     &form.fields.domains,
                     &form.fields.name,
@@ -527,7 +517,7 @@ pub async fn client_form(
 
     match outcome {
         Ok(true) => {}
-        Ok(false) => return client_not_found(&state, &user, "No such client.".into()),
+        Ok(false) => return client_not_found(&state.templates, &user, "No such client.".into()),
         // What the administrator typed was refused: show it back with the reason.
         Err(error @ Error::Common(CommonError::InvalidRequest(_))) => {
             let reason = error.public_description();
@@ -537,8 +527,8 @@ pub async fn client_form(
     }
     // Only after the rest was accepted, so a refused form changes nothing.
     state
-        .oauth_manager
-        .set_device_flow(&state.db, &client_id, form.fields.device)
+        .clients
+        .set_device_flow(&client_id, form.fields.device)
         .await?;
     state
         .audit(
@@ -550,512 +540,6 @@ pub async fn client_form(
         .await;
 
     Ok(Redirect::to(&format!("/clients/{client_id}/?saved=1")).into_response())
-}
-
-// ============================================================================
-// Trusted Publisher Endpoints
-// ============================================================================
-
-/// The lifetime, in minutes, a new publisher's form starts with.
-const DEFAULT_PUBLISHER_LIFETIME: Duration = Duration::from_mins(15);
-
-pub(super) fn missing_value(key: &str) -> Error {
-    Error::invalid_request(format!("Missing {key}"))
-}
-
-#[derive(Debug, Clone)]
-pub struct EditPublisherForm {
-    pub issuer: String,
-
-    /// Claims the OIDC token must carry
-    pub claims: Vec<ClaimRule>,
-
-    /// Space separated scopes the minted token carries.
-    pub scope: Vec<String>,
-
-    /// What the minted token may do.
-    pub grants: Vec<GrantFields>,
-
-    /// Lifetime of the minted token.
-    pub lifetime: String,
-
-    pub csrf: String,
-}
-
-impl EditPublisherForm {
-    fn fields(&self) -> PublisherFields {
-        PublisherFields {
-            issuer: self.issuer.clone(),
-            claims: self.claims.clone(),
-            scope: self.scope.clone(),
-            grants: self.grants.clone(),
-            lifetime: self.lifetime.clone(),
-        }
-    }
-
-    /// Parse a form from a query string.
-    fn parse(source: &[u8]) -> Result<Self> {
-        let mut parts = form_urlencoded::parse(source).into_owned();
-
-        let mut issuer = None;
-        let mut claims = Vec::new();
-        let mut scope = Vec::new();
-        let mut grants: Vec<GrantFields> = Vec::new();
-        let mut lifetime = None;
-        let mut csrf = None;
-
-        fn ensure_key(key: &str, part: Option<(String, String)>) -> Result<String> {
-            match part {
-                Some((k, v)) if k == key => Ok(v),
-                _ => Err(missing_value(key)),
-            }
-        }
-
-        while let Some((key, value)) = parts.next() {
-            match key.as_ref() {
-                "issuer" => issuer = Some(value),
-                "claim-key" => {
-                    let claim_key = value;
-                    let claim_value = ensure_key("claim-value", parts.next())?;
-                    claims.push(ClaimRule::new(claim_key, claim_value));
-                }
-                "scope" => scope.push(value),
-                // A grant is a kind, then its pattern, then each action ticked: the kind starts
-                // the next grant, as the form lists them in order.
-                "grant-kind" => grants.push(GrantFields {
-                    kind: value,
-                    ..Default::default()
-                }),
-                "grant-pattern" => {
-                    grants
-                        .last_mut()
-                        .ok_or_else(|| missing_value("grant-kind"))?
-                        .pattern = value
-                }
-                "grant-action" => grants
-                    .last_mut()
-                    .ok_or_else(|| missing_value("grant-kind"))?
-                    .actions
-                    .push(value),
-                "lifetime" => lifetime = Some(value),
-                "csrf" => csrf = Some(value),
-                _ => {}
-            }
-        }
-
-        Ok(Self {
-            issuer: issuer.ok_or_else(|| missing_value("issuer"))?,
-            claims,
-            scope,
-            grants,
-            lifetime: lifetime.ok_or_else(|| missing_value("lifetime"))?,
-            csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
-        })
-    }
-
-    /// Check the form, returning a message fit for the user when it is not
-    /// acceptable.
-    fn process(&self, state: &AppState) -> Result<PublisherValues, String> {
-        let mut scopes = ScopeSet::default();
-        for scope in &self.scope {
-            scopes.push(
-                scope
-                    .parse()
-                    .map_err(|error| format!("Invalid scope: {error}"))?,
-            );
-        }
-
-        let lifetime = LIFETIME_PARSER
-            .parse_unsigned_duration(&self.lifetime)
-            .map_err(|error| format!("Invalid lifetime: {error}"))?;
-
-        PublisherValues::new(&state.config, &self.issuer, &self.claims, scopes, lifetime)
-    }
-}
-
-/// Read the grants of a publisher form against the client's schema.
-///
-/// Without a schema a publisher cannot be given grants, but the grants it already has are
-/// kept: the form has no way to show them, so its silence about them is not a request to clear
-/// them.
-pub(super) fn parse_grants(
-    schema: Option<&Schema>,
-    rows: &[GrantFields],
-    current: &[Detail],
-) -> Result<Vec<Detail>, String> {
-    // A row with no pattern and no action ticked was never filled in.
-    let rows: Vec<&GrantFields> = rows
-        .iter()
-        .filter(|row| !(row.pattern.trim().is_empty() && row.actions.is_empty()))
-        .collect();
-    let Some(schema) = schema else {
-        if rows.is_empty() {
-            return Ok(current.to_vec());
-        }
-        return Err(
-            "This client has no grants schema, so its publishers cannot have grants. \
-            Set the schema first."
-                .into(),
-        );
-    };
-    rows.into_iter()
-        .map(|row| {
-            Grant::new(
-                schema,
-                &row.kind,
-                row.pattern.trim(),
-                row.actions.iter().map(String::as_str),
-            )
-            .map(|grant| grant.to_detail(schema))
-            .map_err(|error| format!("Invalid grant: {error}"))
-        })
-        .collect()
-}
-
-/// The issuers a publisher may trust: those this server is configured for.
-fn enabled_issuers(state: &AppState) -> Vec<String> {
-    let mut issuers: Vec<String> = state
-        .config
-        .trusted
-        .issuers
-        .keys()
-        .map(|issuer| issuer.to_string())
-        .collect();
-    issuers.sort();
-    issuers
-}
-
-/// A client that is not found, as an HTML page.
-pub(super) fn client_not_found(
-    state: &AppState,
-    user: &AdminUser,
-    description: String,
-) -> Result<Response> {
-    let html = state.templates.view(&ErrorView {
-        error: "Client Not Found".into(),
-        error_description: Some(description.into()),
-        user: Some(&user.user),
-    })?;
-    Ok((StatusCode::NOT_FOUND, html).into_response())
-}
-
-/// A publisher that is not found, as an HTML page.
-fn publisher_not_found(state: &AppState, user: &AdminUser) -> Result<Response> {
-    let html = state.templates.view(&ErrorView {
-        error: "Publisher Not Found".into(),
-        error_description: Some("No such trusted publisher for this client.".into()),
-        user: Some(&user.user),
-    })?;
-    Ok((StatusCode::NOT_FOUND, html).into_response())
-}
-
-/// Look up a client, or the 404 page to send instead.
-async fn client_or_not_found(
-    state: &AppState,
-    user: &AdminUser,
-    client_id: &str,
-) -> Result<std::result::Result<OAuthClient, Response>> {
-    match state.oauth_manager.client_any(&state.db, client_id).await {
-        Ok(client) => Ok(Ok(client)),
-        Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
-            tracing::debug!("Invalid client: {:?}", error.kind());
-            Ok(Err(client_not_found(state, user, error.to_string())?))
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Look up a publisher which belongs to `client_id`.
-async fn publisher_of_client(
-    state: &AppState,
-    client_id: &str,
-    publisher_id: &str,
-) -> Result<Option<TrustedPublisher>> {
-    let Ok(id) = publisher_id.parse::<PublisherId>() else {
-        return Ok(None);
-    };
-    Ok(state
-        .db
-        .trusted_publishers()
-        .get(id)
-        .await?
-        .filter(|publisher| publisher.client_id == client_id))
-}
-
-/// Page for registering a trusted publisher for a client
-pub async fn register_publisher(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path(client_id): Path<String>,
-) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &client_id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
-    };
-
-    let issuers = enabled_issuers(&state);
-    let html = state.templates.view(&RegisterPublisherView {
-        client: &client,
-        fields: PublisherFields {
-            issuer: issuers.first().cloned().unwrap_or_default(),
-            lifetime: LIFETIME_PRINTER.unsigned_duration_to_string(&DEFAULT_PUBLISHER_LIFETIME),
-            ..Default::default()
-        },
-        issuers,
-        schema: state.db.grant_schemas().get(&client.client_id).await?,
-        error: None,
-        csrf: csrf.generate(),
-        user: &user,
-        page: "client",
-    })?;
-
-    Ok(html.into_response())
-}
-
-pub async fn register_publisher_form(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path(client_id): Path<String>,
-    form: Bytes,
-) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &client_id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
-    };
-
-    let form = match EditPublisherForm::parse(&form) {
-        Ok(form) => form,
-        Err(bad_request) => return Ok(bad_request.into_response()),
-    };
-
-    csrf.verify(&form.csrf)?;
-
-    let schema = state.db.grant_schemas().get(&client.client_id).await?;
-    let parsed = form
-        .process(&state)
-        .and_then(|values| Ok((values, parse_grants(schema.as_ref(), &form.grants, &[])?)));
-    let (
-        PublisherValues {
-            issuer,
-            claims,
-            scopes,
-            lifetime,
-        },
-        grants,
-    ) = match parsed {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            let html = state.templates.view(&RegisterPublisherView {
-                client: &client,
-                fields: form.fields(),
-                issuers: enabled_issuers(&state),
-                schema,
-                error: Some(message.into()),
-                csrf: csrf.generate(),
-                user: &user,
-                page: "client",
-            })?;
-            return Ok((StatusCode::BAD_REQUEST, html).into_response());
-        }
-    };
-
-    let publisher = TrustedPublisher {
-        id: PublisherId::generate(),
-        issuer,
-        client_id: client.client_id.clone(),
-        claims,
-        scopes,
-        grants,
-        lifetime,
-        created_at: Timestamp::now(),
-    };
-    tracing::info!(account_id = %user.id(), client_id = %client.client_id,
-        publisher = %publisher.id, "Registering trusted publisher");
-    state.db.trusted_publishers().store(&publisher).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherRegister,
-            format!("client {}", client.client_id),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
-
-    Ok(Redirect::to(&format!("/clients/{}/?saved=1", client.client_id)).into_response())
-}
-
-/// Page for editing a trusted publisher
-pub async fn edit_publisher(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path((client_id, publisher_id)): Path<(String, String)>,
-) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &client_id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
-    };
-    let Some(publisher) = publisher_of_client(&state, &client_id, &publisher_id).await? else {
-        return publisher_not_found(&state, &user);
-    };
-
-    let schema = state.db.grant_schemas().get(&client_id).await?;
-    let html = state.templates.view(&EditPublisherView {
-        client: &client,
-        fields: PublisherFields::from(&publisher),
-        publisher: &publisher,
-        issuers: enabled_issuers(&state),
-        schema,
-        error: None,
-        user: &user,
-        csrf: csrf.generate(),
-        page: "client",
-    })?;
-
-    Ok(html.into_response())
-}
-
-pub async fn edit_publisher_form(
-    State(state): State<AppState>,
-    user: AdminUser,
-    csrf: CsrfToken,
-    Path((client_id, publisher_id)): Path<(String, String)>,
-    form: Bytes,
-) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &client_id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
-    };
-
-    let form = match EditPublisherForm::parse(&form) {
-        Ok(form) => form,
-        Err(bad_request) => return Ok(bad_request.into_response()),
-    };
-
-    csrf.verify(&form.csrf)?;
-
-    let Some(publisher) = publisher_of_client(&state, &client_id, &publisher_id).await? else {
-        return publisher_not_found(&state, &user);
-    };
-
-    let schema = state.db.grant_schemas().get(&client_id).await?;
-    let parsed = form.process(&state).and_then(|values| {
-        Ok((
-            values,
-            parse_grants(schema.as_ref(), &form.grants, &publisher.grants)?,
-        ))
-    });
-    let (
-        PublisherValues {
-            issuer,
-            claims,
-            scopes,
-            lifetime,
-        },
-        grants,
-    ) = match parsed {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            let html = state.templates.view(&EditPublisherView {
-                client: &client,
-                fields: form.fields(),
-                publisher: &publisher,
-                issuers: enabled_issuers(&state),
-                schema,
-                error: Some(message.into()),
-                user: &user,
-                csrf: csrf.generate(),
-                page: "client",
-            })?;
-            return Ok((StatusCode::BAD_REQUEST, html).into_response());
-        }
-    };
-
-    let updated = TrustedPublisher {
-        issuer,
-        claims,
-        scopes,
-        grants,
-        lifetime,
-        ..publisher
-    };
-    tracing::info!(account_id = %user.id(), client_id = %client_id,
-        publisher = %updated.id, "Updating trusted publisher");
-    state.db.trusted_publishers().store(&updated).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherUpdate,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", updated.issuer)),
-        )
-        .await;
-
-    Ok(Redirect::to(&format!("/clients/{client_id}/?saved=1")).into_response())
-}
-
-/// The most exchanges the activity page lists.
-const ACTIVITY_LIMIT: usize = 100;
-
-/// Page listing the token exchanges a trusted publisher has handled, newest first
-pub async fn publisher_activity_page(
-    State(state): State<AppState>,
-    user: AdminUser,
-    Path((client_id, publisher_id)): Path<(String, String)>,
-) -> Result<Response> {
-    let client = match client_or_not_found(&state, &user, &client_id).await? {
-        Ok(client) => client,
-        Err(response) => return Ok(response),
-    };
-    let Some(publisher) = publisher_of_client(&state, &client_id, &publisher_id).await? else {
-        return publisher_not_found(&state, &user);
-    };
-
-    let mut tokens = state.db.trusted_tokens().list(publisher.id).await?;
-    tokens.sort_by_key(|token| std::cmp::Reverse(token.issued_at));
-    let total = tokens.len();
-    tokens.truncate(ACTIVITY_LIMIT);
-
-    let html = state.templates.view(&PublisherActivityView {
-        client: &client,
-        publisher: &publisher,
-        exchanges: tokens.into_iter().map(TrustedTokenInfo::from).collect(),
-        total,
-        user: &user,
-        page: "client",
-    })?;
-
-    Ok(html.into_response())
-}
-
-/// HTMX handler to delete a trusted publisher
-#[tracing::instrument(skip_all, fields(client_id = %client_id, publisher_id = %publisher_id))]
-pub async fn hx_delete_publisher(
-    State(state): State<AppState>,
-    _hdr: CsrfHeader,
-    user: AdminUser,
-    Path((client_id, publisher_id)): Path<(String, String)>,
-) -> Result<StatusCode> {
-    let Some(publisher) = publisher_of_client(&state, &client_id, &publisher_id).await? else {
-        return Ok(StatusCode::NOT_FOUND);
-    };
-
-    tracing::info!(account_id = %user.id(), client_id = %client_id,
-        publisher = %publisher.id, "Deleting trusted publisher");
-    state.db.trusted_publishers().delete(publisher.id).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherDelete,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
-
-    // Return OK to indicate success and that htmx should delete the row
-    Ok(StatusCode::OK)
 }
 
 /// Authorization page (OAuth2 consent)
@@ -1111,11 +595,7 @@ pub async fn authorize_page(
 
     // A resource the client may not ask for goes back to it, as a scope it may not ask for does.
     let resources = match crate::oauth::resource::many(resources) {
-        Ok(resources) => match state
-            .oauth_manager
-            .client(&state.db, &params.client_id)
-            .await
-        {
+        Ok(resources) => match state.clients.client(&params.client_id).await {
             Ok(client) => crate::oauth::resource::permit(&client, &resources).map(|()| resources),
             Err(error) => Err(error),
         },

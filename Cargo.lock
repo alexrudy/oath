@@ -537,6 +537,10 @@ dependencies = [
  "axum-test",
  "base64 0.23.1",
  "bastion-api",
+ "bastion-people",
+ "bastion-publishing",
+ "bastion-store",
+ "bastion-web",
  "bytes",
  "camino",
  "clap",
@@ -553,7 +557,6 @@ dependencies = [
  "jiff 1.1.1",
  "mime_guess",
  "minijinja",
- "minijinja-autoreload",
  "moka",
  "oath-grants",
  "oath-jwks",
@@ -567,7 +570,6 @@ dependencies = [
  "percent-encoding",
  "rand 0.10.5",
  "rust-embed",
- "rustix",
  "secret",
  "serde",
  "serde_json",
@@ -576,13 +578,10 @@ dependencies = [
  "storage",
  "storage-driver",
  "systemd-connector",
+ "tailscale-whois",
  "tempfile",
  "thiserror 2.0.21",
  "time",
- "toasty",
- "toasty-cli",
- "toasty-core",
- "toasty-driver-sqlite",
  "tokio",
  "toml",
  "tower",
@@ -621,6 +620,139 @@ dependencies = [
  "tower",
  "utoipa",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "bastion-people"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "bastion-api",
+ "bastion-store",
+ "bastion-web",
+ "form_urlencoded",
+ "http",
+ "oath-grants",
+ "oath-types",
+ "serde",
+ "serde_json",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
+
+[[package]]
+name = "bastion-publishing"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bastion-api",
+ "bastion-store",
+ "bastion-web",
+ "form_urlencoded",
+ "http",
+ "humantime-serde",
+ "hyperdriver",
+ "jaws",
+ "jiff 1.1.1",
+ "oath-grants",
+ "oath-jwks",
+ "oath-testing",
+ "oath-tls",
+ "oath-types",
+ "rand 0.10.5",
+ "secret",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+ "uuid",
+]
+
+[[package]]
+name = "bastion-store"
+version = "0.11.0"
+dependencies = [
+ "argon2",
+ "bastion-api",
+ "data-encoding",
+ "http",
+ "jaws",
+ "jiff 1.1.1",
+ "oath-grants",
+ "oath-jwks",
+ "oath-types",
+ "rand 0.10.5",
+ "secret",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toasty",
+ "toasty-cli",
+ "toasty-core",
+ "toasty-driver-sqlite",
+ "tokio",
+ "tracing",
+ "uuid",
+ "webauthn-rs",
+ "zeroize",
+]
+
+[[package]]
+name = "bastion-web"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "axum-extra",
+ "base64 0.23.1",
+ "bastion-api",
+ "bastion-store",
+ "camino",
+ "data-encoding",
+ "der",
+ "form_urlencoded",
+ "http",
+ "humantime",
+ "humantime-serde",
+ "hyperdriver",
+ "jaws",
+ "jiff 1.1.1",
+ "minijinja",
+ "minijinja-autoreload",
+ "moka",
+ "oath-grants",
+ "oath-jwks",
+ "oath-pkce",
+ "oath-redirect",
+ "oath-types",
+ "rand 0.10.5",
+ "rust-embed",
+ "secret",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.11.3",
+ "storage",
+ "storage-driver",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-error",
+ "utoipa",
+ "uuid",
+ "webauthn-rs",
  "zeroize",
 ]
 
@@ -4911,6 +5043,27 @@ name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
+
+[[package]]
+name = "tailscale-whois"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyperdriver",
+ "oath-tls",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+]
 
 [[package]]
 name = "tempfile"

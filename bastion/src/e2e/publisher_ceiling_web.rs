@@ -6,7 +6,7 @@ use oath_testing::jwt::KeySet;
 
 use super::support::TestApp;
 use crate::models::AccountId;
-use crate::oauth::account_grants::PUBLISHERS_ROLE;
+use crate::models::roles::PUBLISHERS_ROLE;
 use crate::oauth::testing::{TrustedKeySet as _, publisher};
 
 const PASSWORD: &str = "pw-12345678";

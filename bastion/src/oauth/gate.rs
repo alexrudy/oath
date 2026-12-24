@@ -7,6 +7,7 @@
 //! [`ClientAddrSource`], so forwarding headers are refused unless the configuration trusts
 //! them. Everything fails closed: if the address cannot be found, the request is refused.
 
+use axum::extract::FromRef;
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -19,10 +20,11 @@ use http::request::Parts;
 use crate::auth::access::{Caller, ClientsAdmin, mark_checked};
 use crate::auth::client_addr::{Client, ClientAddrSource};
 use crate::auth::middleware::bearer_token;
+use crate::auth::state::AccessState;
+use crate::auth::tailscale::Tailscale;
 use crate::config::{ClientAddrConfig, ClientRegistrationConfig};
 use crate::error::{Error, Result};
 use crate::handlers::api::error_response;
-use crate::server::AppState;
 
 /// A range of addresses, such as `100.64.0.0/10`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,15 +213,21 @@ fn refused() -> Response {
     )
 }
 
-impl FromRequestParts<AppState> for RegistrationGate {
+impl<St> FromRequestParts<St> for RegistrationGate
+where
+    AccessState: FromRef<St>,
+    RegistrationPolicy: FromRef<St>,
+    Option<Tailscale>: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Response;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> std::result::Result<Self, Self::Rejection> {
         mark_checked(parts);
-        let policy = &state.registration_policy;
+        let policy = RegistrationPolicy::from_ref(state);
 
         // A bearer token is the only credential considered: with one, the network says nothing.
         let bearer = bearer_token(&parts.headers)
@@ -256,7 +264,7 @@ impl FromRequestParts<AppState> for RegistrationGate {
             return Err(refused());
         }
         if policy.tailscale {
-            let Some(tailscale) = &state.tailscale else {
+            let Some(tailscale) = Option::<Tailscale>::from_ref(state) else {
                 return Err(Error::internal("Tailscale is not available").into_response());
             };
             if let Err(error) = tailscale.identify(&parts.headers, &parts.extensions).await {

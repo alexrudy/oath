@@ -1,6 +1,6 @@
 //! HTTP request handlers
 
-pub(crate) mod api;
+pub(crate) use bastion_web::handlers::api;
 pub mod router;
 pub mod web;
 

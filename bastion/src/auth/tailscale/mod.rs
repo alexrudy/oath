@@ -5,28 +5,21 @@
 //! link.
 
 pub mod handlers;
-mod localapi;
-mod macos;
-mod whois;
-
-use std::collections::BTreeSet;
 
 use http::{Extensions, HeaderMap};
+use tailscale_whois::{IdentifyError, Lookup};
 
 use super::client_addr::{Client, ClientAddrSource};
 use crate::config::TailscaleConfig;
 use crate::error::{Error, Result};
 
-pub use localapi::{LocalApi, LocalApiError};
-pub use whois::Identity;
+pub use tailscale_whois::Identity;
 
 /// Who is at the other end of a request, according to the local Tailscale.
 #[derive(Debug, Clone)]
 pub struct Tailscale {
-    api: LocalApi,
+    lookup: Lookup,
     client: ClientAddrSource,
-    allowed_tailnets: BTreeSet<String>,
-    loopback_is_this_node: bool,
 }
 
 impl Tailscale {
@@ -44,14 +37,13 @@ impl Tailscale {
             );
         }
         Ok(Some(Self {
-            loopback_is_this_node: config.loopback_is_this_node,
-            api: LocalApi::new(config),
+            lookup: Lookup::new(
+                config.transport,
+                &config.socket,
+                &config.allowed_tailnets,
+                config.loopback_is_this_node,
+            ),
             client: ClientAddrSource::new(&config.client_addr, "tailscale.client_addr")?,
-            allowed_tailnets: config
-                .allowed_tailnets
-                .iter()
-                .map(|tailnet| normalize_tailnet(tailnet))
-                .collect(),
         }))
     }
 
@@ -66,52 +58,21 @@ impl Tailscale {
             Ok(Client::Ip(address)) => address,
             // Something on this machine is not on the tailnet.
             Ok(Client::Unix) => {
-                tracing::info!("Tailscale sign-in refused: the request is from this machine");
+                tracing::info!("Tailscale lookup refused: the request is from this machine");
                 return Err(Error::unauthorized());
             }
             Err(reason) => {
-                tracing::info!(%reason, "Tailscale sign-in refused: no client address");
+                tracing::info!(%reason, "Tailscale lookup refused: no client address");
                 return Err(Error::unauthorized());
             }
         };
 
-        // Something on this machine is on the tailnet, as this machine's node: ask about that.
-        let address = if self.loopback_is_this_node && address.is_loopback() {
-            match self.api.self_address().await {
-                Ok(this_node) => {
-                    tracing::debug!(%this_node, "Treating a loopback request as this node's");
-                    this_node
-                }
-                Err(reason) => {
-                    tracing::error!(%reason, "Tailscale could not say which node this is");
-                    return Err(Error::internal("Tailscale is not available"));
-                }
-            }
-        } else {
-            address
-        };
-
-        let identity = match self.api.who_is(address).await {
-            Ok(identity) => identity,
-            Err(reason @ (LocalApiError::Unknown(_) | LocalApiError::Refused(_))) => {
-                tracing::info!(%address, %reason, "Tailscale sign-in refused");
-                return Err(Error::unauthorized());
-            }
-            Err(reason) => {
-                tracing::error!(%address, %reason, "Tailscale could not be asked");
-                return Err(Error::internal("Tailscale is not available"));
-            }
-        };
-
-        if !self.allowed_tailnets.contains(&identity.tailnet) {
-            tracing::info!(tailnet = %identity.tailnet, "Tailscale sign-in refused: not an allowed tailnet");
-            return Err(Error::unauthorized());
-        }
-        Ok(identity)
+        self.lookup
+            .identify(address)
+            .await
+            .map_err(|error| match error {
+                IdentifyError::Refused => Error::unauthorized(),
+                IdentifyError::Unavailable => Error::internal("Tailscale is not available"),
+            })
     }
-}
-
-/// The tailnet as `whois` names it: lower-case, with no trailing dot.
-fn normalize_tailnet(tailnet: &str) -> String {
-    tailnet.trim().trim_end_matches('.').to_ascii_lowercase()
 }

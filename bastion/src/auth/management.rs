@@ -17,9 +17,8 @@ use oath_types::token::OAuthErrorResponse;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::models::Authorization;
 use crate::server::AppState;
-use crate::views::{AccountDetailView, AccountListItemView};
+use crate::views::account::{AccountDetailView, AccountListItemView};
 
 use super::access::SelfService;
 use super::middleware::{AuthenticatedUser, StandardUser};
@@ -78,18 +77,6 @@ pub async fn hx_revoke_passkey(
 // ============================================================================
 // List Authorizations
 // ============================================================================
-
-impl From<Authorization> for AuthorizationInfo {
-    fn from(auth: Authorization) -> Self {
-        Self {
-            id: auth.id,
-            client_id: auth.client_id,
-            granted_at: auth.granted_at.to_string(),
-            last_used: auth.last_used.to_string(),
-            scopes: auth.scopes,
-        }
-    }
-}
 
 /// List the applications you have authorized
 ///

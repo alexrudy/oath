@@ -404,7 +404,7 @@ impl PasskeyManager {
             db.accounts()
                 .update(account_id, |account| {
                     account.update_passkey(auth_result)?;
-                    Ok(account.clone())
+                    Ok::<_, Error>(account.clone())
                 })
                 .await?
         } else {

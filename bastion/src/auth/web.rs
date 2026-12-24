@@ -2,9 +2,11 @@
 
 use crate::models::RegistrationToken;
 use crate::models::{AccountId, AuditAction};
+use crate::oauth::people::PeopleState;
 use std::borrow::Cow;
 
 use axum::Form;
+use axum::extract::FromRef as _;
 use axum::response::Response;
 use axum::{
     extract::{OriginalUri, Path, Query, State},
@@ -28,10 +30,11 @@ use crate::models::{Account, RegistrationLink};
 use crate::oauth::account_access_web::{clients_by_id, rows_for_account};
 use crate::passwords::{Passcode, Password, PasswordError};
 use crate::server::AppState;
-use crate::views::{
-    AccountView, AccountsView, ApiTokensSection, ErrorView, ForgotView, LoginView, RegisterView,
-    RegistrationLinkView, TailscaleSection,
-};
+use crate::views::account::{AccountView, AccountsView, RegistrationLinkView};
+use crate::views::api_tokens::ApiTokensSection;
+use crate::views::general::ErrorView;
+use crate::views::sign_in::{ForgotView, LoginView, RegisterView};
+use crate::views::tailscale::TailscaleSection;
 
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
@@ -501,8 +504,9 @@ pub async fn account_page(
     let tailscale = tailscale_section(&state, &user, account.id).await?;
 
     let account = account.info();
-    let clients = clients_by_id(&state).await?;
-    let access = rows_for_account(&state, &account, &clients).await?;
+    let people = PeopleState::from_ref(&state);
+    let clients = clients_by_id(&people).await?;
+    let access = rows_for_account(&people, &account, &clients).await?;
 
     state.templates.view(&AccountView {
         access,

@@ -56,7 +56,7 @@ impl TokenCommand {
 
         // This may be the first thing ever run against the database.
         crate::keystore::ensure_keys(&config.keys, db).await?;
-        let tokens = TokenManager::new(config, db).await?;
+        let tokens = TokenManager::new(&config.into(), db).await?;
         let (token, jti) = bootstrap::mint(&tokens, db, &scopes, ttl).await?;
         tracing::info!(%jti, %scopes, ttl = %humantime::format_duration(ttl),
             "Minted a local access token");

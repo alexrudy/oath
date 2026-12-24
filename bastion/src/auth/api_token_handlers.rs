@@ -20,7 +20,7 @@ use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{AccountId, ApiTokenInfo, AuditAction, TokenId};
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
-use crate::views::ApiTokenView;
+use crate::views::api_tokens::ApiTokenView;
 
 /// A lifetime as a person writes it, such as `30d`. Blank is none.
 fn parse_ttl(ttl: Option<&str>) -> Result<Option<std::time::Duration>> {

@@ -3,6 +3,10 @@ resolver = "2"
 members = [
     "bastion",
     "bastion-api",
+    "bastion-people",
+    "bastion-publishing",
+    "bastion-store",
+    "bastion-web",
     "oath",
     "oath-e2e",
     "oath-grants",
@@ -20,6 +24,7 @@ members = [
     "ott",
     "otunnel",
     "ovalkey",
+    "tailscale-whois",
     "tower-embed",
 ]
 
@@ -106,6 +111,10 @@ zeroize = { version = "1", features = ["derive"] }
 # Workspace crates
 bastion = { path = "bastion" }
 bastion-api = { path = "bastion-api" }
+bastion-people = { path = "bastion-people", default-features = false }
+bastion-publishing = { path = "bastion-publishing", default-features = false }
+bastion-store = { path = "bastion-store" }
+bastion-web = { path = "bastion-web", default-features = false }
 oath = { path = "oath", default-features = false }
 oath-grants = { path = "oath-grants" }
 oath-jwks = { path = "oath-jwks" }
@@ -119,6 +128,7 @@ oath-types = { path = "oath-types" }
 olite = { path = "olite", default-features = false }
 otool = { path = "otool", default-features = false }
 ovalkey = { path = "ovalkey", default-features = false }
+tailscale-whois = { path = "tailscale-whois", default-features = false }
 tower-embed = { path = "tower-embed" }
 
 # Emporium dependencies

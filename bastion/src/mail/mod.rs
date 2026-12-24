@@ -1,7 +1,6 @@
 use std::{fmt, sync::Arc, vec};
 
 use minijinja::context;
-use serde::{Deserialize, Serialize};
 
 use bastion_api::RegistrationLinkInfo;
 
@@ -13,16 +12,9 @@ use crate::{
 
 mod database;
 
-pub(crate) use database::DatabaseMailer;
+use crate::models::Message;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Message {
-    pub subject: String,
-    pub text: String,
-    pub html: String,
-    pub to: Vec<String>,
-    pub from: String,
-}
+pub(crate) use database::DatabaseMailer;
 
 #[async_trait::async_trait]
 pub trait Mailer {

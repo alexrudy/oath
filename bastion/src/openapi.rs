@@ -11,10 +11,10 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
-use oath_types::token::OAuthErrorResponse;
+pub(crate) use bastion_web::openapi::AccessErrors;
 use utoipa::openapi::path::Operation;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::{IntoResponses, Modify, OpenApi};
+use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::{Config, SwaggerUi};
 
@@ -101,19 +101,6 @@ impl Modify for SecuritySchemes {
             http(HttpAuthScheme::Basic, "An OAuth client's id and secret."),
         );
     }
-}
-
-/// The refusals of a route which takes an access extractor (see [`crate::auth::access`]).
-#[derive(IntoResponses)]
-#[allow(dead_code)] // only describes responses
-pub(crate) enum AccessErrors {
-    /// No credential, or a bad one
-    #[response(status = 401)]
-    Unauthorized(OAuthErrorResponse),
-
-    /// Authenticated, but not allowed
-    #[response(status = 403)]
-    Forbidden(OAuthErrorResponse),
 }
 
 /// An empty router which collects the documented routes merged into it.

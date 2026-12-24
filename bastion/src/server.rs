@@ -16,16 +16,19 @@ use tracing::{Level, Span};
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
-use crate::views::{ErrorView, NotFoundView};
+use crate::views::general::{ErrorView, NotFoundView};
 
 use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
+use crate::auth::state::{AccessState, AccessStateInner};
 use crate::auth::tailscale::Tailscale;
+use crate::auth::tailscale::handlers::TailscaleState;
 use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
     create_auth_web_router,
 };
 use crate::bootstrap::BootstrapManager;
+use crate::clients::ClientRegistry;
 use crate::config::Config;
 use crate::csrf::CsrfManager;
 use crate::db::Database;
@@ -35,6 +38,9 @@ use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
 use crate::oauth::gate::RegistrationPolicy;
+use crate::oauth::people::PeopleState;
+use crate::oauth::publishers::PublisherRegistry;
+use crate::oauth::publishing::PublishingState;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
     create_oauth_web_router,
@@ -55,7 +61,8 @@ pub struct AppStateInner {
     pub passkey_manager: PasskeyManager,
     pub session_manager: SessionManager,
     pub oauth_manager: OAuth2Manager,
-    pub token_manager: TokenManager,
+    pub clients: ClientRegistry,
+    pub token_manager: Arc<TokenManager>,
     pub trusted_publisher_manager: TrustedPublisherManager,
     pub registration_manager: RegistrationManager,
     pub mail_manager: MailManager,
@@ -68,6 +75,59 @@ pub struct AppStateInner {
     pub tailscale: Option<Tailscale>,
     pub cookie_key: Key,
     pub templates: Arc<Render>,
+    pub access: AccessState,
+    pub publishing: PublishingState,
+    pub people: PeopleState,
+    pub tailscale_routes: TailscaleState,
+    pub publishers: PublisherRegistry,
+}
+
+impl FromRef<AppState> for AccessState {
+    fn from_ref(state: &AppState) -> Self {
+        state.access.clone()
+    }
+}
+
+impl FromRef<AppState> for CsrfManager {
+    fn from_ref(state: &AppState) -> Self {
+        state.csrf_manager.clone()
+    }
+}
+
+impl FromRef<AppState> for ClientRegistry {
+    fn from_ref(state: &AppState) -> Self {
+        state.clients.clone()
+    }
+}
+
+impl FromRef<AppState> for RegistrationPolicy {
+    fn from_ref(state: &AppState) -> Self {
+        state.registration_policy.clone()
+    }
+}
+
+impl FromRef<AppState> for Option<Tailscale> {
+    fn from_ref(state: &AppState) -> Self {
+        state.tailscale.clone()
+    }
+}
+
+impl FromRef<AppState> for TailscaleState {
+    fn from_ref(state: &AppState) -> Self {
+        state.tailscale_routes.clone()
+    }
+}
+
+impl FromRef<AppState> for PeopleState {
+    fn from_ref(state: &AppState) -> Self {
+        state.people.clone()
+    }
+}
+
+impl FromRef<AppState> for PublishingState {
+    fn from_ref(state: &AppState) -> Self {
+        state.publishing.clone()
+    }
 }
 
 impl FromRef<AppState> for Key {
@@ -92,20 +152,48 @@ impl AppState {
         let account_manager = AccountManager::new();
         let passkey_manager = PasskeyManager::new(&config)?;
         let session_manager = SessionManager::new(&config);
-        let oauth_manager = OAuth2Manager::new(&config);
+        let clients = ClientRegistry::new(db.clone());
+        let oauth_manager = OAuth2Manager::new(&config, clients.clone());
         let key_ring = KeyRing::load(&db).await?;
-        let token_manager = TokenManager::with_keys(&config, key_ring.clone(), db.clock().clone());
-        let trusted_publisher_manager = TrustedPublisherManager::new(&config, &db).await?;
+        let token_manager = Arc::new(TokenManager::with_keys(
+            &(&config).into(),
+            key_ring.clone(),
+            db.clock().clone(),
+        ));
+        let trusted_publisher_manager =
+            TrustedPublisherManager::new(&config.trusted, &config.oauth.issuer, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
-        let csrf_manager = CsrfManager::new(&config, key_ring.clone(), db.clock().clone());
+        let csrf_manager =
+            CsrfManager::new(config.server.csrf_ttl, key_ring.clone(), db.clock().clone());
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
         let registration_policy =
             RegistrationPolicy::new(&config.oauth.registration, tailscale.is_some())?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
-        let templates = Arc::new(Render::new(&config));
+        let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION));
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
+
+        let access = AccessState::new(AccessStateInner {
+            db: db.clone(),
+            token_manager: token_manager.clone(),
+            local_policy: local_policy.clone(),
+            api_tokens: config.api_tokens.clone(),
+            cookie_key: cookie_key.clone(),
+        });
+        let publishers = PublisherRegistry::new(db.clone());
+        let publishing = PublishingState::new(
+            db.clone(),
+            clients.clone(),
+            publishers.clone(),
+            config.trusted.clone(),
+            trusted_publisher_manager.audience().to_owned(),
+            templates.clone(),
+        );
+
+        let people = PeopleState::new(db.clone(), templates.clone());
+
+        let tailscale_routes = TailscaleState::new(db.clone(), tailscale.clone());
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -115,6 +203,7 @@ impl AppState {
                 passkey_manager,
                 session_manager,
                 oauth_manager,
+                clients,
                 token_manager,
                 trusted_publisher_manager,
                 registration_manager,
@@ -126,6 +215,11 @@ impl AppState {
                 tailscale,
                 cookie_key,
                 templates,
+                access,
+                publishing,
+                people,
+                tailscale_routes,
+                publishers,
             }),
         })
     }

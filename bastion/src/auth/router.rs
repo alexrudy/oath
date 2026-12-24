@@ -34,9 +34,7 @@ pub fn create_auth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(api::finish_authentication))
         .routes(routes!(api::logout))
         // Signing in with Tailscale, and linking identities
-        .routes(routes!(tailscale::sign_in))
-        .routes(routes!(tailscale::list_links, tailscale::link))
-        .routes(routes!(tailscale::unlink))
+        .merge(tailscale::router())
         .routes(routes!(api::begin_registration))
         .routes(routes!(api::finish_registration))
         // Password registration

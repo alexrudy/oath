@@ -24,10 +24,10 @@ use crate::models::{
 };
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
-use crate::views::{
-    ClientSecretView, CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow,
-    RegistrarFields, RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView,
-    RevokeRegistrarView,
+use crate::views::clients::ClientSecretView;
+use crate::views::registrars::{
+    CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow, RegistrarFields,
+    RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -707,7 +707,7 @@ pub async fn revoke_registrar_form(
         return Err(not_found("no such registrar"));
     };
     for client_id in &revoked.clients {
-        state.oauth_manager.forget_client(client_id).await;
+        state.clients.forget_client(client_id).await;
     }
     tracing::warn!(account_id = %user.id(), registrar = %registrar.name,
         clients = revoked.clients.len(), "Revoked registrar");
@@ -745,11 +745,7 @@ pub async fn enable_client_form(
 ) -> Result<Response> {
     csrf.verify(&form.csrf)?;
     let keep_secret = form.keep_secret.is_some();
-    let Some(secret) = state
-        .oauth_manager
-        .enable_client(&state.db, &client_id, keep_secret)
-        .await?
-    else {
+    let Some(secret) = state.clients.enable_client(&client_id, keep_secret).await? else {
         return Err(not_found("no such client"));
     };
     tracing::info!(account_id = %user.id(), %client_id, keep_secret, "Enabled client");

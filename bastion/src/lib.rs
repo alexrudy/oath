@@ -12,25 +12,14 @@ compile_error!(
 mod auth;
 mod bootstrap;
 mod cli;
-pub mod clock;
 mod config;
-mod csrf;
-mod db;
-pub mod error;
 mod handlers;
-mod keyring;
-mod keystore;
 mod listen;
 mod mail;
-mod models;
 mod oauth;
 mod openapi;
-mod parameters;
-mod passwords;
-mod scope;
 mod server;
 mod r#static;
-mod templates;
 mod views;
 
 #[cfg(test)]
@@ -38,6 +27,14 @@ mod e2e;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+
+// What moved to the web crate, under the names this crate has always used for it.
+pub use bastion_web::error;
+pub(crate) use bastion_web::{clients, csrf, keyring, keystore, templates};
+
+// The store, under the names this crate has always used for it.
+pub use bastion_store::clock;
+pub(crate) use bastion_store::{db, models, passwords, scope};
 
 pub use self::cli::{Cli, Commands, SERVICE};
 pub use self::config::Config;

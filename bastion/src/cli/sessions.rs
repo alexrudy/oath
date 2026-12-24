@@ -13,7 +13,7 @@ pub enum SessionsCommand {
 impl SessionsCommand {
     pub async fn execute(self, db: &Database) -> Result<()> {
         match self {
-            Self::Expire => db.purge_expired().await,
+            Self::Expire => Ok(db.purge_expired().await?),
         }
     }
 }

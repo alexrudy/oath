@@ -330,10 +330,7 @@ async fn handle_authorization_code_grant(
     };
 
     // Look up and authenticate the client
-    let client = state
-        .oauth_manager
-        .client(&state.db, &client_creds.client_id)
-        .await?;
+    let client = state.clients.client(&client_creds.client_id).await?;
     authenticate_client(&client, presented_secret)?;
 
     // Exchange authorization code for grant
@@ -482,10 +479,7 @@ pub async fn device_authorization(
         .ok_or_else(|| Error::invalid_request("client_id is required"))?;
     tracing::Span::current().record("client_id", tracing::field::display(&credentials.client_id));
 
-    let client = state
-        .oauth_manager
-        .client(&state.db, &credentials.client_id)
-        .await?;
+    let client = state.clients.client(&credentials.client_id).await?;
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
@@ -529,10 +523,7 @@ async fn handle_device_code_grant(
         ));
     }
 
-    let client = state
-        .oauth_manager
-        .client(&state.db, &credentials.client_id)
-        .await?;
+    let client = state.clients.client(&credentials.client_id).await?;
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
@@ -632,10 +623,7 @@ async fn handle_client_credentials_grant(
 
     // A client that does not exist is refused like one with the wrong secret, and a
     // public client cannot prove who it is.
-    let client = state
-        .oauth_manager
-        .client(&state.db, &credentials.client_id)
-        .await?;
+    let client = state.clients.client(&credentials.client_id).await?;
     if !client.is_confidential() {
         return Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
             .client_id(&client.client_id)
@@ -745,7 +733,7 @@ async fn handle_refresh_token_grant(
     // Look up and authenticate the client. A refresh token's audience is the client, and the
     // claim names it plainly.
     let client_id = claims.client().to_owned();
-    let client = state.oauth_manager.client(&state.db, &client_id).await?;
+    let client = state.clients.client(&client_id).await?;
     authenticate_client(&client, presented_secret)?;
 
     // Reload the account the token was issued to, to confirm it is still active.
@@ -1025,33 +1013,6 @@ pub async fn introspect(
             iss: Some(parts.iss),
             jti: Some(claims.jti.to_string()),
         },
-    }))
-}
-
-// ============================================================================
-// Audience Endpoint
-// ============================================================================
-
-#[derive(utoipa::ToSchema, Debug, Serialize)]
-pub struct AudienceResponse {
-    audience: String,
-}
-
-/// Trusted publishing audience
-///
-/// The `aud` an external OIDC token must carry to be exchanged here.
-#[utoipa::path(
-    get,
-    path = "/trusted-publishing/audience",
-    tag = "trusted publishers",
-    responses(
-        (status = 200, description = "The audience", body = AudienceResponse),
-    ),
-)]
-#[tracing::instrument(skip_all)]
-pub async fn audience(State(state): State<AppState>) -> Result<Json<AudienceResponse>> {
-    Ok(Json(AudienceResponse {
-        audience: state.trusted_publisher_manager.audience().into(),
     }))
 }
 

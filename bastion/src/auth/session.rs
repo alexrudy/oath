@@ -100,7 +100,7 @@ impl SessionManager {
     ) -> Result<()> {
         tracing::debug!("Deleting registration state");
 
-        db.sessions().delete_registration(token).await
+        Ok(db.sessions().delete_registration(token).await?)
     }
 
     /// Store authentication ceremony state
@@ -198,7 +198,7 @@ impl SessionManager {
     ) -> Result<()> {
         tracing::debug!("Deleting authentication state");
 
-        db.sessions().delete_authentication(session_id).await
+        Ok(db.sessions().delete_authentication(session_id).await?)
     }
 }
 

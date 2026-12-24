@@ -13,15 +13,13 @@ use axum::Router;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::{account_access_web, account_grants, ceiling_web, grants_web, registrar_web};
+use super::{people, publishing, registrar_web};
 use crate::server::AppState;
 
 use super::{
     api, authorize_page, authorize_post, client_form, client_page, clients_page,
-    delete_service_secret_form, device_page, device_post, edit_publisher, edit_publisher_form,
-    handlers, hx_delete_publisher, hx_revoke_client, metadata, publisher_activity_page,
-    register_client_form, register_client_page, register_publisher, register_publisher_form,
-    rotate_secret_form, service_secret_form,
+    delete_service_secret_form, device_page, device_post, handlers, hx_revoke_client, metadata,
+    register_client_form, register_client_page, rotate_secret_form, service_secret_form,
 };
 
 /// Create the OAuth API router
@@ -37,47 +35,30 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::introspect))
         // OIDC UserInfo endpoint
         .routes(routes!(handlers::userinfo))
-        // Trusted publishing audience endpoint
-        .routes(routes!(handlers::audience))
         // Client administration
-        .routes(routes!(api::list_clients, api::register_client))
         .routes(routes!(
-            api::get_client_details,
-            api::register_client_idempotent,
-            api::patch_client,
-            api::delete_client
+            api::clients::list_clients,
+            api::clients::register_client
         ))
-        .routes(routes!(api::rotate_client_secret))
-        .routes(routes!(api::set_service_secret, api::delete_service_secret))
-        .routes(routes!(api::get_registrar))
+        .routes(routes!(
+            api::clients::get_client_details,
+            api::clients::register_client_idempotent,
+            api::clients::patch_client,
+            api::clients::delete_client
+        ))
+        .routes(routes!(api::clients::rotate_client_secret))
+        .routes(routes!(
+            api::clients::set_service_secret,
+            api::clients::delete_service_secret
+        ))
+        .routes(routes!(api::registrar::get_registrar))
         // RFC 7591 registration, which discovery names. Gated by `oauth.registration`.
         .routes(routes!(super::register::register_oauth_client))
         // The administrator's alias of `POST /clients`, which discovery no longer names,
         // described by `crate::openapi`.
-        .route("/client/register", post(api::register_client))
-        .routes(routes!(api::get_grants_schema, api::put_grants_schema))
-        // What people may do in each client
-        .routes(routes!(
-            account_grants::put_account_grants,
-            account_grants::delete_account_grants
-        ))
-        .routes(routes!(account_grants::list_account_grants))
-        .routes(routes!(account_grants::list_client_grants))
-        .routes(routes!(account_grants::own_grants))
-        .routes(routes!(account_grants::account_access))
-        .routes(routes!(
-            api::get_publisher_ceiling,
-            api::put_publisher_ceiling,
-            api::delete_publisher_ceiling
-        ))
-        .routes(routes!(api::list_publishers, api::create_publisher))
-        .routes(routes!(
-            api::get_publisher,
-            api::put_publisher,
-            api::delete_publisher
-        ))
-        .routes(routes!(api::publisher_activity))
-        .routes(routes!(api::get_publisher_activity))
+        .route("/client/register", post(api::clients::register_client))
+        .merge(people::api_router())
+        .merge(publishing::api_router())
 }
 
 /// Create the OAuth web router
@@ -91,48 +72,8 @@ pub fn create_oauth_web_router() -> Router<AppState> {
         .route("/device", get(device_page).post(device_post))
         // OAuth client management web pages
         .route("/clients", get(clients_page))
-        .route("/grants", get(grants_web::grants_page))
-        // What people may do: their grants and roles in each client
-        .route(
-            "/account/{account}/access",
-            get(account_access_web::account_access_page),
-        )
-        .route(
-            "/account/{account}/access/{client_id}",
-            get(account_access_web::edit_access_page).post(account_access_web::edit_access_form),
-        )
-        .route(
-            "/account/{account}/access/{client_id}/delete",
-            post(account_access_web::delete_access_form),
-        )
-        .route(
-            "/clients/{client_id}/publisher-ceiling",
-            get(ceiling_web::ceiling_page).post(ceiling_web::ceiling_form),
-        )
-        .route(
-            "/clients/{client_id}/publisher-ceiling/delete",
-            post(ceiling_web::delete_ceiling_form),
-        )
-        .route(
-            "/clients/{client_id}/grants/row",
-            get(grants_web::grant_row_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants/actions",
-            get(grants_web::grant_actions_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema/kind",
-            get(grants_web::schema_kind_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema/action",
-            get(grants_web::schema_action_fragment),
-        )
-        .route(
-            "/clients/{client_id}/grants-schema",
-            get(grants_web::grants_schema_page).post(grants_web::grants_schema_form),
-        )
+        .merge(people::web_router())
+        .merge(publishing::web_router())
         .route(
             "/clients/register",
             get(register_client_page).post(register_client_form),
@@ -173,24 +114,10 @@ pub fn create_oauth_web_router() -> Router<AppState> {
             "/registrars/{id}/revoke",
             get(registrar_web::revoke_registrar_page).post(registrar_web::revoke_registrar_form),
         )
-        .route(
-            "/clients/{client_id}/publishers/{publisher_id}/activity",
-            get(publisher_activity_page),
-        )
         // HTMX interactive endpoints
         .route(
             "/clients/{client_id}/",
             get(client_page).post(client_form).delete(hx_revoke_client),
-        )
-        .route(
-            "/clients/{client_id}/publishers/new",
-            get(register_publisher).post(register_publisher_form),
-        )
-        .route(
-            "/clients/{client_id}/publishers/{publisher_id}",
-            get(edit_publisher)
-                .post(edit_publisher_form)
-                .delete(hx_delete_publisher),
         )
 }
 
