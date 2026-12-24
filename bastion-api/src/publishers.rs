@@ -13,7 +13,7 @@ use crate::ids::PublisherId;
 use crate::trust::TrustedIssuer;
 
 /// A claim which a token must carry, and the value it must have.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct ClaimRule {
     /// The claim's name.

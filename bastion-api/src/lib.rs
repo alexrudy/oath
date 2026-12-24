@@ -12,6 +12,7 @@ mod api_tokens;
 #[cfg(feature = "client")]
 pub mod client;
 mod clients;
+mod declaration;
 mod ids;
 mod passwords;
 mod publisher_ceiling;
@@ -31,6 +32,7 @@ pub use self::clients::{
     ClientDetails, ClientInfo, PatchClientRequest, PutClientRequest, RegisterClientRequest,
     RegisterClientResponse,
 };
+pub use self::declaration::{ClientDeclaration, Declaration, PublisherDeclaration};
 pub use self::ids::{AccountId, PublisherId, TokenId};
 pub use self::passwords::{Passcode, Password};
 pub use self::publisher_ceiling::{ClaimBound, PublisherCeiling};

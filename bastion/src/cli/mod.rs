@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod api_tokens;
+pub mod apply;
 pub mod clients;
 pub mod config;
 pub mod db;
@@ -52,6 +53,14 @@ pub enum Commands {
     /// Account management commands
     #[command(subcommand)]
     Accounts(accounts::AccountsCommand),
+
+    /// Make the clients a declaration file describes, as a registrar
+    ///
+    /// Reads a TOML or JSON file naming the clients an application needs, and its
+    /// trusted publishers, and sends what differs to the Bastion at `--url` with a
+    /// registrar's credential. It is safe to run again, never removes anything, and
+    /// writes the secret of each client it makes to the file the declaration names.
+    Apply(apply::ApplyCommand),
 
     /// Key generation utilities
     #[command(subcommand)]

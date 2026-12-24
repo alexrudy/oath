@@ -1,0 +1,160 @@
+//! `bastion apply`: make the clients a declaration file describes, as a registrar.
+//!
+//! This talks to a Bastion server over HTTP and opens neither its database nor its
+//! configuration, so a service's host can run it with nothing but a registrar credential.
+
+use std::path::PathBuf;
+
+use bastion_api::Declaration;
+use bastion_api::client::{Client, TokenSource};
+use clap::Args;
+use secret::Secret;
+
+use crate::error::{Error, Result};
+
+/// The arguments of `bastion apply`.
+#[derive(Debug, Args)]
+pub struct ApplyCommand {
+    /// The declaration, in TOML or JSON by its extension
+    #[arg(value_name = "FILE")]
+    file: PathBuf,
+
+    /// The Bastion to ask, such as `https://bastion.example.com`
+    #[arg(long, env = "BASTION_URL")]
+    url: String,
+
+    /// A file holding the registrar's credential
+    #[arg(long, value_name = "FILE", env = "BASTION_REGISTRAR_TOKEN_FILE")]
+    token_file: Option<PathBuf>,
+
+    /// The registrar's credential itself. Prefer a file: arguments can be seen by other users
+    #[arg(long, env = "BASTION_REGISTRAR_TOKEN", hide_env_values = true)]
+    token: Option<String>,
+
+    /// The namespace to act in, if the declaration does not say
+    #[arg(long, env = "BASTION_NAMESPACE")]
+    namespace: Option<String>,
+
+    /// Make every check and change nothing
+    #[arg(long)]
+    dry_run: bool,
+}
+
+impl ApplyCommand {
+    /// Execute the apply command. Exits with status 1, after saying what happened, if any
+    /// client could not be made as declared.
+    pub async fn execute(self) -> Result<()> {
+        let declaration = self.read()?;
+        let namespace = declaration
+            .namespace(self.namespace.as_deref())
+            .map_err(Error::invalid_request)?;
+        declaration
+            .validate(&namespace)
+            .map_err(Error::invalid_request)?;
+
+        let token = match (&self.token_file, &self.token) {
+            (Some(path), None) => TokenSource::file(path),
+            (None, Some(token)) => TokenSource::Fixed(Secret::from(token.clone())),
+            (Some(_), Some(_)) => {
+                return Err(Error::invalid_request(
+                    "give the credential as a file or as a value, not both",
+                ));
+            }
+            (None, None) => {
+                return Err(Error::invalid_request(
+                    "no credential: use --token-file, or BASTION_REGISTRAR_TOKEN_FILE",
+                ));
+            }
+        };
+        let base = self
+            .url
+            .parse()
+            .map_err(|error| Error::invalid_request(format!("--url is not a URL: {error}")))?;
+
+        let transport = hyperdriver::Client::build_tcp_http().build_service();
+        let client = Client::new(transport, base, token)
+            .in_namespace(namespace)
+            .dry_run(self.dry_run);
+        let report = client.apply(&declaration).await;
+
+        print!("{report}");
+        if !report.is_ok() {
+            std::process::exit(1);
+        }
+        Ok(())
+    }
+
+    fn read(&self) -> Result<Declaration> {
+        let text = std::fs::read_to_string(&self.file).map_err(|error| {
+            Error::invalid_request(format!("reading {}: {error}", self.file.display()))
+        })?;
+        parse(&self.file, &text)
+    }
+}
+
+/// Read a declaration, as TOML or JSON by the extension of the file it came from.
+fn parse(path: &std::path::Path, text: &str) -> Result<Declaration> {
+    let failed = |error: &dyn std::fmt::Display| {
+        Error::invalid_request(format!(
+            "{} is not a valid declaration: {error}",
+            path.display()
+        ))
+    };
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("toml") => toml::from_str(text).map_err(|error| failed(&error)),
+        Some("json") => serde_json::from_str(text).map_err(|error| failed(&error)),
+        _ => Err(Error::invalid_request(format!(
+            "{}: a declaration is a .toml or .json file",
+            path.display()
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    const TOML: &str = r#"
+namespace = "prd.bintainer"
+
+[[clients]]
+id = "prd.bintainer.ci"
+name = "Bintainer CI"
+domains = ["ci.example.com"]
+confidential = true
+secret_file = "/run/bintainer/ci-secret"
+service_scopes = "publish:library"
+
+[clients.publisher_ceiling]
+issuers = ["github"]
+claims = [{ key = "repository", prefix = "me/" }]
+max_lifetime = 900
+scopes = "publish:library"
+
+[[clients.publishers]]
+issuer = "github"
+claims = [{ key = "repository", value = "me/bintainer" }]
+scope = "publish:library"
+lifetime = 600
+"#;
+
+    #[test]
+    fn toml_and_json_say_the_same_thing() {
+        let from_toml = parse(Path::new("app.toml"), TOML).unwrap();
+        let json = serde_json::to_string(&from_toml).unwrap();
+        let from_json = parse(Path::new("app.json"), &json).unwrap();
+        assert_eq!(from_toml, from_json);
+        assert_eq!(from_toml.clients[0].publishers.len(), 1);
+        assert!(from_toml.clients[0].publisher_ceiling.is_some());
+        from_toml.validate("prd.bintainer").unwrap();
+    }
+
+    #[test]
+    fn what_is_not_a_declaration_is_refused() {
+        assert!(parse(Path::new("app.yaml"), TOML).is_err());
+        assert!(parse(Path::new("app.toml"), "clients = 3").is_err());
+        assert!(parse(Path::new("app.toml"), "typo = 3").is_err());
+    }
+}

@@ -1803,3 +1803,270 @@ async fn a_registrar_cannot_replace_or_remove_a_publisher_ceiling_an_administrat
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["claims"][0]["prefix"], "acme/");
 }
+
+mod declaration {
+    //! `Client::apply`, which `bastion apply` runs, against the router.
+
+    use axum::Router;
+    use bastion_api::client::{Action, Client, Report, TokenSource};
+    use bastion_api::{
+        ClaimBound, ClaimRule, ClientDeclaration, Declaration, PublisherCeiling,
+        PublisherDeclaration,
+    };
+    use oath_grants::{PatternKind, Schema};
+    use secret::Secret;
+
+    use super::*;
+
+    fn client(fx: &Fixture, dry_run: bool) -> Client<Router> {
+        Client::new(
+            fx.app.router.clone(),
+            "http://localhost".parse().unwrap(),
+            TokenSource::Fixed(Secret::from(fx.token.clone())),
+        )
+        .in_namespace("bintainer")
+        .dry_run(dry_run)
+    }
+
+    fn publisher(scope: &str, lifetime: u64) -> PublisherDeclaration {
+        PublisherDeclaration {
+            issuer: "github".into(),
+            claims: vec![ClaimRule::new("repository".into(), "me/repo".into())],
+            scope: scope.parse().unwrap(),
+            grants: Vec::new(),
+            lifetime,
+        }
+    }
+
+    fn ci(secret_file: &std::path::Path) -> ClientDeclaration {
+        ClientDeclaration {
+            id: "bintainer.ci".into(),
+            name: "CI".into(),
+            domains: vec![DOMAIN.into()],
+            redirect_uris: Vec::new(),
+            confidential: true,
+            secret_file: Some(secret_file.to_owned()),
+            service_scopes: "read".parse().unwrap(),
+            resources: Vec::new(),
+            capabilities: Default::default(),
+            grants_schema: Some(Schema::new().kind(
+                "repository",
+                PatternKind::Repository,
+                ["read"],
+            )),
+            publisher_ceiling: Some(PublisherCeiling {
+                issuers: vec!["github".parse().unwrap()],
+                claims: vec![ClaimBound {
+                    key: "repository".into(),
+                    prefix: "me/".into(),
+                }],
+                max_lifetime: 900,
+                scopes: "read".parse().unwrap(),
+            }),
+            publishers: vec![publisher("read", 600)],
+        }
+    }
+
+    fn web() -> ClientDeclaration {
+        ClientDeclaration {
+            id: "bintainer.web".into(),
+            name: "Web".into(),
+            domains: vec![DOMAIN.into()],
+            redirect_uris: Vec::new(),
+            confidential: false,
+            secret_file: None,
+            service_scopes: Default::default(),
+            resources: Vec::new(),
+            capabilities: Default::default(),
+            grants_schema: None,
+            publisher_ceiling: None,
+            publishers: Vec::new(),
+        }
+    }
+
+    fn declaration(clients: Vec<ClientDeclaration>) -> Declaration {
+        Declaration {
+            namespace: Some("bintainer".into()),
+            clients,
+        }
+    }
+
+    fn actions(report: &Report, id: &str) -> Vec<Action> {
+        let client = report
+            .clients
+            .iter()
+            .find(|client| client.client_id == id)
+            .unwrap_or_else(|| panic!("no report for {id}"));
+        [client.client, client.schema, client.ceiling]
+            .into_iter()
+            .flatten()
+            .chain(client.publishers.iter().map(|(_, action)| *action))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn applying_makes_the_clients_once_and_then_changes_nothing() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("run").join("ci-secret");
+        let declared = declaration(vec![ci(&secret_file), web()]);
+
+        // A dry run makes every check, and changes and writes nothing.
+        let report = client(&fx, true).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert_eq!(actions(&report, "bintainer.ci"), [Action::Created; 4]);
+        assert_eq!(actions(&report, "bintainer.web"), [Action::Created]);
+        assert!(fx.app.state.db.clients().list().await.unwrap().is_empty());
+        assert!(!secret_file.exists());
+
+        let report = client(&fx, false).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert_eq!(actions(&report, "bintainer.ci"), [Action::Created; 4]);
+        assert_eq!(
+            report.clients[0].secret_file.as_deref(),
+            Some(secret_file.as_path())
+        );
+        let secret = std::fs::read_to_string(&secret_file).unwrap();
+        assert!(!secret.trim().is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&secret_file)
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "only its owner may read a secret");
+        }
+        assert!(report.clients[1].secret_file.is_none());
+        let made = fx
+            .app
+            .state
+            .db
+            .clients()
+            .get("bintainer.ci")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(made.namespace, "bintainer");
+        assert_eq!(made.registrar, Some(fx.registrar.id));
+
+        // Again: nothing changes, and the secret is not replaced.
+        let report = client(&fx, false).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert!(!report.changed(), "{report}");
+        assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), secret);
+        assert!(report.clients.iter().all(|c| c.warnings.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn applying_changes_only_what_differs_and_removes_nothing() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("ci-secret");
+        let declared = declaration(vec![ci(&secret_file)]);
+        assert!(client(&fx, false).apply(&declared).await.is_ok());
+
+        let mut changed = ci(&secret_file);
+        changed.name = "Continuous integration".into();
+        changed.publishers = vec![publisher("read", 300)];
+        let report = client(&fx, false).apply(&declaration(vec![changed])).await;
+        assert!(report.is_ok(), "{report}");
+        assert_eq!(
+            actions(&report, "bintainer.ci"),
+            [
+                Action::Updated,
+                Action::Unchanged,
+                Action::Unchanged,
+                Action::Updated
+            ]
+        );
+        let stored = fx
+            .app
+            .state
+            .db
+            .clients()
+            .get("bintainer.ci")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.name, "Continuous integration");
+        let (_, publishers) = fx
+            .call(
+                Method::GET,
+                "/api/clients/bintainer.ci/trusted-publishers",
+                None,
+            )
+            .await;
+        assert_eq!(publishers[0]["lifetime"], 300);
+
+        // A publisher which is no longer declared is left alone, and so is a schema and
+        // ceiling which are left out.
+        let mut bare = ci(&secret_file);
+        bare.name = "Continuous integration".into();
+        bare.publishers.clear();
+        bare.grants_schema = None;
+        bare.publisher_ceiling = None;
+        let report = client(&fx, false).apply(&declaration(vec![bare])).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
+        let (_, publishers) = fx
+            .call(
+                Method::GET,
+                "/api/clients/bintainer.ci/trusted-publishers",
+                None,
+            )
+            .await;
+        assert_eq!(publishers.as_array().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
+    async fn one_client_which_cannot_be_made_does_not_stop_the_others() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let mut over = web();
+        over.id = "bintainer.over".into();
+        // More than the registrar's ceiling gives a client.
+        over.confidential = true;
+        over.secret_file = Some(directory.path().join("over-secret"));
+        over.service_scopes = "read publish".parse().unwrap();
+
+        let report = client(&fx, false)
+            .apply(&declaration(vec![over, web()]))
+            .await;
+
+        assert!(!report.is_ok());
+        let error = report.clients[0].error.as_ref().expect("refused");
+        assert_eq!(error.status(), Some(StatusCode::FORBIDDEN), "{error}");
+        assert!(report.clients[1].error.is_none(), "{report}");
+        assert!(
+            fx.app
+                .state
+                .db
+                .clients()
+                .get("bintainer.web")
+                .await
+                .unwrap()
+                .is_some(),
+            "the one which was allowed is made"
+        );
+        assert!(!directory.path().join("over-secret").exists());
+    }
+
+    #[tokio::test]
+    async fn a_lost_secret_file_is_a_warning_and_not_a_new_secret() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("ci-secret");
+        let declared = declaration(vec![ci(&secret_file)]);
+        assert!(client(&fx, false).apply(&declared).await.is_ok());
+        std::fs::remove_file(&secret_file).unwrap();
+
+        let report = client(&fx, false).apply(&declared).await;
+
+        assert!(report.is_ok() && !report.changed(), "{report}");
+        assert!(report.clients[0].warnings[0].contains("secret"), "{report}");
+        assert!(
+            !secret_file.exists(),
+            "a secret Bastion cannot send again is not invented"
+        );
+    }
+}

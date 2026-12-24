@@ -40,8 +40,10 @@
 //! # }
 //! ```
 
+mod declare;
 mod people;
 
+pub use self::declare::{Action, ClientReport, Report};
 pub use self::people::PeopleClient;
 
 use std::path::{Path, PathBuf};
@@ -57,9 +59,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tower::ServiceExt as _;
 
+use oath_grants::Schema;
+
 use crate::{
-    CreateAccountRequest, LinkResponse, PutClientRequest, RegisterClientResponse,
-    RegistrationRequest, RegistrationResponse, RegistrationToken,
+    ClientDetails, CreateAccountRequest, CreatePublisherRequest, LinkResponse, PatchClientRequest,
+    PublisherCeiling, PublisherDetail, PublisherId, PutClientRequest, PutPublisher,
+    RegisterClientResponse, RegistrationRequest, RegistrationResponse, RegistrationToken,
 };
 
 /// What is not escaped in a path segment: the unreserved characters of RFC 3986.
@@ -70,6 +75,14 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// `/api/clients/{id}` and what follows it.
+fn client_path(client_id: &str, rest: &str) -> String {
+    format!(
+        "/api/clients/{}{rest}",
+        utf8_percent_encode(client_id, SEGMENT)
+    )
+}
 
 /// Where the bearer token for administrative requests comes from.
 #[derive(Debug, Clone)]
@@ -151,6 +164,17 @@ pub enum Error {
     #[error("building the request")]
     Request(#[source] BoxError),
 
+    /// A secret could not be written to its file. It was sent once and is not kept, so the
+    /// client's secret must be replaced.
+    #[error("writing the secret to {}: it was sent once and is lost, so rotate the client's secret", path.display())]
+    SecretFile {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        #[source]
+        source: std::io::Error,
+    },
+
     /// The request was not answered.
     #[error("sending the request")]
     Transport(#[source] BoxError),
@@ -206,6 +230,8 @@ pub struct Client<S> {
     service: S,
     base: Uri,
     token: TokenSource,
+    namespace: Option<String>,
+    dry_run: bool,
 }
 
 impl<S> Client<S> {
@@ -215,7 +241,23 @@ impl<S> Client<S> {
             service,
             base,
             token,
+            namespace: None,
+            dry_run: false,
         }
+    }
+
+    /// Act in `namespace`, as a registrar must: it is sent as `Bastion-Namespace` with every
+    /// request. An administrator's requests ignore it.
+    pub fn in_namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
+        self
+    }
+
+    /// Make every check on the writes, and change nothing (`?dry_run=true`). Reads are as
+    /// they are.
+    pub fn dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
+        self
     }
 }
 
@@ -295,6 +337,116 @@ where
         decode(status, &body)
     }
 
+    /// A client, and what it is. A client the caller may not see is `404`, as one that does not
+    /// exist is.
+    pub async fn get_client(&self, client_id: &str) -> Result<ClientDetails, Error> {
+        let path = client_path(client_id, "");
+        let (status, body) = self.call(Method::GET, &path, None::<&()>).await?;
+        decode(status, &body)
+    }
+
+    /// Change what `request` names of a client. Naming the other `confidential` is `409`.
+    pub async fn patch_client(
+        &self,
+        client_id: &str,
+        request: &PatchClientRequest,
+    ) -> Result<(), Error> {
+        let path = client_path(client_id, "");
+        self.call(Method::PATCH, &path, Some(request)).await?;
+        Ok(())
+    }
+
+    /// Make a client, if it is not made (the same as [`put_client`](Self::put_client)), as a
+    /// registrar or administrator. A dry run says `Created` for one which would be.
+    pub async fn put_client_as(
+        &self,
+        client_id: &str,
+        request: &PutClientRequest,
+    ) -> Result<PutClient, Error> {
+        let path = client_path(client_id, "");
+        let (status, body) = self.call(Method::PUT, &path, Some(request)).await?;
+        let response: RegisterClientResponse = decode(status, &body)?;
+        Ok(if status == StatusCode::CREATED {
+            PutClient::Created {
+                secret: response.client_secret,
+            }
+        } else {
+            PutClient::Existed
+        })
+    }
+
+    /// The schema of the grants a client's publishers may hold, if it has one.
+    pub async fn get_grants_schema(&self, client_id: &str) -> Result<Option<Schema>, Error> {
+        let path = client_path(client_id, "/grants-schema");
+        self.get_or_none(&path).await
+    }
+
+    /// Replace the schema of the grants a client's publishers may hold.
+    pub async fn put_grants_schema(&self, client_id: &str, schema: &Schema) -> Result<(), Error> {
+        let path = client_path(client_id, "/grants-schema");
+        self.call(Method::PUT, &path, Some(schema)).await?;
+        Ok(())
+    }
+
+    /// What the people who manage a client may configure for its publishers, if it is set.
+    pub async fn get_publisher_ceiling(
+        &self,
+        client_id: &str,
+    ) -> Result<Option<PublisherCeiling>, Error> {
+        let path = client_path(client_id, "/publisher-ceiling");
+        self.get_or_none(&path).await
+    }
+
+    /// Replace what the people who manage a client may configure for its publishers.
+    pub async fn put_publisher_ceiling(
+        &self,
+        client_id: &str,
+        ceiling: &PublisherCeiling,
+    ) -> Result<(), Error> {
+        let path = client_path(client_id, "/publisher-ceiling");
+        self.call(Method::PUT, &path, Some(ceiling)).await?;
+        Ok(())
+    }
+
+    /// A client's trusted publishers.
+    pub async fn list_publishers(&self, client_id: &str) -> Result<Vec<PublisherDetail>, Error> {
+        let path = client_path(client_id, "/trusted-publishers");
+        let (status, body) = self.call(Method::GET, &path, None::<&()>).await?;
+        decode(status, &body)
+    }
+
+    /// Add a trusted publisher to a client. One with this issuer and these claims is `409`.
+    pub async fn create_publisher(
+        &self,
+        client_id: &str,
+        request: &CreatePublisherRequest,
+    ) -> Result<(), Error> {
+        let path = client_path(client_id, "/trusted-publishers");
+        self.call(Method::POST, &path, Some(request)).await?;
+        Ok(())
+    }
+
+    /// Replace a trusted publisher of a client. What the request leaves out is cleared.
+    pub async fn put_publisher(
+        &self,
+        client_id: &str,
+        publisher: PublisherId,
+        request: &PutPublisher,
+    ) -> Result<(), Error> {
+        let path = client_path(client_id, &format!("/trusted-publishers/{publisher}"));
+        self.call(Method::PUT, &path, Some(request)).await?;
+        Ok(())
+    }
+
+    /// `GET` something which may not be there, which is a `404`.
+    async fn get_or_none<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, Error> {
+        match self.call(Method::GET, path, None::<&()>).await {
+            Ok((status, body)) => decode(status, &body).map(Some),
+            Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Send `body` as JSON, and return the status and body of a successful answer.
     async fn send(
         &self,
@@ -303,13 +455,50 @@ where
         token: Option<&Secret>,
         body: &impl Serialize,
     ) -> Result<(StatusCode, Vec<u8>), Error> {
-        let base = self.base.to_string();
         let body = serde_json::to_vec(body).map_err(|error| Error::Request(error.into()))?;
+        self.exchange(method, path, token, Some(body)).await
+    }
+
+    /// Send a request as the registrar or administrator this client is, with the body if there
+    /// is one, and return the status and body of a successful answer.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl Serialize>,
+    ) -> Result<(StatusCode, Vec<u8>), Error> {
+        let write = method != Method::GET;
+        let body = body
+            .map(|body| serde_json::to_vec(body).map_err(|error| Error::Request(error.into())))
+            .transpose()?;
+        let token = self.token.token()?;
+        let path = if write && self.dry_run {
+            format!("{path}?dry_run=true")
+        } else {
+            path.to_owned()
+        };
+        self.exchange(method, &path, Some(&token), body).await
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&Secret>,
+        body: Option<Vec<u8>>,
+    ) -> Result<(StatusCode, Vec<u8>), Error> {
+        let base = self.base.to_string();
+        let body = body.unwrap_or_default();
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", base.trim_end_matches('/')))
             .header(ACCEPT, HeaderValue::from_static("application/json"))
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        if let Some(namespace) = &self.namespace {
+            let value =
+                HeaderValue::from_str(namespace).map_err(|error| Error::Request(error.into()))?;
+            request = request.header("bastion-namespace", value);
+        }
         if let Some(token) = token {
             let value = token
                 .bearer()
