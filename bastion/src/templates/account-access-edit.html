@@ -53,6 +53,7 @@
                         {% endif %}
                     </div>
 
+                    {% if schema.kinds %}
                     <div class="mb-4">
                         <label class="form-label">Grants</label>
                         <div class="form-text mb-2">
@@ -69,6 +70,7 @@
                                 hx-target="#grants"
                                 hx-swap="beforeend">+ Add grant</button>
                     </div>
+                    {% endif %}
                     {% else %}
                     <div class="mb-4 text-muted small">
                         This client has no grants schema, so its accounts cannot have grants or the
