@@ -38,6 +38,7 @@ use crate::listen;
 use crate::mail::MailManager;
 use crate::oauth::api::publishing::PublishingState;
 use crate::oauth::gate::RegistrationPolicy;
+use crate::oauth::publishers::PublisherRegistry;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
     create_oauth_web_router,
@@ -74,6 +75,7 @@ pub struct AppStateInner {
     pub templates: Arc<Render>,
     pub access: AccessState,
     pub publishing: PublishingState,
+    pub publishers: PublisherRegistry,
 }
 
 impl FromRef<AppState> for AccessState {
@@ -137,7 +139,13 @@ impl AppState {
             api_tokens: config.api_tokens.clone(),
             cookie_key: cookie_key.clone(),
         });
-        let publishing = PublishingState::new(db.clone(), clients.clone(), config.trusted.clone());
+        let publishers = PublisherRegistry::new(db.clone());
+        let publishing = PublishingState::new(
+            db.clone(),
+            clients.clone(),
+            publishers.clone(),
+            config.trusted.clone(),
+        );
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -161,6 +169,7 @@ impl AppState {
                 templates,
                 access,
                 publishing,
+                publishers,
             }),
         })
     }

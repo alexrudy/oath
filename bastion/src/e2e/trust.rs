@@ -534,6 +534,60 @@ async fn publishers_are_administered_through_the_client_pages() {
     assert_eq!(publisher.claims["repository"], "me/other");
     assert_eq!(publisher.id.to_string(), path.rsplit('/').next().unwrap());
 
+    // Neither form makes a second publisher with the issuer and claims of the first.
+    let same = |claim: &str| {
+        publisher_form(
+            &issuer_name,
+            &[("repository", claim)],
+            &["publish"],
+            "5m",
+            &app.csrf(),
+        )
+    };
+    let duplicate = app
+        .server
+        .post("/clients/pkg/publishers/new")
+        .content_type("application/x-www-form-urlencoded")
+        .text(same("me/other"))
+        .await;
+    assert_eq!(duplicate.status_code(), StatusCode::CONFLICT);
+    assert!(duplicate.text().contains("already has a publisher"));
+    assert_eq!(app.publishers("pkg").await.len(), 1);
+
+    let second = app
+        .server
+        .post("/clients/pkg/publishers/new")
+        .content_type("application/x-www-form-urlencoded")
+        .text(same("me/second"))
+        .await;
+    assert!(second.status_code().is_redirection());
+    let other = app
+        .publishers("pkg")
+        .await
+        .into_iter()
+        .find(|other| other.id.to_string() != publisher.id.to_string())
+        .expect("a second publisher");
+    let clash = app
+        .server
+        .post(&format!("/clients/pkg/publishers/{}", other.id))
+        .content_type("application/x-www-form-urlencoded")
+        .text(same("me/other"))
+        .await;
+    assert_eq!(clash.status_code(), StatusCode::CONFLICT);
+    assert!(clash.text().contains("already has a publisher"));
+    assert!(
+        app.publishers("pkg")
+            .await
+            .iter()
+            .any(|p| p.id == other.id && p.claims["repository"] == "me/second")
+    );
+    let removed = app
+        .server
+        .delete(&format!("/clients/pkg/publishers/{}", other.id))
+        .add_header("X-CSRF-Token", app.csrf())
+        .await;
+    assert_eq!(removed.status_code(), StatusCode::OK);
+
     // Another client's id does not reach this publisher.
     app.register_client("other", "other.example.com", "Other", false)
         .await;

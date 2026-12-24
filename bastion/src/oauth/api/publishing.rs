@@ -11,6 +11,7 @@ use crate::auth::state::AccessState;
 use crate::clients::ClientRegistry;
 use crate::config::TrustedPublishingConfig;
 use crate::db::Database;
+use crate::oauth::publishers::PublisherRegistry;
 
 /// What the trusted publishing routes use.
 #[derive(Debug, Clone)]
@@ -18,18 +19,25 @@ pub struct PublishingState {
     pub(super) db: Database,
     /// Looks clients up, and forgets what it cached of one that changed.
     pub(super) clients: ClientRegistry,
+    pub(super) publishers: PublisherRegistry,
     pub(super) trusted: Arc<TrustedPublishingConfig>,
     pub(super) audit: AuditLog,
 }
 
 impl PublishingState {
     /// Gather what the routes need.
-    pub fn new(db: Database, clients: ClientRegistry, trusted: TrustedPublishingConfig) -> Self {
+    pub fn new(
+        db: Database,
+        clients: ClientRegistry,
+        publishers: PublisherRegistry,
+        trusted: TrustedPublishingConfig,
+    ) -> Self {
         Self {
             audit: AuditLog::new(db.clone()),
             trusted: Arc::new(trusted),
             db,
             clients,
+            publishers,
         }
     }
 }

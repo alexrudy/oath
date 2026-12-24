@@ -12,6 +12,7 @@ pub mod guesses;
 pub mod handlers;
 pub mod jwks;
 pub mod metadata;
+pub mod publishers;
 pub mod register;
 pub mod registrar_web;
 pub mod resource;

@@ -66,6 +66,23 @@ impl TrustedPublisher {
             && self.claims == other.claims
     }
 
+    /// The publisher in `stored` which keeps this one from being stored: another which is
+    /// [the same](Self::is_same_publisher). `stored` is what its client has now.
+    ///
+    /// A change which leaves the issuer and claims as they are is never kept out, so that the
+    /// settings of a publisher which already has a double can still be changed.
+    pub fn conflict_in(&self, stored: Vec<Self>) -> Option<Self> {
+        let identity_unchanged = stored
+            .iter()
+            .any(|existing| existing.id == self.id && existing.is_same_publisher(self));
+        if identity_unchanged {
+            return None;
+        }
+        stored
+            .into_iter()
+            .find(|existing| existing.id != self.id && existing.is_same_publisher(self))
+    }
+
     /// What puts the publisher over `ceiling`, in words for a person, or `None` if it is within.
     pub fn over_ceiling(&self, ceiling: &bastion_api::PublisherCeiling) -> Option<String> {
         ceiling.violation(

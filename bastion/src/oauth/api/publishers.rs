@@ -12,7 +12,6 @@ use bastion_api::{
     TrustedTokenInfo,
 };
 use http::StatusCode;
-use jiff::Timestamp;
 use oath_grants::{Detail, Grants};
 use oath_types::token::OAuthErrorResponse;
 
@@ -27,7 +26,7 @@ use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::Operation;
-use crate::models::{AuditAction, PublisherId, TrustedPublisher, TrustedToken};
+use crate::models::{PublisherId, TrustedPublisher, TrustedToken};
 use crate::oauth::trust::PublisherValues;
 
 impl From<TrustedPublisher> for PublisherDetail {
@@ -194,13 +193,7 @@ pub async fn create_publisher(
     if let Err(response) = grants_unchanged_for_manager(&admin, &[], &request.grants) {
         return Ok(response);
     }
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = values;
-    if let Err(response) = within_ceiling(&admin, &scopes) {
+    if let Err(response) = within_ceiling(&admin, &values.scopes) {
         admin
             .rejected(
                 &state.audit,
@@ -225,27 +218,12 @@ pub async fn create_publisher(
     }
     check_grants(&state.db, &client_id, &request.grants).await?;
 
-    let publisher = TrustedPublisher {
-        id: PublisherId::generate(),
-        client_id,
-        issuer,
-        claims,
-        scopes,
-        grants: request.grants,
-        lifetime,
-        created_at: Timestamp::now(),
-    };
+    let publisher = values.into_publisher(client_id, request.grants);
     tracing::info!(client_id = %publisher.client_id, publisher = %publisher.id,
         "Registering trusted publisher");
     if admin.dry_run() {
         // The same check, which is not followed by a write.
-        let same = state
-            .db
-            .trusted_publishers()
-            .for_client(&publisher.client_id)
-            .await?
-            .into_iter()
-            .find(|existing| existing.is_same_publisher(&publisher));
+        let same = state.publishers.find_conflict(&publisher).await?;
         return Ok(answered(
             &admin,
             match same {
@@ -262,22 +240,12 @@ pub async fn create_publisher(
         ));
     }
     if let Some(existing) = state
-        .db
-        .trusted_publishers()
-        .create_unless_same(&publisher)
+        .publishers
+        .register(admin.caller(), &publisher)
         .await?
     {
         return Ok(publisher_exists(&existing));
     }
-    state
-        .audit
-        .record(
-            admin.caller(),
-            AuditAction::PublisherRegister,
-            format!("client {}", publisher.client_id),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
 
     Ok((
         StatusCode::CREATED,
@@ -316,13 +284,9 @@ pub async fn get_publisher(
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
-    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+    let Some(publisher) = state.publishers.find(&client_id, publisher_id).await? else {
         return Ok(publisher_not_found());
     };
-
-    if publisher.client_id != client_id {
-        return Ok(publisher_not_found());
-    }
 
     let detail = publisher_detail(publisher, client.publisher_ceiling.as_ref());
     Ok((StatusCode::OK, Json(detail)).into_response())
@@ -342,6 +306,7 @@ pub async fn get_publisher(
         (status = 200, description = "The publisher as changed", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
         (status = 404, description = "The client has no such publisher", body = OAuthErrorResponse),
+        (status = 409, description = "The change would give the publisher the issuer and claims of another. The answer has that one's `publisher_id`", body = OAuthErrorResponse),
         crate::openapi::AccessErrors,
     ),
 )]
@@ -375,13 +340,9 @@ pub async fn put_publisher(
         return Err(Error::invalid_request("id does not match the path"));
     }
 
-    let Some(mut publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+    let Some(publisher) = state.publishers.find(&client_id, publisher_id).await? else {
         return Ok(publisher_not_found());
     };
-
-    if publisher.client_id != client_id {
-        return Ok(publisher_not_found());
-    }
 
     let values = PublisherValues::new(
         &state.trusted,
@@ -402,14 +363,7 @@ pub async fn put_publisher(
     {
         return Ok(response);
     }
-    let PublisherValues {
-        issuer,
-        claims,
-        scopes,
-        lifetime,
-    } = values;
-
-    if let Err(response) = within_ceiling(&admin, &scopes) {
+    if let Err(response) = within_ceiling(&admin, &values.scopes) {
         admin
             .rejected(
                 &state.audit,
@@ -439,23 +393,15 @@ pub async fn put_publisher(
     }
     check_grants(&state.db, &client_id, &request.grants).await?;
 
-    publisher.issuer = issuer;
-    publisher.claims = claims;
-    publisher.scopes = scopes;
-    publisher.grants = request.grants;
-    publisher.lifetime = lifetime;
+    let publisher = values.replacing(publisher, request.grants);
 
-    if !admin.dry_run() {
-        state.db.trusted_publishers().store(&publisher).await?;
-        state
-            .audit
-            .record(
-                admin.caller(),
-                AuditAction::PublisherUpdate,
-                format!("client {client_id}"),
-                Some(format!("issuer {}", publisher.issuer)),
-            )
-            .await;
+    let conflict = if admin.dry_run() {
+        state.publishers.find_conflict(&publisher).await?
+    } else {
+        state.publishers.update(admin.caller(), &publisher).await?
+    };
+    if let Some(existing) = conflict {
+        return Ok(answered(&admin, publisher_exists(&existing)));
     }
 
     Ok(answered(
@@ -501,25 +447,12 @@ pub async fn delete_publisher(
     if let Err(response) = admin.writable(&client) {
         return Ok(response);
     }
-    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
+    let Some(publisher) = state.publishers.find(&client_id, publisher_id).await? else {
         return Ok(publisher_not_found());
     };
 
-    if publisher.client_id != client_id {
-        return Ok(publisher_not_found());
-    }
-
     if !admin.dry_run() {
-        state.db.trusted_publishers().delete(publisher_id).await?;
-        state
-            .audit
-            .record(
-                admin.caller(),
-                AuditAction::PublisherDelete,
-                format!("client {client_id}"),
-                Some(format!("issuer {}", publisher.issuer)),
-            )
-            .await;
+        state.publishers.delete(admin.caller(), &publisher).await?;
     }
 
     Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()))
@@ -565,11 +498,12 @@ pub async fn publisher_activity(
     if let Err(response) = visible_client(&state.clients, &access, &client_id).await? {
         return Ok(publisher_or_client_missing(response));
     }
-    let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
-        return Ok(publisher_not_found());
-    };
-
-    if publisher.client_id != client_id {
+    if state
+        .publishers
+        .find(&client_id, publisher_id)
+        .await?
+        .is_none()
+    {
         return Ok(publisher_not_found());
     }
 

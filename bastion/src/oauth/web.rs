@@ -11,7 +11,6 @@ use axum::extract::{OriginalUri, Path, Query, RawForm, State};
 use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
 use http::StatusCode;
-use jiff::Timestamp;
 use oath_grants::{Detail, Grant, Schema};
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
@@ -769,13 +768,12 @@ async fn publisher_of_client(
     let Ok(id) = publisher_id.parse::<PublisherId>() else {
         return Ok(None);
     };
-    Ok(state
-        .db
-        .trusted_publishers()
-        .get(id)
-        .await?
-        .filter(|publisher| publisher.client_id == client_id))
+    state.publishers.find(client_id, id).await
 }
+
+/// What a form is refused with when its issuer and claims are another publisher's.
+const DUPLICATE_PUBLISHER: &str =
+    "This client already has a publisher with this issuer and these claims.";
 
 /// Page for registering a trusted publisher for a client
 pub async fn register_publisher(
@@ -831,54 +829,37 @@ pub async fn register_publisher_form(
     let parsed = form
         .process(&state)
         .and_then(|values| Ok((values, parse_grants(schema.as_ref(), &form.grants, &[])?)));
-    let (
-        PublisherValues {
-            issuer,
-            claims,
-            scopes,
-            lifetime,
-        },
-        grants,
-    ) = match parsed {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            let html = state.templates.view(&RegisterPublisherView {
-                client: &client,
-                fields: form.fields(),
-                issuers: enabled_issuers(&state),
-                schema,
-                error: Some(message.into()),
-                csrf: csrf.generate(),
-                user: &user,
-                page: "client",
-            })?;
-            return Ok((StatusCode::BAD_REQUEST, html).into_response());
+    let (status, message) = match parsed {
+        Ok((values, grants)) => {
+            let publisher = values.into_publisher(client.client_id.clone(), grants);
+            tracing::info!(account_id = %user.id(), client_id = %client.client_id,
+                publisher = %publisher.id, "Registering trusted publisher");
+            match state
+                .publishers
+                .register(&user.caller(), &publisher)
+                .await?
+            {
+                None => {
+                    let page = format!("/clients/{}/?saved=1", client.client_id);
+                    return Ok(Redirect::to(&page).into_response());
+                }
+                Some(_) => (StatusCode::CONFLICT, DUPLICATE_PUBLISHER.to_owned()),
+            }
         }
+        Err(message) => (StatusCode::BAD_REQUEST, message),
     };
+    let html = state.templates.view(&RegisterPublisherView {
+        client: &client,
+        fields: form.fields(),
+        issuers: enabled_issuers(&state),
+        schema,
+        error: Some(message.into()),
+        csrf: csrf.generate(),
+        user: &user,
+        page: "client",
+    })?;
 
-    let publisher = TrustedPublisher {
-        id: PublisherId::generate(),
-        issuer,
-        client_id: client.client_id.clone(),
-        claims,
-        scopes,
-        grants,
-        lifetime,
-        created_at: Timestamp::now(),
-    };
-    tracing::info!(account_id = %user.id(), client_id = %client.client_id,
-        publisher = %publisher.id, "Registering trusted publisher");
-    state.db.trusted_publishers().store(&publisher).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherRegister,
-            format!("client {}", client.client_id),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
-
-    Ok(Redirect::to(&format!("/clients/{}/?saved=1", client.client_id)).into_response())
+    Ok((status, html).into_response())
 }
 
 /// Page for editing a trusted publisher
@@ -942,53 +923,34 @@ pub async fn edit_publisher_form(
             parse_grants(schema.as_ref(), &form.grants, &publisher.grants)?,
         ))
     });
-    let (
-        PublisherValues {
-            issuer,
-            claims,
-            scopes,
-            lifetime,
-        },
-        grants,
-    ) = match parsed {
-        Ok(parsed) => parsed,
-        Err(message) => {
-            let html = state.templates.view(&EditPublisherView {
-                client: &client,
-                fields: form.fields(),
-                publisher: &publisher,
-                issuers: enabled_issuers(&state),
-                schema,
-                error: Some(message.into()),
-                user: &user,
-                csrf: csrf.generate(),
-                page: "client",
-            })?;
-            return Ok((StatusCode::BAD_REQUEST, html).into_response());
+    let (status, message) = match parsed {
+        Ok((values, grants)) => {
+            let updated = values.replacing(publisher.clone(), grants);
+            tracing::info!(account_id = %user.id(), client_id = %client_id,
+                publisher = %updated.id, "Updating trusted publisher");
+            match state.publishers.update(&user.caller(), &updated).await? {
+                None => {
+                    let page = format!("/clients/{client_id}/?saved=1");
+                    return Ok(Redirect::to(&page).into_response());
+                }
+                Some(_) => (StatusCode::CONFLICT, DUPLICATE_PUBLISHER.to_owned()),
+            }
         }
+        Err(message) => (StatusCode::BAD_REQUEST, message),
     };
+    let html = state.templates.view(&EditPublisherView {
+        client: &client,
+        fields: form.fields(),
+        publisher: &publisher,
+        issuers: enabled_issuers(&state),
+        schema,
+        error: Some(message.into()),
+        user: &user,
+        csrf: csrf.generate(),
+        page: "client",
+    })?;
 
-    let updated = TrustedPublisher {
-        issuer,
-        claims,
-        scopes,
-        grants,
-        lifetime,
-        ..publisher
-    };
-    tracing::info!(account_id = %user.id(), client_id = %client_id,
-        publisher = %updated.id, "Updating trusted publisher");
-    state.db.trusted_publishers().store(&updated).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherUpdate,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", updated.issuer)),
-        )
-        .await;
-
-    Ok(Redirect::to(&format!("/clients/{client_id}/?saved=1")).into_response())
+    Ok((status, html).into_response())
 }
 
 /// The most exchanges the activity page lists.
@@ -1039,15 +1001,7 @@ pub async fn hx_delete_publisher(
 
     tracing::info!(account_id = %user.id(), client_id = %client_id,
         publisher = %publisher.id, "Deleting trusted publisher");
-    state.db.trusted_publishers().delete(publisher.id).await?;
-    state
-        .audit(
-            &user.caller(),
-            AuditAction::PublisherDelete,
-            format!("client {client_id}"),
-            Some(format!("issuer {}", publisher.issuer)),
-        )
-        .await;
+    state.publishers.delete(&user.caller(), &publisher).await?;
 
     // Return OK to indicate success and that htmx should delete the row
     Ok(StatusCode::OK)

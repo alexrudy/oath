@@ -478,3 +478,42 @@ async fn deleting_a_publisher_removes_it_alone() {
     let again = fx.script(Method::DELETE, TARGET_PATH).await.await;
     assert_error(&again, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_change_may_not_make_a_publisher_the_same_as_another() {
+    let fx = target_fixture().await;
+    let body = |repository: &str| {
+        json!({
+            "claims": [{ "key": "repository", "value": repository }],
+            "scope": "publish",
+            "lifetime": 600,
+        })
+    };
+    let created = fx
+        .script(Method::POST, "/api/clients/app/trusted-publishers")
+        .await
+        .json(&json!({
+            "issuer": "github",
+            "claims": [{ "key": "repository", "value": "me/other" }],
+            "scope": "publish",
+            "lifetime": 600,
+        }))
+        .await;
+    assert_eq!(created.status_code(), StatusCode::CREATED);
+    let other = created.json::<Value>()["id"].clone();
+    let before = format!("{:?}", fx.target().await);
+
+    for path in [
+        TARGET_PATH.to_owned(),
+        format!("{TARGET_PATH}?dry_run=true"),
+    ] {
+        let refused = fx
+            .script(Method::PUT, &path)
+            .await
+            .json(&body("me/other"))
+            .await;
+        assert_eq!(refused.status_code(), StatusCode::CONFLICT, "{path}");
+        assert_eq!(refused.json::<Value>()["publisher_id"], other, "{path}");
+    }
+    assert_eq!(format!("{:?}", fx.target().await), before);
+}
