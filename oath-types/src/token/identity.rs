@@ -152,14 +152,14 @@ pub struct IdentityClaims {
     pub email_verified: Option<bool>,
 
     /// User's display name.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 
     /// Provider's notion of a shorter username (e.g., GitHub login).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_username: Option<String>,
 
     /// URL to a profile picture.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
 }

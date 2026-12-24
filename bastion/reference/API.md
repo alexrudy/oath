@@ -235,7 +235,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 |---|---|---|---|
 | `POST /api/oauth/revoke` | Exists | Client (public clients allowed) | RFC 7009. Body: `token`, optional `token_type_hint`. Revoking a refresh token also revokes the access tokens of its grant. Answers `200` |
 | `POST /api/oauth/introspect` | Exists | Client (confidential only) | RFC 7662. Body: `token`. Returns `active` and claims |
-| `GET`, `POST /api/oauth/userinfo` | Exists | Bearer: user, scope `openid` | `sub`, and `email` and `email_verified` when `email` was granted. Also accepts `access_token` in a form body |
+| `GET`, `POST /api/oauth/userinfo` | Exists | Bearer: user, scope `openid` | `sub`, and `email` and `email_verified` when `email` was granted, and `name` when `profile` was granted and a display name is set. Also accepts `access_token` in a form body |
 
 ### Trusted publishing (machine to machine)
 

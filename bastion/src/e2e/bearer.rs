@@ -733,6 +733,36 @@ async fn userinfo_describes_the_user_a_token_is_for() {
         .authorization_bearer(without_email.revealed())
         .await;
     assert_eq!(response.json::<Value>(), json!({ "sub": account.id }));
+
+    // `profile` adds nothing until there is a display name.
+    let with_profile = fx.access_token(account.id, Some("openid profile")).await;
+    let userinfo = || async {
+        fx.server
+            .get("/api/oauth/userinfo")
+            .authorization_bearer(with_profile.revealed())
+            .await
+            .json::<Value>()
+    };
+    assert_eq!(userinfo().await, json!({ "sub": account.id }));
+
+    fx.app
+        .state
+        .account_manager
+        .set_display_name(&fx.app.state.db, account.id, "Alice")
+        .await
+        .unwrap();
+    assert_eq!(
+        userinfo().await,
+        json!({ "sub": account.id, "name": "Alice" })
+    );
+
+    // The name is only for a token with `profile`.
+    let response = fx
+        .server
+        .get("/api/oauth/userinfo")
+        .authorization_bearer(without_email.revealed())
+        .await;
+    assert_eq!(response.json::<Value>(), json!({ "sub": account.id }));
 }
 
 #[tokio::test]

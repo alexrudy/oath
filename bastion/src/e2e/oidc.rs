@@ -52,6 +52,7 @@ async fn discovery_document_is_served() {
         .expect("scopes_supported should be an array");
     assert!(scopes.iter().any(|s| s.as_str() == Some("openid")));
     assert!(scopes.iter().any(|s| s.as_str() == Some("email")));
+    assert!(scopes.iter().any(|s| s.as_str() == Some("profile")));
 }
 
 #[tokio::test]
@@ -84,6 +85,11 @@ async fn authorization_code_flow_with_confidential_client() {
     let account = app
         .seed_account("dave@example.com", "pw-12345678", false)
         .await;
+    app.state
+        .account_manager
+        .set_display_name(&app.state.db, account.id, "Dave")
+        .await
+        .unwrap();
     let secret = app
         .register_client("web-app", "app.example.com", "Web App", true)
         .await
@@ -99,7 +105,7 @@ async fn authorization_code_flow_with_confidential_client() {
             ("response_type", "code"),
             ("client_id", "web-app"),
             ("redirect_uri", "https://app.example.com/callback"),
-            ("scope", "openid email"),
+            ("scope", "openid email profile"),
             ("state", "state-xyz"),
             ("nonce", "nonce-abc"),
         ],
@@ -152,6 +158,7 @@ async fn authorization_code_flow_with_confidential_client() {
     assert_eq!(claims["nonce"], "nonce-abc");
     assert_eq!(claims["email"], "dave@example.com");
     assert_eq!(claims["email_verified"], true);
+    assert_eq!(claims["name"], "Dave");
 
     // UserInfo returns the subject and email for the access token.
     let userinfo = app
@@ -163,6 +170,7 @@ async fn authorization_code_flow_with_confidential_client() {
     let info: Value = userinfo.json();
     assert_eq!(info["sub"], account.id.to_string());
     assert_eq!(info["email"], "dave@example.com");
+    assert_eq!(info["name"], "Dave");
 }
 
 #[tokio::test]

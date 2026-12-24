@@ -223,25 +223,8 @@ impl TokenManager {
     }
 
     /// Generate a signed OpenID Connect ID token.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
-    pub fn generate_id_token(
-        &self,
-        sub: String,
-        client_id: String,
-        nonce: Option<String>,
-        auth_time: Option<i64>,
-        email: Option<String>,
-        email_verified: Option<bool>,
-    ) -> Result<String> {
-        let claims = IdentityClaims {
-            sub,
-            aud: client_id.into(),
-            auth_time,
-            nonce,
-            email,
-            email_verified,
-            ..Default::default()
-        };
+    #[tracing::instrument(skip_all, fields(client_id = ?claims.aud))]
+    pub fn generate_id_token(&self, claims: IdentityClaims) -> Result<String> {
         self.sign_token(TokenKind::IdToken, claims)
     }
 
@@ -495,14 +478,14 @@ mod tests {
         let manager = TokenManager::new(&config, &database).await.unwrap();
 
         let id_token = manager
-            .generate_id_token(
-                "11111111-1111-1111-1111-111111111111".to_string(),
-                "my-app".to_string(),
-                Some("nonce-xyz".to_string()),
-                None,
-                Some("test@example.com".to_string()),
-                Some(true),
-            )
+            .generate_id_token(IdentityClaims {
+                sub: "11111111-1111-1111-1111-111111111111".to_string(),
+                aud: "my-app".to_string().into(),
+                nonce: Some("nonce-xyz".to_string()),
+                email: Some("test@example.com".to_string()),
+                email_verified: Some(true),
+                ..Default::default()
+            })
             .unwrap();
 
         // Decode the JWT payload (middle segment) without verifying the signature
@@ -520,6 +503,7 @@ mod tests {
         assert_eq!(claims["email_verified"], true);
         // auth_time was omitted, so it must not be serialized
         assert!(claims.get("auth_time").is_none());
+        assert!(claims.get("name").is_none());
     }
 
     #[tokio::test]

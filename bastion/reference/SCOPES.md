@@ -36,6 +36,7 @@ Exist today. Advertised in `scopes_supported`.
 |---|---|
 | `openid` | The client is doing OpenID Connect. The ID token is issued, and `GET /api/oauth/userinfo` answers |
 | `email` | The ID token and userinfo also carry `email` and `email_verified` |
+| `profile` | The ID token and userinfo also carry `name`, the account's display name, if it has one |
 
 ## Self-service scope
 
@@ -129,6 +130,7 @@ publisher's configured scopes.
 |---|---|---|---|---|
 | `openid` | Protocol | Exists | Yes | Yes |
 | `email` | Protocol | Exists | Yes | Yes |
+| `profile` | Protocol | Exists | Yes | Yes |
 | `bastion:account` | Self-service | Proposed | Yes | Yes |
 | `bastion:client:publishers` | Self-service | Proposed | Yes | No |
 | `bastion:admin:clients` | Administrative | Proposed | **No** | No |

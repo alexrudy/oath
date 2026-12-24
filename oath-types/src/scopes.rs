@@ -53,6 +53,17 @@ impl Scope {
     /// "email" is a valid scope token.
     pub const EMAIL: Self = Self::from_static("email");
 
+    /// `profile`: the ID token and `userinfo` also carry the user's display name, as
+    /// `name`, when the user has set one.
+    ///
+    /// Only meaningful with [`Scope::OPENID`]. A display name is free text and not
+    /// unique, so clients must key on `sub`, not the name.
+    ///
+    /// # Safety
+    ///
+    /// "profile" is a valid scope token.
+    pub const PROFILE: Self = Self::from_static("profile");
+
     /// What the scope lets a client do, as the consent page tells the user.
     pub fn description(&self) -> Option<&'static str> {
         if self == &Scope::OPENID {
@@ -60,6 +71,9 @@ impl Scope {
         }
         if self == &Scope::EMAIL {
             return Some("Access your email address");
+        }
+        if self == &Scope::PROFILE {
+            return Some("See your display name");
         }
         None
     }

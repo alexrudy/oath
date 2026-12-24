@@ -12,7 +12,7 @@ use oath_types::ProviderMetadata;
 use oath_types::Scope;
 
 /// The set of scopes interpreted by Bastion.
-pub const SUPPORTED: [Scope; 2] = [Scope::OPENID, Scope::EMAIL];
+pub const SUPPORTED: [Scope; 3] = [Scope::OPENID, Scope::EMAIL, Scope::PROFILE];
 
 // ============================================================================
 // OpenID Connect Discovery
@@ -69,6 +69,7 @@ fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata
             "nonce".to_string(),
             "email".to_string(),
             "email_verified".to_string(),
+            "name".to_string(),
         ],
         authorization_response_iss_parameter_supported: false,
         issuer,
