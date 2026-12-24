@@ -703,7 +703,7 @@ impl IntoResponse for LogoutUser {
 pub struct CookieKey<'a> {
     // An OCTET STRING, not an INTEGER: integers drop leading zero bytes, which
     // would make about one key in 256 unreadable.
-    data: OctetStringRef<'a>,
+    data: &'a OctetStringRef,
 }
 
 const PEM_LABEL: &str = "COOKIE JAR KEY";
