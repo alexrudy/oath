@@ -580,6 +580,82 @@ impl OAuth2Manager {
         }
     }
 
+    /// Give a public client a service secret, replacing any it has. The plaintext is returned
+    /// so it can be shown once. `None` for a client which is not there.
+    ///
+    /// Refused for a confidential client, which has a secret already, and for one which
+    /// registered itself, since anyone may have done that.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
+    pub async fn set_service_secret(
+        &self,
+        db: &Database,
+        client_id: &str,
+    ) -> Result<Option<Password>> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(None);
+        };
+        check_service_secret_allowed(&client)?;
+        let secret = Password::generate();
+        db.clients()
+            .update_service_secret(client_id, Some(secret.hash()?))
+            .await?;
+        // The old secret must stop working now, not when its cache entry ages out.
+        self.clients.invalidate(client_id).await;
+        Ok(Some(secret))
+    }
+
+    /// Take away a client's service secret. Returns whether it had one.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id))]
+    pub async fn remove_service_secret(&self, db: &Database, client_id: &str) -> Result<bool> {
+        let Some(client) = db.clients().get(client_id).await? else {
+            return Ok(false);
+        };
+        if client.service_secret.is_none() {
+            return Ok(false);
+        }
+        db.clients().update_service_secret(client_id, None).await?;
+        self.clients.invalidate(client_id).await;
+        Ok(true)
+    }
+
+    /// Authenticate a client's own service: a confidential client by its secret, and a
+    /// public one by its service secret.
+    ///
+    /// For questions a service asks about its own accounts. It is not client authentication
+    /// in the OAuth sense: the token, revocation and introspection endpoints use
+    /// [`authenticate_client`](Self::authenticate_client), which a service secret never
+    /// satisfies.
+    pub async fn authenticate_service(
+        &self,
+        db: &Database,
+        credentials: &ClientCredentials,
+    ) -> Result<AuthenticatedClient> {
+        // A client that does not exist is refused like one with the wrong secret.
+        let client =
+            self.get_client(db, &credentials.client_id)
+                .await
+                .map_err(|error| match error {
+                    Error::OAuth(ref oauth) if *oauth.kind() == OAuthErrorCode::InvalidClient => {
+                        Error::unauthorized()
+                    }
+                    other => other,
+                })?;
+
+        if !credentials
+            .client_secret
+            .as_ref()
+            .map(secret::Secret::revealed)
+            .is_some_and(|secret| client.verify_service(secret))
+        {
+            tracing::debug!(client_id=%credentials.client_id, "Service failed to authenticate");
+            return Err(Error::unauthorized());
+        }
+
+        Ok(AuthenticatedClient {
+            client_id: credentials.client_id.clone(),
+        })
+    }
+
     /// Register a client. When `confidential` is set, a random secret is generated,
     /// hashed, and stored; the plaintext secret is returned so it can be shown once.
     #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential))]
@@ -672,8 +748,8 @@ impl OAuth2Manager {
         Ok(secret)
     }
 
-    /// Enable a client which was disabled. A confidential client's secret is replaced first,
-    /// unless `keep_secret`, since whoever held the registrar's credential may have read it:
+    /// Enable a client which was disabled. A confidential client's secret, or a public one's
+    /// service secret, is replaced first, unless `keep_secret`, since whoever held the registrar's credential may have read it:
     /// the new secret is returned. Returns `None` for a client that is not there.
     #[tracing::instrument(skip_all, fields(client_id = %client_id, keep_secret))]
     pub async fn enable_client(
@@ -685,8 +761,12 @@ impl OAuth2Manager {
         let Some(client) = db.clients().get(client_id).await? else {
             return Ok(None);
         };
-        let secret = if client.is_confidential() && !keep_secret {
+        let secret = if keep_secret {
+            None
+        } else if client.is_confidential() {
             self.rotate_secret(db, client_id).await?
+        } else if client.service_secret.is_some() {
+            self.set_service_secret(db, client_id).await?
         } else {
             None
         };
@@ -1232,6 +1312,21 @@ fn check_service_scopes(service_scopes: &ScopeSet, confidential: bool) -> Result
     if !service_scopes.is_empty() && !confidential {
         return Err(Error::invalid_request(
             "service_scopes need a confidential client: a public client has no secret to prove who it is",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a service secret for a client which may not have one.
+pub(crate) fn check_service_secret_allowed(client: &OAuthClient) -> Result<()> {
+    if client.is_confidential() {
+        return Err(Error::invalid_request(
+            "a confidential client's own secret already does what a service secret would",
+        ));
+    }
+    if client.is_dynamic() {
+        return Err(Error::invalid_request(
+            "a client which registered itself cannot have a service secret",
         ));
     }
     Ok(())

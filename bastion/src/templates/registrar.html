@@ -111,7 +111,7 @@
                                     <form method="post" action="/clients/{{ client.client_id }}/enable" class="d-inline-flex gap-2 align-items-center" onsubmit="return confirm('Enable this client?')">
                                         <input type="hidden" name="csrf" value="{{ csrf }}">
                                         <input type="hidden" name="back" value="/registrars/{{ registrar.id }}">
-                                        {% if client.confidential %}
+                                        {% if client.has_secret %}
                                         <span class="form-check mb-0"><input class="form-check-input" type="checkbox" name="keep_secret" id="keep-{{ loop.index }}"><label class="form-check-label small" for="keep-{{ loop.index }}">keep secret</label></span>
                                         {% endif %}
                                         <button type="submit" class="btn btn-sm btn-outline-success">Enable</button>
@@ -126,7 +126,7 @@
                     </table>
                 </div>
                 <p class="text-muted small mt-3 mb-0">
-                    Enabling a confidential client replaces its secret, which whoever held the credential may have read.
+                    Enabling a client replaces its secret or service secret, which whoever held the credential may have read.
                     Tick &ldquo;keep secret&rdquo; only after reading what the registrar changed in the <a href="/audit">audit log</a>.
                 </p>
             </div>

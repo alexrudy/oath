@@ -30,7 +30,7 @@ pub use self::accounts::{
 pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
 pub use self::clients::{
     ClientDetails, ClientInfo, PatchClientRequest, PutClientRequest, RegisterClientRequest,
-    RegisterClientResponse,
+    RegisterClientResponse, ServiceSecretResponse,
 };
 pub use self::declaration::{ClientDeclaration, Declaration, PublisherDeclaration};
 pub use self::ids::{AccountId, PublisherId, TokenId};

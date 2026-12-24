@@ -203,6 +203,17 @@ pub struct OAuthClient {
     #[serde(default)]
     pub secret_set_at: Option<Timestamp>,
 
+    /// A hashed secret with which a public client's own service authenticates to ask about
+    /// its accounts. It plays no part in OAuth: the client stays public, and no token
+    /// endpoint asks for it or is changed by it. `None` for a confidential client, whose
+    /// `client_secret` does this.
+    #[serde(default)]
+    pub service_secret: Option<PasswordHash>,
+
+    /// When the service secret was last made or rotated.
+    #[serde(default)]
+    pub service_secret_set_at: Option<Timestamp>,
+
     /// What the people who manage the client may configure for its trusted publishers. `None`
     /// if they may do nothing: self-service is off until someone sets one.
     #[serde(default)]
@@ -280,6 +291,8 @@ impl OAuthClient {
             namespace: String::new(),
             registrar: None,
             secret_set_at: None,
+            service_secret: None,
+            service_secret_set_at: None,
             disabled_at: None,
             publisher_ceiling: None,
             publisher_ceiling_by_registrar: false,
@@ -356,6 +369,15 @@ impl OAuthClient {
             Some(hash) => hash.verify_str(secret).is_ok(),
             None => false,
         }
+    }
+
+    /// Whether `secret` shows that a request is from the client's own service: a
+    /// confidential client's secret, or a public client's service secret.
+    pub fn verify_service(&self, secret: &str) -> bool {
+        self.client_secret
+            .as_ref()
+            .or(self.service_secret.as_ref())
+            .is_some_and(|hash| hash.verify_str(secret).is_ok())
     }
 }
 

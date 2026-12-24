@@ -36,6 +36,7 @@
                         <span class="form-label d-block">Kinds of client</span>
                         <div class="form-check"><input class="form-check-input" type="checkbox" name="confidential" id="confidential" {% if fields.confidential %}checked{% endif %}><label class="form-check-label" for="confidential">confidential (has a secret)</label></div>
                         <div class="form-check"><input class="form-check-input" type="checkbox" name="public" id="public" {% if fields.public %}checked{% endif %}><label class="form-check-label" for="public">public (uses PKCE)</label></div>
+                        <div class="form-check"><input class="form-check-input" type="checkbox" name="service_secret" id="service-secret" {% if fields.service_secret %}checked{% endif %}><label class="form-check-label" for="service-secret">give public clients a service secret (reads their accounts' grants)</label></div>
                     </div>
 
                     <div class="mb-3">

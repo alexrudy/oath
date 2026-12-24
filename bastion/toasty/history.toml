@@ -89,3 +89,8 @@ snapshot_name = "0016_snapshot.toml"
 id = 8904878077655453093
 name = "0017_publisher_ceiling.sql"
 snapshot_name = "0017_snapshot.toml"
+
+[[migrations]]
+id = 4362708586579780813
+name = "0018_service_secret.sql"
+snapshot_name = "0018_snapshot.toml"

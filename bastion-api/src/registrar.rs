@@ -34,6 +34,10 @@ pub struct CeilingInfo {
     /// Whether it may make public clients.
     #[serde(default)]
     pub public: bool,
+
+    /// Whether it may give a public client a service secret.
+    #[serde(default)]
+    pub service_secret: bool,
 }
 
 /// A registrar, as it sees itself.

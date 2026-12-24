@@ -171,6 +171,7 @@ impl NewRegistrarForm {
                 }
                 "confidential" => fields.confidential = checked,
                 "public" => fields.public = checked,
+                "service_secret" => fields.service_secret = checked,
                 "expires_in_days" => fields.expires_in_days = value,
                 "credential_days" => fields.credential_days = value,
                 "csrf" => csrf = value,
@@ -226,6 +227,7 @@ impl NewRegistrarForm {
             redirect_hosts: fields.redirect_hosts.clone(),
             confidential: fields.confidential,
             public: fields.public,
+            service_secret: fields.service_secret,
         })
     }
 
@@ -345,6 +347,7 @@ pub async fn registrar_page(
             disabled: client.disabled_at.is_some(),
             disabled_reason: client.disabled_reason.clone(),
             confidential: client.is_confidential(),
+            has_secret: client.is_confidential() || client.service_secret.is_some(),
             name: client.name,
             client_id: client.client_id,
         });
@@ -397,7 +400,11 @@ pub async fn registrar_page(
         ceiling_capabilities: list(&ceiling.capabilities),
         ceiling_resources: ceiling.resources.join(" "),
         ceiling_redirect_hosts: ceiling.redirect_hosts.join(" "),
-        ceiling_kinds: kinds.to_owned(),
+        ceiling_kinds: if ceiling.service_secret {
+            format!("{kinds}, with service secrets")
+        } else {
+            kinds.to_owned()
+        },
         credentials,
         clients,
         csrf: csrf.generate(),
@@ -430,6 +437,7 @@ fn fields_of(registrar: &Registrar) -> RegistrarFields {
         redirect_hosts: ceiling.redirect_hosts.clone(),
         confidential: ceiling.confidential,
         public: ceiling.public,
+        service_secret: ceiling.service_secret,
         expires_in_days: String::new(),
         credential_days: String::new(),
     }
@@ -547,10 +555,11 @@ fn describe(ceiling: &Ceiling) -> String {
             .join(" ")
     };
     format!(
-        "[hosts: {}; confidential: {}; public: {}; service scopes: {}; capabilities: {}; resources: {}]",
+        "[hosts: {}; confidential: {}; public: {}; service secrets: {}; service scopes: {}; capabilities: {}; resources: {}]",
         ceiling.redirect_hosts.join(" "),
         ceiling.confidential,
         ceiling.public,
+        ceiling.service_secret,
         list(&ceiling.service_scopes),
         list(&ceiling.capabilities),
         ceiling.resources.join(" "),
@@ -761,9 +770,20 @@ pub async fn enable_client_form(
         .await;
 
     if let Some(secret) = secret {
+        let confidential = state
+            .db
+            .clients()
+            .get(&client_id)
+            .await?
+            .is_some_and(|client| client.is_confidential());
         let html = state.templates.view(&ClientSecretView {
             client_id: &client_id,
             client_secret: secret.as_ref(),
+            label: if confidential {
+                "Client Secret"
+            } else {
+                "Service Secret"
+            },
             heading: "Client Enabled",
             user: &user,
         })?;

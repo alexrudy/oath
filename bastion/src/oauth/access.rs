@@ -109,6 +109,35 @@ impl FromRequestParts<AppState> for AuthenticatedClient {
     }
 }
 
+/// A client's own service, asking about its accounts: a confidential client with its secret,
+/// or a public client with its service secret, by HTTP Basic.
+///
+/// Only for such questions. A service secret does not authenticate the client to any OAuth
+/// endpoint: those take [`AuthenticatedClient`].
+#[derive(Debug, Clone)]
+pub struct ServiceClient(pub AuthenticatedClient);
+
+impl FromRequestParts<AppState> for ServiceClient {
+    type Rejection = ClientRejection;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let creds = ClientCredentials::extract_any(&parts.headers)
+            .map_err(|_| Error::unauthorized())?
+            .ok_or_else(Error::unauthorized)?;
+
+        let client = state
+            .oauth_manager
+            .authenticate_service(&state.db, &creds)
+            .await
+            .map_err(|_| Error::unauthorized())?;
+
+        Ok(ServiceClient(client))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ValidatedClient {
     pub client_id: String,

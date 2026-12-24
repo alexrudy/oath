@@ -20,6 +20,9 @@ pub enum AuditAction {
     ClientDelete,
     ClientUpdate,
     ClientSecretRotate,
+    /// A public client's service secret was made or rotated.
+    ServiceSecretSet,
+    ServiceSecretDelete,
     PublisherRegister,
     PublisherUpdate,
     PublisherDelete,
@@ -53,6 +56,8 @@ impl AuditAction {
             Self::ClientDelete => "client.delete",
             Self::ClientUpdate => "client.update",
             Self::ClientSecretRotate => "client.rotate_secret",
+            Self::ServiceSecretSet => "client.service_secret_set",
+            Self::ServiceSecretDelete => "client.service_secret_delete",
             Self::PublisherRegister => "publisher.register",
             Self::PublisherUpdate => "publisher.update",
             Self::PublisherDelete => "publisher.delete",

@@ -22,7 +22,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest answer accepted.
 const MAX_BODY: usize = 256 * 1024;
 
-/// Asks Bastion what accounts may do in one client, authenticating as that client.
+/// Asks Bastion what accounts may do in one client, authenticating as that client: with its
+/// secret if it is confidential, and with its service secret if it is public.
 ///
 /// Nothing is kept between questions, so a grant withdrawn in Bastion, or an account disabled
 /// there, stops working on the next one. An error says nothing about the account: the service
@@ -56,7 +57,8 @@ pub struct PeopleClient<S> {
 }
 
 impl<S> PeopleClient<S> {
-    /// Ask the Bastion at `base`, as the confidential client `client_id`.
+    /// Ask the Bastion at `base`, as the client `client_id`, with its secret or service
+    /// secret.
     pub fn new(service: S, base: Uri, client_id: impl Into<String>, secret: Secret) -> Self {
         Self {
             service,

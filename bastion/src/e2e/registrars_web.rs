@@ -17,6 +17,7 @@ fn ceiling() -> Ceiling {
         redirect_hosts: vec![DOMAIN.into()],
         confidential: true,
         public: false,
+        service_secret: false,
     }
 }
 

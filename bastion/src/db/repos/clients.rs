@@ -78,6 +78,13 @@ impl<'a> Clients<'a> {
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
             .secret_set_at(client.secret_set_at.map(time::to_db))
+            .service_secret(
+                client
+                    .service_secret
+                    .as_ref()
+                    .map(|hash| hash.as_phc().to_string()),
+            )
+            .service_secret_set_at(client.service_secret_set_at.map(time::to_db))
             .publisher_ceiling(ceiling_to_db(
                 client.publisher_ceiling.as_ref(),
                 client.publisher_ceiling_by_registrar,
@@ -184,6 +191,24 @@ impl<'a> Clients<'a> {
             .map_err(|e| e.into())
     }
 
+    /// Replace the client's service secret, or remove it with `None`.
+    pub async fn update_service_secret(
+        &self,
+        client_id: &str,
+        secret: Option<PasswordHash>,
+    ) -> Result<()> {
+        let mut db = self.database.handle();
+        let set_at = secret
+            .as_ref()
+            .map(|_| time::to_db(self.database.clock().now()));
+        OAuthClientRow::update_by_client_id(client_id)
+            .service_secret(secret.as_ref().map(|hash| hash.as_phc().to_string()))
+            .service_secret_set_at(set_at)
+            .exec(&mut db)
+            .await
+            .map_err(|e| e.into())
+    }
+
     /// Store the client, replacing any existing client with the same id. For
     /// setting up tests: see [`Clients::create`] for registering.
     #[cfg(test)]
@@ -207,6 +232,13 @@ impl<'a> Clients<'a> {
             .namespace(&client.namespace)
             .registrar_id(client.registrar.map(|id| id.uuid()))
             .secret_set_at(client.secret_set_at.map(time::to_db))
+            .service_secret(
+                client
+                    .service_secret
+                    .as_ref()
+                    .map(|hash| hash.as_phc().to_string()),
+            )
+            .service_secret_set_at(client.service_secret_set_at.map(time::to_db))
             .publisher_ceiling(ceiling_to_db(
                 client.publisher_ceiling.as_ref(),
                 client.publisher_ceiling_by_registrar,
@@ -279,6 +311,17 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
             ))
         })?;
 
+    let service_secret = row
+        .service_secret
+        .map(PasswordHash::from_phc)
+        .transpose()
+        .map_err(|error| {
+            Error::internal(format!(
+                "Stored service secret for client {} is invalid: {error:?}",
+                row.client_id
+            ))
+        })?;
+
     let service_scopes = row.service_scopes.parse().map_err(|error| {
         Error::internal(format!(
             "Stored service scopes for client {} are invalid: {error:?}",
@@ -336,6 +379,8 @@ fn client_from_row(row: OAuthClientRow) -> Result<OAuthClient> {
         namespace: row.namespace,
         registrar: row.registrar_id.map(crate::models::RegistrarId::new),
         secret_set_at: row.secret_set_at.map(time::from_db).transpose()?,
+        service_secret,
+        service_secret_set_at: row.service_secret_set_at.map(time::from_db).transpose()?,
         publisher_ceiling,
         publisher_ceiling_by_registrar,
         disabled_at: row.disabled_at.map(time::from_db).transpose()?,

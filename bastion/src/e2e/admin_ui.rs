@@ -75,6 +75,34 @@ async fn an_administrator_can_rotate_a_secret() {
     );
 }
 
+#[tokio::test]
+async fn an_administrator_can_give_a_public_client_a_service_secret() {
+    let app = admin_with_client().await;
+    app.register_client("cli", "app.example.com", "A CLI", false)
+        .await;
+    let page = app.server.get("/clients/cli/").await.text();
+    assert!(page.contains("Create secret"), "{page}");
+
+    let made = app
+        .server
+        .post("/clients/cli/service-secret")
+        .form(&json!({"csrf": app.csrf()}))
+        .await;
+    assert_eq!(made.status_code(), StatusCode::OK);
+    assert!(made.text().contains("<strong>Service Secret</strong>"));
+    let page = app.server.get("/clients/cli/").await.text();
+    assert!(page.contains("Rotate secret"), "{page}");
+
+    let removed = app
+        .server
+        .post("/clients/cli/service-secret/delete")
+        .form(&json!({"csrf": app.csrf()}))
+        .await;
+    assert_eq!(removed.status_code(), StatusCode::SEE_OTHER);
+    let client = app.state.db.clients().get("cli").await.unwrap().unwrap();
+    assert!(client.service_secret.is_none());
+}
+
 /// The list page's delete button must name a route which exists.
 #[tokio::test]
 async fn the_client_list_deletes_at_a_real_route() {
@@ -148,6 +176,8 @@ async fn the_new_actions_are_for_administrators() {
 
     for path in [
         "/clients/app/secret".to_string(),
+        "/clients/app/service-secret".to_string(),
+        "/clients/app/service-secret/delete".to_string(),
         format!("/account/{}/delete", other.id),
     ] {
         let response = app

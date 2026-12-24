@@ -293,6 +293,8 @@ pub async fn register_oauth_client(
         namespace: String::new(),
         registrar: None,
         secret_set_at: None,
+        service_secret: None,
+        service_secret_set_at: None,
         disabled_at: None,
         publisher_ceiling: None,
         publisher_ceiling_by_registrar: false,

@@ -241,6 +241,9 @@ pub struct Ceiling {
     pub confidential: bool,
     /// Whether it may make public clients.
     pub public: bool,
+    /// Whether it may give a public client a service secret, with which the holder reads
+    /// what the client's accounts may do.
+    pub service_secret: bool,
 }
 
 /// What a registrar asks to give a client, for the ceiling to judge.
@@ -408,6 +411,7 @@ mod tests {
             redirect_hosts: vec!["app.example.com".into(), "*.apps.example.com".into()],
             confidential: true,
             public: false,
+            service_secret: false,
         }
     }
 

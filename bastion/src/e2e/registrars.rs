@@ -20,6 +20,7 @@ fn ceiling() -> Ceiling {
         redirect_hosts: vec![DOMAIN.into(), "*.example.org".into()],
         confidential: true,
         public: true,
+        service_secret: false,
     }
 }
 
@@ -367,6 +368,7 @@ async fn what_is_over_the_ceiling_is_refused_and_recorded() {
         &[],
         Ceiling {
             public: false,
+            service_secret: false,
             ..ceiling()
         },
     )
@@ -1257,6 +1259,7 @@ async fn a_registrar_describes_itself_and_its_credential() {
                 "redirect_hosts": [DOMAIN, "*.example.org"],
                 "confidential": true,
                 "public": true,
+                "service_secret": false,
             },
         })
     );

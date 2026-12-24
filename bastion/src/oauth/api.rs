@@ -8,7 +8,7 @@ use axum::{extract::State, response::Response};
 use bastion_api::{
     CeilingInfo, ClaimRule, ClientDetails, ClientInfo, CreatePublisherRequest, PatchClientRequest,
     PublisherCeiling, PublisherDetail, PutClientRequest, PutPublisher, RegisterClientRequest,
-    RegisterClientResponse, RegistrarInfo, TrustedTokenInfo,
+    RegisterClientResponse, RegistrarInfo, ServiceSecretResponse, TrustedTokenInfo,
 };
 use http::StatusCode;
 use jiff::Timestamp;
@@ -24,7 +24,7 @@ use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::{AuditAction, OAuthClient, PublisherId, TrustedPublisher, TrustedToken};
 use crate::models::{Grant, Namespaces, Operation};
-use crate::oauth::flows::{ClientScopes, UpsertClient};
+use crate::oauth::flows::{ClientScopes, UpsertClient, check_service_secret_allowed};
 use crate::oauth::trust::PublisherValues;
 use crate::scope::BastionScopeSet as _;
 use crate::server::AppState;
@@ -246,6 +246,7 @@ pub async fn get_client_details(
             resources: client.resources,
             capabilities: client.capabilities,
             secret_set_at: client.secret_set_at,
+            service_secret_set_at: client.service_secret_set_at,
             disabled_at: client.disabled_at,
             disabled_reason: client.disabled_reason,
             publisher_ceiling: client.publisher_ceiling,
@@ -383,6 +384,148 @@ pub async fn rotate_client_secret(
         }
         None => Ok(public_client_has_no_secret()),
     }
+}
+
+/// Make a client's service secret
+///
+/// For a public client whose service asks what its accounts may do. Replaces any it has. The
+/// client stays public: signing in is unchanged. The secret is returned once.
+#[utoipa::path(
+    post,
+    path = "/clients/{id}/service-secret",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 200, description = "The new secret", body = ServiceSecretResponse),
+        (status = 400, description = "The client is confidential, or registered itself", body = OAuthErrorResponse),
+        (status = 404, description = "No such client", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn set_service_secret(
+    State(state): State<AppState>,
+    admin: ClientAccess,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = admin.require(Operation::Register) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
+    // Making a first secret is part of setting a client up. Replacing one is a rotation.
+    if client.service_secret.is_some()
+        && let Err(response) = admin.require(Operation::RotateSecret)
+    {
+        return Ok(response);
+    }
+    if let Err(response) = admin.check_service_secret() {
+        admin
+            .rejected(
+                &state,
+                format!("client {client_id}"),
+                "outside the registrar's policy",
+            )
+            .await;
+        return Ok(response);
+    }
+    check_service_secret_allowed(&client)?;
+    if admin.dry_run() {
+        return Ok(answered(
+            &admin,
+            Json(ServiceSecretResponse {
+                client_id,
+                service_secret: None,
+            })
+            .into_response(),
+        ));
+    }
+    let Some(secret) = state
+        .oauth_manager
+        .set_service_secret(&state.db, &client_id)
+        .await?
+    else {
+        return Ok(client_not_found());
+    };
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::ServiceSecretSet,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+    Ok(Json(ServiceSecretResponse {
+        client_id,
+        service_secret: Some(Secret::from(secret.as_ref().to_string())),
+    })
+    .into_response())
+}
+
+/// Delete a client's service secret
+///
+/// Its service can no longer ask about its accounts.
+#[utoipa::path(
+    delete,
+    path = "/clients/{id}/service-secret",
+    tag = "clients",
+    params(("id" = String, Path, description = "Client id"), ("dry_run" = Option<bool>, Query, description = "Make every check and change nothing. The answer is what the request would have been, without a secret, and has `Bastion-Dry-Run: true`")),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, description = "No such client, or it has no service secret", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+pub async fn delete_service_secret(
+    State(state): State<AppState>,
+    admin: ClientAccess,
+    Path(client_id): Path<String>,
+) -> Result<Response> {
+    if let Err(response) = admin.require(Operation::RotateSecret) {
+        return Ok(response);
+    }
+    let client = match visible_client(&state, &admin, &client_id).await? {
+        Ok(client) => client,
+        Err(response) => return Ok(response),
+    };
+    if let Err(response) = admin.writable(&client) {
+        return Ok(response);
+    }
+    let none = || {
+        error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "the client has no service secret",
+        )
+    };
+    if client.service_secret.is_none() {
+        return Ok(none());
+    }
+    if admin.dry_run() {
+        return Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()));
+    }
+    if !state
+        .oauth_manager
+        .remove_service_secret(&state.db, &client_id)
+        .await?
+    {
+        return Ok(none());
+    }
+    state
+        .audit(
+            admin.caller(),
+            AuditAction::ServiceSecretDelete,
+            format!("client {client_id}"),
+            None,
+        )
+        .await;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 fn public_client_has_no_secret() -> Response {
@@ -4229,6 +4372,7 @@ pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
             redirect_hosts: ceiling.redirect_hosts.clone(),
             confidential: ceiling.confidential,
             public: ceiling.public,
+            service_secret: ceiling.service_secret,
         },
         expires_at: registrar.expires_at,
         credential_expires_at: access.credential().and_then(|c| c.expires_at),
