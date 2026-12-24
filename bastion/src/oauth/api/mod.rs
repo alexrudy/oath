@@ -6,6 +6,7 @@ mod common;
 pub mod grants_schema;
 mod policy;
 pub mod publishers;
+pub mod publishing;
 pub mod registrar;
 
 #[cfg(test)]

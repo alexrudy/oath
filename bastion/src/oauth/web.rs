@@ -675,7 +675,13 @@ impl EditPublisherForm {
             .parse_unsigned_duration(&self.lifetime)
             .map_err(|error| format!("Invalid lifetime: {error}"))?;
 
-        PublisherValues::new(&state.config, &self.issuer, &self.claims, scopes, lifetime)
+        PublisherValues::new(
+            &state.config.trusted,
+            &self.issuer,
+            &self.claims,
+            scopes,
+            lifetime,
+        )
     }
 }
 

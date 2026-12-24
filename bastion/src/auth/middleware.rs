@@ -20,6 +20,7 @@
 use super::access::ManagedAccount;
 use super::api_tokens;
 use super::local::Locality;
+use crate::auth::state::AccessState;
 use crate::models::{AccountId, PublisherId, TokenId};
 use std::convert::Infallible;
 
@@ -217,7 +218,7 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         tracing::trace!("Attempting to extract authenticated user from request");
-        cookie_user(parts, state)
+        cookie_user(parts, &state.access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
@@ -232,7 +233,7 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        cookie_user(parts, state).await
+        cookie_user(parts, &state.access).await
     }
 }
 
@@ -244,7 +245,7 @@ impl FromRequestParts<AppState> for AuthenticatedActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        bearer_actor(parts, state)
+        bearer_actor(parts, &state.access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
@@ -257,7 +258,7 @@ impl OptionalFromRequestParts<AppState> for AuthenticatedActor {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        bearer_actor(parts, state).await
+        bearer_actor(parts, &state.access).await
     }
 }
 
@@ -273,7 +274,7 @@ impl FromRequestParts<AppState> for Authenticated {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        authenticate(parts, state)
+        authenticate(parts, &state.access)
             .await?
             .ok_or_else(Error::unauthorized)
     }
@@ -286,12 +287,15 @@ impl OptionalFromRequestParts<AppState> for Authenticated {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Option<Self>, Self::Rejection> {
-        authenticate(parts, state).await
+        authenticate(parts, &state.access).await
     }
 }
 
 #[allow(dead_code)]
-async fn authenticate(parts: &mut Parts, state: &AppState) -> Result<Option<Authenticated>, Error> {
+async fn authenticate(
+    parts: &mut Parts,
+    state: &AccessState,
+) -> Result<Option<Authenticated>, Error> {
     if let Some(actor) = bearer_actor(parts, state).await? {
         return Ok(Some(Authenticated::Actor(actor)));
     }
@@ -306,7 +310,7 @@ async fn authenticate(parts: &mut Parts, state: &AppState) -> Result<Option<Auth
 /// account that is no longer active is an error.
 pub(super) async fn cookie_user(
     parts: &mut Parts,
-    state: &AppState,
+    state: &AccessState,
 ) -> Result<Option<AuthenticatedUser>, Error> {
     let jar: PrivateCookieJar<Key> = PrivateCookieJar::from_request_parts(parts, state)
         .await
@@ -372,8 +376,8 @@ pub(crate) fn bearer_token(headers: &http::HeaderMap) -> Result<Option<&str>, Er
 }
 
 /// The actor an API token makes, if the token still works.
-async fn api_token_actor(token: &str, state: &AppState) -> Result<AuthenticatedActor, Error> {
-    let info = api_tokens::authenticate(&state.config.api_tokens, &state.db, token).await?;
+async fn api_token_actor(token: &str, state: &AccessState) -> Result<AuthenticatedActor, Error> {
+    let info = api_tokens::authenticate(&state.api_tokens, &state.db, token).await?;
     Ok(AuthenticatedActor {
         principal: Principal::Administrator(info.account),
         scope: info.scope,
@@ -392,7 +396,7 @@ async fn api_token_actor(token: &str, state: &AppState) -> Result<AuthenticatedA
 pub async fn actor(
     token: &str,
     locality: Locality,
-    state: &AppState,
+    state: &AccessState,
 ) -> Result<Option<AuthenticatedActor>, Error> {
     if token.starts_with(api_tokens::PREFIX) {
         return api_token_actor(token, state).await.map(Some);
@@ -485,7 +489,7 @@ pub async fn actor(
 /// The actor a bearer token makes, if the request carries one.
 async fn bearer_actor(
     parts: &Parts,
-    state: &AppState,
+    state: &AccessState,
 ) -> Result<Option<AuthenticatedActor>, Error> {
     let Some(token) = bearer_token(&parts.headers)? else {
         return Ok(None);

@@ -338,7 +338,7 @@ where
             })?;
 
             if let Some(token) = token {
-                let actor = actor(&token, locality, state).await?;
+                let actor = actor(&token, locality, &state.access).await?;
                 Ok((actor, payload))
             } else {
                 Err(Error::unauthorized())

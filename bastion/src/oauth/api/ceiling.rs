@@ -11,25 +11,26 @@ use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
 use super::policy::{ceiling_changeable, within_ceiling};
+use super::publishing::PublishingState;
 use crate::auth::registrar::{ClientAccess, PublisherAccess};
+use crate::config::TrustedPublishingConfig;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
 use crate::models::AuditAction;
 use crate::models::Operation;
 use crate::scope::BastionScopeSet as _;
-use crate::server::AppState;
 
 /// Refuse a ceiling that could not do its job, or that names what this server does not have:
 /// an issuer it does not trust, or a reserved scope. The message is for a person.
 pub(crate) fn check_publisher_ceiling(
-    config: &crate::config::Config,
+    config: &TrustedPublishingConfig,
     ceiling: &PublisherCeiling,
 ) -> std::result::Result<(), String> {
     ceiling.validate()?;
     if let Some(issuer) = ceiling
         .issuers
         .iter()
-        .find(|issuer| !config.trusted.issuers.contains_key(*issuer))
+        .find(|issuer| !config.issuers.contains_key(*issuer))
     {
         return Err(format!("The issuer {issuer} is not enabled on this server"));
     }
@@ -56,14 +57,14 @@ pub(crate) fn check_publisher_ceiling(
     ),
 )]
 pub async fn get_publisher_ceiling(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: PublisherAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -97,7 +98,7 @@ pub async fn get_publisher_ceiling(
     ),
 )]
 pub async fn put_publisher_ceiling(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: ClientAccess,
     Path(client_id): Path<String>,
     body: Result<Json<PublisherCeiling>, JsonRejection>,
@@ -106,7 +107,7 @@ pub async fn put_publisher_ceiling(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -117,18 +118,18 @@ pub async fn put_publisher_ceiling(
     if let Err(response) = ceiling_changeable(&admin, &client) {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher ceiling set by an administrator",
             )
             .await;
         return Ok(response);
     }
-    check_publisher_ceiling(&state.config, &ceiling).map_err(Error::invalid_request)?;
+    check_publisher_ceiling(&state.trusted, &ceiling).map_err(Error::invalid_request)?;
     if let Err(response) = within_ceiling(&admin, &ceiling.scopes) {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher ceiling scopes over the registrar's ceiling",
             )
@@ -143,9 +144,10 @@ pub async fn put_publisher_ceiling(
             .update_publisher_ceiling(&client_id, Some(&ceiling), admin.registrar().is_some())
             .await?;
         // The manager keeps clients in a cache, which now holds the old one.
-        state.oauth_manager.forget_client(&client_id).await;
+        state.clients.forget_client(&client_id).await;
         state
-            .audit(
+            .audit
+            .record(
                 admin.caller(),
                 AuditAction::PublisherCeilingSet,
                 format!("client {client_id}"),
@@ -172,14 +174,14 @@ pub async fn put_publisher_ceiling(
     ),
 )]
 pub async fn delete_publisher_ceiling(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -196,7 +198,7 @@ pub async fn delete_publisher_ceiling(
     if let Err(response) = ceiling_changeable(&admin, &client) {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher ceiling set by an administrator",
             )
@@ -209,9 +211,10 @@ pub async fn delete_publisher_ceiling(
             .clients()
             .update_publisher_ceiling(&client_id, None, false)
             .await?;
-        state.oauth_manager.forget_client(&client_id).await;
+        state.clients.forget_client(&client_id).await;
         state
-            .audit(
+            .audit
+            .record(
                 admin.caller(),
                 AuditAction::PublisherCeilingSet,
                 format!("client {client_id}"),

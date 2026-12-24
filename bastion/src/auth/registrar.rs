@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::time::Duration;
 
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRef, FromRequestParts};
 use axum::response::{IntoResponse as _, Response};
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use http::StatusCode;
@@ -26,6 +26,8 @@ use uuid::Uuid;
 
 use super::access::{Account, Caller, ClientPublishers, ClientsAdmin, Via, mark_checked};
 use super::middleware::bearer_token;
+use crate::auth::audit::AuditLog;
+use crate::auth::state::AccessState;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response};
@@ -34,7 +36,6 @@ use crate::models::{
     AuditAction, Ceiling, Grant, Namespaces, OAuthClient, Operation, Operations, Registrar,
     RegistrarCredential, RegistrarId, is_namespace,
 };
-use crate::server::AppState;
 
 /// What every registrar credential begins with.
 pub const PREFIX: &str = "bastion_reg_";
@@ -406,28 +407,32 @@ impl ClientAccess {
 
     /// Record a refusal a registrar earned, which is the first sign of a host that has been
     /// taken over. Nothing is recorded for an administrator.
-    pub async fn rejected(&self, state: &AppState, target: impl Into<String>, reason: &str) {
+    pub async fn rejected(&self, log: &AuditLog, target: impl Into<String>, reason: &str) {
         // A dry run changes nothing, and a record of it would be one.
         if self.registrar().is_some() && !self.dry_run {
-            state
-                .audit(
-                    &self.caller,
-                    AuditAction::RegistrarRejected,
-                    target,
-                    Some(reason.to_owned()),
-                )
-                .await;
+            log.record(
+                &self.caller,
+                AuditAction::RegistrarRejected,
+                target,
+                Some(reason.to_owned()),
+            )
+            .await;
         }
     }
 }
 
-impl FromRequestParts<AppState> for ClientAccess {
+impl<St> FromRequestParts<St> for ClientAccess
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Response;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> std::result::Result<Self, Self::Rejection> {
+        let access = AccessState::from_ref(state);
         let dry_run = dry_run_requested(parts.uri.query())?;
         let bearer = bearer_token(&parts.headers).map_err(|e| e.into_response())?;
         let Some(token) = bearer.filter(|token| token.starts_with(PREFIX)) else {
@@ -443,7 +448,7 @@ impl FromRequestParts<AppState> for ClientAccess {
         };
         mark_checked(parts);
 
-        let (registrar, credential) = authenticate(&state.db, token)
+        let (registrar, credential) = authenticate(&access.db, token)
             .await
             .map_err(|e| e.into_response())?;
 
@@ -467,8 +472,9 @@ impl FromRequestParts<AppState> for ClientAccess {
                 name: registrar.name.clone(),
                 namespace: namespace.to_owned(),
             };
-            state
-                .audit(
+            access
+                .audit_log()
+                .record(
                     &caller,
                     AuditAction::RegistrarRejected,
                     format!("namespace {namespace}"),
@@ -519,13 +525,18 @@ impl Deref for PublisherAccess {
     }
 }
 
-impl FromRequestParts<AppState> for PublisherAccess {
+impl<St> FromRequestParts<St> for PublisherAccess
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Response;
 
     async fn from_request_parts(
         parts: &mut Parts,
-        state: &AppState,
+        state: &St,
     ) -> std::result::Result<Self, Self::Rejection> {
+        let access = AccessState::from_ref(state);
         let dry_run = dry_run_requested(parts.uri.query())?;
         // Whoever the client routes accept is accepted here, and a refusal is theirs.
         let refused = match ClientAccess::from_request_parts(parts, state).await {
@@ -543,7 +554,7 @@ impl FromRequestParts<AppState> for PublisherAccess {
             return Err(refused);
         }
         let account = account.id();
-        let active = state
+        let active = access
             .db
             .accounts()
             .get_by_id(account)
@@ -553,7 +564,7 @@ impl FromRequestParts<AppState> for PublisherAccess {
         if !active {
             return Err(refused);
         }
-        let clients: BTreeSet<String> = state
+        let clients: BTreeSet<String> = access
             .db
             .account_grants()
             .for_account(account)

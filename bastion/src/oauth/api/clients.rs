@@ -85,7 +85,7 @@ pub async fn get_client_details(
     if let Err(response) = access.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &access, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &access, &client_id).await? {
         Ok(client) => client,
         Err(err) => return Ok(err),
     };
@@ -155,7 +155,7 @@ pub async fn delete_client(
     if let Err(response) = admin.require(Operation::Delete) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -208,7 +208,7 @@ pub async fn rotate_client_secret(
     if let Err(response) = admin.require(Operation::RotateSecret) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -282,7 +282,7 @@ pub async fn set_service_secret(
     if let Err(response) = admin.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -298,7 +298,7 @@ pub async fn set_service_secret(
     if let Err(response) = admin.check_service_secret() {
         admin
             .rejected(
-                &state,
+                &state.access.audit_log(),
                 format!("client {client_id}"),
                 "outside the registrar's policy",
             )
@@ -361,7 +361,7 @@ pub async fn delete_service_secret(
     if let Err(response) = admin.require(Operation::RotateSecret) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -447,7 +447,7 @@ pub async fn register_client(
     }) {
         actor
             .rejected(
-                &state,
+                &state.access.audit_log(),
                 format!("client {}", req.client_id),
                 "outside the registrar's policy",
             )
@@ -544,7 +544,7 @@ pub async fn register_client_idempotent(
     }) {
         actor
             .rejected(
-                &state,
+                &state.access.audit_log(),
                 format!("client {client_id}"),
                 "outside the registrar's policy",
             )
@@ -650,7 +650,7 @@ pub async fn patch_client(
     if let Err(response) = access.require(Operation::Register) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &access, &client_id).await? {
+    let client = match visible_client(&state.oauth_manager, &state.db, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -690,7 +690,7 @@ pub async fn patch_client(
     }) {
         access
             .rejected(
-                &state,
+                &state.access.audit_log(),
                 format!("client {client_id}"),
                 "outside the registrar's policy",
             )

@@ -21,13 +21,14 @@ use super::policy::{
     grants_unchanged_for_manager, grants_unchanged_for_registrar, within_ceiling,
     within_publisher_ceiling,
 };
+use super::publishing::PublishingState;
 use crate::auth::registrar::PublisherAccess;
+use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::Operation;
 use crate::models::{AuditAction, PublisherId, TrustedPublisher, TrustedToken};
 use crate::oauth::trust::PublisherValues;
-use crate::server::AppState;
 
 impl From<TrustedPublisher> for PublisherDetail {
     fn from(publisher: TrustedPublisher) -> Self {
@@ -60,20 +61,15 @@ pub(super) fn publisher_detail(
 }
 
 /// Check that grants fit the client's schema, which they need to have.
-async fn check_grants(state: &AppState, client_id: &str, grants: &[Detail]) -> Result<()> {
+async fn check_grants(db: &Database, client_id: &str, grants: &[Detail]) -> Result<()> {
     if grants.is_empty() {
         return Ok(());
     }
-    let schema = state
-        .db
-        .grant_schemas()
-        .get(client_id)
-        .await?
-        .ok_or_else(|| {
-            Error::invalid_request(
-                "The client has no grants schema, so its publishers cannot have grants",
-            )
-        })?;
+    let schema = db.grant_schemas().get(client_id).await?.ok_or_else(|| {
+        Error::invalid_request(
+            "The client has no grants schema, so its publishers cannot have grants",
+        )
+    })?;
     Grants::from_details(&schema, grants)
         .map(|_| ())
         .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))
@@ -119,21 +115,22 @@ fn publisher_not_found() -> Response {
     ),
 )]
 pub async fn list_publishers(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: PublisherAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
 
     let publishers = state
-        .trusted_publisher_manager
-        .list_publishers(&client_id)
+        .db
+        .trusted_publishers()
+        .for_client(&client_id)
         .await?
         .into_iter()
         .map(|publisher| publisher_detail(publisher, client.publisher_ceiling.as_ref()))
@@ -158,7 +155,7 @@ pub async fn list_publishers(
     ),
 )]
 pub async fn create_publisher(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: PublisherAccess,
     Path(client_id): Path<String>,
     body: Result<Json<CreatePublisherRequest>, JsonRejection>,
@@ -174,7 +171,7 @@ pub async fn create_publisher(
     {
         return Err(Error::invalid_request("client_id does not match the path"));
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -183,7 +180,7 @@ pub async fn create_publisher(
     }
 
     let values = PublisherValues::new(
-        &state.config,
+        &state.trusted,
         &request.issuer,
         &request.claims,
         request.scope,
@@ -206,7 +203,7 @@ pub async fn create_publisher(
     if let Err(response) = within_ceiling(&admin, &scopes) {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher scopes over the ceiling",
             )
@@ -215,18 +212,18 @@ pub async fn create_publisher(
     }
 
     if let Err(response) =
-        grants_unchanged_for_registrar(&state, &admin, &client_id, &[], &request.grants).await?
+        grants_unchanged_for_registrar(&state.db, &admin, &client_id, &[], &request.grants).await?
     {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher grants set by a registrar",
             )
             .await;
         return Ok(response);
     }
-    check_grants(&state, &client_id, &request.grants).await?;
+    check_grants(&state.db, &client_id, &request.grants).await?;
 
     let publisher = TrustedPublisher {
         id: PublisherId::generate(),
@@ -273,7 +270,8 @@ pub async fn create_publisher(
         return Ok(publisher_exists(&existing));
     }
     state
-        .audit(
+        .audit
+        .record(
             admin.caller(),
             AuditAction::PublisherRegister,
             format!("client {}", publisher.client_id),
@@ -306,7 +304,7 @@ pub async fn create_publisher(
     ),
 )]
 pub async fn get_publisher(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
@@ -314,7 +312,7 @@ pub async fn get_publisher(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &access, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &access, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -348,7 +346,7 @@ pub async fn get_publisher(
     ),
 )]
 pub async fn put_publisher(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
     body: Result<Json<PutPublisher>, JsonRejection>,
@@ -358,7 +356,7 @@ pub async fn put_publisher(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -386,7 +384,7 @@ pub async fn put_publisher(
     }
 
     let values = PublisherValues::new(
-        &state.config,
+        &state.trusted,
         request
             .issuer
             .as_deref()
@@ -414,7 +412,7 @@ pub async fn put_publisher(
     if let Err(response) = within_ceiling(&admin, &scopes) {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher scopes over the ceiling",
             )
@@ -422,7 +420,7 @@ pub async fn put_publisher(
         return Ok(response);
     }
     if let Err(response) = grants_unchanged_for_registrar(
-        &state,
+        &state.db,
         &admin,
         &client_id,
         &publisher.grants,
@@ -432,14 +430,14 @@ pub async fn put_publisher(
     {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "publisher grants set by a registrar",
             )
             .await;
         return Ok(response);
     }
-    check_grants(&state, &client_id, &request.grants).await?;
+    check_grants(&state.db, &client_id, &request.grants).await?;
 
     publisher.issuer = issuer;
     publisher.claims = claims;
@@ -450,7 +448,8 @@ pub async fn put_publisher(
     if !admin.dry_run() {
         state.db.trusted_publishers().store(&publisher).await?;
         state
-            .audit(
+            .audit
+            .record(
                 admin.caller(),
                 AuditAction::PublisherUpdate,
                 format!("client {client_id}"),
@@ -487,7 +486,7 @@ pub async fn put_publisher(
     ),
 )]
 pub async fn delete_publisher(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
@@ -495,7 +494,7 @@ pub async fn delete_publisher(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(publisher_or_client_missing(response)),
     };
@@ -513,7 +512,8 @@ pub async fn delete_publisher(
     if !admin.dry_run() {
         state.db.trusted_publishers().delete(publisher_id).await?;
         state
-            .audit(
+            .audit
+            .record(
                 admin.caller(),
                 AuditAction::PublisherDelete,
                 format!("client {client_id}"),
@@ -554,7 +554,7 @@ impl From<TrustedToken> for TrustedTokenInfo {
     ),
 )]
 pub async fn publisher_activity(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: PublisherAccess,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
@@ -562,7 +562,7 @@ pub async fn publisher_activity(
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state, &access, &client_id).await? {
+    if let Err(response) = visible_client(&state.clients, &state.db, &access, &client_id).await? {
         return Ok(publisher_or_client_missing(response));
     }
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
@@ -602,7 +602,7 @@ pub async fn publisher_activity(
     ),
 )]
 pub async fn get_publisher_activity(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: PublisherAccess,
     path: Result<Path<PublisherId>, PathRejection>,
 ) -> Result<Response> {
@@ -613,7 +613,9 @@ pub async fn get_publisher_activity(
     let Some(publisher) = state.db.trusted_publishers().get(publisher_id).await? else {
         return Ok(publisher_not_found());
     };
-    if let Err(response) = visible_client(&state, &access, &publisher.client_id).await? {
+    if let Err(response) =
+        visible_client(&state.clients, &state.db, &access, &publisher.client_id).await?
+    {
         return Ok(publisher_or_client_missing(response));
     }
 

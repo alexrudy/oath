@@ -15,6 +15,7 @@ pub mod registrar;
 pub mod registration;
 pub mod router;
 pub mod session;
+pub mod state;
 pub mod tailscale;
 pub mod web;
 

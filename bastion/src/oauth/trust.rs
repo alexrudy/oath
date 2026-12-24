@@ -1,3 +1,4 @@
+use crate::config::TrustedPublishingConfig;
 use crate::models::trust::oidc_token_info;
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
@@ -92,7 +93,7 @@ impl PublisherValues {
     /// Check the settings against the configured issuers, returning a message
     /// fit for the user when they are not acceptable.
     pub fn new(
-        config: &Config,
+        config: &TrustedPublishingConfig,
         issuer: &str,
         claim_rules: &[ClaimRule],
         scopes: ScopeSet,
@@ -102,7 +103,6 @@ impl PublisherValues {
             .parse()
             .map_err(|_| format!("Unknown issuer {issuer:?}"))?;
         let issuer_config = config
-            .trusted
             .issuers
             .get(&issuer)
             .ok_or_else(|| format!("The issuer {issuer} is not enabled on this server"))?;

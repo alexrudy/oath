@@ -193,11 +193,9 @@ pub async fn ceiling_form(
     csrf.verify(&form.csrf)?;
     let exists = client.publisher_ceiling.is_some();
 
-    let ceiling = match form
-        .fields
-        .ceiling()
-        .and_then(|ceiling| check_publisher_ceiling(&state.config, &ceiling).map(|()| ceiling))
-    {
+    let ceiling = match form.fields.ceiling().and_then(|ceiling| {
+        check_publisher_ceiling(&state.config.trusted, &ceiling).map(|()| ceiling)
+    }) {
         Ok(ceiling) => ceiling,
         Err(message) => {
             return page(

@@ -44,13 +44,14 @@
 // by tests.
 #![allow(dead_code)]
 
+use crate::auth::state::AccessState;
 use crate::models::{AccountId, TokenId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::extract::{FromRequestParts, Request};
+use axum::extract::{FromRef, FromRequestParts, Request};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use http::header::CONTENT_TYPE;
@@ -301,7 +302,7 @@ pub async fn public(request: Request, next: Next) -> Response {
 
 /// A session (cookie) caller. State-changing requests must be JSON: that is what a cross-site
 /// form cannot send without a preflight, so no CSRF token is needed.
-async fn session(parts: &mut Parts, state: &AppState) -> Result<AuthenticatedUser, Error> {
+async fn session(parts: &mut Parts, state: &AccessState) -> Result<AuthenticatedUser, Error> {
     let user = super::middleware::cookie_user(parts, state)
         .await?
         .ok_or_else(Error::unauthorized)?;
@@ -332,7 +333,7 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 /// The token's actor, if the request has a bearer token. A bad one is an error.
-async fn bearer(parts: &Parts, state: &AppState) -> Result<Option<AuthenticatedActor>, Error> {
+async fn bearer(parts: &Parts, state: &AccessState) -> Result<Option<AuthenticatedActor>, Error> {
     let Some(token) = bearer_token(&parts.headers)? else {
         return Ok(None);
     };
@@ -470,13 +471,15 @@ impl<S: AdminScope> Admin<S> {
     }
 }
 
-impl<S: AdminScope> FromRequestParts<AppState> for Admin<S> {
+impl<S: AdminScope, St> FromRequestParts<St> for Admin<S>
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let state = &AccessState::from_ref(state);
         mark_checked(parts);
 
         let (caller, granted) = match bearer(parts, state).await? {
@@ -557,11 +560,11 @@ impl FromRequestParts<AppState> for RecentAdmin {
         mark_checked(parts);
 
         // A bad token is a `401` as everywhere. A good one is still not a person.
-        if let Some(actor) = bearer(parts, state).await? {
+        if let Some(actor) = bearer(parts, &state.access).await? {
             tracing::debug!(principal = ?actor.principal, "A token cannot do what needs a person");
             return Err(Error::forbidden());
         }
-        let user = session(parts, state).await?;
+        let user = session(parts, &state.access).await?;
         if !user.admin {
             tracing::debug!(account = %user.id, "Session is not an administrator's");
             return Err(Error::forbidden());
@@ -596,7 +599,7 @@ impl FromRequestParts<AppState> for CurrentApiToken {
     ) -> Result<Self, Self::Rejection> {
         mark_checked(parts);
 
-        let actor = bearer(parts, state)
+        let actor = bearer(parts, &state.access)
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::Administrator(_) = actor.principal else {
@@ -702,13 +705,15 @@ impl<S: AccountScope> Account<S> {
     }
 }
 
-impl<S: AccountScope> FromRequestParts<AppState> for Account<S> {
+impl<S: AccountScope, St> FromRequestParts<St> for Account<S>
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
     type Rejection = Error;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Self::Rejection> {
+        let state = &AccessState::from_ref(state);
         mark_checked(parts);
 
         let (id, admin, via) = match bearer(parts, state).await? {
@@ -791,11 +796,11 @@ impl FromRequestParts<AppState> for StandardAccount {
     ) -> Result<Self, Self::Rejection> {
         mark_checked(parts);
 
-        if bearer(parts, state).await?.is_some() {
+        if bearer(parts, &state.access).await?.is_some() {
             tracing::debug!("A token does not change how an account is signed in to");
             return Err(Error::forbidden());
         }
-        let user = session(parts, state).await?;
+        let user = session(parts, &state.access).await?;
         if user.method != super::middleware::SignInMethod::Standard {
             tracing::debug!(method = ?user.method, "This session may not change how the account is signed in to");
             return Err(Error::forbidden());
@@ -868,7 +873,7 @@ impl<S: ProtocolScope> FromRequestParts<AppState> for UserToken<S> {
     ) -> Result<Self, Self::Rejection> {
         mark_checked(parts);
 
-        let actor = bearer(parts, state)
+        let actor = bearer(parts, &state.access)
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::User(account) = actor.principal else {
@@ -941,7 +946,7 @@ impl FromRequestParts<AppState> for UncheckedActor {
     ) -> Result<Self, Self::Rejection> {
         // Authenticating is not yet an access decision, so a success is not marked: only
         // `require` is. A failure is a refusal, and the handler never runs, so it is.
-        let actor = match bearer(parts, state).await {
+        let actor = match bearer(parts, &state.access).await {
             Ok(Some(actor)) => actor,
             Ok(None) => {
                 mark_checked(parts);

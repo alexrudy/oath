@@ -10,13 +10,13 @@ use oath_grants::{Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
+use super::publishing::PublishingState;
 use crate::auth::registrar::ClientAccess;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body};
 use crate::models::AuditAction;
 use crate::models::Operation;
-use crate::server::AppState;
 
 /// The header which says who set a client's grants schema: `administrator` or `registrar`. A
 /// registrar may replace only a schema that a registrar set.
@@ -40,14 +40,14 @@ pub const SCHEMA_OWNER_HEADER: &str = "Bastion-Schema-Owner";
     ),
 )]
 pub async fn get_grants_schema(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     access: ClientAccess,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
         return Ok(response);
     }
-    if let Err(response) = visible_client(&state, &access, &client_id).await? {
+    if let Err(response) = visible_client(&state.clients, &state.db, &access, &client_id).await? {
         return Ok(response);
     }
     Ok(
@@ -94,7 +94,7 @@ pub async fn get_grants_schema(
     ),
 )]
 pub async fn put_grants_schema(
-    State(state): State<AppState>,
+    State(state): State<PublishingState>,
     admin: ClientAccess,
     Path(client_id): Path<String>,
     body: Result<Json<Schema>, JsonRejection>,
@@ -103,7 +103,7 @@ pub async fn put_grants_schema(
     if let Err(response) = admin.require(Operation::Publishers) {
         return Ok(response);
     }
-    let client = match visible_client(&state, &admin, &client_id).await? {
+    let client = match visible_client(&state.clients, &state.db, &admin, &client_id).await? {
         Ok(client) => client,
         Err(response) => return Ok(response),
     };
@@ -126,7 +126,7 @@ pub async fn put_grants_schema(
     {
         admin
             .rejected(
-                &state,
+                &state.audit,
                 format!("client {client_id}"),
                 "grants schema of an administrator replaced",
             )
@@ -167,7 +167,8 @@ pub async fn put_grants_schema(
             .set(&client_id, &schema, registrar)
             .await?;
         state
-            .audit(
+            .audit
+            .record(
                 admin.caller(),
                 AuditAction::GrantsSchemaSet,
                 format!("client {client_id}"),

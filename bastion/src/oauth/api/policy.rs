@@ -6,11 +6,11 @@ use oath_grants::Detail;
 use oath_types::ScopeSet;
 
 use crate::auth::registrar::ClientAccess;
+use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::models::OAuthClient;
 use crate::oauth::trust::PublisherValues;
-use crate::server::AppState;
 
 /// For a manager, refuse a publisher beyond the client's publisher ceiling. Anyone else is not
 /// held to it.
@@ -102,7 +102,7 @@ pub(super) fn ceiling_changeable(
 /// administrator's schema must send its grants back as they are, since leaving them out would
 /// clear them.
 pub(super) async fn grants_unchanged_for_registrar(
-    state: &AppState,
+    db: &Database,
     access: &ClientAccess,
     client_id: &str,
     current: &[Detail],
@@ -111,8 +111,7 @@ pub(super) async fn grants_unchanged_for_registrar(
     if access.registrar().is_none() || current == requested {
         return Ok(Ok(()));
     }
-    let owned = state
-        .db
+    let owned = db
         .grant_schemas()
         .get_owned(client_id)
         .await?

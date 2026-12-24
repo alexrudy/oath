@@ -5,10 +5,11 @@ use http::StatusCode;
 use oath_types::token::OAuthErrorCode;
 
 use crate::auth::registrar::ClientAccess;
+use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_response;
 use crate::models::OAuthClient;
-use crate::server::AppState;
+use crate::oauth::OAuth2Manager;
 
 /// What a request says of itself when it was a dry run: every check was made and nothing was
 /// changed.
@@ -30,10 +31,11 @@ pub(super) fn client_not_found() -> Response {
 }
 
 async fn get_client_or_not_found(
-    state: &AppState,
+    clients: &OAuth2Manager,
+    db: &Database,
     client_id: &str,
 ) -> Result<Result<OAuthClient, Response>, Error> {
-    match state.oauth_manager.client_any(&state.db, client_id).await {
+    match clients.client_any(db, client_id).await {
         Ok(client) => Ok(Ok(client)),
         Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
             tracing::debug!("Invalid client: {:?}", error.kind());
@@ -46,11 +48,12 @@ async fn get_client_or_not_found(
 /// The client, if the caller may see it. One it may not is a `404`, the same as one that is
 /// not there.
 pub(super) async fn visible_client(
-    state: &AppState,
+    clients: &OAuth2Manager,
+    db: &Database,
     access: &ClientAccess,
     client_id: &str,
 ) -> Result<Result<OAuthClient, Response>, Error> {
-    match get_client_or_not_found(state, client_id).await? {
+    match get_client_or_not_found(clients, db, client_id).await? {
         Ok(client) if access.sees(&client) => Ok(Ok(client)),
         Ok(_) => Ok(Err(client_not_found())),
         Err(response) => Ok(Err(response)),

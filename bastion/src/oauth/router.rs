@@ -61,10 +61,6 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         // The administrator's alias of `POST /clients`, which discovery no longer names,
         // described by `crate::openapi`.
         .route("/client/register", post(api::clients::register_client))
-        .routes(routes!(
-            api::grants_schema::get_grants_schema,
-            api::grants_schema::put_grants_schema
-        ))
         // What people may do in each client
         .routes(routes!(
             account_grants::put_account_grants,
@@ -74,22 +70,7 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(account_grants::list_client_grants))
         .routes(routes!(account_grants::own_grants))
         .routes(routes!(account_grants::account_access))
-        .routes(routes!(
-            api::ceiling::get_publisher_ceiling,
-            api::ceiling::put_publisher_ceiling,
-            api::ceiling::delete_publisher_ceiling
-        ))
-        .routes(routes!(
-            api::publishers::list_publishers,
-            api::publishers::create_publisher
-        ))
-        .routes(routes!(
-            api::publishers::get_publisher,
-            api::publishers::put_publisher,
-            api::publishers::delete_publisher
-        ))
-        .routes(routes!(api::publishers::publisher_activity))
-        .routes(routes!(api::publishers::get_publisher_activity))
+        .merge(api::publishing::router())
 }
 
 /// Create the OAuth web router

@@ -20,6 +20,7 @@ use crate::views::general::{ErrorView, NotFoundView};
 
 use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
+use crate::auth::state::{AccessState, AccessStateInner};
 use crate::auth::tailscale::Tailscale;
 use crate::auth::{
     AccountManager, PasskeyManager, RegistrationManager, SessionManager, create_auth_api_router,
@@ -34,6 +35,7 @@ use crate::handlers::create_general_router;
 use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
+use crate::oauth::api::publishing::PublishingState;
 use crate::oauth::gate::RegistrationPolicy;
 use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
@@ -55,7 +57,7 @@ pub struct AppStateInner {
     pub passkey_manager: PasskeyManager,
     pub session_manager: SessionManager,
     pub oauth_manager: OAuth2Manager,
-    pub token_manager: TokenManager,
+    pub token_manager: Arc<TokenManager>,
     pub trusted_publisher_manager: TrustedPublisherManager,
     pub registration_manager: RegistrationManager,
     pub mail_manager: MailManager,
@@ -68,6 +70,20 @@ pub struct AppStateInner {
     pub tailscale: Option<Tailscale>,
     pub cookie_key: Key,
     pub templates: Arc<Render>,
+    pub access: AccessState,
+    pub publishing: PublishingState,
+}
+
+impl FromRef<AppState> for AccessState {
+    fn from_ref(state: &AppState) -> Self {
+        state.access.clone()
+    }
+}
+
+impl FromRef<AppState> for PublishingState {
+    fn from_ref(state: &AppState) -> Self {
+        state.publishing.clone()
+    }
 }
 
 impl FromRef<AppState> for Key {
@@ -94,7 +110,11 @@ impl AppState {
         let session_manager = SessionManager::new(&config);
         let oauth_manager = OAuth2Manager::new(&config);
         let key_ring = KeyRing::load(&db).await?;
-        let token_manager = TokenManager::with_keys(&config, key_ring.clone(), db.clock().clone());
+        let token_manager = Arc::new(TokenManager::with_keys(
+            &config,
+            key_ring.clone(),
+            db.clock().clone(),
+        ));
         let trusted_publisher_manager = TrustedPublisherManager::new(&config, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
         let csrf_manager = CsrfManager::new(&config, key_ring.clone(), db.clock().clone());
@@ -106,6 +126,16 @@ impl AppState {
         let cookie_key = read_cookie_key(&db).await?;
         let templates = Arc::new(Render::new(&config));
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
+
+        let access = AccessState::new(AccessStateInner {
+            db: db.clone(),
+            token_manager: token_manager.clone(),
+            local_policy: local_policy.clone(),
+            api_tokens: config.api_tokens.clone(),
+            cookie_key: cookie_key.clone(),
+        });
+        let publishing =
+            PublishingState::new(db.clone(), oauth_manager.clone(), config.trusted.clone());
 
         Ok(Self {
             inner: Arc::new(AppStateInner {
@@ -126,6 +156,8 @@ impl AppState {
                 tailscale,
                 cookie_key,
                 templates,
+                access,
+                publishing,
             }),
         })
     }
