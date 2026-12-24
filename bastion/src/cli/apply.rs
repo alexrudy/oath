@@ -6,8 +6,8 @@
 use std::path::PathBuf;
 
 use bastion_api::Declaration;
-use bastion_api::client::{Client, TokenSource};
-use clap::Args;
+use bastion_api::client::{Client, SecretPolicy, TokenSource};
+use clap::{Args, ValueEnum};
 use secret::Secret;
 
 use crate::error::{Error, Result};
@@ -35,9 +35,35 @@ pub struct ApplyCommand {
     #[arg(long, env = "BASTION_NAMESPACE")]
     namespace: Option<String>,
 
+    /// What to do about the secret of a confidential client which exists
+    #[arg(long, value_enum, default_value_t = Secrets::Keep)]
+    secrets: Secrets,
+
     /// Make every check and change nothing
     #[arg(long)]
     dry_run: bool,
+}
+
+/// What `--secrets` may be.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Secrets {
+    /// Leave it, and warn if its file is missing
+    Keep,
+    /// Make a new secret if its file is missing, and write it there
+    ReplaceMissing,
+    /// Make a new secret for every confidential client, and write it to its file. The old
+    /// secret stops working at once
+    Rotate,
+}
+
+impl From<Secrets> for SecretPolicy {
+    fn from(secrets: Secrets) -> Self {
+        match secrets {
+            Secrets::Keep => Self::Keep,
+            Secrets::ReplaceMissing => Self::ReplaceMissing,
+            Secrets::Rotate => Self::Rotate,
+        }
+    }
 }
 
 impl ApplyCommand {
@@ -74,6 +100,7 @@ impl ApplyCommand {
         let transport = hyperdriver::Client::build_tcp_http().build_service();
         let client = Client::new(transport, base, token)
             .in_namespace(namespace)
+            .secrets(self.secrets.into())
             .dry_run(self.dry_run);
         let report = client.apply(&declaration).await;
 

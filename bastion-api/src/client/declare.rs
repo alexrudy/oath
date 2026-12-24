@@ -12,7 +12,7 @@ use http::StatusCode;
 use oath_types::ScopeSet;
 use secret::Secret;
 
-use super::{BoxError, Client, Error, PutClient};
+use super::{BoxError, Client, Error, PutClient, SecretPolicy};
 use crate::{
     ClientDeclaration, ClientDetails, CreatePublisherRequest, Declaration, PatchClientRequest,
     PublisherDeclaration, PublisherDetail, PutClientRequest, PutPublisher,
@@ -54,8 +54,11 @@ pub struct ClientReport {
     pub ceiling: Option<Action>,
     /// Its publishers: a description of each, and what happened to it.
     pub publishers: Vec<(String, Action)>,
-    /// The file the secret of a client which was made was written to.
+    /// The file the secret of a client which was made, or whose secret was replaced, was
+    /// written to.
     pub secret_file: Option<PathBuf>,
+    /// Whether the secret of a client which exists was replaced (or would be, in a dry run).
+    pub rotated: bool,
     /// Things to know which are not failures.
     pub warnings: Vec<String>,
     /// What stopped the rest of this client, if anything did.
@@ -71,6 +74,7 @@ impl ClientReport {
             ceiling: None,
             publishers: Vec::new(),
             secret_file: None,
+            rotated: false,
             warnings: Vec::new(),
             error: None,
         }
@@ -78,11 +82,12 @@ impl ClientReport {
 
     /// Whether anything was, or would be, changed.
     pub fn changed(&self) -> bool {
-        [self.client, self.schema, self.ceiling]
-            .into_iter()
-            .flatten()
-            .chain(self.publishers.iter().map(|(_, action)| *action))
-            .any(|action| action != Action::Unchanged)
+        self.rotated
+            || [self.client, self.schema, self.ceiling]
+                .into_iter()
+                .flatten()
+                .chain(self.publishers.iter().map(|(_, action)| *action))
+                .any(|action| action != Action::Unchanged)
     }
 }
 
@@ -121,6 +126,12 @@ impl fmt::Display for Report {
             }
             if let Some(action) = client.ceiling {
                 parts.push(format!("publisher ceiling {}", action.word(dry)));
+            }
+            if client.rotated {
+                parts.push(format!(
+                    "secret {}",
+                    if dry { "would be replaced" } else { "replaced" }
+                ));
             }
             for (publisher, action) in &client.publishers {
                 parts.push(format!("publisher {publisher} {}", action.word(dry)));
@@ -189,12 +200,12 @@ where
             let request = PutClientRequest {
                 client_id: None,
                 domains: declared.domains.clone(),
-                redirect_uris: declared.redirect_uris.clone(),
+                redirect_uris: declared.redirect_uris.clone().unwrap_or_default(),
                 name: declared.name.clone(),
                 confidential: declared.confidential,
-                service_scopes: declared.service_scopes.clone(),
-                resources: declared.resources.clone(),
-                capabilities: declared.capabilities.clone(),
+                service_scopes: declared.service_scopes.clone().unwrap_or_default(),
+                resources: declared.resources.clone().unwrap_or_default(),
+                capabilities: declared.capabilities.clone().unwrap_or_default(),
             };
             match self.put_client_as(id, &request).await? {
                 PutClient::Created { secret } => {
@@ -295,44 +306,78 @@ where
         if differs(details.domains != declared.domains) {
             patch.domains = Some(declared.domains.clone());
         }
-        if differs(details.redirect_uris != declared.redirect_uris) {
-            patch.redirect_uris = Some(declared.redirect_uris.clone());
+        // What the declaration leaves out is not its to change: it may have been set by hand.
+        if let Some(uris) = &declared.redirect_uris
+            && differs(details.redirect_uris != *uris)
+        {
+            patch.redirect_uris = Some(uris.clone());
         }
-        if differs(!same_scopes(
-            &details.service_scopes,
-            &declared.service_scopes,
-        )) {
-            patch.service_scopes = Some(declared.service_scopes.clone());
+        if let Some(scopes) = &declared.service_scopes
+            && differs(!same_scopes(&details.service_scopes, scopes))
+        {
+            patch.service_scopes = Some(scopes.clone());
         }
-        if differs(details.resources != declared.resources) {
-            patch.resources = Some(declared.resources.clone());
+        if let Some(resources) = &declared.resources
+            && differs(details.resources != *resources)
+        {
+            patch.resources = Some(resources.clone());
         }
-        if differs(!same_scopes(&details.capabilities, &declared.capabilities)) {
-            patch.capabilities = Some(declared.capabilities.clone());
+        if let Some(capabilities) = &declared.capabilities
+            && differs(!same_scopes(&details.capabilities, capabilities))
+        {
+            patch.capabilities = Some(capabilities.clone());
         }
         // A client's type does not change. Naming the other is how the server says so.
         if differs(details.confidential != declared.confidential) {
             patch.confidential = Some(declared.confidential);
         }
 
-        if declared.confidential
-            && details.confidential
-            && declared
-                .secret_file
-                .as_deref()
-                .is_some_and(|path| !path.exists())
-        {
-            report.warnings.push(
-                "the client exists, and its secret file does not: Bastion cannot send the secret again, so rotate it"
-                    .to_owned(),
-            );
-        }
+        let action = if changed {
+            self.patch_client(&declared.id, &patch).await?;
+            Action::Updated
+        } else {
+            Action::Unchanged
+        };
+        self.replace_secret(declared, details, report).await?;
+        Ok(action)
+    }
 
-        if !changed {
-            return Ok(Action::Unchanged);
+    /// Make a new secret for a client which exists, if the policy says to: always, or only
+    /// when the file which should hold it is gone. Otherwise say that the file is gone.
+    async fn replace_secret(
+        &self,
+        declared: &ClientDeclaration,
+        details: &ClientDetails,
+        report: &mut ClientReport,
+    ) -> Result<(), Error> {
+        if !(declared.confidential && details.confidential) {
+            return Ok(());
         }
-        self.patch_client(&declared.id, &patch).await?;
-        Ok(Action::Updated)
+        let missing = declared
+            .secret_file
+            .as_deref()
+            .is_some_and(|path| !path.exists());
+        let replace = match self.secrets {
+            SecretPolicy::Rotate => true,
+            SecretPolicy::ReplaceMissing => missing,
+            SecretPolicy::Keep => false,
+        };
+        if !replace {
+            if missing {
+                report.warnings.push(
+                    "the client exists, and its secret file does not: Bastion cannot send the secret again, so replace it with --secrets replace-missing"
+                        .to_owned(),
+                );
+            }
+            return Ok(());
+        }
+        // A dry run has no secret to write, and rotating would end the one in use.
+        report.rotated = true;
+        if self.dry_run {
+            return Ok(());
+        }
+        let secret = self.rotate_client_secret(&declared.id).await?;
+        self.keep_secret(declared, Some(secret), report)
     }
 
     /// Write the secret of a client which was made.

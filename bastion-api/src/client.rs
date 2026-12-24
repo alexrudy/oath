@@ -44,6 +44,20 @@ mod declare;
 mod people;
 
 pub use self::declare::{Action, ClientReport, Report};
+
+/// What [`Client::apply`] does about the secret of a confidential client which exists.
+/// A secret is only ever sent when it is made, so a lost one can only be replaced.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SecretPolicy {
+    /// Leave it, and warn if the file which should hold it is missing.
+    #[default]
+    Keep,
+    /// Make a new secret if the file which should hold it is missing, and write it there.
+    ReplaceMissing,
+    /// Make a new secret, and write it to the file, replacing what is there. The old secret
+    /// stops working at once.
+    Rotate,
+}
 pub use self::people::PeopleClient;
 
 use std::path::{Path, PathBuf};
@@ -232,6 +246,7 @@ pub struct Client<S> {
     token: TokenSource,
     namespace: Option<String>,
     dry_run: bool,
+    secrets: SecretPolicy,
 }
 
 impl<S> Client<S> {
@@ -243,6 +258,7 @@ impl<S> Client<S> {
             token,
             namespace: None,
             dry_run: false,
+            secrets: SecretPolicy::default(),
         }
     }
 
@@ -250,6 +266,13 @@ impl<S> Client<S> {
     /// request. An administrator's requests ignore it.
     pub fn in_namespace(mut self, namespace: impl Into<String>) -> Self {
         self.namespace = Some(namespace.into());
+        self
+    }
+
+    /// What [`apply`](Client::apply) does about secrets of clients which exist. A registrar
+    /// needs the `rotate_secret` operation for any but [`SecretPolicy::Keep`].
+    pub fn secrets(mut self, secrets: SecretPolicy) -> Self {
+        self.secrets = secrets;
         self
     }
 
