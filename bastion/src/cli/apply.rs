@@ -51,8 +51,8 @@ enum Secrets {
     Keep,
     /// Make a new secret if its file is missing, and write it there
     ReplaceMissing,
-    /// Make a new secret for every confidential client, and write it to its file. The old
-    /// secret stops working at once
+    /// Make a new secret for every secret file the declaration names, and write it there. The
+    /// old secret stops working at once
     Rotate,
 }
 
