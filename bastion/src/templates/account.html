@@ -33,15 +33,28 @@
         </div>
         {% endif %}
 
-        {% if user.admin %}
         <div class="card shadow mb-4">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h3 class="h5 mb-0">Access</h3>
+                {% if user.admin %}
                 <a href="/account/{{ account.id }}/access" class="btn btn-sm btn-outline-primary">Manage access</a>
+                {% endif %}
             </div>
-            <div class="card-body text-muted">What this account may do in each service: its grants and roles.</div>
+            <ul class="list-group list-group-flush">
+                {% for record in access %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
+                    <div class="text-break">
+                        {% include "access-summary.html" %}
+                    </div>
+                    {% if user.admin %}
+                    <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-sm btn-outline-secondary flex-shrink-0">Edit</a>
+                    {% endif %}
+                </li>
+                {% else %}
+                <li class="list-group-item text-muted">This account has no access in any client.</li>
+                {% endfor %}
+            </ul>
         </div>
-        {% endif %}
 
         <div class="card shadow mb-4">
             <div class="card-header d-flex justify-content-between align-items-center">

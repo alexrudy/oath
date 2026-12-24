@@ -1,0 +1,11 @@
+{# One client's record for an account: the client, then its roles and grants. Needs `record`. #}
+<div class="fw-semibold">{{ record.client_name }} <small class="text-muted"><kbd>{{ record.client_id }}</kbd></small></div>
+<small>
+    {% for role in record.roles %}
+    <span class="badge text-bg-danger me-1">{{ role }}</span>
+    {% endfor %}
+    {% for grant in record.grants %}
+    <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
+    {% endfor %}
+    {% if not record.roles and not record.grants %}<span class="text-muted">Active, with no grants or roles.</span>{% endif %}
+</small>

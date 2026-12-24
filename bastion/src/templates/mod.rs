@@ -9,6 +9,7 @@ use minijinja_autoreload::AutoReloader;
 use rust_embed::Embed;
 
 use crate::{
+    cli::VERSION,
     config::Config,
     error::{Error, Result},
 };
@@ -70,6 +71,7 @@ impl Render {
                 let mut env = Environment::new();
                 env.set_loader(path_loader(template_path));
                 env.add_global("site", Value::from_serialize(&site));
+                env.add_global("version", VERSION);
                 notifier.watch_path(template_path, true);
                 Ok(env)
             })
@@ -83,6 +85,7 @@ impl Render {
 
             env.set_loader(embed_loader);
             env.add_global("site", Value::from_serialize(&config.site));
+            env.add_global("version", VERSION);
             env
         };
 

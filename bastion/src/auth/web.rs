@@ -25,6 +25,7 @@ use crate::db::repos::Administered;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
+use crate::oauth::account_access_web::{clients_by_id, rows_for_account};
 use crate::passwords::{Passcode, Password, PasswordError};
 use crate::server::AppState;
 use crate::views::{
@@ -499,10 +500,15 @@ pub async fn account_page(
 
     let tailscale = tailscale_section(&state, &user, account.id).await?;
 
+    let account = account.info();
+    let clients = clients_by_id(&state).await?;
+    let access = rows_for_account(&state, &account, &clients).await?;
+
     state.templates.view(&AccountView {
+        access,
         api_tokens,
         tailscale,
-        account: account.info(),
+        account,
         authorizations: authorizations.into_iter().map(Into::into).collect(),
         user: &user,
         page: "profile",

@@ -20,16 +20,7 @@
                 {% for record in records %}
                 <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
                     <div class="text-break">
-                        <div class="fw-semibold">{{ record.client_name }} <small class="text-muted"><kbd>{{ record.client_id }}</kbd></small></div>
-                        <small>
-                            {% for role in record.roles %}
-                            <span class="badge text-bg-danger me-1">{{ role }}</span>
-                            {% endfor %}
-                            {% for grant in record.grants %}
-                            <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
-                            {% endfor %}
-                            {% if not record.roles and not record.grants %}<span class="text-muted">Active, with no grants or roles.</span>{% endif %}
-                        </small>
+                        {% include "access-summary.html" %}
                     </div>
                     <div class="btn-group btn-group-sm flex-shrink-0">
                         <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-outline-secondary">Edit</a>
