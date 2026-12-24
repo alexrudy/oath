@@ -527,17 +527,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "base64urlsafedata"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7e34d8fcfedbfd22aedad8b3af334ce6904da256d00bb9df2595737493337f6"
-dependencies = [
- "base64 0.21.7",
- "pastey 0.1.1",
- "serde",
-]
-
-[[package]]
 name = "bastion"
 version = "0.11.0"
 dependencies = [
@@ -547,7 +536,6 @@ dependencies = [
  "axum-extra",
  "axum-test",
  "base64 0.23.1",
- "base64urlsafedata",
  "bastion-api",
  "bytes",
  "camino",
@@ -616,7 +604,7 @@ dependencies = [
 name = "bastion-api"
 version = "0.11.0"
 dependencies = [
- "base64urlsafedata",
+ "data-encoding",
  "http",
  "http-body",
  "http-body-util",
@@ -3551,12 +3539,6 @@ dependencies = [
 
 [[package]]
 name = "pastey"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
-
-[[package]]
-name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
@@ -5684,7 +5666,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "865319162dc3d0032e1e40ed11bd49d5b78e8ef576740589fd6823e2e9977423"
 dependencies = [
  "axum",
- "pastey 0.2.3",
+ "pastey",
  "tower-layer",
  "tower-service",
  "utoipa",

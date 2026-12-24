@@ -15,4 +15,3 @@ updates:
       webauthn:
         patterns:
           - "webauthn-*"
-          - "base64urlsafedata"

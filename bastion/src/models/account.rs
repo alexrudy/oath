@@ -1,5 +1,6 @@
 //! Account model for Bastion OAuth2 provider
 
+use bastion_api::PasskeyId;
 pub use bastion_api::{AccountInfo, AccountStatus, PasskeyInfo};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -183,7 +184,7 @@ pub struct StoredPasskey {
 impl StoredPasskey {
     pub fn info(&self) -> PasskeyInfo {
         PasskeyInfo {
-            id: self.passkey.cred_id().clone().into(),
+            id: PasskeyId::new(self.passkey.cred_id().clone()),
             name: self.name.clone(),
             created_at: self.created_at,
         }

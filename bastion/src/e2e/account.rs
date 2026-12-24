@@ -74,6 +74,16 @@ async fn the_account_page_shows_what_each_application_may_do() {
 }
 
 #[tokio::test]
+async fn a_malformed_passkey_id_is_rejected() {
+    let app = TestApp::spawn().await;
+    app.seed_account("alice@example.com", PASSWORD, false).await;
+    app.login("alice@example.com", PASSWORD).await;
+
+    let resp = app.server.delete("/account/@me/passkeys/not*base64").await;
+    assert_eq!(resp.status_code(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_user_can_revoke_their_own_passkey() {
     let app = TestApp::spawn().await;
     let alice = app.seed_account("alice@example.com", PASSWORD, false).await;

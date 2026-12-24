@@ -23,7 +23,7 @@ client = [
 utoipa = ["dep:utoipa", "oath-types/utoipa", "oath-grants/utoipa"]
 
 [dependencies]
-base64urlsafedata.workspace = true
+data-encoding.workspace = true
 http = { workspace = true, optional = true }
 http-body = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }

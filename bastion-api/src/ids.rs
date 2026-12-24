@@ -5,11 +5,13 @@
 //! claims, a cookie, a request or the command line. Everywhere else it is passed along as
 //! itself. Bastion's database rows hold the bare `Uuid`, and its repositories convert.
 //!
-//! Each serializes exactly as its `Uuid` does.
+//! Each of these serializes exactly as its `Uuid` does. [`PasskeyId`] is not a `Uuid`: an
+//! authenticator chooses it.
 
 use std::fmt;
 use std::str::FromStr;
 
+use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -93,6 +95,63 @@ uuid_id! {
     TokenId
 }
 
+/// A passkey's WebAuthn credential id.
+///
+/// It is written as unpadded URL-safe base64, so that it can be a segment of a path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(value_type = String))]
+#[serde(try_from = "String", into = "String")]
+pub struct PasskeyId(Vec<u8>);
+
+impl PasskeyId {
+    /// The id that the credential id `bytes` is.
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(bytes.into())
+    }
+
+    /// The bare credential id, as WebAuthn knows it.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl fmt::Display for PasskeyId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&BASE64URL_NOPAD.encode(&self.0))
+    }
+}
+
+/// A string which is not a [`PasskeyId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a passkey id is unpadded URL-safe base64")]
+pub struct InvalidPasskeyId;
+
+impl FromStr for PasskeyId {
+    type Err = InvalidPasskeyId;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        BASE64URL_NOPAD
+            .decode(s.as_bytes())
+            .map(Self)
+            .map_err(|_| InvalidPasskeyId)
+    }
+}
+
+impl TryFrom<String> for PasskeyId {
+    type Error = InvalidPasskeyId;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        s.parse()
+    }
+}
+
+impl From<PasskeyId> for String {
+    fn from(id: PasskeyId) -> Self {
+        id.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +171,19 @@ mod tests {
             serde_json::from_value::<AccountId>(serde_json::json!(uuid)).unwrap(),
             id
         );
+    }
+
+    #[test]
+    fn a_passkey_id_is_written_as_url_safe_base64() {
+        let id = PasskeyId::new([0xfb, 0xff]);
+
+        assert_eq!(id.to_string(), "-_8");
+        assert_eq!("-_8".parse(), Ok(id.clone()));
+        assert_eq!(serde_json::to_value(&id).unwrap(), serde_json::json!("-_8"));
+        assert_eq!(
+            serde_json::from_value::<PasskeyId>(serde_json::json!("-_8")).unwrap(),
+            id
+        );
+        assert_eq!("+/8=".parse::<PasskeyId>(), Err(InvalidPasskeyId));
     }
 }
