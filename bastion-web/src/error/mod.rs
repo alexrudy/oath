@@ -97,34 +97,42 @@ impl Error {
 
     // Helper constructors for common error patterns
 
+    /// A request which is wrong in the way `msg` says.
     pub fn invalid_request(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::InvalidRequest(msg.into()))
     }
 
+    /// The caller has not shown who they are.
     pub fn unauthorized() -> Self {
         Error::Common(CommonError::Unauthorized)
     }
 
+    /// The caller may not do this.
     pub fn forbidden() -> Self {
         Error::Common(CommonError::Forbidden)
     }
 
+    /// The person must sign in again before doing this.
     pub fn reauthentication_required() -> Self {
         Error::Common(CommonError::ReauthenticationRequired)
     }
 
+    /// Something went wrong on the server.
     pub fn internal(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Internal(msg.into()))
     }
 
+    /// The server is misconfigured.
     pub fn config(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Config(msg.into()))
     }
 
+    /// A CSRF token was missing or not valid.
     pub fn csrf(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Csrf(msg.into()))
     }
 
+    /// Mail could not be sent.
     pub fn mail(msg: impl Into<String>) -> Self {
         Error::Common(CommonError::Mail(msg.into()))
     }

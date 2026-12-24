@@ -54,7 +54,9 @@ use time::Duration;
 #[allow(dead_code)]
 #[derive(Debug, Clone, Serialize)]
 pub enum Authenticated {
+    /// A person, by their session cookie.
     User(AuthenticatedUser),
+    /// The holder of a bearer token.
     Actor(AuthenticatedActor),
 }
 
@@ -157,7 +159,9 @@ impl AuthenticatedActor {
 /// A user is their account's `id`. The `email` is carried for display only.
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedUser {
+    /// The account's id.
     pub id: AccountId,
+    /// The account's email address, for display.
     pub email: String,
 
     /// The user's display name.
@@ -184,6 +188,8 @@ impl AuthenticatedUser {
         ManagedAccount::authorize(segment, self.id, self.admin)
     }
 
+    /// This user as an administrator. Fails with [`Error::forbidden`] if the session may not
+    /// administer.
     pub fn into_admin(self) -> Result<AdminUser, Error> {
         if self.admin {
             Ok(AdminUser { user: self })
@@ -199,6 +205,8 @@ impl AuthenticatedUser {
         now.duration_since(self.signed_in_at) <= RECENT_SIGN_IN
     }
 
+    /// Sign out, by removing the session cookie. `None` if there is no cookie jar to remove it
+    /// from.
     pub fn logout(self) -> Option<LogoutUser> {
         self.jar.map(|jar| LogoutUser {
             jar: jar.remove(cookie(self.id, self.signed_in_at)),
@@ -522,11 +530,13 @@ async fn bearer_actor(
 /// Admin user information
 #[derive(Debug, Clone, Serialize)]
 pub struct AdminUser {
+    /// The signed-in person.
     #[serde(flatten)]
     pub user: AuthenticatedUser,
 }
 
 impl AdminUser {
+    /// The account's id.
     pub fn id(&self) -> AccountId {
         self.user.id
     }
@@ -560,6 +570,7 @@ where
 /// password), which a device on a tailnet must not do.
 #[derive(Debug, Clone, Serialize)]
 pub struct StandardUser {
+    /// The signed-in person.
     #[serde(flatten)]
     pub user: AuthenticatedUser,
 }
@@ -590,6 +601,7 @@ where
     }
 }
 
+/// The name of the session cookie.
 pub const COOKIE_NAME: &str = "bastion-id";
 
 /// How long a sign-in lasts. The cookie's `Max-Age` asks the browser to forget it, and
@@ -707,6 +719,7 @@ fn session_cookie(
         .build()
 }
 
+/// A sign-out, carrying the cookie jar with the session removed, to send with the response.
 #[derive(Debug)]
 pub struct LogoutUser {
     jar: PrivateCookieJar<Key>,
@@ -726,6 +739,7 @@ impl IntoResponse for LogoutUser {
     }
 }
 
+/// The cookie key as the ASN.1 structure it is stored in.
 #[derive(Debug, Clone, Sequence)]
 pub struct CookieKey<'a> {
     // An OCTET STRING, not an INTEGER: integers drop leading zero bytes, which

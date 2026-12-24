@@ -205,12 +205,17 @@ pub enum ClientScope {
     All,
     /// The clients of one namespace, within a registrar's policy.
     Namespace {
+        /// The registrar acting.
         registrar: Box<Registrar>,
+        /// The namespace.
         namespace: String,
     },
     /// The clients on which one account holds the `bastion:publishers` role. Only the
     /// publisher routes ([`PublisherAccess`]) ever make this, and it may do nothing else.
-    Manager { clients: BTreeSet<String> },
+    Manager {
+        /// The clients the account manages.
+        clients: BTreeSet<String>,
+    },
 }
 
 /// A caller of the client routes, and what it may reach. Take this instead of

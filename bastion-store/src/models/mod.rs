@@ -3,6 +3,7 @@ pub mod audit;
 pub mod authorization;
 pub mod credential;
 pub mod device;
+/// Private keys as stored.
 pub mod keys;
 pub mod mail;
 pub mod redirect;
@@ -12,6 +13,7 @@ pub mod resource;
 pub mod roles;
 pub mod secrets;
 pub mod tailscale;
+/// Trusted publishers and the tokens exchanged through them.
 pub mod trust;
 
 pub use account::{Account, AccountStatus};

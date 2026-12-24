@@ -32,6 +32,7 @@ impl View for ErrorView<'_> {
 /// Not found page (`404.html`).
 #[derive(Debug, Serialize)]
 pub struct NotFoundView<'a> {
+    /// What went wrong.
     #[serde(flatten)]
     pub error: ErrorView<'a>,
 }
@@ -43,6 +44,7 @@ impl View for NotFoundView<'_> {
 /// Home page (`index.html`).
 #[derive(Debug, Serialize)]
 pub struct IndexView<'a> {
+    /// The signed-in person, if any.
     pub user: Option<&'a AuthenticatedUser>,
 }
 

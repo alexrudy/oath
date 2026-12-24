@@ -7,12 +7,16 @@ use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
 
+/// Why a password or code was not accepted.
 #[derive(Debug)]
 pub enum PasswordError {
+    /// It does not match.
     Invalid,
+    /// It could not be checked, for example because the stored hash is malformed.
     Internal(String),
 }
 
+/// An Argon2 hash in PHC string form. Its `Debug` output hides the hash.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PasswordHash(String);
 
@@ -76,6 +80,7 @@ impl PasswordHash {
         &self.0
     }
 
+    /// Check a one-time code against this hash.
     pub fn verify_code(&self, code: &Passcode) -> Result<(), PasswordError> {
         let parsed_hash = argon2::PasswordHash::new(&self.0)
             .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
@@ -86,6 +91,7 @@ impl PasswordHash {
         Ok(())
     }
 
+    /// Check a password against this hash.
     pub fn verify(&self, password: &Password) -> Result<(), PasswordError> {
         self.verify_str(password.as_ref())
     }

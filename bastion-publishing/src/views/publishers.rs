@@ -17,6 +17,7 @@ use crate::templates::View;
 /// A trusted publisher on the client page, with what puts it over the client's ceiling.
 #[derive(Debug, Serialize)]
 pub struct PublisherRow {
+    /// The publisher.
     #[serde(flatten)]
     pub publisher: TrustedPublisher,
     /// Why it is over the ceiling, if it is.
@@ -26,13 +27,17 @@ pub struct PublisherRow {
 /// The token exchanges a trusted publisher has handled (`publisher-activity.html`).
 #[derive(Debug, Serialize)]
 pub struct PublisherActivityView<'a> {
+    /// The client the publisher belongs to.
     pub client: &'a OAuthClient,
+    /// The publisher whose exchanges these are.
     pub publisher: &'a TrustedPublisher,
     /// The newest exchanges, newest first.
     pub exchanges: Vec<TrustedTokenInfo>,
     /// How many exchanges are on record, which may be more than are listed.
     pub total: usize,
+    /// The administrator viewing the page.
     pub user: &'a AdminUser,
+    /// The navigation entry to mark as current.
     pub page: &'static str,
 }
 
@@ -43,10 +48,15 @@ impl View for PublisherActivityView<'_> {
 /// The editable fields of a trusted publisher, as the form shows them.
 #[derive(Debug, Default, Serialize)]
 pub struct PublisherFields {
+    /// The name of the trusted issuer.
     pub issuer: String,
+    /// The claims a token must carry.
     pub claims: Vec<ClaimRule>,
+    /// The scopes of the minted token.
     pub scope: Vec<String>,
+    /// The grants of the minted token.
     pub grants: Vec<GrantFields>,
+    /// How long the minted token lasts, as the person writes it.
     pub lifetime: String,
 }
 
@@ -72,14 +82,21 @@ impl From<&TrustedPublisher> for PublisherFields {
 /// Trusted publisher registration form (`register-publisher.html`).
 #[derive(Debug, Serialize)]
 pub struct RegisterPublisherView<'a> {
+    /// The client the publisher will belong to.
     pub client: &'a OAuthClient,
+    /// What the form holds.
     pub fields: PublisherFields,
+    /// The issuers this server trusts.
     pub issuers: Vec<String>,
     /// The client's grants schema, if it has one. Without one a publisher cannot have grants.
     pub schema: Option<Schema>,
+    /// Why the last submission was refused.
     pub error: Option<Cow<'a, str>>,
+    /// The form's CSRF token.
     pub csrf: String,
+    /// The administrator viewing the page.
     pub user: &'a AdminUser,
+    /// The navigation entry to mark as current.
     pub page: &'static str,
 }
 
@@ -90,15 +107,23 @@ impl View for RegisterPublisherView<'_> {
 /// Trusted publisher edit form (`edit-publisher.html`).
 #[derive(Debug, Serialize)]
 pub struct EditPublisherView<'a> {
+    /// The client the publisher belongs to.
     pub client: &'a OAuthClient,
+    /// The publisher being edited.
     pub publisher: &'a TrustedPublisher,
+    /// What the form holds.
     pub fields: PublisherFields,
+    /// The issuers this server trusts.
     pub issuers: Vec<String>,
     /// The client's grants schema, if it has one. Without one a publisher cannot have grants.
     pub schema: Option<Schema>,
+    /// Why the last submission was refused.
     pub error: Option<Cow<'a, str>>,
+    /// The administrator viewing the page.
     pub user: &'a AdminUser,
+    /// The form's CSRF token.
     pub csrf: String,
+    /// The navigation entry to mark as current.
     pub page: &'static str,
 }
 
@@ -109,15 +134,21 @@ impl View for EditPublisherView<'_> {
 /// A client's publisher ceiling (`publisher-ceiling.html`).
 #[derive(Debug, Serialize)]
 pub struct PublisherCeilingView<'a> {
+    /// The client whose ceiling this is.
     pub client: &'a OAuthClient,
+    /// What the form holds.
     pub fields: CeilingFields,
     /// Whether the client has a ceiling stored, as opposed to the form's blank start.
     pub exists: bool,
     /// The issuers this server trusts, which a ceiling may name.
     pub enabled_issuers: Vec<String>,
+    /// Why the last submission was refused.
     pub error: Option<Cow<'a, str>>,
+    /// The form's CSRF token.
     pub csrf: String,
+    /// The administrator viewing the page.
     pub user: &'a AdminUser,
+    /// The navigation entry to mark as current.
     pub page: &'static str,
 }
 

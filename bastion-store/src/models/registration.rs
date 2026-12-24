@@ -17,28 +17,42 @@ use crate::passwords::PasswordHash;
 /// existing account already has one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum RegistrationMode {
+    /// Create an account.
     NewAccount {
+        /// The id the new account will have.
         account: AccountId,
+        /// The new account's email address.
         email: String,
+        /// The hash of the code needed to use the link, if it needs one.
         code_hash: Option<PasswordHash>,
 
+        /// Whether the new account is an administrator.
         #[serde(default)]
         admin: bool,
     },
+    /// Add a passkey to an existing account.
     AddPasskey {
+        /// The account.
         account: AccountId,
     },
+    /// Replace a person's passkeys.
     ResetPasskey {
+        /// The account.
         account: AccountId,
+        /// The hash of the code needed to use the link.
         code_hash: PasswordHash,
     },
+    /// Replace a person's password.
     ResetPassword {
+        /// The account.
         account: AccountId,
+        /// The hash of the code needed to use the link, if it needs one.
         code_hash: Option<PasswordHash>,
     },
     /// A signed-in person setting the password on their own account. Unlike a
     /// reset, this is not a recovery, so the account's API tokens survive it.
     SetPassword {
+        /// The account.
         account: AccountId,
     },
 }
@@ -92,6 +106,7 @@ impl RegistrationLink {
         )
     }
 
+    /// A link which creates an account and needs no code, for servers which allow that.
     pub fn new_insecure(email: String, ttl: Duration, now: Timestamp) -> Self {
         Self::with_mode(
             RegistrationMode::NewAccount {
@@ -105,6 +120,7 @@ impl RegistrationLink {
         )
     }
 
+    /// A link which creates an administrator, using the code hashed as `password_hash`.
     pub fn new_admin_account(
         email: String,
         password_hash: PasswordHash,
@@ -123,10 +139,12 @@ impl RegistrationLink {
         )
     }
 
+    /// A link which adds a passkey to `account`.
     pub fn add_passkey(account: AccountId, ttl: Duration, now: Timestamp) -> Self {
         Self::with_mode(RegistrationMode::AddPasskey { account }, ttl, now)
     }
 
+    /// A link which replaces the passkeys of `account`.
     pub fn reset_passkey(
         account: AccountId,
         code_hash: PasswordHash,
@@ -140,6 +158,7 @@ impl RegistrationLink {
         )
     }
 
+    /// A link which replaces the password of `account`.
     pub fn reset_password(
         account: AccountId,
         code_hash: Option<PasswordHash>,
@@ -153,6 +172,7 @@ impl RegistrationLink {
         )
     }
 
+    /// A link with which a signed-in person sets their own password.
     pub fn set_password(account: AccountId, ttl: Duration, now: Timestamp) -> Self {
         Self::with_mode(RegistrationMode::SetPassword { account }, ttl, now)
     }

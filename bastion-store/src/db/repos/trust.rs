@@ -45,6 +45,7 @@ impl<'a> TrustedPublishers<'a> {
         rows.into_iter().map(publisher_from_row).collect()
     }
 
+    /// The publisher with this id, if there is one.
     pub async fn get(&self, publisher_id: PublisherId) -> Result<Option<TrustedPublisher>> {
         let mut db = self.database.handle();
         let row = TrustedPublisherRow::filter_by_id(publisher_id.uuid())
@@ -54,6 +55,7 @@ impl<'a> TrustedPublishers<'a> {
         row.map(publisher_from_row).transpose()
     }
 
+    /// Store the publisher, replacing any with the same id.
     pub async fn store(&self, publisher: &TrustedPublisher) -> Result<()> {
         let mut db = self.database.handle();
         TrustedPublisherRow::upsert_by_id(publisher.id.uuid())
@@ -158,16 +160,19 @@ fn publisher_from_row(row: TrustedPublisherRow) -> Result<TrustedPublisher> {
     })
 }
 
+/// The record of the tokens which publishers have presented and been given.
 #[derive(Debug, Clone)]
 pub struct TrustedTokens<'a> {
     database: &'a Database,
 }
 
 impl<'a> TrustedTokens<'a> {
+    /// The token records of `database`.
     pub fn new(database: &'a Database) -> Self {
         Self { database }
     }
 
+    /// Every record kept for one publisher, in no particular order.
     pub async fn list(&self, publisher_id: PublisherId) -> Result<Vec<TrustedToken>> {
         let mut db = self.database.handle();
         let rows = TrustedTokenRow::filter_by_publisher_id(publisher_id.uuid())
@@ -176,6 +181,7 @@ impl<'a> TrustedTokens<'a> {
         rows.into_iter().map(token_from_row).collect()
     }
 
+    /// The record of the publisher's token with this `jti`, if there is one.
     pub async fn find(&self, publisher_id: PublisherId, jti: &str) -> Result<Option<TrustedToken>> {
         let mut db = self.database.handle();
         let row = TrustedTokenRow::filter_by_publisher_id_and_jti(publisher_id.uuid(), jti)
@@ -185,6 +191,7 @@ impl<'a> TrustedTokens<'a> {
         row.map(token_from_row).transpose()
     }
 
+    /// Store a record, replacing any with the same id.
     pub async fn store(&self, token: TrustedToken) -> Result<()> {
         let mut db = self.database.handle();
         TrustedTokenRow::upsert_by_id(token.id)
@@ -200,6 +207,7 @@ impl<'a> TrustedTokens<'a> {
         Ok(())
     }
 
+    /// Delete the records which have expired.
     pub async fn delete_expired(&self) -> Result<()> {
         let now = time::to_db(self.database.clock().now());
         let mut db = self.database.handle();

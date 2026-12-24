@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::oauth::publishing::PublishingState;
 
+/// The audience an external token must be issued for, to be exchanged here.
 #[derive(utoipa::ToSchema, Debug, Serialize)]
 pub struct AudienceResponse {
     audience: String,

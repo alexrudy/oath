@@ -18,14 +18,17 @@ use crate::scope::{BastionScope as _, BastionScopeSet as _};
 pub struct RegistrarId(Uuid);
 
 impl RegistrarId {
+    /// The id held as `id`.
     pub fn new(id: Uuid) -> Self {
         Self(id)
     }
 
+    /// A new id.
     pub fn generate() -> Self {
         Self(Uuid::now_v7())
     }
 
+    /// The id as a UUID.
     pub fn uuid(self) -> Uuid {
         self.0
     }
@@ -91,6 +94,7 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// Every operation there is.
     pub const ALL: [Operation; 4] = [
         Operation::Register,
         Operation::RotateSecret,
@@ -98,6 +102,7 @@ impl Operation {
         Operation::Delete,
     ];
 
+    /// The name of the operation, as stored and as written in the CLI and API.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Register => "register",
@@ -139,10 +144,12 @@ impl Operations {
         Self(set)
     }
 
+    /// Whether `operation` is one of these.
     pub fn allows(&self, operation: Operation) -> bool {
         self.0.contains(&operation)
     }
 
+    /// The operations held.
     pub fn iter(&self) -> impl Iterator<Item = Operation> + '_ {
         self.0.iter().copied()
     }
@@ -178,6 +185,7 @@ pub enum Namespaces {
 }
 
 impl Namespaces {
+    /// Whether a client id may be made under `namespace`.
     pub fn allows(&self, namespace: &str) -> bool {
         match self {
             Self::Any => is_namespace(namespace),
@@ -249,10 +257,15 @@ pub struct Ceiling {
 /// What a registrar asks to give a client, for the ceiling to judge.
 #[derive(Debug, Clone)]
 pub struct Grant<'a> {
+    /// Whether the client has a secret.
     pub confidential: bool,
+    /// The scopes it may get for itself with the client credentials grant.
     pub service_scopes: &'a ScopeSet,
+    /// What it may do besides the authorization code flow.
     pub capabilities: &'a ScopeSet,
+    /// The resource servers it may ask for tokens for.
     pub resources: &'a [String],
+    /// Its redirect domains.
     pub domains: &'a [String],
     /// Exact redirect URIs. Each one's host is judged like a domain.
     pub redirect_uris: &'a [String],
@@ -364,13 +377,21 @@ impl Ceiling {
 /// A registrar.
 #[derive(Debug, Clone)]
 pub struct Registrar {
+    /// Names the registrar.
     pub id: RegistrarId,
+    /// The name an administrator gave it.
     pub name: String,
+    /// The namespaces its clients' ids may be under.
     pub namespaces: Namespaces,
+    /// The most any of its clients may be given.
     pub ceiling: Ceiling,
+    /// What it may do with its clients.
     pub operations: Operations,
+    /// When it was created.
     pub created_at: Timestamp,
+    /// When it stops working, if ever.
     pub expires_at: Option<Timestamp>,
+    /// When it was revoked, if it has been.
     pub revoked_at: Option<Timestamp>,
 }
 
@@ -384,16 +405,25 @@ impl Registrar {
 /// One credential of a registrar.
 #[derive(Debug, Clone)]
 pub struct RegistrarCredential {
+    /// Names the credential.
     pub id: Uuid,
+    /// The registrar it belongs to.
     pub registrar: RegistrarId,
+    /// The name which tells it apart from the registrar's other credentials.
     pub name: String,
+    /// When it was issued.
     pub created_at: Timestamp,
+    /// When it stops working, if ever.
     pub expires_at: Option<Timestamp>,
+    /// When it was last presented, if ever.
     pub last_used_at: Option<Timestamp>,
+    /// When it was revoked, if it has been.
     pub revoked_at: Option<Timestamp>,
 }
 
 impl RegistrarCredential {
+    /// Whether the credential is neither revoked nor expired at `now`. This does not check the
+    /// registrar.
     pub fn is_active(&self, now: Timestamp) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)
     }

@@ -146,6 +146,10 @@ impl Account {
         matches!(self.status, AccountStatus::Active)
     }
 
+    /// Record a successful authentication with one of the account's passkeys.
+    ///
+    /// Fails with [`Error::UnknownPasskey`] if the account does not hold the passkey used, or the
+    /// result does not match it.
     pub fn update_passkey(&mut self, auth_result: &AuthenticationResult) -> Result<()> {
         if let Some(stored) = self
             .passkeys
@@ -183,6 +187,7 @@ pub struct StoredPasskey {
 }
 
 impl StoredPasskey {
+    /// What may be shown of this passkey.
     pub fn info(&self) -> PasskeyInfo {
         PasskeyInfo {
             id: PasskeyId::new(self.passkey.cred_id().clone()),

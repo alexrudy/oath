@@ -27,6 +27,7 @@ pub fn client_not_found(
     Ok((StatusCode::NOT_FOUND, html).into_response())
 }
 
+/// The error for a form which lacks the field `key`.
 pub fn missing_value(key: &str) -> Error {
     Error::invalid_request(format!("Missing {key}"))
 }

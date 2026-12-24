@@ -7,6 +7,7 @@ pub mod jwks;
 pub mod publisher_web;
 pub mod publishers;
 pub mod publishing;
+/// Exchanging an external issuer's token for one of Bastion's.
 pub mod trust;
 
 use bastion_web::oauth::pages;

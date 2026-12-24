@@ -9,35 +9,63 @@ use super::AccountId;
 /// later renamed or removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuditAction {
+    /// An account was enabled.
     AccountEnable,
+    /// An account was disabled.
     AccountDisable,
+    /// An account was made an administrator.
     AccountPromote,
+    /// An account stopped being an administrator.
     AccountDemote,
+    /// An account was deleted.
     AccountDelete,
+    /// A new account was invited.
     AccountInvite,
+    /// A person's passkey or password was reset.
     CredentialReset,
+    /// A client was registered.
     ClientRegister,
+    /// A client was deleted.
     ClientDelete,
+    /// A client's settings were changed.
     ClientUpdate,
+    /// A client's secret was replaced.
     ClientSecretRotate,
     /// A public client's service secret was made or rotated.
     ServiceSecretSet,
+    /// A public client's service secret was removed.
     ServiceSecretDelete,
+    /// A trusted publisher was registered.
     PublisherRegister,
+    /// A trusted publisher was changed.
     PublisherUpdate,
+    /// A trusted publisher was deleted.
     PublisherDelete,
+    /// A client's grants schema was changed.
     GrantsSchemaSet,
+    /// A client's publisher ceiling was changed.
     PublisherCeilingSet,
+    /// An account's access to a client was set.
     AccountGrantsSet,
+    /// An account's access to a client was removed.
     AccountGrantsDelete,
+    /// An API token was created.
     ApiTokenCreate,
+    /// An API token was revoked.
     ApiTokenRevoke,
+    /// A registrar was created.
     RegistrarCreate,
+    /// A registrar was changed.
     RegistrarUpdate,
+    /// A registrar was revoked.
     RegistrarRevoke,
+    /// A registrar asked for something it may not do.
     RegistrarRejected,
+    /// A registrar was given a new credential.
     CredentialCreate,
+    /// A registrar's credential was revoked.
     CredentialRevoke,
+    /// A disabled client was enabled.
     ClientEnable,
 }
 
@@ -85,20 +113,29 @@ pub struct NewAuditEvent {
     pub actor_account: Option<AccountId>,
     /// Who acted, in words which will still make sense after they are gone.
     pub actor: String,
+    /// What was done.
     pub action: AuditAction,
     /// What it was done to, in words.
     pub target: String,
+    /// Anything more worth knowing about it.
     pub detail: Option<String>,
 }
 
 /// A recorded action.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AuditEvent {
+    /// Names this entry.
     pub id: Uuid,
+    /// When the action happened.
     pub at: Timestamp,
+    /// The account which acted, if a person did.
     pub actor_account: Option<Uuid>,
+    /// Who acted, in words.
     pub actor: String,
+    /// The stored name of the action: see [`AuditAction::as_str`].
     pub action: String,
+    /// What it was done to, in words.
     pub target: String,
+    /// Anything more worth knowing about it.
     pub detail: Option<String>,
 }

@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 mod entities;
 pub use entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 pub mod repos;
+/// Reading the scopes the database holds.
 pub mod scope;
 pub mod time;
 

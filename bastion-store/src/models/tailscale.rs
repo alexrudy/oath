@@ -27,5 +27,6 @@ pub struct TailscaleLink {
     /// The person's login name when they linked, for display only.
     pub login_name: String,
 
+    /// When the account was linked.
     pub created_at: Timestamp,
 }

@@ -178,6 +178,7 @@ impl<'a> Clients<'a> {
             .map_err(|e| e.into())
     }
 
+    /// Replace the client's secret, or remove it with `None`, and record when it was set.
     pub async fn update_secret(&self, client_id: &str, secret: Option<PasswordHash>) -> Result<()> {
         let mut db = self.database.handle();
         let set_at = secret

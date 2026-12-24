@@ -12,7 +12,9 @@ use crate::models::{AccountId, DeviceGrant, DeviceStatus};
 /// A person's answer to a device's request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
+    /// Let the device act for this account.
     Approve(AccountId),
+    /// Refuse the device.
     Deny,
 }
 

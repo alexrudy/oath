@@ -286,6 +286,7 @@ impl TrustedPublisherManager {
         Ok(manager)
     }
 
+    /// The `aud` an external token must carry.
     pub fn audience(&self) -> &str {
         &self.audience
     }
@@ -768,6 +769,7 @@ pub enum OIDCError {
     #[error("token missing claim {0}")]
     MissingClaim(&'static str),
 
+    /// The named claim is present but not usable, for the reason given.
     #[error("invalid claim {0}: {1}")]
     InvalidClaim(&'static str, String),
 
@@ -928,10 +930,12 @@ impl ExpectedParameter {
         }
     }
 
+    /// Expect the parameter to be exactly `value`.
     pub fn equals(value: impl Into<ScalarValue>) -> Self {
         ExpectedParameter::Equals(value.into())
     }
 
+    /// Expect the parameter to contain `value`.
     pub fn contains(value: impl Into<String>) -> Self {
         ExpectedParameter::Contains(value.into())
     }
@@ -960,14 +964,17 @@ impl ExpectedParameters {
         Ok(())
     }
 
+    /// Set what is expected of the parameter `name`, returning what was expected before.
     pub fn insert(&mut self, name: String, value: ExpectedParameter) -> Option<ExpectedParameter> {
         self.0.insert(name, value)
     }
 
+    /// What is expected of the parameter `name`, if anything.
     pub fn get(&self, name: &str) -> Option<&ExpectedParameter> {
         self.0.get(name)
     }
 
+    /// Whether nothing is expected of any parameter.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

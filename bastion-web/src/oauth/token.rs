@@ -112,6 +112,7 @@ impl TokenManager {
         }
     }
 
+    /// The `iss` of the tokens Bastion signs.
     pub fn issuer(&self) -> &str {
         &self.properties.issuer
     }
@@ -246,6 +247,7 @@ impl TokenManager {
         self.sign_claims(claims)
     }
 
+    /// Sign claims which are already complete, as a compact JWT using the current signing key.
     pub fn sign_claims<C: serde::Serialize>(&self, claims: TokenClaims<C>) -> Result<String> {
         let mut token = Token::compact((), claims);
         *token.header_mut().r#type() = Some("JWT".to_string());
@@ -271,6 +273,7 @@ impl TokenManager {
         Ok(rendered)
     }
 
+    /// Claims issued at `at`, with the lifetime configured for `kind`.
     pub fn prepare_claims_at<C>(
         &self,
         kind: TokenKind,
@@ -288,6 +291,7 @@ impl TokenManager {
         TokenClaims::new_at(self.clock.now(), claims, &properties)
     }
 
+    /// Claims issued now, with the lifetime configured for `kind`.
     pub fn prepare_claims<C>(&self, kind: TokenKind, claims: C) -> TokenClaims<C> {
         let properties = self.properties.get(kind);
         TokenClaims::new_at(self.clock.now(), claims, &properties)

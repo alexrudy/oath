@@ -21,9 +21,13 @@ static OTHER: LazyKeySet = LazyKeySet::new("other");
 
 /// The keys of a stand-in external issuer.
 pub trait TrustedKeySet {
+    /// The keys of the issuer which is trusted.
     fn trusted() -> &'static Self;
+    /// Keys which no configuration trusts.
     fn untrusted() -> &'static Self;
+    /// The claims of a well-formed token for `audience` with the id `jti`, valid now.
     fn claims(&self, audience: &str, jti: &str) -> serde_json::Value;
+    /// A signed token carrying [`claims`](Self::claims).
     fn token(&self, audience: &str, jti: &str) -> String;
 }
 

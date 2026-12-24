@@ -5,11 +5,11 @@
 
 // These items were private to `bastion` until this became a crate of its own, and not all of
 // them are documented yet.
-#![allow(missing_docs)]
 
 pub mod auth;
 pub mod clients;
 pub mod config;
+/// CSRF protection.
 pub mod csrf;
 pub mod error;
 pub mod handlers;

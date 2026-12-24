@@ -72,10 +72,13 @@ pub struct KeyStorageConfig {
     pub cookie_key: camino::Utf8PathBuf,
 }
 
+/// How the pages present this server.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SiteConfig {
+    /// The name shown on pages.
     pub name: String,
+    /// The icon shown on pages.
     pub icon: String,
 }
 

@@ -158,6 +158,7 @@ fn validate_signing_pem(pem: &str) -> Result<()> {
         .map_err(|e| Error::config(format!("Downloaded signing key is invalid: {e}")))
 }
 
+/// Generate an RSA private key of `bits` bits, PEM-encoded, without stalling the async runtime.
 pub async fn generate_signing_pem(bits: usize) -> Result<String> {
     // RSA key generation is slow enough to stall the runtime.
     tokio::task::spawn_blocking(move || {

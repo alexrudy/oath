@@ -16,6 +16,7 @@ use crate::{
     error::{Error, Result},
 };
 
+/// The page templates, embedded in the binary.
 #[cfg(not(feature = "autoreload"))]
 #[derive(Debug, Embed)]
 #[folder = "./src/templates"]
@@ -48,6 +49,7 @@ pub trait View: serde::Serialize {
     const TEMPLATE: &'static str;
 }
 
+/// Renders pages from the templates.
 pub struct Render {
     #[cfg(feature = "autoreload")]
     reloader: AutoReloader,
@@ -62,6 +64,7 @@ impl fmt::Debug for Render {
 }
 
 impl Render {
+    /// A renderer whose templates see `site` and `version` as globals of those names.
     pub fn new(site: &SiteConfig, version: &'static str) -> Self {
         #[cfg(feature = "autoreload")]
         let reloader = {
@@ -99,6 +102,7 @@ impl Render {
         }
     }
 
+    /// Render the template named `template_name` with `ctx`.
     pub fn render(&self, template_name: &str, ctx: minijinja::Value) -> Result<String> {
         #[cfg(not(feature = "autoreload"))]
         {

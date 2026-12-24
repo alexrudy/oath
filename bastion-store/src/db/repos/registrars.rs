@@ -61,6 +61,7 @@ impl<'a> Registrars<'a> {
         }
     }
 
+    /// The registrar with this id, if there is one.
     pub async fn get(&self, id: RegistrarId) -> Result<Option<Registrar>> {
         let mut db = self.database.handle();
         RegistrarRow::filter_by_id(id.uuid())
@@ -71,6 +72,7 @@ impl<'a> Registrars<'a> {
             .transpose()
     }
 
+    /// The registrar with this name, if there is one.
     pub async fn get_by_name(&self, name: &str) -> Result<Option<Registrar>> {
         let mut db = self.database.handle();
         RegistrarRow::filter_by_name(name)

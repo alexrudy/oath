@@ -25,8 +25,10 @@ use crate::views::publishers::{
 
 const DEFAULT_PUBLISHER_LIFETIME: Duration = Duration::from_mins(15);
 
+/// What the publisher form sends.
 #[derive(Debug, Clone)]
 pub struct EditPublisherForm {
+    /// The name of the trusted issuer.
     pub issuer: String,
 
     /// Claims the OIDC token must carry
@@ -41,6 +43,7 @@ pub struct EditPublisherForm {
     /// Lifetime of the minted token.
     pub lifetime: String,
 
+    /// The form's CSRF token.
     pub csrf: String,
 }
 
@@ -205,6 +208,7 @@ pub async fn register_publisher(
     Ok(html.into_response())
 }
 
+/// Register a publisher from the form, or show the form again saying why it was refused.
 pub async fn register_publisher_form(
     State(state): State<PublishingState>,
     user: AdminUser,
@@ -294,6 +298,7 @@ pub async fn edit_publisher(
     Ok(html.into_response())
 }
 
+/// Change a publisher from the form, or show the form again saying why it was refused.
 pub async fn edit_publisher_form(
     State(state): State<PublishingState>,
     user: AdminUser,

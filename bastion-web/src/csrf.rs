@@ -34,6 +34,7 @@ pub struct CSRFClaims {
 }
 
 impl CSRFClaims {
+    /// Claims for a token issued at `now` which lasts for `ttl`.
     pub fn new(ttl: Duration, now: Timestamp) -> Self {
         Self {
             exp: (now + ttl),
@@ -53,9 +54,11 @@ impl CSRFClaims {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TokenType {
+    /// A CSRF token.
     Csrf,
 }
 
+/// Issues and checks CSRF tokens: short-lived tokens signed with Bastion's keys.
 #[derive(Debug, Clone)]
 pub struct CsrfManager {
     token_ttl: Duration,
@@ -74,6 +77,7 @@ impl CsrfManager {
         }
     }
 
+    /// A new signed token.
     pub fn generate_token(&self) -> String {
         let claims = CSRFClaims::new(self.token_ttl, self.clock.now());
         let signing_key = self.keys.signing();
@@ -86,6 +90,7 @@ impl CsrfManager {
         signed.rendered().expect("error rendering csrf token")
     }
 
+    /// Check that a token is signed by one of Bastion's keys and has not expired.
     #[tracing::instrument(skip_all)]
     pub fn verify_token(&self, token_str: &str) -> Result<()> {
         // Parse token
@@ -131,16 +136,19 @@ impl CsrfManager {
     }
 }
 
+/// Extracts the CSRF token manager, for a handler which renders or checks a form.
 #[derive(Debug)]
 pub struct CsrfToken {
     manager: Arc<CsrfManager>,
 }
 
 impl CsrfToken {
+    /// A new token to put in a form.
     pub fn generate(&self) -> String {
         self.manager.generate_token()
     }
 
+    /// Check the token a form sent back.
     pub fn verify(&self, token: &str) -> Result<(), Error> {
         self.manager.verify_token(token)
     }
@@ -165,6 +173,8 @@ where
 
 const CSRF_HEADER_NAME: http::HeaderName = http::HeaderName::from_static("x-csrf-token");
 
+/// Proof that the request carried a valid CSRF token in its `x-csrf-token` header. Extracting it
+/// fails otherwise.
 #[derive(Debug)]
 pub struct CsrfHeader {
     _private: (),

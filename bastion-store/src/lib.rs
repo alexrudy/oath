@@ -5,7 +5,6 @@
 
 // These types were private to `bastion` until the store became a crate of its own, and not
 // all of their fields and variants are documented yet.
-#![allow(missing_docs)]
 
 // `testing` weakens password hashing and exposes test helpers, so it must never
 // reach a deployed binary. A release build is recognized by its lack of debug
@@ -16,7 +15,9 @@ compile_error!("bastion-store's `testing` feature can't be used in release build
 pub mod clock;
 pub mod db;
 pub mod error;
+/// The domain types which the repositories read and write.
 pub mod models;
+/// Passwords, one-time codes and their hashes.
 pub mod passwords;
 pub mod scope;
 mod wire;

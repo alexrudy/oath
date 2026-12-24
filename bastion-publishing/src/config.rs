@@ -69,6 +69,7 @@ impl TrustedIssuerConfig {
     }
 }
 
+/// The `trusted` section of the configuration: which external issuers' tokens may be exchanged.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TrustedPublishingConfig {
     /// Map of trusted issuers to their configuration.

@@ -25,6 +25,7 @@ pub fn answered(access: &ClientAccess, mut response: Response) -> Response {
     response
 }
 
+/// The response for a client which does not exist, or which the caller may not see.
 pub fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }

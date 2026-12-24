@@ -26,6 +26,7 @@ impl Default for JwksFetcher {
 }
 
 impl JwksFetcher {
+    /// A fetcher with its own HTTP client. This installs the default TLS provider.
     pub fn new() -> Self {
         oath_tls::install_default_provider();
         Self {

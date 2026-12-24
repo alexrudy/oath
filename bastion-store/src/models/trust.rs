@@ -25,6 +25,7 @@ use oath_types::token::{OAuthClaims, TokenClaims};
 /// which scopes to grant would be a guess.
 #[derive(Debug, Clone, Serialize)]
 pub struct TrustedPublisher {
+    /// Names this publisher.
     pub id: PublisherId,
 
     /// The OIDC service whose tokens this publisher trusts.
@@ -50,6 +51,7 @@ pub struct TrustedPublisher {
     /// that will be minted.
     pub lifetime: Duration,
 
+    /// When the publisher was registered.
     pub created_at: Timestamp,
 }
 
@@ -108,6 +110,7 @@ impl TrustedPublisher {
 /// Database record for a trusted token.
 #[derive(Debug, Clone)]
 pub struct TrustedToken {
+    /// Names this record.
     pub id: Uuid,
 
     /// The publisher that issued the token.
@@ -133,6 +136,10 @@ pub struct TrustedToken {
 }
 
 impl TrustedToken {
+    /// A record of `oidc`, presented by `publisher` at `now`, with nothing minted yet.
+    ///
+    /// It is kept for at least the publisher's token lifetime, and until the presented token
+    /// expires.
     pub fn new(
         publisher: &TrustedPublisher,
         oidc: OidcTokenInfo,
@@ -151,6 +158,7 @@ impl TrustedToken {
         }
     }
 
+    /// Add the claims of the token minted in exchange.
     pub fn with_mint(self, minted: TokenClaims<OAuthClaims>) -> Self {
         Self {
             minted: Some(minted),

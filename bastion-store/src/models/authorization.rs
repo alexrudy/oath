@@ -55,11 +55,16 @@ impl Authorization {
     }
 }
 
+/// An authorization a person has given, as they are shown it.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AuthorizationInfo {
+    /// Names the authorization.
     pub id: Uuid,
+    /// The client's display name.
     pub client_name: String,
+    /// When the person approved the client.
     pub granted_at: Timestamp,
+    /// When the client last used the authorization.
     pub last_used: Timestamp,
     /// What the person approved the client for.
     pub scopes: ScopeSet,

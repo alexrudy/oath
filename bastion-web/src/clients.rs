@@ -21,8 +21,10 @@ use crate::models::{OAuthClient, Owner};
 use crate::passwords::{GenerateSecret as _, HashSecret as _, Password};
 use crate::scope::{BastionScope as _, BastionScopeSet as _};
 
+/// The namespace of client ids which Bastion reserves for itself.
 pub const BASTION_CLIENT_PREFIX: &str = "bastion:";
 
+/// What registering a client under a given id did.
 #[derive(Debug, Clone)]
 pub enum UpsertClient {
     /// The client was registered. A confidential client's secret is returned once.
@@ -57,13 +59,16 @@ pub struct ClientScopes {
 /// RFC 6749 §2.3.1).
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedClient {
+    /// The client which authenticated.
     pub client_id: String,
 }
 
 /// A client which may be public, checked as far as it can be.
 #[derive(Debug, Clone)]
 pub struct ValidatedClient {
+    /// The client's id.
     pub client_id: String,
+    /// Whether it is confidential, and so has proved its secret.
     pub confidential: bool,
 }
 
@@ -124,6 +129,10 @@ impl ClientRegistry {
         self.cache.invalidate(client_id).await;
     }
 
+    /// Check a client which may be public: a confidential client must present its secret, and a
+    /// public one only has to exist and be enabled.
+    ///
+    /// Every refusal is [`Error::unauthorized`].
     pub async fn validate_client(
         &self,
         credentials: &ClientCredentials,
@@ -155,6 +164,10 @@ impl ClientRegistry {
         })
     }
 
+    /// Authenticate a confidential client by its secret.
+    ///
+    /// A public client, an unknown or disabled one, and a wrong secret are all refused with
+    /// [`Error::unauthorized`].
     pub async fn authenticate_client(
         &self,
         credentials: &ClientCredentials,
@@ -402,6 +415,8 @@ impl ClientRegistry {
         }
     }
 
+    /// Replace the secret of a confidential client, and return the new one. `None` for a public
+    /// client, which has none.
     pub async fn rotate_secret(&self, client_id: &str) -> Result<Option<Password>> {
         let client = self.client_any(client_id).await?;
         if client.client_secret.is_some() {

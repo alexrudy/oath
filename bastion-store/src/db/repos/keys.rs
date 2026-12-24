@@ -157,12 +157,14 @@ pub struct SigningKeyEntry {
     /// The row name. The first key keeps its well-known name, and later ones are
     /// `jwt:{kid}`.
     name: String,
+    /// The private key.
     pub key: PEMKey,
     /// Unix milliseconds. Orders the keys: the newest is the next to sign.
     pub created_at: i64,
 }
 
 impl SigningKeyEntry {
+    /// An entry for `key`, created `created_at` Unix milliseconds after the epoch.
     pub fn new(key: PEMKey, created_at: i64) -> Self {
         Self {
             name: format!("jwt:{}", key.id),
@@ -212,6 +214,7 @@ pub struct WebKeys<'a> {
 }
 
 impl<'a> WebKeys<'a> {
+    /// The stored key sets of `db`.
     pub fn new(db: &'a Database) -> Self {
         Self { db }
     }
@@ -240,6 +243,7 @@ impl<'a> WebKeys<'a> {
             .transpose()
     }
 
+    /// Store an issuer's keys, replacing any already held for that issuer.
     pub async fn insert(&self, keys: WebKeySet) -> Result<()> {
         let mut db = self.db.handle();
         let issuer = keys.issuer.as_str();
