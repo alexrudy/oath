@@ -106,6 +106,11 @@ async fn an_administrator_sets_and_removes_what_an_account_may_do() {
     let access = app.server.get(&format!("/account/{user}/access")).await;
     let access = access.text();
     assert!(access.contains("acme&#x2f;*"), "{access}");
+    let profile = app.server.get(&format!("/account/{user}")).await.text();
+    assert!(
+        profile.contains(&path) && profile.contains("acme&#x2f;*"),
+        "{profile}"
+    );
     let client = app.server.get("/clients/pkg/").await.text();
     assert!(
         client.contains("user@example.com") && client.contains("acme&#x2f;*"),
@@ -291,5 +296,37 @@ async fn the_access_pages_are_for_administrators() {
             .await
             .unwrap()
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_person_sees_their_own_access_and_cannot_change_it() {
+    let (mut app, user) = app_with_schema().await;
+    let path = format!("/account/{user}/access/pkg");
+    let saved = app
+        .server
+        .post(&path)
+        .content_type("application/x-www-form-urlencoded")
+        .text(access_form(
+            &["admin"],
+            &[("repository", "acme/*", &["read"])],
+            &app.csrf(),
+        ))
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+
+    app.server.clear_cookies();
+    app.login("user@example.com", PASSWORD).await;
+    let profile = app.server.get(&format!("/account/{user}")).await.text();
+    assert!(
+        profile.contains("Package registry") && profile.contains("acme&#x2f;*"),
+        "{profile}"
+    );
+    // Every signed-in page says which build served it.
+    assert!(profile.contains("<footer"), "{profile}");
+    // Neither the button to manage access nor the one to edit a record.
+    assert!(
+        !profile.contains(&format!("/account/{user}/access")),
+        "{profile}"
     );
 }

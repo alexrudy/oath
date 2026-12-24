@@ -153,6 +153,8 @@ impl From<AuthorizationInfo> for AuthorizedApplication {
 #[derive(Debug, Serialize)]
 pub struct AccountView<'a> {
     pub account: AccountInfo,
+    /// What the account holds in each client. Only an administrator can change it.
+    pub access: Vec<AccountAccessRow>,
     pub authorizations: Vec<AuthorizedApplication>,
     pub user: &'a AuthenticatedUser,
     pub page: &'static str,

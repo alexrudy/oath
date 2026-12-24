@@ -66,6 +66,36 @@ pub(super) async fn rows_for_client(
     Ok(rows)
 }
 
+/// What `account` holds in each client, sorted by the client's name.
+pub(crate) async fn rows_for_account(
+    state: &AppState,
+    account: &AccountInfo,
+    clients: &HashMap<String, OAuthClient>,
+) -> Result<Vec<AccountAccessRow>> {
+    let name = label(account);
+    let mut rows = Vec::new();
+    for record in state.db.account_grants().for_account(account.id).await? {
+        // A record whose client is gone is a leftover, since deleting a client deletes them.
+        if let Some(client) = clients.get(&record.client) {
+            rows.push(row(record, name.clone(), client));
+        }
+    }
+    rows.sort_by(|a, b| a.client_name.cmp(&b.client_name));
+    Ok(rows)
+}
+
+/// Every client, by its id.
+pub(crate) async fn clients_by_id(state: &AppState) -> Result<HashMap<String, OAuthClient>> {
+    Ok(state
+        .db
+        .clients()
+        .list()
+        .await?
+        .into_iter()
+        .map(|client| (client.client_id.clone(), client))
+        .collect())
+}
+
 fn account_not_found(state: &AppState, user: &AdminUser) -> Result<Response> {
     let html = state.templates.view(&ErrorView {
         error: "Account Not Found".into(),
@@ -85,24 +115,8 @@ pub async fn account_access_page(
     let Some(account) = state.db.accounts().get_by_id(account_id).await? else {
         return account_not_found(&state, &user);
     };
-    let clients: HashMap<String, OAuthClient> = state
-        .db
-        .clients()
-        .list()
-        .await?
-        .into_iter()
-        .map(|client| (client.client_id.clone(), client))
-        .collect();
-
-    let name = label(&account.info());
-    let mut records = Vec::new();
-    for record in state.db.account_grants().for_account(account_id).await? {
-        // A record whose client is gone is a leftover, since deleting a client deletes them.
-        if let Some(client) = clients.get(&record.client) {
-            records.push(row(record, name.clone(), client));
-        }
-    }
-    records.sort_by(|a, b| a.client_name.cmp(&b.client_name));
+    let clients = clients_by_id(&state).await?;
+    let records = rows_for_account(&state, &account.info(), &clients).await?;
 
     let mut available = Vec::new();
     for client in clients.values() {
