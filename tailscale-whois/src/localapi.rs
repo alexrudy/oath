@@ -18,7 +18,7 @@ use hyperdriver::stream::unix::UnixStream;
 
 use super::macos::{Credentials, Discovery, NotFound};
 use super::whois::{Identity, Refused, WhoIsResponse};
-use crate::config::{TailscaleConfig, TailscaleTransport};
+use crate::Transport;
 
 /// The `Host` that LocalAPI accepts.
 const HOST: &str = "local-tailscaled.sock";
@@ -93,11 +93,11 @@ impl std::fmt::Debug for LocalApi {
 }
 
 impl LocalApi {
-    /// The LocalAPI the configuration names.
-    pub fn new(config: &TailscaleConfig) -> Self {
-        match config.transport {
-            TailscaleTransport::Socket => Self::unix(&config.socket),
-            TailscaleTransport::Macos => Self::app(Discovery::default()),
+    /// The LocalAPI reached by `transport`. `socket` is for [`Transport::Socket`].
+    pub fn new(transport: Transport, socket: &Path) -> Self {
+        match transport {
+            Transport::Socket => Self::unix(socket),
+            Transport::Macos => Self::app(Discovery::default()),
         }
     }
 

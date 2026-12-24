@@ -654,18 +654,7 @@ impl Default for TailscaleConfig {
     }
 }
 
-/// How to reach the local Tailscale.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum TailscaleTransport {
-    /// A unix socket: `tailscaled` on Linux, or the open-source one on macOS.
-    #[default]
-    Socket,
-
-    /// A macOS app, which serves the LocalAPI on a port of `127.0.0.1` with a token. Both the
-    /// App Store app and the standalone app are tried, in that order.
-    Macos,
-}
+pub use tailscale_whois::Transport as TailscaleTransport;
 
 impl TailscaleConfig {
     /// Refuse a configuration that would let in people it should not.

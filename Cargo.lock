@@ -568,7 +568,6 @@ dependencies = [
  "percent-encoding",
  "rand 0.10.5",
  "rust-embed",
- "rustix",
  "secret",
  "serde",
  "serde_json",
@@ -577,6 +576,7 @@ dependencies = [
  "storage",
  "storage-driver",
  "systemd-connector",
+ "tailscale-whois",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -4939,6 +4939,27 @@ name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
+
+[[package]]
+name = "tailscale-whois"
+version = "0.11.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyperdriver",
+ "oath-tls",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+]
 
 [[package]]
 name = "tempfile"

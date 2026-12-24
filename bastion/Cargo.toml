@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+systemd-connector.workspace = true
+
 [features]
 default = ["tls-ring"]
 testing = ["dep:oath-testing", "bastion-store/testing"]
@@ -13,12 +16,8 @@ testing = ["dep:oath-testing", "bastion-store/testing"]
 autoreload = ["dep:minijinja-autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["bastion-store/migration-tools"]
-tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
-tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", default-features = false, features = ["process", "std"] }
-systemd-connector.workspace = true
+tls-ring = ["tailscale-whois/tls-ring", "oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["tailscale-whois/tls-aws-lc", "oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 
 [dependencies]
 argon2.workspace = true
@@ -64,6 +63,7 @@ serde_urlencoded.workspace = true
 sha2 = { workspace = true, features = ["oid"] }
 storage.workspace = true
 storage-driver.workspace = true
+tailscale-whois.workspace = true
 thiserror.workspace = true
 time = "0.3.55"
 tokio = { workspace = true, features = ["full"] }

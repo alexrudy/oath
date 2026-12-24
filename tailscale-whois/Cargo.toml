@@ -1,0 +1,37 @@
+[package]
+name = "tailscale-whois"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["tls-ring"]
+tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
+tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyperdriver.workspace = true
+oath-tls.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "net", "process", "time"] }
+tower.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

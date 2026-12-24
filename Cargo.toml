@@ -21,6 +21,7 @@ members = [
     "ott",
     "otunnel",
     "ovalkey",
+    "tailscale-whois",
     "tower-embed",
 ]
 
@@ -121,6 +122,7 @@ oath-types = { path = "oath-types" }
 olite = { path = "olite", default-features = false }
 otool = { path = "otool", default-features = false }
 ovalkey = { path = "ovalkey", default-features = false }
+tailscale-whois = { path = "tailscale-whois", default-features = false }
 tower-embed = { path = "tower-embed" }
 
 # Emporium dependencies
