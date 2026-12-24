@@ -20,7 +20,7 @@ use storage_driver::StorageErrorKind;
 use crate::auth::middleware::{cookie_key_from_pem, cookie_key_to_pem};
 use crate::config::KeysConfig;
 use crate::db::Database;
-use crate::db::entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
+use crate::db::{COOKIE_KEY, JWT_PRIVATE_KEY};
 use crate::error::{Error, Result};
 use crate::models::keys::PEMKey;
 

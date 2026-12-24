@@ -19,7 +19,7 @@ use crate::auth::registrar::ClientAccess;
 use crate::clients::{ClientScopes, UpsertClient, check_service_secret_allowed};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
-use crate::models::{AuditAction, OAuthClient};
+use crate::models::AuditAction;
 use crate::models::{Grant, Operation};
 use crate::server::AppState;
 
@@ -47,19 +47,6 @@ pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -
         .collect();
 
     Ok(Json(client_infos).into_response())
-}
-
-impl From<OAuthClient> for ClientInfo {
-    fn from(client: OAuthClient) -> Self {
-        ClientInfo {
-            created_by_registrar: client.registrar.is_some(),
-            disabled_at: client.disabled_at,
-            client_id: client.client_id,
-            name: client.name,
-            created_at: client.created_at,
-            namespace: client.namespace,
-        }
-    }
 }
 
 /// Get a client

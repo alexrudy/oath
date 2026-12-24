@@ -22,7 +22,7 @@ pub fn is_bastion_role(name: &str) -> bool {
 /// Refuse a schema that declares a role in Bastion's namespace. The schema is what a client's
 /// managers can't change, but the client itself can, and a role it could name would be a role it
 /// could define the meaning of.
-pub(crate) fn check_schema_roles(schema: &Schema) -> std::result::Result<(), String> {
+pub fn check_schema_roles(schema: &Schema) -> std::result::Result<(), String> {
     match schema.roles().find(|role| is_bastion_role(role)) {
         Some(role) => Err(format!(
             "Role {role:?} is in Bastion's namespace, `{}`, which a schema may not use",
@@ -38,7 +38,7 @@ pub(crate) fn check_schema_roles(schema: &Schema) -> std::result::Result<(), Str
 ///
 /// A client without a schema may only hold Bastion's roles: grants and the schema's roles need
 /// it.
-pub(crate) fn fit(schema: Option<&Schema>, access: &AccountGrants) -> Result<AccountGrants> {
+pub fn fit(schema: Option<&Schema>, access: &AccountGrants) -> Result<AccountGrants> {
     match schema {
         Some(schema) => {
             Grants::from_details(schema, &access.grants)

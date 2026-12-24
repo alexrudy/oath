@@ -169,12 +169,28 @@ impl IntoResponse for Error {
     }
 }
 
-// Convenience conversions from external types
-impl From<toasty::Error> for Error {
-    fn from(error: toasty::Error) -> Self {
-        Error::Common(CommonError::from(error))
+impl From<bastion_store::Error> for Error {
+    fn from(error: bastion_store::Error) -> Self {
+        use bastion_store::Error as Store;
+        Error::Common(match error {
+            Store::Database(message) => CommonError::Database(message),
+            Store::Serialization(message) => CommonError::Serialization(message),
+            Store::Config(message) => CommonError::Config(message),
+            Store::InvalidRequest(message) => CommonError::InvalidRequest(message),
+            Store::Forbidden => CommonError::Forbidden,
+            Store::Internal(message) => CommonError::Internal(message),
+            Store::UnknownPasskey(account) => {
+                return AuthError::builder(AuthErrorKind::InvalidCredentials)
+                    .account_id(account)
+                    .context("credential ID not found in account passkeys")
+                    .build()
+                    .into();
+            }
+        })
     }
 }
+
+// Convenience conversions from external types
 
 impl From<serde_json::Error> for Error {
     fn from(error: serde_json::Error) -> Self {

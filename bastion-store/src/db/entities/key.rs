@@ -2,11 +2,11 @@ use jaws::key::{JwkSet, PublicWebKey};
 use toasty::Json;
 use uuid::Uuid;
 
-/// Well-known [`SigningKeyRow::name`] for the first RSA private key that signs JWTs
+/// Well-known `SigningKeyRow::name` for the first RSA private key that signs JWTs
 /// and CSRF tokens (PKCS#8 PEM). Keys made by rotation are named `jwt:{kid}`.
 pub const JWT_PRIVATE_KEY: &str = "jwt_private";
 
-/// Well-known [`SigningKeyRow::name`] for the cookie jar key (PEM).
+/// Well-known `SigningKeyRow::name` for the cookie jar key (PEM).
 pub const COOKIE_KEY: &str = "cookie";
 
 /// [`SigningKeyRow::kind`] of a key which signs JWTs and CSRF tokens.

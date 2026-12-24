@@ -4,7 +4,7 @@ use super::accounts::{find_account_by_email, find_account_by_id, save_account};
 use super::api_tokens;
 use crate::db::entities::RegistrationLinkRow;
 use crate::db::{Database, time};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 
@@ -62,9 +62,10 @@ impl<'a> RegistrationLinks<'a> {
     /// `apply` runs while SQLite's write lock is held, so it should be quick:
     /// do password hashing, WebAuthn verification and the like beforehand and
     /// pass the results in.
-    pub async fn complete<F>(&self, token: RegistrationToken, apply: F) -> Result<Completion>
+    pub async fn complete<E, F>(&self, token: RegistrationToken, apply: F) -> Result<Completion, E>
     where
-        F: FnOnce(&RegistrationLink, Option<Account>) -> Result<Account> + Send,
+        F: FnOnce(&RegistrationLink, Option<Account>) -> Result<Account, E> + Send,
+        E: From<Error> + Send,
     {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
@@ -72,7 +73,8 @@ impl<'a> RegistrationLinks<'a> {
         let Some(row) = RegistrationLinkRow::filter_by_token(token.reveal())
             .first()
             .exec(&mut tx)
-            .await?
+            .await
+            .map_err(Error::from)?
         else {
             return Ok(Completion::NotFound);
         };
@@ -104,7 +106,7 @@ impl<'a> RegistrationLinks<'a> {
         link.mark_used();
         save_link(&mut tx, &link).await?;
 
-        tx.commit().await?;
+        tx.commit().await.map_err(Error::from)?;
         Ok(Completion::Completed(account))
     }
 
@@ -303,7 +305,7 @@ mod tests {
         links.complete(link.token, create_account).await.unwrap();
 
         let again = links
-            .complete(link.token, |_, _| {
+            .complete(link.token, |_, _| -> Result<Account, crate::error::Error> {
                 panic!("a used link must not reach the change")
             })
             .await
@@ -390,7 +392,7 @@ mod tests {
             .complete(link.token, |link, _| {
                 let mut account = new_account(link);
                 account.add_passkey(passkey(b"shared"), "stolen".into());
-                Ok(account)
+                Ok::<_, crate::error::Error>(account)
             })
             .await;
         assert!(result.is_err());
@@ -427,7 +429,7 @@ mod tests {
             .complete(link.token, |_, existing| {
                 let mut account = existing.expect("the account exists");
                 account.add_passkey(passkey(b"new-key"), "new".into());
-                Ok(account)
+                Ok::<_, crate::error::Error>(account)
             })
             .await
             .unwrap();
@@ -492,7 +494,7 @@ mod tests {
                 database
                     .registration_links()
                     .complete(token, |link, _| {
-                        Ok(Account::with_id(
+                        Ok::<_, crate::error::Error>(Account::with_id(
                             link.account_id(),
                             link.new_account_email().unwrap().to_string(),
                         ))

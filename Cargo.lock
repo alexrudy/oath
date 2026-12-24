@@ -537,6 +537,7 @@ dependencies = [
  "axum-test",
  "base64 0.23.1",
  "bastion-api",
+ "bastion-store",
  "bytes",
  "camino",
  "clap",
@@ -579,10 +580,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
- "toasty",
- "toasty-cli",
- "toasty-core",
- "toasty-driver-sqlite",
  "tokio",
  "toml",
  "tower",
@@ -621,6 +618,37 @@ dependencies = [
  "tower",
  "utoipa",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "bastion-store"
+version = "0.11.0"
+dependencies = [
+ "argon2",
+ "bastion-api",
+ "data-encoding",
+ "http",
+ "jaws",
+ "jiff 1.1.1",
+ "oath-grants",
+ "oath-jwks",
+ "oath-types",
+ "rand 0.10.5",
+ "secret",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toasty",
+ "toasty-cli",
+ "toasty-core",
+ "toasty-driver-sqlite",
+ "tokio",
+ "tracing",
+ "uuid",
+ "webauthn-rs",
  "zeroize",
 ]
 

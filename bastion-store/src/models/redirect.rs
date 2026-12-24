@@ -17,7 +17,7 @@ const REFUSED_SCHEMES: [&str; 8] = [
 ];
 
 /// Check a redirect URI of a client that names itself.
-pub(crate) fn check_redirect_uri(uri: &str) -> Result<Uri, String> {
+pub fn check_redirect_uri(uri: &str) -> Result<Uri, String> {
     if uri.len() > MAX_URI_LEN {
         return Err("a redirect URI is too long".into());
     }

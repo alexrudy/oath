@@ -15,7 +15,7 @@ use oath_grants::Schema;
 
 use crate::auth::middleware::AdminUser;
 use crate::csrf::CsrfToken;
-use crate::error::{CommonError, Error, Result};
+use crate::error::Result;
 use crate::models::AccountId;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::OAuthClient;
@@ -329,10 +329,10 @@ pub async fn edit_access_form(
     let access = match crate::models::roles::fit(subject.schema.as_ref(), &requested) {
         Ok(access) => access,
         // `fit` words its refusals for a person already.
-        Err(Error::Common(CommonError::InvalidRequest(message))) => {
+        Err(bastion_store::Error::InvalidRequest(message)) => {
             return refuse(message, form);
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     };
 
     tracing::info!(admin = %user.id(), "Setting account grants");

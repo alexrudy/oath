@@ -121,9 +121,10 @@ impl<'a> Accounts<'a> {
     /// Returns `Ok(None)` if there is no such account. If `change` returns an
     /// error nothing is written and the error is returned. `change` must not
     /// alter the account's id or email.
-    pub async fn update<T, F>(&self, id: AccountId, change: F) -> Result<Option<T>>
+    pub async fn update<T, E, F>(&self, id: AccountId, change: F) -> Result<Option<T>, E>
     where
-        F: FnOnce(&mut Account) -> Result<T> + Send,
+        F: FnOnce(&mut Account) -> Result<T, E> + Send,
+        E: From<Error> + Send,
         T: Send,
     {
         let mut db = self.database.handle();
@@ -136,11 +137,11 @@ impl<'a> Accounts<'a> {
         let mut account = account_from_row_ref(&row)?;
         let outcome = change(&mut account)?;
         if account.id.uuid() != row.id {
-            return Err(Error::internal("An account update must not change its id"));
+            return Err(Error::internal("An account update must not change its id").into());
         }
 
         write(&mut tx, &row, &account).await?;
-        tx.commit().await?;
+        tx.commit().await.map_err(Error::from)?;
         Ok(Some(outcome))
     }
 
@@ -660,7 +661,7 @@ mod tests {
             .update(alice.id, |account| {
                 let was = account.admin;
                 account.admin = true;
-                Ok(was)
+                Ok::<_, crate::error::Error>(was)
             })
             .await
             .unwrap();
@@ -690,7 +691,7 @@ mod tests {
 
         let outcome = database
             .accounts()
-            .update(AccountId::generate(), |_| Ok(()))
+            .update(AccountId::generate(), |_| Ok::<_, crate::error::Error>(()))
             .await
             .unwrap();
         assert!(outcome.is_none());
@@ -735,7 +736,7 @@ mod tests {
         accounts
             .update(account.id, |account| {
                 account.password = None;
-                Ok(())
+                Ok::<_, crate::error::Error>(())
             })
             .await
             .unwrap();
@@ -814,7 +815,7 @@ mod tests {
                     .accounts()
                     .update(id, |account| {
                         account.add_passkey(passkey(&[n; 8]), format!("key-{n}"));
-                        Ok(())
+                        Ok::<_, crate::error::Error>(())
                     })
                     .await
             }));

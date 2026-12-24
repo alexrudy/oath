@@ -176,7 +176,7 @@ pub(crate) async fn fill_keys(database: &Database, bits: usize) -> Result<()> {
     added.push(new_key(bits, oldest.created_at - 1).await?);
 
     tracing::info!(added = added.len(), "Filling in the signing key set");
-    database.keys().put_signing_keys(&added).await
+    Ok(database.keys().put_signing_keys(&added).await?)
 }
 
 async fn new_key(bits: usize, created_at: i64) -> Result<SigningKeyEntry> {
@@ -193,7 +193,7 @@ pub(crate) async fn generate_keys(database: &Database, bits: usize) -> Result<()
         let age = (KEY_COUNT - 1 - position) as i64;
         keys.push(new_key(bits, now - age).await?);
     }
-    database.keys().replace_signing_keys(&keys).await
+    Ok(database.keys().replace_signing_keys(&keys).await?)
 }
 
 /// Rotate the signing keys if the newest key is older than the rotation interval.
@@ -261,7 +261,7 @@ pub fn spawn_rotation(ring: Arc<KeyRing>, database: Database, config: KeysConfig
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::entities::JWT_PRIVATE_KEY;
+    use crate::db::JWT_PRIVATE_KEY;
     use crate::keystore::ensure_keys;
 
     async fn database() -> Database {

@@ -1,8 +1,8 @@
 //! Key generation utilities for JWT signing
 
 use crate::auth::middleware::cookie_key_to_pem;
+use crate::db::COOKIE_KEY;
 use crate::db::Database;
-use crate::db::entities::COOKIE_KEY;
 use crate::error::{Error, Result};
 use crate::keyring::KEY_COUNT;
 use crate::models::keys::PEMKey;

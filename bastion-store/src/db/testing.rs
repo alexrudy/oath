@@ -1,7 +1,9 @@
-//! Test fixtures shared by the database tests.
+//! Test fixtures for what is kept in the database.
 
 use serde_json::json;
-use webauthn_rs::prelude::{Passkey, Url, Webauthn, WebauthnBuilder};
+use webauthn_rs::prelude::{CredentialID, Passkey, Url, Webauthn, WebauthnBuilder};
+
+use super::entities::PasskeyRow;
 
 /// A syntactically valid passkey. Nothing verifies it cryptographically: the
 /// tests only need WebAuthn's own serde representation to survive a round trip.
@@ -31,6 +33,11 @@ pub fn passkey(credential_id: &[u8]) -> Passkey {
         }
     }))
     .expect("passkey fixture")
+}
+
+/// How a passkey with this credential id is named in the database, and so in a URL.
+pub fn credential_key(id: &CredentialID) -> String {
+    PasskeyRow::credential_key(id)
 }
 
 /// A relying party for starting real ceremonies in tests.

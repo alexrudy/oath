@@ -26,7 +26,7 @@ use axum::extract::FromRef;
 use std::convert::Infallible;
 
 use crate::{
-    db::{Database, entities::COOKIE_KEY},
+    db::{COOKIE_KEY, Database},
     error::Error,
     models::TrustedPublisher,
 };

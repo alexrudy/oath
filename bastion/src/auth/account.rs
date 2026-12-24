@@ -70,7 +70,7 @@ impl AccountManager {
     pub async fn account_exists(&self, db: &Database, account_id: AccountId) -> Result<bool> {
         tracing::debug!("Checking if account exists");
 
-        db.accounts().exists(account_id).await
+        Ok(db.accounts().exists(account_id).await?)
     }
 
     /// List all accounts in the system

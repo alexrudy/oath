@@ -470,7 +470,9 @@ async fn completing_a_reset_revokes_the_accounts_tokens() {
             let link = manager.reset_account(db, fx.admin.id).await.unwrap();
             assert!(!fx.revoked(info.id).await, "only asking changes nothing");
             db.registration_links()
-                .complete(link.token, |_, existing| Ok(existing.expect("exists")))
+                .complete(link.token, |_, existing| {
+                    Ok::<_, crate::error::Error>(existing.expect("exists"))
+                })
                 .await
                 .unwrap();
         }
@@ -494,7 +496,9 @@ async fn adding_a_passkey_is_not_a_reset() {
         .unwrap();
 
     db.registration_links()
-        .complete(link.token, |_, existing| Ok(existing.expect("exists")))
+        .complete(link.token, |_, existing| {
+            Ok::<_, crate::error::Error>(existing.expect("exists"))
+        })
         .await
         .unwrap();
 

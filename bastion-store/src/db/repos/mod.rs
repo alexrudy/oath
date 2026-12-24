@@ -2,7 +2,7 @@
 //!
 //! Each repository is a cheap, borrowed view onto a [`Database`] (obtained from
 //! a method on it, such as [`Database::accounts`]). Repositories take and return
-//! domain types and own the conversion to and from [`entities`](super::entities).
+//! domain types and own the conversion to and from `entities`.
 //! They do persistence only: business rules (expiry checks, password
 //! verification, who may do what) stay in the managers that call them. Where an
 //! operation must be atomic (consuming a one-time code, changing an account

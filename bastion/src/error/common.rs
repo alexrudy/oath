@@ -47,12 +47,6 @@ pub enum CommonError {
 }
 
 // Convert from external error types to preserve Clone
-impl From<toasty::Error> for CommonError {
-    fn from(error: toasty::Error) -> Self {
-        CommonError::Database(error.to_string())
-    }
-}
-
 impl From<serde_json::Error> for CommonError {
     fn from(error: serde_json::Error) -> Self {
         CommonError::Serialization(error.to_string())

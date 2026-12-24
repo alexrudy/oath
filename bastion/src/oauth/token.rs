@@ -395,7 +395,7 @@ impl TokenManager {
     #[tracing::instrument(skip_all, fields(jti = %jti))]
     pub async fn revoke_grant(&self, db: &Database, jti: TokenId) -> Result<()> {
         tracing::info!(%jti, "Revoking the grant of a token");
-        db.tokens().revoke_grant_of(jti).await
+        Ok(db.tokens().revoke_grant_of(jti).await?)
     }
 
     /// The JSON Web Keys which verify the tokens this manager signs.
@@ -408,7 +408,7 @@ impl TokenManager {
 
 #[cfg(test)]
 mod tests {
-    use crate::db::entities::JWT_PRIVATE_KEY;
+    use crate::db::JWT_PRIVATE_KEY;
     use crate::models::keys::PEMKey;
 
     use super::*;

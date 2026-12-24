@@ -211,7 +211,7 @@ impl<'a> Clients<'a> {
 
     /// Store the client, replacing any existing client with the same id. For
     /// setting up tests: see [`Clients::create`] for registering.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn save(&self, client: &OAuthClient) -> Result<()> {
         let mut db = self.database.handle();
         OAuthClientRow::upsert_by_client_id(&client.client_id)

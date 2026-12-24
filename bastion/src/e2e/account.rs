@@ -4,8 +4,7 @@ use axum::http::StatusCode;
 
 use uuid::Uuid;
 
-use crate::db::entities::PasskeyRow;
-use crate::db::testing::passkey;
+use crate::db::testing::{credential_key, passkey};
 use crate::models::Account;
 use oath_types::ScopeSet;
 
@@ -15,7 +14,7 @@ const PASSWORD: &str = "correct-horse";
 
 /// The URL path segment for a passkey, as the account page renders it.
 fn passkey_id(credential: &[u8]) -> String {
-    PasskeyRow::credential_key(passkey(credential).cred_id())
+    credential_key(passkey(credential).cred_id())
 }
 
 async fn add_passkey(app: &TestApp, account: &Account, credential: &[u8], name: &str) {

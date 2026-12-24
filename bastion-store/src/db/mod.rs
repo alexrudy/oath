@@ -1,7 +1,7 @@
 //! SQLite persistence layer.
 //!
 //! [`Database`] owns the connection pool. Toasty is confined to this module:
-//! [`entities`] defines the schema, and repositories (added alongside the
+//! `entities` defines the schema, and repositories (added alongside the
 //! managers that use them) convert between rows and the domain models in
 //! [`crate::models`].
 
@@ -14,13 +14,14 @@ use toasty_core::driver::operation::TransactionMode;
 use crate::clock::Clock;
 use crate::error::{Error, Result};
 
-pub mod entities;
+mod entities;
+pub use entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 pub mod repos;
 pub mod scope;
 pub mod time;
 
-#[cfg(test)]
-pub(crate) mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 
@@ -121,6 +122,22 @@ impl Database {
             "Database migrations complete"
         );
         Ok(report)
+    }
+
+    /// Run Toasty's migration commands (`generate`, `snapshot`, `drop` and `reset`) with `args`.
+    /// Toasty reads `Toasty.toml` from the current directory.
+    #[cfg(feature = "migration-tools")]
+    pub async fn migration_tool(&self, args: Vec<String>) -> Result<()> {
+        let config =
+            toasty_cli::Config::load().map_err(|error| Error::config(format!("{error:#}")))?;
+        toasty_cli::ToastyCli::with_config(self.handle(), config)
+            .parse_from(
+                ["toasty".to_string(), "migration".to_string()]
+                    .into_iter()
+                    .chain(args),
+            )
+            .await
+            .map_err(|error| Error::internal(format!("{error:#}")))
     }
 
     /// Switch the database file to write-ahead logging.

@@ -8,8 +8,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::response::IntoResponse as _;
 use axum::{extract::State, response::Response};
 use bastion_api::{
-    ClaimRule, CreatePublisherRequest, PublisherCeiling, PublisherDetail, PutPublisher,
-    TrustedTokenInfo,
+    CreatePublisherRequest, PublisherCeiling, PublisherDetail, PutPublisher, TrustedTokenInfo,
 };
 use http::StatusCode;
 use oath_grants::{Detail, Grants};
@@ -25,27 +24,9 @@ use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
 use crate::models::Operation;
-use crate::models::{PublisherId, TrustedPublisher, TrustedToken};
+use crate::models::{PublisherId, TrustedPublisher};
 use crate::oauth::publishing::PublishingState;
 use crate::oauth::trust::PublisherValues;
-
-impl From<TrustedPublisher> for PublisherDetail {
-    fn from(publisher: TrustedPublisher) -> Self {
-        PublisherDetail {
-            id: publisher.id,
-            issuer: publisher.issuer,
-            claims: publisher
-                .claims
-                .into_iter()
-                .map(|(key, value)| ClaimRule { key, value })
-                .collect(),
-            scope: publisher.scopes.to_string(),
-            grants: publisher.grants,
-            lifetime: publisher.lifetime.as_secs(),
-            over_ceiling: None,
-        }
-    }
-}
 
 /// A publisher as the API shows it, flagged if it is over the client's ceiling.
 pub(super) fn publisher_detail(
@@ -456,20 +437,6 @@ pub async fn delete_publisher(
     }
 
     Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()))
-}
-
-impl From<TrustedToken> for TrustedTokenInfo {
-    fn from(token: TrustedToken) -> Self {
-        Self {
-            publisher: token.publisher,
-            jti: token.jti,
-            issued_at: token.issued_at,
-            expires_at: token.expires_at,
-            minted: token.minted,
-            presented: token.presented,
-            request: token.request,
-        }
-    }
 }
 
 /// Exchange history of a client's publisher

@@ -1,5 +1,6 @@
 use crate::config::TrustedPublishingConfig;
-use crate::models::trust::oidc_token_info;
+use crate::models::OidcTokenInfo;
+use sha2::Digest as _;
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::{collections::BTreeMap, fmt, sync::Arc};
@@ -684,7 +685,7 @@ async fn record_use(
             &format_args!("jti {} was used concurrently", record.jti),
         ));
     }
-    Err(error)
+    Err(error.into())
 }
 
 /// The error for any refused exchange: a bare `invalid_grant`, with no context
@@ -968,6 +969,33 @@ impl ExpectedParameters {
     }
 }
 
+/// What is kept of a presented OIDC token. `None` if it lacks a usable `jti`, `exp` or `sub`.
+fn oidc_token_info<A>(token: &Token<Parameters, Signed<(), A>>) -> Option<OidcTokenInfo>
+where
+    A: jaws::algorithms::DynJsonWebAlgorithm,
+{
+    let payload = token.payload()?;
+    let jti = payload.string("jti")?.to_owned();
+    let expires_at = payload.timestamp("exp")?;
+    let subject = payload.string("sub")?.to_owned();
+    let token_sha256 = {
+        let mut digest = sha2::Sha256::new();
+        digest.update(token.message().expect("OIDC token re-serializes"));
+        digest
+            .finalize()
+            .iter()
+            .map(|byte| format!("{:02x}", byte))
+            .collect::<String>()
+    };
+
+    Some(OidcTokenInfo {
+        jti,
+        subject,
+        expires_at,
+        token: token_sha256,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1020,7 +1048,7 @@ mod tests {
             let pem = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, rsa::pkcs8::LineEnding::LF)
                 .unwrap();
             db.keys()
-                .put_all(&[(crate::db::entities::JWT_PRIVATE_KEY, PEMKey::new(pem))])
+                .put_all(&[(crate::db::JWT_PRIVATE_KEY, PEMKey::new(pem))])
                 .await
                 .unwrap();
 

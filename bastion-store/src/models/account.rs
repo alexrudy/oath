@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use webauthn_rs::prelude::{AuthenticationResult, Passkey};
 
-use crate::error::{AuthError, AuthErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::models::AccountId;
 use crate::passwords::{HashSecret as _, Password, PasswordError, PasswordHash};
 
@@ -165,11 +165,7 @@ impl Account {
             }
         }
 
-        Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
-            .account_id(self.id)
-            .context("credential ID not found in account passkeys")
-            .build()
-            .into())
+        Err(Error::UnknownPasskey(self.id))
     }
 }
 

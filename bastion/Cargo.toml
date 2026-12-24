@@ -8,11 +8,11 @@ publish.workspace = true
 
 [features]
 default = ["tls-ring"]
-testing = ["dep:oath-testing"]
+testing = ["dep:oath-testing", "bastion-store/testing"]
 
 autoreload = ["dep:minijinja-autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
-migration-tools = ["dep:toasty-cli"]
+migration-tools = ["bastion-store/migration-tools"]
 tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
 tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 
@@ -27,6 +27,7 @@ axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
 axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
 base64.workspace = true
 bastion-api = { workspace = true, features = ["utoipa", "client"] }
+bastion-store.workspace = true
 bytes.workspace = true
 camino = { workspace = true, features = ["serde1"] }
 clap = { workspace = true, features = ["derive", "env"] }
@@ -65,10 +66,6 @@ storage.workspace = true
 storage-driver.workspace = true
 thiserror.workspace = true
 time = "0.3.55"
-toasty = { workspace = true, default-features = false, features = ["sqlite", "serde", "migration"] }
-toasty-cli = { workspace = true, optional = true }
-toasty-core.workspace = true
-toasty-driver-sqlite.workspace = true
 tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 tower.workspace = true
@@ -90,6 +87,7 @@ vergen-gitcl.workspace = true
 [dev-dependencies]
 axum-test.workspace = true
 bastion-api = { workspace = true, features = ["client"] }
+bastion-store = { workspace = true, features = ["testing"] }
 oath-resource.workspace = true
 oath-testing.workspace = true
 tempfile.workspace = true

@@ -559,7 +559,7 @@ where
             .accounts()
             .get_by_id(account)
             .await
-            .map_err(|e| e.into_response())?
+            .map_err(|e| Error::from(e).into_response())?
             .is_some_and(|account| account.is_active());
         if !active {
             return Err(refused);
@@ -569,7 +569,7 @@ where
             .account_grants()
             .for_account(account)
             .await
-            .map_err(|e| e.into_response())?
+            .map_err(|e| Error::from(e).into_response())?
             .into_iter()
             .filter(|record| {
                 record

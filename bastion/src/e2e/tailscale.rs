@@ -308,7 +308,7 @@ async fn an_account_which_is_disabled_does_not_sign_in() {
         .accounts()
         .update(fx.alice.id, |account| {
             account.status = AccountStatus::Disabled;
-            Ok(())
+            Ok::<_, crate::error::Error>(())
         })
         .await
         .unwrap();

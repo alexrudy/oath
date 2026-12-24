@@ -11,7 +11,7 @@ use crate::models::WebKeySet;
 use crate::models::keys::PEMKey;
 
 /// Secret keys, stored as PEM text under the well-known names in
-/// [`entities`](crate::db::entities) (`JWT_PRIVATE_KEY`, `COOKIE_KEY`).
+/// [`db`](crate::db) (`JWT_PRIVATE_KEY`, `COOKIE_KEY`).
 ///
 /// The repository stores and returns PEM verbatim; parsing and validating it is
 /// the caller's job.

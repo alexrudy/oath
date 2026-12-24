@@ -20,6 +20,6 @@ impl DatabaseMailer {
 #[async_trait::async_trait]
 impl Mailer for DatabaseMailer {
     async fn send(&self, message: &Message) -> Result<(), Error> {
-        self.db.outbox().record(message).await
+        Ok(self.db.outbox().record(message).await?)
     }
 }

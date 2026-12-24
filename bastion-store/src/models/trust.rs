@@ -1,15 +1,11 @@
 use crate::models::{OidcTokenInfo, PublisherId, RequestInfo, TrustedIssuer};
 use std::{collections::BTreeMap, time::Duration};
 
-use jaws::{Token, token::Signed};
 use jiff::Timestamp;
 use oath_grants::Detail;
 use oath_types::ScopeSet;
 use serde::Serialize;
-use sha2::Digest as _;
 use uuid::Uuid;
-
-use crate::parameters::Parameters;
 
 use oath_types::token::{OAuthClaims, TokenClaims};
 
@@ -163,40 +159,13 @@ impl TrustedToken {
     }
 }
 
-/// What is kept of a presented OIDC token. `None` if it lacks a usable `jti`, `exp` or `sub`.
-pub fn oidc_token_info<A>(token: &Token<Parameters, Signed<(), A>>) -> Option<OidcTokenInfo>
-where
-    A: jaws::algorithms::DynJsonWebAlgorithm,
-{
-    let payload = token.payload()?;
-    let jti = payload.string("jti")?.to_owned();
-    let expires_at = payload.timestamp("exp")?;
-    let subject = payload.string("sub")?.to_owned();
-    let token_sha256 = {
-        let mut digest = sha2::Sha256::new();
-        digest.update(token.message().expect("OIDC token re-serializes"));
-        digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{:02x}", byte))
-            .collect::<String>()
-    };
-
-    Some(OidcTokenInfo {
-        jti,
-        subject,
-        expires_at,
-        token: token_sha256,
-    })
-}
-
 /// Test fixtures for trusted publishing.
-#[cfg(test)]
-pub(crate) mod testing {
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
 
     /// A publisher for `client_id` that requires repository `me/repo`.
-    pub(crate) fn publisher(client_id: &str) -> TrustedPublisher {
+    pub fn publisher(client_id: &str) -> TrustedPublisher {
         TrustedPublisher {
             id: PublisherId::generate(),
             issuer: TrustedIssuer::GITHUB,
@@ -216,7 +185,8 @@ mod tests {
 
     use super::testing::publisher;
     use super::*;
-    use crate::lifetime::MAX_TOKEN_LIFETIME;
+
+    const MAX_TOKEN_LIFETIME: Duration = Duration::from_hours(24 * 7);
 
     use oath_types::token::TokenProperties;
 

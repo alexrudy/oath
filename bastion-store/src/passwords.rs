@@ -24,7 +24,8 @@ impl fmt::Debug for PasswordHash {
 
 /// Set up password hashing now, rather than when a password is first hashed or
 /// verified, so that a warning about weak parameters is logged at startup.
-pub(crate) fn init() {
+/// Build the password hasher now, so that the first sign-in does not wait for it.
+pub fn init() {
     LazyLock::force(&ARGON2);
 }
 
