@@ -38,7 +38,6 @@ axum = { version = "0.8" }
 axum-extra = { version = "0.12.6" }
 axum-test = "17"
 base64 = "0.23"
-base64urlsafedata = "0.5"
 bytes = "1"
 camino = { version = "1", features = [] }
 clap = { version = "4.6.1", features = ["derive"] }
@@ -101,7 +100,7 @@ utoipa-axum = "0.3"
 utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 uuid = { version = "1", features = ["v4", "v7"] }
 vergen-gitcl = "10"
-webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "conditional-ui"] }
+webauthn-rs = { version = "0.6", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 zeroize = { version = "1", features = ["derive"] }
 
 # Workspace crates

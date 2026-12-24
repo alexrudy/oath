@@ -11,11 +11,10 @@ use axum::{
 };
 use bastion_api::{
     AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
-    RevokeAuthorizationRequest, RevokeAuthorizationResponse,
+    PasskeyId, RevokeAuthorizationRequest, RevokeAuthorizationResponse,
 };
 use oath_types::token::OAuthErrorResponse;
 use uuid::Uuid;
-use webauthn_rs::prelude::CredentialID;
 
 use crate::error::{Error, Result};
 use crate::models::Authorization;
@@ -63,14 +62,14 @@ pub async fn list_passkeys(
 pub async fn hx_revoke_passkey(
     State(state): State<AppState>,
     user: StandardUser,
-    Path((account, passkey)): Path<(String, CredentialID)>,
+    Path((account, passkey)): Path<(String, PasskeyId)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage(&account)?;
     tracing::info!(%account_id, "Revoking passkey");
 
     state
         .account_manager
-        .remove_passkey(&state.db, account_id.id(), &passkey)
+        .remove_passkey(&state.db, account_id.id(), &passkey.into_bytes())
         .await?;
 
     Ok(StatusCode::OK)

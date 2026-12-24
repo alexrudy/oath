@@ -9,3 +9,9 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+    groups:
+      # webauthn-rs pins its sibling crates to exact versions, and its types
+      # appear in our code, so these have to move together.
+      webauthn:
+        patterns:
+          - "webauthn-*"

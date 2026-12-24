@@ -1,14 +1,13 @@
 //! Account administration and registration: `/api/accounts` and `/api/register/{token}`.
 
 use crate::RegistrationToken;
-use base64urlsafedata::HumanBinaryData;
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::account_grants::AccountGrants;
-use crate::ids::AccountId;
+use crate::ids::{AccountId, PasskeyId};
 use crate::passwords::{Passcode, Password};
 
 /// Status of an account
@@ -35,8 +34,7 @@ impl AccountStatus {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct PasskeyInfo {
     /// Passkey credential ID
-    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
-    pub id: HumanBinaryData,
+    pub id: PasskeyId,
 
     /// User-friendly name for this passkey
     pub name: String,

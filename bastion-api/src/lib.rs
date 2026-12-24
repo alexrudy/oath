@@ -33,7 +33,7 @@ pub use self::clients::{
     RegisterClientResponse, ServiceSecretResponse,
 };
 pub use self::declaration::{ClientDeclaration, Declaration, PublisherDeclaration};
-pub use self::ids::{AccountId, PublisherId, TokenId};
+pub use self::ids::{AccountId, InvalidPasskeyId, PasskeyId, PublisherId, TokenId};
 pub use self::passwords::{Passcode, Password};
 pub use self::publisher_ceiling::{ClaimBound, PublisherCeiling};
 pub use self::publishers::{
