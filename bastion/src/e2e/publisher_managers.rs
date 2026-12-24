@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::oidc::consent;
 use super::support::TestApp;
-use crate::oauth::account_grants::PUBLISHERS_ROLE;
+use crate::models::roles::PUBLISHERS_ROLE;
 use crate::oauth::testing::TrustedKeySet as _;
 
 const REDIRECT: &str = "https://app.example.com/callback";

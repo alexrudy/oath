@@ -184,7 +184,7 @@ async fn manager(fx: &Fixture, with_ceiling: bool) -> String {
             "app",
             &bastion_api::AccountGrants {
                 grants: Vec::new(),
-                roles: vec![crate::oauth::account_grants::PUBLISHERS_ROLE.to_owned()],
+                roles: vec![crate::models::roles::PUBLISHERS_ROLE.to_owned()],
             },
             "test",
         )

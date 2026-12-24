@@ -1,14 +1,10 @@
 //! Test fixtures for trusted publishing: a stand-in for the external OIDC
 //! issuer (GitHub), and a way to read what the server logs.
 
-use crate::models::PublisherId;
-use std::time::Duration;
-
 use jiff::Timestamp;
 use oath_testing::jwt::{KeySet, LazyKeySet};
 
-use crate::models::{TrustedIssuer, TrustedPublisher};
-
+pub(crate) use crate::models::trust::testing::publisher;
 pub(crate) use crate::testing::trust_keys;
 
 /// Key generation is slow, so the keys are read from disk when `just test-keys` has
@@ -52,19 +48,5 @@ impl TrustedKeySet for KeySet {
     /// A well-formed token for `audience`, from repository `me/repo`.
     fn token(&self, audience: &str, jti: &str) -> String {
         self.sign(self.claims(audience, jti))
-    }
-}
-
-/// A publisher for `client_id` that requires repository `me/repo`.
-pub fn publisher(client_id: &str) -> TrustedPublisher {
-    TrustedPublisher {
-        id: PublisherId::generate(),
-        issuer: TrustedIssuer::GITHUB,
-        client_id: client_id.into(),
-        claims: [("repository".to_string(), "me/repo".to_string())].into(),
-        scopes: "publish read".parse().unwrap(),
-        grants: Vec::new(),
-        lifetime: Duration::from_secs(600),
-        created_at: Timestamp::now(),
     }
 }

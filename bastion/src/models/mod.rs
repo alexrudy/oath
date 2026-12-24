@@ -4,8 +4,11 @@ pub mod authorization;
 pub mod credential;
 pub mod device;
 pub mod keys;
+pub mod mail;
 pub mod registrar;
 pub mod registration;
+pub mod resource;
+pub mod roles;
 pub mod secrets;
 pub mod tailscale;
 pub mod trust;
@@ -18,9 +21,10 @@ pub use bastion_api::{OidcTokenInfo, RequestInfo, TrustedIssuer};
 pub use credential::{AuthenticationSession, AuthenticationState, RegistrationSession};
 pub use device::{DeviceGrant, DeviceStatus};
 pub use keys::WebKeySet;
+pub use mail::Message;
 pub use registrar::{
-    Ceiling, Grant, Namespaces, Operation, Operations, Registrar, RegistrarCredential, RegistrarId,
-    is_namespace,
+    Ceiling, Grant, Namespaces, Operation, Operations, Owner, Registrar, RegistrarCredential,
+    RegistrarId, is_namespace,
 };
 pub use registration::RegistrationLink;
 pub use secrets::{AuthorizationCode, DeviceCode, RegistrationToken, SessionId, UserCode};

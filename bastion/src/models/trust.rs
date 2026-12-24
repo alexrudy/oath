@@ -173,12 +173,33 @@ where
     })
 }
 
+/// Test fixtures for trusted publishing.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A publisher for `client_id` that requires repository `me/repo`.
+    pub(crate) fn publisher(client_id: &str) -> TrustedPublisher {
+        TrustedPublisher {
+            id: PublisherId::generate(),
+            issuer: TrustedIssuer::GITHUB,
+            client_id: client_id.into(),
+            claims: [("repository".to_string(), "me/repo".to_string())].into(),
+            scopes: "publish read".parse().unwrap(),
+            grants: Vec::new(),
+            lifetime: Duration::from_secs(600),
+            created_at: Timestamp::now(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use super::testing::publisher;
     use super::*;
-    use crate::oauth::{testing::publisher, token::MAX_TOKEN_LIFETIME};
+    use crate::lifetime::MAX_TOKEN_LIFETIME;
 
     use oath_types::token::TokenProperties;
 

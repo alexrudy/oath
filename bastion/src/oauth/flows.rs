@@ -1,6 +1,7 @@
 //! OAuth2 authorization code flow implementation
 
 use crate::models::AccountId;
+use crate::models::Owner;
 use crate::models::{AuthorizationCode, DeviceCode, UserCode};
 use crate::passwords::{GenerateSecret as _, HashSecret as _};
 use std::time::Duration;
@@ -64,15 +65,6 @@ pub struct ClientScopes {
 
     /// Exact redirect URIs. Empty means any URI on the client's domains.
     pub redirect_uris: Vec<String>,
-}
-
-/// Who a client made by a registrar belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Owner {
-    /// The namespace it is in.
-    pub namespace: String,
-    /// The registrar that made it.
-    pub registrar: crate::models::RegistrarId,
 }
 
 /// Manages OAuth2 authorization flows
@@ -1333,7 +1325,7 @@ pub(crate) fn check_service_secret_allowed(client: &OAuthClient) -> Result<()> {
 }
 
 fn check_resources(resources: &[String]) -> Result<()> {
-    super::resource::check_list(resources)
+    crate::models::resource::check_list(resources)
         .map_err(|problem| Error::invalid_request(format!("invalid resources: {problem}")))
 }
 

@@ -622,7 +622,7 @@ async fn transactions_commit_and_roll_back() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn racing_deletes_in_immediate_transactions_consume_once() {
     let directory = tempfile::tempdir().unwrap();
-    let config = crate::config::DatabaseConfig {
+    let config = crate::db::DatabaseConfig {
         path: directory.path().join("nested").join("bastion.db"),
     };
     let database = Database::connect(&config).await.unwrap();
@@ -683,7 +683,7 @@ async fn file_database_uses_write_ahead_logging_and_creates_parent_directories()
         .join("deeply")
         .join("nested")
         .join("bastion.db");
-    let config = crate::config::DatabaseConfig { path: path.clone() };
+    let config = crate::db::DatabaseConfig { path: path.clone() };
 
     let database = Database::connect(&config).await.unwrap();
     assert!(path.exists());

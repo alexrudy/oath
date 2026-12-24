@@ -16,15 +16,13 @@ use crate::db::Database;
 use crate::db::repos::Rotation;
 use crate::error::{OAuthError, Result};
 use crate::keyring::KeyRing;
+use crate::lifetime::MAX_TOKEN_LIFETIME;
 
 use oath_types::ScopeSet;
 use oath_types::token::{
     AccessToken, IdentityClaims, OAuthClaims, OAuthErrorCode, RefreshToken, TokenClaims,
     TokenIdentifier, TokenKind, TokenProperties, TokenSet,
 };
-
-/// Longest allowed token lifetime (7 days)
-pub(crate) const MAX_TOKEN_LIFETIME: Duration = Duration::from_hours(24 * 7);
 
 #[derive(Debug, Clone)]
 struct TokenPropertySet {

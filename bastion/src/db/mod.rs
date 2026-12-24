@@ -6,11 +6,12 @@
 //! [`crate::models`].
 
 use std::fmt;
+use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use toasty_core::driver::operation::TransactionMode;
 
 use crate::clock::Clock;
-use crate::config::DatabaseConfig;
 use crate::error::{Error, Result};
 
 pub mod entities;
@@ -22,6 +23,21 @@ pub mod time;
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
+
+/// Database configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DatabaseConfig {
+    /// Path of the SQLite database file. Created if it does not exist.
+    pub path: PathBuf,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            path: PathBuf::from("bastion.db"),
+        }
+    }
+}
 
 /// Schema migrations, compiled into the binary from `toasty/`.
 ///

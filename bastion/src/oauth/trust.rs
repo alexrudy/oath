@@ -2000,7 +2000,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn racing_replays_are_refused_like_any_other_replay() {
         let directory = tempfile::tempdir().unwrap();
-        let db = Database::connect(&crate::config::DatabaseConfig {
+        let db = Database::connect(&crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
         })
         .await

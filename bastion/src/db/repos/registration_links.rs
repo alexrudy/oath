@@ -475,7 +475,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn racing_completions_succeed_exactly_once() {
         let directory = tempfile::tempdir().unwrap();
-        let config = crate::config::DatabaseConfig {
+        let config = crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
         };
         let database = Database::connect(&config).await.unwrap();

@@ -1,5 +1,6 @@
 //! Configuration for Bastion OAuth2 provider
 
+pub use crate::db::DatabaseConfig;
 use crate::{
     db::Database,
     error::{Error, Result},
@@ -137,21 +138,6 @@ impl Default for ServerConfig {
             systemd: false,
             origin: "http://localhost:3000".to_string(),
             csrf_ttl: Duration::from_hours(24 * 14),
-        }
-    }
-}
-
-/// Database configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DatabaseConfig {
-    /// Path of the SQLite database file. Created if it does not exist.
-    pub path: PathBuf,
-}
-
-impl Default for DatabaseConfig {
-    fn default() -> Self {
-        Self {
-            path: PathBuf::from("bastion.db"),
         }
     }
 }

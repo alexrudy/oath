@@ -29,6 +29,7 @@ use super::middleware::bearer_token;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response};
+use crate::models::Owner;
 use crate::models::{
     AuditAction, Ceiling, Grant, Namespaces, OAuthClient, Operation, Operations, Registrar,
     RegistrarCredential, RegistrarId, is_namespace,
@@ -396,12 +397,11 @@ impl ClientAccess {
     }
 
     /// For a registrar, the namespace and registrar a new client belongs to.
-    pub fn owner(&self) -> Option<crate::oauth::flows::Owner> {
-        self.registrar()
-            .map(|(registrar, namespace)| crate::oauth::flows::Owner {
-                namespace: namespace.to_owned(),
-                registrar: registrar.id,
-            })
+    pub fn owner(&self) -> Option<Owner> {
+        self.registrar().map(|(registrar, namespace)| Owner {
+            namespace: namespace.to_owned(),
+            registrar: registrar.id,
+        })
     }
 
     /// Record a refusal a registrar earned, which is the first sign of a host that has been
@@ -564,7 +564,7 @@ impl FromRequestParts<AppState> for PublisherAccess {
                 record
                     .roles
                     .iter()
-                    .any(|role| role == crate::oauth::account_grants::PUBLISHERS_ROLE)
+                    .any(|role| role == crate::models::roles::PUBLISHERS_ROLE)
             })
             .map(|record| record.client)
             .collect();

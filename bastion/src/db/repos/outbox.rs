@@ -4,7 +4,7 @@ use uuid::Uuid;
 use crate::db::entities::MailOutboxRow;
 use crate::db::{Database, time};
 use crate::error::Result;
-use crate::mail::Message;
+use crate::models::Message;
 use crate::models::account::normalize_email;
 
 /// One recipient's copy of a message in the outbox.

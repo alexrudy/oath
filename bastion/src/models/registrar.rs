@@ -274,7 +274,7 @@ impl Ceiling {
         {
             return Err(format!("{other} is not a capability of a client"));
         }
-        crate::oauth::resource::check_list(&self.resources)
+        crate::models::resource::check_list(&self.resources)
             .map_err(|problem| format!("a ceiling's resources are not valid: {problem}"))?;
         for host in &self.redirect_hosts {
             let bare = host.strip_prefix("*.").unwrap_or(host);
@@ -397,6 +397,15 @@ impl RegistrarCredential {
     pub fn is_active(&self, now: Timestamp) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)
     }
+}
+
+/// Who a client made by a registrar belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// The namespace it is in.
+    pub namespace: String,
+    /// The registrar that made it.
+    pub registrar: RegistrarId,
 }
 
 #[cfg(test)]

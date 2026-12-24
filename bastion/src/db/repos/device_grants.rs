@@ -760,7 +760,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn racing_polls_collect_an_approval_exactly_once() {
         let directory = tempfile::tempdir().unwrap();
-        let config = crate::config::DatabaseConfig {
+        let config = crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
         };
         let database = Database::connect(&config).await.unwrap();
@@ -798,7 +798,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
     async fn racing_answers_record_exactly_one() {
         let directory = tempfile::tempdir().unwrap();
-        let config = crate::config::DatabaseConfig {
+        let config = crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
         };
         let database = Database::connect(&config).await.unwrap();

@@ -19,7 +19,7 @@ use crate::error::{CommonError, Error, Result};
 use crate::models::AccountId;
 use crate::models::account::AccountInfo;
 use crate::models::authorization::OAuthClient;
-use crate::oauth::account_grants::BASTION_ROLES;
+use crate::models::roles::BASTION_ROLES;
 use crate::oauth::web::{client_not_found, missing_value, parse_grants};
 use crate::server::AppState;
 use crate::views::general::ErrorView;
@@ -326,7 +326,7 @@ pub async fn edit_access_form(
         grants: details,
         roles: form.roles.clone(),
     };
-    let access = match super::account_grants::fit(subject.schema.as_ref(), &requested) {
+    let access = match crate::models::roles::fit(subject.schema.as_ref(), &requested) {
         Ok(access) => access,
         // `fit` words its refusals for a person already.
         Err(Error::Common(CommonError::InvalidRequest(message))) => {

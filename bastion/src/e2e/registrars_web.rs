@@ -4,8 +4,9 @@ use axum::http::StatusCode;
 
 use super::support::TestApp;
 use crate::auth::registrar;
+use crate::models::Owner;
 use crate::models::{Ceiling, Namespaces, Operation, Operations, Registrar, RegistrarId};
-use crate::oauth::flows::{ClientScopes, Owner};
+use crate::oauth::flows::ClientScopes;
 
 const DOMAIN: &str = "app.example.com";
 

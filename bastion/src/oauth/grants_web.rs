@@ -242,7 +242,7 @@ pub async fn grants_schema_form(
         Ok(schema) => schema,
         Err(message) => return refused(message).await,
     };
-    if let Err(message) = super::account_grants::check_schema_roles(&schema) {
+    if let Err(message) = crate::models::roles::check_schema_roles(&schema) {
         return refused(message).await;
     }
     for publisher in state.db.trusted_publishers().for_client(&client_id).await? {
@@ -261,7 +261,7 @@ pub async fn grants_schema_form(
             grants: record.grants,
             roles: record.roles,
         };
-        if let Err(error) = super::account_grants::fit(Some(&schema), &access) {
+        if let Err(error) = crate::models::roles::fit(Some(&schema), &access) {
             return refused(format!(
                 "The access of account {} would no longer fit: {error}. \
                  Change that account's access first.",
