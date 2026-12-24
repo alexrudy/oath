@@ -14,4 +14,7 @@ pub struct UserInfo {
     /// Whether the email is verified
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
+    /// End-user's display name (when the `profile` scope was granted and one is set)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }

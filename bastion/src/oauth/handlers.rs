@@ -30,8 +30,8 @@ use oath_types::grant::{
 };
 use oath_types::oidc::UserInfo;
 use oath_types::token::{
-    ClaimInformation, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery, TokenResponse,
-    TokenType,
+    ClaimInformation, IdentityClaims, OAuthErrorCode, TokenInformation, TokenKind, TokenQuery,
+    TokenResponse, TokenType,
 };
 use oath_types::token::{OAuthClaims, OAuthErrorResponse};
 use oath_types::{Scope, ScopeSet};
@@ -283,15 +283,25 @@ fn build_id_token(
     } else {
         (None, None)
     };
-    let id_token = state.token_manager.generate_id_token(
-        sub.to_string(),
-        client_id.to_string(),
+    // `auth_time` is not tracked yet.
+    let id_token = state.token_manager.generate_id_token(IdentityClaims {
+        sub: sub.to_string(),
+        aud: client_id.to_string().into(),
         nonce,
-        None, // auth_time is not tracked yet
         email,
         email_verified,
-    )?;
+        name: profile_name(&scopes, account),
+        ..Default::default()
+    })?;
     Ok(Some(id_token))
+}
+
+/// The `name` claim: the account's display name, if `profile` was granted.
+fn profile_name(scopes: &ScopeSet, account: &Account) -> Option<String> {
+    if !scopes.has(&Scope::PROFILE) {
+        return None;
+    }
+    account.display_name.clone()
 }
 
 /// Handle authorization_code grant type
@@ -1083,7 +1093,8 @@ pub async fn jwks(State(state): State<AppState>) -> Result<Json<JwksResponse>> {
 /// OpenID Connect UserInfo
 ///
 /// Claims about the person the access token is for. The token needs the `openid`
-/// scope, and `email` to include the address. A POST may carry the token as
+/// scope, `email` to include the address, and `profile` to include the display
+/// name. A POST may carry the token as
 /// `access_token` in a form instead of the `Authorization` header.
 #[utoipa::path(
     method(get, post),
@@ -1106,7 +1117,7 @@ pub async fn userinfo(
     };
     actor.require_scope(&Scope::OPENID)?;
 
-    // The extractor has checked that the account is active; load it for its email.
+    // The extractor has checked that the account is active; load it for its claims.
     let account = state
         .account_manager
         .load_account(&state.db, account_id)
@@ -1122,6 +1133,7 @@ pub async fn userinfo(
         sub: account.id.to_string(),
         email,
         email_verified,
+        name: profile_name(&actor.scope, &account),
     }))
 }
 
