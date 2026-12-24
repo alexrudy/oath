@@ -45,18 +45,35 @@ impl FromStr for RegistrarId {
     }
 }
 
-/// The longest a namespace may be.
+/// The longest one part of a namespace may be.
 pub const MAX_NAMESPACE: usize = 32;
 
-/// Whether `name` is a namespace: 1 to 32 lowercase ASCII letters, digits, `-` and `_`.
-/// `bastion` is not one, because ids starting `bastion:` are Bastion's own.
+/// The longest a whole namespace may be, with its dots.
+pub const MAX_NAMESPACE_PATH: usize = 128;
+
+/// Whether `name` is a namespace: one or more parts joined by `.`, such as `prd.bintainer`.
+/// Each part is 1 to 32 lowercase ASCII letters, digits, `-` and `_`, and the whole is at most
+/// 128 characters. `bastion` is not a first part, because ids starting `bastion:` are
+/// Bastion's own.
 pub fn is_namespace(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAMESPACE
-        && name != "bastion"
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    name.len() <= MAX_NAMESPACE_PATH
+        && name.split('.').enumerate().all(|(index, part)| {
+            !part.is_empty()
+                && part.len() <= MAX_NAMESPACE
+                && !(index == 0 && part == "bastion")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
+}
+
+/// Whether `namespace` is `ancestor` or is inside it: `prd.bintainer` is inside `prd`, and
+/// `prdx` is not.
+pub fn is_within(namespace: &str, ancestor: &str) -> bool {
+    namespace == ancestor
+        || namespace
+            .strip_prefix(ancestor)
+            .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// What a registrar may do. `register` is always one of them.
@@ -150,12 +167,13 @@ impl FromStr for Operations {
     }
 }
 
-/// The namespaces a registrar may act in: some names, or any.
+/// The namespaces a registrar may act in: some names, or any. A name holds the namespace
+/// itself and every namespace inside it, so a registrar with `prd` may act in `prd.bintainer`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Namespaces {
     /// `*`: every namespace.
     Any,
-    /// These.
+    /// These, and what is inside them.
     Only(BTreeSet<String>),
 }
 
@@ -163,7 +181,9 @@ impl Namespaces {
     pub fn allows(&self, namespace: &str) -> bool {
         match self {
             Self::Any => is_namespace(namespace),
-            Self::Only(names) => names.contains(namespace),
+            Self::Only(names) => {
+                is_namespace(namespace) && names.iter().any(|held| is_within(namespace, held))
+            }
         }
     }
 }
@@ -195,7 +215,7 @@ impl FromStr for Namespaces {
         for part in parts {
             if !is_namespace(part) {
                 return Err(format!(
-                    "{part:?} is not a namespace: 1 to {MAX_NAMESPACE} of a-z, 0-9, - and _, and not `bastion`"
+                    "{part:?} is not a namespace: parts of 1 to {MAX_NAMESPACE} of a-z, 0-9, - and _, joined by `.`, and not starting `bastion`"
                 ));
             }
             names.insert(part.to_owned());
@@ -404,19 +424,51 @@ mod tests {
 
     #[test]
     fn namespaces_are_small_and_plain() {
-        for good in ["bintainer", "a", "my-app_2"] {
+        for good in [
+            "bintainer",
+            "a",
+            "my-app_2",
+            "prd.bintainer",
+            "a.b.c",
+            "bastion-x",
+            "x.bastion",
+        ] {
             assert!(is_namespace(good), "{good}");
         }
         for bad in [
             "",
             "Bin",
-            "a.b",
+            "a..b",
+            ".a",
+            "a.",
+            ".",
             "bastion",
+            "bastion.ci",
+            "a.B",
+            &["a"; 70].join("."),
             "a b",
             "x".repeat(33).as_str(),
             "é",
         ] {
             assert!(!is_namespace(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_namespace_holds_what_is_inside_it() {
+        assert!(is_within("prd", "prd") && is_within("prd.bintainer", "prd"));
+        assert!(is_within("prd.a.b", "prd.a") && !is_within("prd.a", "prd.a.b"));
+        assert!(!is_within("prdx", "prd") && !is_within("prdx.a", "prd"));
+        assert!(!is_within("prd", "prd.bintainer"));
+
+        let held: Namespaces = "prd dev.web".parse().unwrap();
+        for allowed in ["prd", "prd.bintainer", "prd.a.b", "dev.web", "dev.web.ci"] {
+            assert!(held.allows(allowed), "{allowed}");
+        }
+        for refused in [
+            "", "prdx", "dev", "dev.api", "prd.", "prd..a", "PRD.a", "bastion",
+        ] {
+            assert!(!held.allows(refused), "{refused:?}");
         }
     }
 
@@ -427,6 +479,9 @@ mod tests {
         assert!(some.allows("a") && some.allows("b") && !some.allows("c"));
         assert!("".parse::<Namespaces>().is_err());
         assert!("a *".parse::<Namespaces>().is_err());
+        assert!(Namespaces::Any.allows("a.b") && !Namespaces::Any.allows("a..b"));
+        assert!("a.b".parse::<Namespaces>().is_ok());
+        assert!("a..b".parse::<Namespaces>().is_err());
         assert!(Namespaces::Any.allows("anything") && !Namespaces::Any.allows("Not Valid"));
 
         let ops: Operations = "delete".parse().unwrap();

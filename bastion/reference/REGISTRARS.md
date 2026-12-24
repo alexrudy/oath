@@ -69,9 +69,16 @@ this plan.
 Every client a registrar creates belongs to a namespace, and the registrar can only see and
 change clients in the namespaces it was given.
 
-A namespace is 1 to 32 characters of lowercase ASCII letters, digits, `-` and `_`. The id of a
-client in it is `<namespace>.<name>`: `bintainer.device`, `bintainer.publishing`,
-`bintainer.users`. A `.` never occurs in a namespace, so the split is unambiguous. The existing
+A namespace is one or more parts joined by `.`, such as `bintainer` or `prd.bintainer`. A part is 1
+to 32 characters of lowercase ASCII letters, digits, `-` and `_`, and the whole is at most 128. The id
+of a client in it is `<namespace>.<name>`: `bintainer.device`, `bintainer.publishing`,
+`bintainer.users`, or `prd.bintainer.ci` in `prd.bintainer`.
+
+A namespace a registrar holds includes every namespace inside it: the registrar for `prd` may act in
+`prd.bintainer`, and a registrar given only `prd.bintainer` may not act in `prd`. `prdx` is not
+inside `prd`. A request still acts in one namespace, the one its header names, and sees only the
+clients of that namespace, not those of the namespaces inside it. Revoking a registrar disables the
+clients of every namespace it held, the ones inside them too. The existing
 rule that refuses ids starting `bastion:` stays, and `bastion` is not a namespace.
 
 The application says which namespace it acts in with a header on every request:
