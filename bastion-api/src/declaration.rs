@@ -57,9 +57,11 @@ pub struct ClientDeclaration {
     /// The hosts its redirect URIs may have.
     pub domains: Vec<String>,
 
-    /// Its exact redirect URIs, if it has any.
-    #[serde(default)]
-    pub redirect_uris: Vec<String>,
+    /// Its exact redirect URIs. Left out, they are not touched: a new client has none, and
+    /// one which exists keeps what it has, such as what was set by hand. An empty list
+    /// clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_uris: Option<Vec<String>>,
 
     /// Whether the client has a secret. A client's type never changes.
     #[serde(default)]
@@ -71,17 +73,20 @@ pub struct ClientDeclaration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_file: Option<PathBuf>,
 
-    /// What it may ask for itself with the client credentials grant.
-    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
-    pub service_scopes: ScopeSet,
+    /// What it may ask for itself with the client credentials grant. Left out, it is not
+    /// touched, as for `redirect_uris`. An empty set clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_scopes: Option<ScopeSet>,
 
-    /// The resource servers (RFC 8707) it may ask for tokens for.
-    #[serde(default)]
-    pub resources: Vec<String>,
+    /// The resource servers (RFC 8707) it may ask for tokens for. Left out, it is not
+    /// touched. An empty list clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<String>>,
 
-    /// What it may do besides the authorization code flow.
-    #[serde(default, skip_serializing_if = "ScopeSet::is_empty")]
-    pub capabilities: ScopeSet,
+    /// What it may do besides the authorization code flow. Left out, it is not touched. An
+    /// empty set clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<ScopeSet>,
 
     /// The kinds of thing its publishers may be granted. Left out, the schema is not touched.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1808,7 +1808,7 @@ mod declaration {
     //! `Client::apply`, which `bastion apply` runs, against the router.
 
     use axum::Router;
-    use bastion_api::client::{Action, Client, Report, TokenSource};
+    use bastion_api::client::{Action, Client, Report, SecretPolicy, TokenSource};
     use bastion_api::{
         ClaimBound, ClaimRule, ClientDeclaration, Declaration, PublisherCeiling,
         PublisherDeclaration,
@@ -1843,12 +1843,12 @@ mod declaration {
             id: "bintainer.ci".into(),
             name: "CI".into(),
             domains: vec![DOMAIN.into()],
-            redirect_uris: Vec::new(),
+            redirect_uris: None,
             confidential: true,
             secret_file: Some(secret_file.to_owned()),
-            service_scopes: "read".parse().unwrap(),
-            resources: Vec::new(),
-            capabilities: Default::default(),
+            service_scopes: Some("read".parse().unwrap()),
+            resources: None,
+            capabilities: None,
             grants_schema: Some(Schema::new().kind(
                 "repository",
                 PatternKind::Repository,
@@ -1872,12 +1872,12 @@ mod declaration {
             id: "bintainer.web".into(),
             name: "Web".into(),
             domains: vec![DOMAIN.into()],
-            redirect_uris: Vec::new(),
+            redirect_uris: None,
             confidential: false,
             secret_file: None,
-            service_scopes: Default::default(),
-            resources: Vec::new(),
-            capabilities: Default::default(),
+            service_scopes: None,
+            resources: None,
+            capabilities: None,
             grants_schema: None,
             publisher_ceiling: None,
             publishers: Vec::new(),
@@ -2027,7 +2027,7 @@ mod declaration {
         // More than the registrar's ceiling gives a client.
         over.confidential = true;
         over.secret_file = Some(directory.path().join("over-secret"));
-        over.service_scopes = "read publish".parse().unwrap();
+        over.service_scopes = Some("read publish".parse().unwrap());
 
         let report = client(&fx, false)
             .apply(&declaration(vec![over, web()]))
@@ -2068,5 +2068,136 @@ mod declaration {
             !secret_file.exists(),
             "a secret Bastion cannot send again is not invented"
         );
+    }
+
+    #[tokio::test]
+    async fn what_a_declaration_leaves_out_is_left_as_it_is() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("ci-secret");
+        let mut declared = ci(&secret_file);
+        declared.service_scopes = None;
+        assert!(
+            client(&fx, false)
+                .apply(&declaration(vec![declared.clone()]))
+                .await
+                .is_ok()
+        );
+
+        // Set by hand, as someone with the registrar's credential might.
+        let (status, body) = fx
+            .call(
+                Method::PATCH,
+                "/api/clients/bintainer.ci",
+                Some(json!({
+                    "redirect_uris": ["https://app.example.com/callback"],
+                    "service_scopes": "read",
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+
+        let report = client(&fx, false)
+            .apply(&declaration(vec![declared.clone()]))
+            .await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
+        let stored = fx
+            .app
+            .state
+            .db
+            .clients()
+            .get("bintainer.ci")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.redirect_uris, ["https://app.example.com/callback"]);
+        assert_eq!(stored.service_scopes.to_string(), "read");
+
+        // Saying so, even saying nothing, is how it is cleared.
+        declared.redirect_uris = Some(Vec::new());
+        declared.service_scopes = Some(Default::default());
+        let report = client(&fx, false).apply(&declaration(vec![declared])).await;
+        assert!(report.is_ok(), "{report}");
+        assert_eq!(report.clients[0].client, Some(Action::Updated));
+        let stored = fx
+            .app
+            .state
+            .db
+            .clients()
+            .get("bintainer.ci")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(stored.redirect_uris.is_empty() && stored.service_scopes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_replaced_only_when_asked_to() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("ci-secret");
+        let declared = declaration(vec![ci(&secret_file)]);
+        let apply = |policy: SecretPolicy, dry_run: bool| {
+            let client = client(&fx, dry_run).secrets(policy);
+            let declared = &declared;
+            async move { client.apply(declared).await }
+        };
+        assert!(apply(SecretPolicy::Keep, false).await.is_ok());
+        let first = std::fs::read_to_string(&secret_file).unwrap();
+
+        // Not unless asked, and not if the file is there.
+        let report = apply(SecretPolicy::ReplaceMissing, false).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
+        assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), first);
+
+        // A dry run says so, and does not end the secret in use.
+        let report = apply(SecretPolicy::Rotate, true).await;
+        assert!(report.clients[0].rotated, "{report}");
+        assert!(report.to_string().contains("would be replaced"), "{report}");
+        assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), first);
+
+        // A lost file is replaced with a new secret.
+        std::fs::remove_file(&secret_file).unwrap();
+        let report = apply(SecretPolicy::ReplaceMissing, false).await;
+        assert!(report.is_ok() && report.clients[0].rotated, "{report}");
+        let second = std::fs::read_to_string(&secret_file).unwrap();
+        assert!(!second.trim().is_empty() && second != first);
+
+        // Rotating replaces a file which is there.
+        let report = apply(SecretPolicy::Rotate, false).await;
+        assert!(report.is_ok() && report.clients[0].rotated, "{report}");
+        let third = std::fs::read_to_string(&secret_file).unwrap();
+        assert!(third != second && third != first);
+    }
+
+    #[tokio::test]
+    async fn replacing_a_secret_needs_the_operation_to() {
+        let fx = Fixture::new().await;
+        let (_, token) = make(
+            &fx.app,
+            "no-rotate",
+            "bintainer",
+            &[Operation::Publishers],
+            ceiling(),
+        )
+        .await;
+        let directory = tempfile::tempdir().unwrap();
+        let secret_file = directory.path().join("ci-secret");
+        let declared = declaration(vec![ci(&secret_file)]);
+        assert!(client(&fx, false).apply(&declared).await.is_ok());
+        let before = std::fs::read_to_string(&secret_file).unwrap();
+
+        let limited = Client::new(
+            fx.app.router.clone(),
+            "http://localhost".parse().unwrap(),
+            TokenSource::Fixed(Secret::from(token)),
+        )
+        .in_namespace("bintainer")
+        .secrets(SecretPolicy::Rotate);
+        let report = limited.apply(&declared).await;
+
+        let error = report.clients[0].error.as_ref().expect("refused");
+        assert_eq!(error.status(), Some(StatusCode::FORBIDDEN), "{error}");
+        assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), before);
     }
 }

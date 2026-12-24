@@ -56,10 +56,19 @@ must agree if both are given.
   second run changes nothing. `--dry-run` makes every check the server makes and changes nothing.
 - **It never removes anything.** A client, publisher, grants schema or ceiling which the file leaves out
   stays as it is. A publisher is found by its issuer and claims, not by an id.
+- **What the file leaves out is left alone.** `redirect_uris`, `service_scopes`, `resources` and
+  `capabilities` are managed only if the file has them, so a value set by hand on an existing client
+  survives. A new client gets none. To clear one, say so: `redirect_uris = []`. The same holds for the
+  grants schema and the publisher ceiling.
 - **A confidential client names `secret_file`.** The secret is sent once, when the client is made, and
   is written there (mode `0600`, replacing the file) before anything else is done. A client that
-  exists keeps its secret, and the file is not touched; if the file is missing it says so and does not
-  make another secret. Rotating one is a separate operation.
+  exists keeps its secret, and the file is not touched; if the file is missing it warns and does not
+  make another secret.
+- **`--secrets` replaces secrets.** `keep` is the default. `replace-missing` makes a new secret for an
+  existing client whose file is gone, and writes it there. `rotate` makes a new secret for every
+  confidential client in the file and replaces its file: the old secret stops working at once, so
+  roll the service's restart in with it. Both need the registrar to hold `rotate_secret`. A dry run
+  says which would be replaced, and replaces none.
 - **A client which fails does not stop the others.** What happened to each is printed, and the exit
   status is 1 if any failed.
 
