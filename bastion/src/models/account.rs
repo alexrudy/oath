@@ -118,6 +118,11 @@ impl Account {
         });
     }
 
+    /// Get the display name or email if no display name is set
+    pub fn display_or_email(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.email)
+    }
+
     /// Minimal Account Information
     pub fn info(&self) -> AccountInfo {
         AccountInfo {

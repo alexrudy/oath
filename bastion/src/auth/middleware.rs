@@ -158,6 +158,9 @@ impl AuthenticatedActor {
 pub struct AuthenticatedUser {
     pub id: AccountId,
     pub email: String,
+
+    /// The user's display name.
+    pub name: String,
     /// Whether this *session* may administer. It is the account's right, and only when
     /// the person signed in by a method that allows it: a [Tailscale](SignInMethod::Tailscale)
     /// session never may, whatever the account is. So it is `false` there, and every check
@@ -336,6 +339,7 @@ pub(super) async fn cookie_user(
 
     Ok(Some(AuthenticatedUser {
         id: account.id,
+        name: account.display_or_email().to_owned(),
         email: account.email,
         admin: account.admin && method.may_administer(),
         method,
@@ -895,6 +899,7 @@ mod test {
     fn user(admin: bool) -> AuthenticatedUser {
         AuthenticatedUser {
             id: AccountId::generate(),
+            name: "Alice".into(),
             email: "alice@example.com".into(),
             admin,
             method: SignInMethod::Standard,

@@ -41,6 +41,9 @@
                 </li>
                 </ul>
                 <ul class="navbar-nav align-items-lg-center">
+                <li class="nav-item text-secondary">
+                    {{ user.name }}
+                </li>
                 {% if user.method == "tailscale" %}
                 <li class="nav-item me-lg-2">
                     <span class="badge text-bg-warning" title="Signed in with Tailscale">Tailscale</span>
