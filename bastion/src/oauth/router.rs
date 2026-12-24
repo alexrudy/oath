@@ -40,22 +40,31 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         // Trusted publishing audience endpoint
         .routes(routes!(handlers::audience))
         // Client administration
-        .routes(routes!(api::list_clients, api::register_client))
         .routes(routes!(
-            api::get_client_details,
-            api::register_client_idempotent,
-            api::patch_client,
-            api::delete_client
+            api::clients::list_clients,
+            api::clients::register_client
         ))
-        .routes(routes!(api::rotate_client_secret))
-        .routes(routes!(api::set_service_secret, api::delete_service_secret))
-        .routes(routes!(api::get_registrar))
+        .routes(routes!(
+            api::clients::get_client_details,
+            api::clients::register_client_idempotent,
+            api::clients::patch_client,
+            api::clients::delete_client
+        ))
+        .routes(routes!(api::clients::rotate_client_secret))
+        .routes(routes!(
+            api::clients::set_service_secret,
+            api::clients::delete_service_secret
+        ))
+        .routes(routes!(api::registrar::get_registrar))
         // RFC 7591 registration, which discovery names. Gated by `oauth.registration`.
         .routes(routes!(super::register::register_oauth_client))
         // The administrator's alias of `POST /clients`, which discovery no longer names,
         // described by `crate::openapi`.
-        .route("/client/register", post(api::register_client))
-        .routes(routes!(api::get_grants_schema, api::put_grants_schema))
+        .route("/client/register", post(api::clients::register_client))
+        .routes(routes!(
+            api::grants_schema::get_grants_schema,
+            api::grants_schema::put_grants_schema
+        ))
         // What people may do in each client
         .routes(routes!(
             account_grants::put_account_grants,
@@ -66,18 +75,21 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(account_grants::own_grants))
         .routes(routes!(account_grants::account_access))
         .routes(routes!(
-            api::get_publisher_ceiling,
-            api::put_publisher_ceiling,
-            api::delete_publisher_ceiling
+            api::ceiling::get_publisher_ceiling,
+            api::ceiling::put_publisher_ceiling,
+            api::ceiling::delete_publisher_ceiling
         ))
-        .routes(routes!(api::list_publishers, api::create_publisher))
         .routes(routes!(
-            api::get_publisher,
-            api::put_publisher,
-            api::delete_publisher
+            api::publishers::list_publishers,
+            api::publishers::create_publisher
         ))
-        .routes(routes!(api::publisher_activity))
-        .routes(routes!(api::get_publisher_activity))
+        .routes(routes!(
+            api::publishers::get_publisher,
+            api::publishers::put_publisher,
+            api::publishers::delete_publisher
+        ))
+        .routes(routes!(api::publishers::publisher_activity))
+        .routes(routes!(api::publishers::get_publisher_activity))
 }
 
 /// Create the OAuth web router
