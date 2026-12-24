@@ -96,7 +96,7 @@ async fn an_administrator_sets_a_clients_schema() {
 
     // A refused schema is shown back, and stores nothing.
     let cases: Vec<(Vec<FormKind>, &str, &str)> = vec![
-        (vec![], "", "at least one kind"),
+        (vec![], "", "at least one kind of thing or one role"),
         (
             vec![("a b", "repository", &["read"])],
             "",

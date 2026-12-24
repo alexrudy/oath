@@ -102,9 +102,6 @@ fn pattern_kind(name: &str) -> Option<PatternKind> {
 
 /// The schema a form describes, or a message fit for the person when it describes none.
 fn schema_from_fields(fields: &SchemaFields) -> Result<Schema, String> {
-    if fields.kinds.is_empty() {
-        return Err("A schema needs at least one kind of thing.".into());
-    }
     let mut schema = Schema::new();
     let mut seen = BTreeSet::new();
     for kind in &fields.kinds {
@@ -162,6 +159,9 @@ fn schema_from_fields(fields: &SchemaFields) -> Result<Schema, String> {
             ));
         }
         schema = schema.role(role);
+    }
+    if schema.kinds().next().is_none() && schema.roles().next().is_none() {
+        return Err("A schema needs at least one kind of thing or one role.".into());
     }
     Ok(schema)
 }

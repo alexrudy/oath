@@ -137,6 +137,43 @@ async fn an_administrator_sets_and_removes_what_an_account_may_do() {
 }
 
 #[tokio::test]
+async fn a_schema_may_have_roles_and_no_kinds() {
+    let (app, user) = app_with_schema().await;
+
+    let form = form_urlencoded::Serializer::new(String::new())
+        .append_pair("roles", "admin")
+        .append_pair("default-kind", "")
+        .append_pair("csrf", &app.csrf())
+        .finish();
+    let saved = app
+        .server
+        .post("/clients/pkg/grants-schema")
+        .content_type("application/x-www-form-urlencoded")
+        .text(form)
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+    let schema = app.state.db.grant_schemas().get("pkg").await.unwrap();
+    assert_eq!(schema, Some(Schema::new().role("admin")));
+
+    // The role can be given, and there is nothing to grant.
+    let path = format!("/account/{user}/access/pkg");
+    let page = app.server.get(&path).await.text();
+    assert!(page.contains(r#"value="admin""#), "{page}");
+    assert!(!page.contains("Add grant"), "{page}");
+    let publisher = app.server.get("/clients/pkg/publishers/new").await.text();
+    assert!(publisher.contains("has no kinds"), "{publisher}");
+    assert!(!publisher.contains("Add grant"), "{publisher}");
+
+    let granted = app
+        .server
+        .post(&path)
+        .content_type("application/x-www-form-urlencoded")
+        .text(access_form(&["admin"], &[], &app.csrf()))
+        .await;
+    assert_eq!(granted.status_code(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
 async fn a_record_which_does_not_fit_the_schema_is_shown_back() {
     let (app, user) = app_with_schema().await;
     let path = format!("/account/{user}/access/pkg");
