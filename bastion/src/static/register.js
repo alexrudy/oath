@@ -1,3 +1,8 @@
+// The server reads binary fields as unpadded base64url strings.
+function base64url(buffer) {
+  return Base64.fromUint8Array(new Uint8Array(buffer), true);
+}
+
 document
   .getElementById("registerForm")
   .addEventListener("submit", async (e) => {
@@ -54,14 +59,12 @@ document
           token,
           credential: {
             id: credential.id,
-            rawId: Array.from(new Uint8Array(credential.rawId)),
+            rawId: base64url(credential.rawId),
             response: {
-              attestationObject: Array.from(
-                new Uint8Array(credential.response.attestationObject),
+              attestationObject: base64url(
+                credential.response.attestationObject,
               ),
-              clientDataJSON: Array.from(
-                new Uint8Array(credential.response.clientDataJSON),
-              ),
+              clientDataJSON: base64url(credential.response.clientDataJSON),
             },
             type: credential.type,
           },
