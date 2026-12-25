@@ -15,7 +15,13 @@ async fn main() -> bastion::error::Result<()> {
     // configuration of its own to open.
     if let Commands::Apply(cmd) = cli.command {
         let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
-        return cmd.execute().await;
+        // Returning the error would print its `Debug` form, with a declaration's parse error
+        // escaped onto one line.
+        if let Err(error) = cmd.execute().await {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
 
     if let Commands::Config(cmd) = cli.command {
