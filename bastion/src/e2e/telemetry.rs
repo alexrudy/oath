@@ -54,7 +54,7 @@ async fn secrets_and_emails_are_not_traced() {
             .with(output),
     );
 
-    let app = TestApp::spawn().await;
+    let mut app = TestApp::spawn().await;
     app.seed_account(EMAIL, PASSWORD, false).await;
     let client_secret = app
         .register_client("web-app", "app.example.com", "Web App", true)
@@ -99,6 +99,8 @@ async fn secrets_and_emails_are_not_traced() {
         .await;
     assert!(registered.status_code().is_redirection());
     secrets.push(token);
+    // Registering signed in the new account. Sign out, so that the logins below happen.
+    app.server.clear_cookies();
 
     // A failed login, then a successful one.
     app.login(UNKNOWN_EMAIL, PASSWORD).await;
