@@ -78,7 +78,7 @@ pub async fn begin_registration(
     State(state): State<AppState>,
     Json(req): Json<BeginRegistrationRequest>,
 ) -> Result<Json<BeginRegistrationResponse>> {
-    tracing::info!("Begin registration");
+    tracing::debug!("Begin registration");
 
     // Start the registration ceremony
     let (account_id, challenge, registration_state) = state
@@ -153,7 +153,7 @@ pub async fn finish_registration(
     State(state): State<AppState>,
     Json(req): Json<FinishRegistrationRequest>,
 ) -> Result<Json<FinishRegistrationResponse>> {
-    tracing::info!("Finish registration");
+    tracing::debug!("Finish registration");
 
     // Load the registration state
     let (session, registration_state) = state
@@ -242,7 +242,7 @@ pub async fn begin_authentication(
     State(state): State<AppState>,
     Json(req): Json<BeginAuthenticationRequest>,
 ) -> Result<Json<BeginAuthenticationResponse>> {
-    tracing::info!("Begin authentication");
+    tracing::debug!("Begin authentication");
 
     let Some(email) = req.email.as_deref().filter(|email| !email.is_empty()) else {
         let (challenge, auth_state) = state.passkey_manager.start_discoverable_authentication()?;
@@ -326,7 +326,7 @@ pub async fn finish_authentication(
     jar: PrivateCookieJar<Key>,
     Json(req): Json<FinishAuthenticationRequest>,
 ) -> Result<impl IntoResponse> {
-    tracing::info!("Finish authentication");
+    tracing::debug!("Finish authentication");
 
     // Load the authentication state
     let (session, auth_state) = state
@@ -427,7 +427,7 @@ pub async fn register(
 ) -> Result<(StatusCode, Json<RegistrationResponse>)> {
     let token = path_params(path)?;
     let registration = json_body(body)?;
-    tracing::info!("Finish registration");
+    tracing::debug!("Finish registration");
 
     let link = load_link(&state.db, token).await?;
     if !link

@@ -42,6 +42,9 @@ use tracing_subscriber::{
     EnvFilter, Layer, filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
 };
 
+mod layer;
+pub use layer::{HttpTrace, HttpTraceLayer, TraceBody, TraceFuture, TraceRequest, record_user_id};
+
 /// Errors setting up tracing.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

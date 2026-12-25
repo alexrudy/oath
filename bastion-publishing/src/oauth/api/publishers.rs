@@ -168,7 +168,7 @@ pub async fn create_publisher(
     )
     .map_err(Error::invalid_request)?;
     if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
-        tracing::warn!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
+        tracing::info!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
         return Ok(response);
     }
     if let Err(response) = grants_unchanged_for_manager(&admin, &[], &request.grants) {
@@ -337,7 +337,7 @@ pub async fn put_publisher(
     )
     .map_err(Error::invalid_request)?;
     if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
-        tracing::warn!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
+        tracing::info!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
         return Ok(response);
     }
     if let Err(response) = grants_unchanged_for_manager(&admin, &publisher.grants, &request.grants)

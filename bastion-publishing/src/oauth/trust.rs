@@ -279,7 +279,7 @@ impl TrustedPublisherManager {
             if entry.fetched_at().is_none()
                 && let Err(error) = manager.refresh_if(issuer, |_, _| false).await
             {
-                tracing::error!(%issuer, %error, "Unable to fetch the keys of a trusted issuer");
+                tracing::warn!(%issuer, %error, "Unable to fetch the keys of a trusted issuer");
             }
         }
 
@@ -743,7 +743,7 @@ fn log_rejection(
     stage: &'static str,
     detail: &dyn fmt::Display,
 ) {
-    tracing::warn!(
+    tracing::info!(
         client = %client_id,
         publisher = publisher.map(|p| p.id.to_string()),
         issuer = publisher.map(|p| p.issuer.to_string()),

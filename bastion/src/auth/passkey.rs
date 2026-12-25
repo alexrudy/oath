@@ -62,7 +62,7 @@ fn account_with_passkey(
         }
         RegistrationMode::ResetPassword { account, .. }
         | RegistrationMode::SetPassword { account } => {
-            tracing::error!(account_id = %account, "Password link used on passkey path");
+            tracing::warn!(account_id = %account, "Password link used on passkey path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(*account)
                 .ceremony_type(CeremonyType::Registration)
@@ -137,7 +137,7 @@ impl PasskeyManager {
         token: RegistrationToken,
         registration_code: Option<&Passcode>,
     ) -> Result<(AccountId, CreationChallengeResponse, PasskeyRegistration)> {
-        tracing::info!("Starting passkey registration");
+        tracing::debug!("Starting passkey registration");
 
         // Load registration link
         let link = load_link(db, token).await?;
@@ -249,7 +249,7 @@ impl PasskeyManager {
         state: PasskeyRegistration,
         name: &str,
     ) -> Result<Account> {
-        tracing::info!("Finishing passkey registration");
+        tracing::debug!("Finishing passkey registration");
 
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
@@ -288,7 +288,7 @@ impl PasskeyManager {
         db: &Database,
         email: &str,
     ) -> Result<(AccountId, RequestChallengeResponse, PasskeyAuthentication)> {
-        tracing::info!("Starting passkey authentication");
+        tracing::debug!("Starting passkey authentication");
 
         // Load account
         let account: Account = db.accounts().get_by_email(email).await?.ok_or_else(|| {
@@ -431,7 +431,7 @@ impl PasskeyManager {
         auth: &PublicKeyCredential,
         state: PasskeyAuthentication,
     ) -> Result<Account> {
-        tracing::info!(%account_id, "Finishing passkey authentication");
+        tracing::debug!(%account_id, "Finishing passkey authentication");
 
         // Verify the authentication
         let auth_result = self.webauthn.finish_passkey_authentication(auth, &state)?;

@@ -42,7 +42,7 @@ pub async fn list_passkeys(
     State(state): State<AppState>,
     user: SelfService,
 ) -> Result<Json<ListPasskeysResponse>> {
-    tracing::info!(account_id = %user.id(), "Listing passkeys");
+    tracing::debug!(account_id = %user.id(), "Listing passkeys");
 
     let account = state
         .account_manager
@@ -64,7 +64,7 @@ pub async fn hx_revoke_passkey(
     Path((account, passkey)): Path<(String, PasskeyId)>,
 ) -> Result<StatusCode> {
     let account_id = user.manage(&account)?;
-    tracing::info!(%account_id, "Revoking passkey");
+    tracing::debug!(%account_id, "Revoking passkey");
 
     state
         .account_manager
@@ -96,7 +96,7 @@ pub async fn list_authorizations(
     State(state): State<AppState>,
     user: SelfService,
 ) -> Result<Json<ListAuthorizationsResponse>> {
-    tracing::info!(account_id = %user.id(), "Listing authorizations");
+    tracing::debug!(account_id = %user.id(), "Listing authorizations");
 
     let mut authorizations: Vec<AuthorizationInfo> = state
         .db
@@ -111,7 +111,7 @@ pub async fn list_authorizations(
     authorizations
         .sort_by(|a: &AuthorizationInfo, b: &AuthorizationInfo| b.last_used.cmp(&a.last_used));
 
-    tracing::info!(
+    tracing::debug!(
         account_id = %user.id(),
         count = authorizations.len(),
         "Authorizations listed"
@@ -177,7 +177,7 @@ pub async fn revoke_authorization(
 ) -> Result<Json<RevokeAuthorizationResponse>> {
     let account_id = user.manage(&account)?;
 
-    tracing::info!(
+    tracing::debug!(
         %account_id,
         authorization_id = %req.authorization_id,
         "Revoking authorization"
@@ -238,7 +238,7 @@ pub async fn get_account_info(
     Path(account): Path<String>,
 ) -> Result<Json<AccountInfoResponse>> {
     let account_id = auth.manage(&account)?;
-    tracing::info!(%account_id, "Getting account info");
+    tracing::debug!(%account_id, "Getting account info");
 
     // Load account to get passkey count
     let account = state
@@ -491,7 +491,7 @@ pub async fn hx_revoke_password(
 ) -> Result<StatusCode> {
     let account_id = user.manage(&account)?;
 
-    tracing::info!(%account_id, "Revoking password");
+    tracing::debug!(%account_id, "Revoking password");
 
     state
         .account_manager

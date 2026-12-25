@@ -709,7 +709,7 @@ pub async fn revoke_registrar_form(
     for client_id in &revoked.clients {
         state.clients.forget_client(client_id).await;
     }
-    tracing::warn!(account_id = %user.id(), registrar = %registrar.name,
+    tracing::info!(account_id = %user.id(), registrar = %registrar.name,
         clients = revoked.clients.len(), "Revoked registrar");
     state
         .audit(

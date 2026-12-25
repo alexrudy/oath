@@ -151,7 +151,7 @@ pub async fn post_login(
             .into());
     }
 
-    tracing::info!("Starting password authentication");
+    tracing::debug!("Starting password authentication");
 
     // Load account
     let account: Account = state
@@ -263,7 +263,7 @@ pub async fn register_page(
         | RegistrationMode::ResetPassword { account, .. }
         | RegistrationMode::SetPassword { account } => {
             let Some(account) = state.db.accounts().get_by_id(*account).await? else {
-                tracing::warn!(account_id = %account, "Registration link is for an account that no longer exists");
+                tracing::info!(account_id = %account, "Registration link is for an account that no longer exists");
                 return invalid_link_page(&state, &link);
             };
             Some(account.email)
@@ -316,7 +316,7 @@ pub async fn register_page(
         }
 
         RegistrationMode::AddPasskey { .. } => {
-            tracing::error!(
+            tracing::warn!(
                 "Rejecting registration link for existing account via new account link path"
             );
             return invalid_link_page(&state, &link);
@@ -384,7 +384,7 @@ pub async fn register_post(
     // Load registration link
     let link = load_link(&state.db, token).await?;
 
-    tracing::info!("Finish registration");
+    tracing::debug!("Finish registration");
 
     match registration.validate() {
         Ok(()) => {}
@@ -857,7 +857,7 @@ pub async fn forgot_post(
             .into());
     }
 
-    tracing::info!("Starting forgot auth flow");
+    tracing::debug!("Starting forgot auth flow");
 
     // Load account
     let account: Account = state

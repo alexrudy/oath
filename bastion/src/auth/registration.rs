@@ -65,7 +65,7 @@ fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
         | RegistrationMode::ResetPassword { code_hash, .. } => code_hash.as_ref(),
         RegistrationMode::SetPassword { .. } => None,
         RegistrationMode::AddPasskey { .. } | RegistrationMode::ResetPasskey { .. } => {
-            tracing::error!(%account_id, "Passkey link used on password path");
+            tracing::warn!(%account_id, "Passkey link used on password path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(account_id)
                 .ceremony_type(CeremonyType::Registration)
@@ -327,7 +327,7 @@ impl RegistrationManager {
         code: Option<&Passcode>,
         password: &Password,
     ) -> Result<Account> {
-        tracing::info!("Finishing password registration");
+        tracing::debug!("Finishing password registration");
 
         // Checked here so that every way of setting a password is covered, and
         // first, so that a refusal says nothing about the link.

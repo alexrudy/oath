@@ -370,6 +370,7 @@ pub async fn cookie_user(
         return Err(Error::unauthorized());
     }
 
+    oath_tracing::record_user_id(&parts.extensions, account.id);
     Ok(Some(AuthenticatedUser {
         id: account.id,
         name: account.display_or_email().to_owned(),
@@ -524,7 +525,13 @@ async fn bearer_actor(
         return Ok(None);
     };
     let locality = state.local_policy.check(&parts.headers, &parts.extensions);
-    actor(token, locality, state).await
+    let actor = actor(token, locality, state).await?;
+    if let Some(Principal::User(account) | Principal::Administrator(account)) =
+        actor.as_ref().map(|actor| actor.principal)
+    {
+        oath_tracing::record_user_id(&parts.extensions, account);
+    }
+    Ok(actor)
 }
 
 /// Admin user information

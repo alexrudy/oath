@@ -1,7 +1,6 @@
 //! Web server setup and routing
 
 use axum::Router;
-use axum::extract::MatchedPath;
 use axum::extract::{FromRef, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -11,8 +10,6 @@ use oath_redirect::encode_return_to;
 use std::ops::Deref;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
-use tower_http::trace::{DefaultOnResponse, TraceLayer};
-use tracing::{Level, Span};
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
@@ -254,10 +251,7 @@ pub fn create_router(state: AppState) -> Router {
         ))
         // Add state and tracing layer
         .with_state(state)
-        .layer(TraceLayer::new_for_http()
-            .make_span_with(|req: &Request<axum::body::Body>| tracing::debug_span!("request", method=%req.method(), route=route(req), version=?req.version()))
-            .on_request(|_: &'_ Request<axum::body::Body>, _: &'_ Span| tracing::debug!("processing request"))
-            .on_response(DefaultOnResponse::new().level(Level::INFO)))
+        .layer(oath_tracing::HttpTraceLayer::new())
 }
 
 /// Header HTMX sets on every request it issues.
@@ -348,7 +342,7 @@ pub async fn render_errors(
     if status.is_server_error() {
         tracing::error!(error = %error, ?status, is_api, is_htmx, "request error");
     } else {
-        tracing::warn!(error = %error, ?status, is_api, is_htmx, "request rejected");
+        tracing::debug!(error = %error, ?status, is_api, is_htmx, "request rejected");
     }
 
     // API clients always want the machine-readable body.
@@ -510,15 +504,6 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
         bootstrap.shutdown().await;
     }
     served
-}
-
-/// The route template a request matched, such as `/register/{token}`.
-///
-/// Telemetry gets this rather than the path or query, which can carry secrets.
-fn route(req: &Request<axum::body::Body>) -> &str {
-    req.extensions()
-        .get::<MatchedPath>()
-        .map_or("<unmatched>", MatchedPath::as_str)
 }
 
 /// Resolves when the process is asked to stop, by Ctrl-C or (on unix) `SIGTERM`.
