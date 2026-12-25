@@ -327,7 +327,7 @@ impl RegistrationManager {
         code: Option<&Passcode>,
         password: &Password,
     ) -> Result<Account> {
-        tracing::info!("Finishing password registration");
+        tracing::debug!("Finishing password registration");
 
         // Checked here so that every way of setting a password is covered, and
         // first, so that a refusal says nothing about the link.

@@ -158,7 +158,7 @@ impl OAuth2Manager {
         // Validate the client
         let _ = self.clients.client(client_id).await?;
 
-        tracing::info!(client_id = %client_id, "Exchanging authorization code");
+        tracing::debug!(client_id = %client_id, "Exchanging authorization code");
 
         let grant = db.grants().take(code).await?.ok_or_else(|| {
             OAuthError::builder(OAuthErrorCode::InvalidGrant)

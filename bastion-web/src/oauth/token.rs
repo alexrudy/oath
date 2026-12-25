@@ -403,7 +403,7 @@ impl TokenManager {
     /// Revoke several tokens by their JTI
     #[tracing::instrument(skip_all, fields(jtis = ?jtis))]
     pub async fn revoke_tokens(&self, db: &Database, jtis: &[TokenId]) -> Result<()> {
-        tracing::info!(?jtis, "Revoking tokens");
+        tracing::debug!(?jtis, "Revoking tokens");
         db.tokens().revoke(jtis).await?;
         tracing::info!(?jtis, "Tokens revoked successfully");
         Ok(())

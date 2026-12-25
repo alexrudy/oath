@@ -151,7 +151,7 @@ pub async fn post_login(
             .into());
     }
 
-    tracing::info!("Starting password authentication");
+    tracing::debug!("Starting password authentication");
 
     // Load account
     let account: Account = state
@@ -384,7 +384,7 @@ pub async fn register_post(
     // Load registration link
     let link = load_link(&state.db, token).await?;
 
-    tracing::info!("Finish registration");
+    tracing::debug!("Finish registration");
 
     match registration.validate() {
         Ok(()) => {}
@@ -857,7 +857,7 @@ pub async fn forgot_post(
             .into());
     }
 
-    tracing::info!("Starting forgot auth flow");
+    tracing::debug!("Starting forgot auth flow");
 
     // Load account
     let account: Account = state

@@ -140,7 +140,7 @@ async fn token_response(
         span.record("client_id", tracing::field::display(client_id));
     }
 
-    tracing::info!("Token request");
+    tracing::debug!("Token request");
 
     // Validate the token request
     let grant_request = req.validate().map_err(|error| match error {
@@ -902,7 +902,7 @@ pub async fn revoke(
     State(state): State<AppState>,
     ValidatedOAuthClient(client, req): ValidatedOAuthClient<RevokeRequest>,
 ) -> Result<StatusCode> {
-    tracing::info!("Token revocation request");
+    tracing::debug!("Token revocation request");
 
     // Verify the token to extract claims
     match state

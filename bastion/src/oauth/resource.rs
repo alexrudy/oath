@@ -92,7 +92,7 @@ pub fn permit(client: &OAuthClient, resources: &[String]) -> Result<()> {
         .iter()
         .find(|resource| !client.may_request(resource))
     {
-        tracing::warn!(
+        tracing::info!(
             client_id = %client.client_id,
             resource,
             "Client asked for a resource it is not registered for"
@@ -104,7 +104,7 @@ pub fn permit(client: &OAuthClient, resources: &[String]) -> Result<()> {
             .into());
     }
     if resources.is_empty() && !client.resources.is_empty() {
-        tracing::warn!(
+        tracing::info!(
             client_id = %client.client_id,
             "Client with registered resources asked for none"
         );

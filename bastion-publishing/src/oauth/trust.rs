@@ -743,7 +743,7 @@ fn log_rejection(
     stage: &'static str,
     detail: &dyn fmt::Display,
 ) {
-    tracing::warn!(
+    tracing::info!(
         client = %client_id,
         publisher = publisher.map(|p| p.id.to_string()),
         issuer = publisher.map(|p| p.issuer.to_string()),

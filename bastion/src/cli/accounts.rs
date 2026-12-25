@@ -35,7 +35,7 @@ pub struct NewAccountCommand {
 impl NewAccountCommand {
     /// Execute the new account command
     pub async fn execute(self, config: &Config, db: &Database) -> Result<()> {
-        tracing::info!("Creating new account registration link");
+        tracing::debug!("Creating new account registration link");
 
         let manager = RegistrationManager::new(config);
 
@@ -113,7 +113,7 @@ pub struct DeleteAccountCommand {
 impl DeleteAccountCommand {
     async fn execute(self, db: &Database) -> Result<()> {
         let account = resolve_account(db, &self.account).await?;
-        tracing::info!(account_id = %account.id, "Deleting account");
+        tracing::debug!(account_id = %account.id, "Deleting account");
 
         let account_manager = AccountManager::new();
         account_manager.delete_account(db, account.id).await?;
@@ -168,7 +168,7 @@ impl RevokeAuthorizationCommand {
 
 /// List all accounts
 async fn list_accounts(db: &Database) -> Result<()> {
-    tracing::info!("Listing all accounts");
+    tracing::debug!("Listing all accounts");
 
     let account_manager = AccountManager::new();
     let accounts = account_manager.list_accounts(db).await?;
@@ -206,7 +206,7 @@ pub struct PromoteAdminCommand {
 impl PromoteAdminCommand {
     async fn execute(self, db: &Database) -> Result<()> {
         let account = resolve_account(db, &self.account).await?;
-        tracing::info!(account_id = %account.id, "Promoting to admin");
+        tracing::debug!(account_id = %account.id, "Promoting to admin");
 
         let account_manager = AccountManager::new();
         account_manager.promote_to_admin(db, account.id).await?;
