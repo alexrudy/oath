@@ -249,6 +249,10 @@ impl TestBrowser {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-www-form-urlencoded"),
         );
+        // As for a form on a page of the site it posts to.
+        if let Some(origin) = origin_of(&url.to_string()) {
+            headers.insert(header::ORIGIN, origin);
+        }
         self.navigate(Method::POST, url, headers, Bytes::from(body), stop)
             .await
     }
@@ -449,6 +453,13 @@ fn resolve(base: &Uri, location: &str) -> Result<Uri, BrowserError> {
         format!("{scheme}://{authority}{path}")
     };
     full.parse().map_err(|_| bad())
+}
+
+/// The `Origin` header for a request to `url`, if it is absolute.
+fn origin_of(url: &str) -> Option<HeaderValue> {
+    let url: Uri = url.parse().ok()?;
+    let origin = format!("{}://{}", url.scheme_str()?, url.authority()?);
+    HeaderValue::from_str(&origin).ok()
 }
 
 #[cfg(test)]

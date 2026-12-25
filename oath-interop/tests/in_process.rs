@@ -951,9 +951,8 @@ async fn consent_without_a_valid_csrf_token_issues_no_code() {
 async fn consent_without_a_session_issues_no_code() {
     let mut idp = Idp::new(TestApp::builder()).await;
     // Never logged in.
-    let csrf = idp.app.csrf();
     let fields = [
-        ("csrf", csrf.as_str()),
+        ("csrf", ""),
         ("client_id", CLIENT),
         ("redirect_uri", Idp::CONFIDENTIAL.redirect_uri),
         ("scope", "openid"),
@@ -980,7 +979,6 @@ async fn a_wrong_password_does_not_open_the_authorization_endpoint() {
     let mut idp = Idp::new(TestApp::builder()).await;
     let provider = idp.provider(CLIENT).await;
 
-    let csrf = idp.app.csrf();
     let attempt = idp
         .browser
         .post_form(
@@ -989,7 +987,7 @@ async fn a_wrong_password_does_not_open_the_authorization_endpoint() {
                 ("email", Idp::EMAIL),
                 ("password", "not-the-password"),
                 ("via", "password"),
-                ("csrf", &csrf),
+                ("csrf", ""),
             ],
         )
         .await

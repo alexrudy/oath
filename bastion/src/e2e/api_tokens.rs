@@ -617,7 +617,7 @@ async fn records_are_kept_for_90_days_after_expiry() {
 async fn the_account_page_creates_and_revokes_tokens() {
     let fx = Fixture::new().await;
     let cookie = fx.session(fx.admin.id, SignedDuration::ZERO);
-    let csrf = fx.app.csrf();
+    let csrf = fx.app.csrf_for(&cookie);
     let path = format!("/account/{}/api-tokens", fx.admin.id);
 
     let page = fx

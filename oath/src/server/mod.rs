@@ -79,6 +79,12 @@
 //! Users and sessions are keyed by `(provider, username)`, so the same
 //! `sub` at two providers is two users.
 //!
+//! # Outside the router
+//!
+//! [`authenticated_session`] reads the session back from an app's own requests. For an app
+//! which must start even while its provider is down, [`DeferredRouter`] builds these routes
+//! in the background. CSRF protection for the app's own forms is in the `oath-csrf` crate.
+//!
 //! # `return_to`
 //!
 //! `{prefix}/login?return_to=/some/page` sends the user back to
@@ -89,6 +95,8 @@
 //! [`OAuth2RouterConfig::with_return_to`] to build such links.
 
 mod config;
+mod cookies;
+mod deferred;
 mod error;
 mod handlers;
 mod identity;
@@ -111,6 +119,8 @@ use crate::{ScopeSet, TokenEndpoint};
 use self::registry::Mount;
 
 pub use self::config::{CookieNames, OAuth2RouterConfig};
+pub use self::cookies::{AuthenticatedSession, authenticated_session};
+pub use self::deferred::DeferredRouter;
 pub use self::error::{BoxError, ServerError};
 pub use self::handlers::is_user_denied;
 pub use self::identity::{IdTokenSet, Identity, IdentityError, IdentityResolver};

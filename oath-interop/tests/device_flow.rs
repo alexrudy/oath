@@ -5,7 +5,7 @@ use std::time::Duration;
 use bastion::testing::TestApp;
 use http::StatusCode;
 use oath::Error;
-use oath_interop::Idp;
+use oath_interop::{Idp, csrf_field};
 use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
 
@@ -31,7 +31,7 @@ async fn answer(idp: &mut Idp, user_code: &str, action: &str) {
     assert_eq!(visit.response.status, StatusCode::OK);
 
     let form = format!("{}/device", idp.origin());
-    let csrf = idp.app.csrf();
+    let csrf = csrf_field(&visit).expect("a token in the device form");
     let visit = idp
         .browser
         .post_form(

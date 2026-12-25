@@ -729,6 +729,7 @@ dependencies = [
  "minijinja",
  "minijinja-autoreload",
  "moka",
+ "oath-csrf",
  "oath-grants",
  "oath-jwks",
  "oath-pkce",
@@ -3077,6 +3078,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "oath-csrf"
+version = "0.11.0"
+dependencies = [
+ "data-encoding",
+ "hmac 0.13.0",
+ "http",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

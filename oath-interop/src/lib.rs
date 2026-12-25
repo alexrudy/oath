@@ -109,7 +109,6 @@ impl Idp {
     }
 
     async fn login_at(&mut self, url: &str) -> Visit {
-        let token = self.app.csrf();
         self.browser
             .post_form(
                 &url.parse::<Uri>().expect("login url"),
@@ -117,7 +116,7 @@ impl Idp {
                     ("email", Self::EMAIL),
                     ("password", Self::PASSWORD),
                     ("via", "password"),
-                    ("csrf", &token),
+                    ("csrf", ""),
                 ],
             )
             .await
@@ -228,7 +227,6 @@ impl Idp {
                 .and_then(|h| h.to_str().ok())
                 .expect("the login page says where to return to")
                 .to_owned();
-            let token = self.app.csrf();
             visit = self
                 .browser
                 .post_form_until(
@@ -237,7 +235,7 @@ impl Idp {
                         ("email", Self::EMAIL),
                         ("password", Self::PASSWORD),
                         ("via", "password"),
-                        ("csrf", &token),
+                        ("csrf", ""),
                         ("return_to", &return_to),
                     ],
                     leaves_idp,
@@ -255,7 +253,10 @@ impl Idp {
         }
 
         let params = Form::from(visit.url.clone());
-        let csrf = csrf.map_or_else(|| self.app.csrf(), str::to_owned);
+        let csrf = csrf.map_or_else(
+            || csrf_field(&visit).expect("a token in the consent form"),
+            str::to_owned,
+        );
         let mut fields = vec![("csrf", csrf.as_str()), ("action", action)];
         fields.extend(params.iter());
 
@@ -347,4 +348,13 @@ impl Idp {
     pub fn transport(&self) -> AxumService<Router> {
         AxumService::new(self.app.router.clone())
     }
+}
+
+/// The CSRF token in the form of the page which `visit` ended at.
+pub fn csrf_field(visit: &Visit) -> Option<String> {
+    let marker = "name=\"csrf\" value=\"";
+    let html = visit.response.body_as_str();
+    let start = html.find(marker)? + marker.len();
+    let len = html[start..].find('"')?;
+    Some(html[start..start + len].to_owned())
 }

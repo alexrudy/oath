@@ -73,4 +73,9 @@ impl AccountAccess {
             roles: Vec::new(),
         }
     }
+
+    /// Whether the account is active and has `role` in the client.
+    pub fn has_role(&self, role: &str) -> bool {
+        self.active && self.roles.iter().any(|held| held == role)
+    }
 }

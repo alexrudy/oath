@@ -1,0 +1,18 @@
+[package]
+name = "oath-csrf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "CSRF protection: tokens tied to a session, and a check of where a request came from"
+
+[dependencies]
+data-encoding.workspace = true
+hmac.workspace = true
+http.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

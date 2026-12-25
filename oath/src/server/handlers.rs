@@ -17,6 +17,7 @@ use crate::server::identity::IdTokenSet;
 use crate::token::CLOCK_DRIFT_OFFSET;
 
 use super::config::OAuth2RouterConfig;
+use super::cookies::read_signed_cookie;
 use super::error::ServerError;
 use super::identity::{Identity, IdentityResolver};
 use super::registry::Provider;
@@ -354,22 +355,6 @@ fn build_clear_cookie(name: &str, secure: bool, same_site: SameSite) -> HeaderVa
     cookie.set_path("/");
     cookie.set_max_age(cookie::time::Duration::seconds(0));
     HeaderValue::from_str(&cookie.to_string()).expect("clear cookie is a valid header value")
-}
-
-fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<String> {
-    let mut jar = CookieJar::new();
-    for hv in headers.get_all(http::header::COOKIE) {
-        let Ok(s) = hv.to_str() else { continue };
-        for part in s.split(';').map(str::trim) {
-            if part.is_empty() {
-                continue;
-            }
-            if let Ok(cookie) = Cookie::parse(part.to_owned()) {
-                jar.add_original(cookie);
-            }
-        }
-    }
-    jar.signed(key).get(name).map(|c| c.value().to_owned())
 }
 
 /// Convenience: classify a [`OAuthErrorCode`] returned in the callback.
