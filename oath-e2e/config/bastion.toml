@@ -34,7 +34,9 @@ allow_insecure = true
 allow_password_accounts = true
 
 [site]
-name = "Bastion (e2e demo)"
+name = "Bastion"
+icon = "🚧"
+environment = "e2e demo"
 
 # Logs go to a file, so the terminal stays quiet. Follow it with `tail -f target/e2e/bastion.log`.
 [tracing.console]

@@ -80,6 +80,8 @@ pub struct SiteConfig {
     pub name: String,
     /// The icon shown on pages.
     pub icon: String,
+    /// The environment badge
+    pub environment: Option<String>,
 }
 
 impl Default for SiteConfig {
@@ -87,6 +89,7 @@ impl Default for SiteConfig {
         Self {
             name: String::from("Bastion OAuth"),
             icon: String::from("🏰"),
+            environment: None,
         }
     }
 }
