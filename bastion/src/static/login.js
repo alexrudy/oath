@@ -1,20 +1,21 @@
 const loginForm = document.getElementById("loginForm");
 let conditionalRequest = null;
 
+// The server reads binary fields as unpadded base64url strings.
+function base64url(buffer) {
+  return Base64.fromUint8Array(new Uint8Array(buffer), true);
+}
+
 function credentialPayload(credential) {
   return {
     id: credential.id,
-    rawId: Array.from(new Uint8Array(credential.rawId)),
+    rawId: base64url(credential.rawId),
     response: {
-      authenticatorData: Array.from(
-        new Uint8Array(credential.response.authenticatorData),
-      ),
-      clientDataJSON: Array.from(
-        new Uint8Array(credential.response.clientDataJSON),
-      ),
-      signature: Array.from(new Uint8Array(credential.response.signature)),
+      authenticatorData: base64url(credential.response.authenticatorData),
+      clientDataJSON: base64url(credential.response.clientDataJSON),
+      signature: base64url(credential.response.signature),
       userHandle: credential.response.userHandle
-        ? Array.from(new Uint8Array(credential.response.userHandle))
+        ? base64url(credential.response.userHandle)
         : null,
     },
     type: credential.type,

@@ -902,6 +902,40 @@ mod tests {
         assert!(json.contains("code"));
     }
 
+    /// The bodies `register.js` and `login.js` send, with every binary field
+    /// as an unpadded base64url string.
+    #[test]
+    fn ceremony_credentials_are_read_from_base64url_strings() {
+        let registration: FinishRegistrationRequest = serde_json::from_value(json!({
+            "token": Uuid::now_v7(),
+            "credential": {
+                "id": "-_8",
+                "rawId": "-_8",
+                "response": { "attestationObject": "-_8", "clientDataJSON": "-_8" },
+                "type": "public-key",
+            },
+        }))
+        .expect("registration credential");
+        assert_eq!(registration.credential.raw_id, [0xfb, 0xff]);
+
+        let authentication: FinishAuthenticationRequest = serde_json::from_value(json!({
+            "sessionId": Uuid::now_v7(),
+            "credential": {
+                "id": "-_8",
+                "rawId": "-_8",
+                "response": {
+                    "authenticatorData": "-_8",
+                    "clientDataJSON": "-_8",
+                    "signature": "-_8",
+                    "userHandle": null,
+                },
+                "type": "public-key",
+            },
+        }))
+        .expect("authentication credential");
+        assert_eq!(authentication.credential.raw_id, [0xfb, 0xff]);
+    }
+
     #[test]
     fn test_response_serialization() {
         let resp = FinishRegistrationResponse {
