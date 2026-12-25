@@ -144,7 +144,10 @@ impl fmt::Display for Report {
             for (publisher, action) in &client.publishers {
                 parts.push(format!("publisher {publisher} {}", action.word(dry)));
             }
-            writeln!(f, " {}", parts.join(", "))?;
+            if !parts.is_empty() {
+                write!(f, " {}", parts.join(", "))?;
+            }
+            writeln!(f)?;
             if let Some(path) = &client.secret_file {
                 writeln!(f, "  secret written to {}", path.display())?;
             }
@@ -152,17 +155,26 @@ impl fmt::Display for Report {
                 writeln!(f, "  warning: {warning}")?;
             }
             if let Some(error) = &client.error {
-                write!(f, "  failed: {error}")?;
-                let mut source = std::error::Error::source(error);
-                while let Some(cause) = source {
-                    write!(f, ": {cause}")?;
-                    source = cause.source();
-                }
-                writeln!(f)?;
+                writeln!(f, "  failed: {}", with_causes(error))?;
             }
         }
         Ok(())
     }
+}
+
+/// An error and its causes on one line. Some errors, such as a transport's, already say what
+/// caused them, so a cause which has been said is not said again.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let said = cause.to_string();
+        if !message.contains(&said) {
+            message = format!("{message}: {said}");
+        }
+        source = cause.source();
+    }
+    message
 }
 
 impl<S, B> Client<S>

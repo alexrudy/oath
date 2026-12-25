@@ -6,8 +6,9 @@
 use std::path::PathBuf;
 
 use bastion_api::Declaration;
-use bastion_api::client::{Client, SecretPolicy, TokenSource};
+use bastion_api::client::{self, Client, SecretPolicy, TokenSource};
 use clap::{Args, ValueEnum};
+use http::Uri;
 use secret::Secret;
 
 use crate::error::{Error, Result};
@@ -20,8 +21,8 @@ pub struct ApplyCommand {
     file: PathBuf,
 
     /// The Bastion to ask, such as `https://bastion.example.com`
-    #[arg(long, env = "BASTION_URL")]
-    url: String,
+    #[arg(long, env = "BASTION_URL", value_parser = server_url)]
+    url: Uri,
 
     /// A file holding the registrar's credential
     #[arg(long, value_name = "FILE", env = "BASTION_REGISTRAR_TOKEN_FILE")]
@@ -83,7 +84,8 @@ impl ApplyCommand {
             (None, Some(token)) => TokenSource::Fixed(Secret::from(token.clone())),
             (Some(_), Some(_)) => {
                 return Err(Error::invalid_request(
-                    "give the credential as a file or as a value, not both",
+                    "give --token-file or --token, not both (they are also read from \
+                     BASTION_REGISTRAR_TOKEN_FILE and BASTION_REGISTRAR_TOKEN)",
                 ));
             }
             (None, None) => {
@@ -92,19 +94,24 @@ impl ApplyCommand {
                 ));
             }
         };
-        let base = self
-            .url
-            .parse()
-            .map_err(|error| Error::invalid_request(format!("--url is not a URL: {error}")))?;
-
         let transport = hyperdriver::Client::build_tcp_http().build_service();
-        let client = Client::new(transport, base, token)
+        let client = Client::new(transport, self.url.clone(), token)
             .in_namespace(namespace)
             .secrets(self.secrets.into())
             .dry_run(self.dry_run);
         let report = client.apply(&declaration).await;
 
         print!("{report}");
+        let unreachable = report
+            .clients
+            .iter()
+            .any(|client| matches!(client.error, Some(client::Error::Transport(_))));
+        if unreachable {
+            eprintln!(
+                "could not talk to the server at {}: check --url (or BASTION_URL)",
+                self.url
+            );
+        }
         if !report.is_ok() {
             std::process::exit(1);
         }
@@ -117,6 +124,32 @@ impl ApplyCommand {
         })?;
         parse(&self.file, &text)
     }
+}
+
+/// Parse `--url`: an `http` or `https` URL with a host.
+fn server_url(value: &str) -> std::result::Result<Uri, String> {
+    const EXAMPLE: &str = "such as https://bastion.example.com";
+    if value.is_empty() {
+        return Err(format!("it is empty: give a URL {EXAMPLE}"));
+    }
+    if !value.contains("://") {
+        return Err(format!(
+            "a scheme is required, use https:// or http://, {EXAMPLE}"
+        ));
+    }
+    let url: Uri = value
+        .parse()
+        .map_err(|error| format!("it is not a URL ({error}): give one {EXAMPLE}"))?;
+    if !matches!(url.scheme_str(), Some("http" | "https")) {
+        return Err(format!("the scheme must be https or http, {EXAMPLE}"));
+    }
+    if url.host().is_none_or(str::is_empty) {
+        return Err(format!("it has no host: give a URL {EXAMPLE}"));
+    }
+    if url.query().is_some() {
+        return Err(format!("it cannot have a query: give a URL {EXAMPLE}"));
+    }
+    Ok(url)
 }
 
 /// Read a declaration, as TOML or JSON by the extension of the file it came from.
@@ -176,6 +209,25 @@ lifetime = 600
         assert_eq!(from_toml.clients[0].publishers.len(), 1);
         assert!(from_toml.clients[0].publisher_ceiling.is_some());
         from_toml.validate("prd.bintainer").unwrap();
+    }
+
+    #[test]
+    fn the_url_needs_an_http_scheme_and_a_host() {
+        for url in ["http://127.0.0.1:3000", "https://bastion.example.com/base/"] {
+            assert!(server_url(url).is_ok(), "{url}");
+        }
+        for url in ["bastion.example.com", "localhost:3000", "127.0.0.1:3000"] {
+            assert!(server_url(url).unwrap_err().contains("scheme"), "{url}");
+        }
+        for url in [
+            "",
+            "/path",
+            "ftp://example.com",
+            "https://",
+            "http://x/?a=1",
+        ] {
+            assert!(server_url(url).is_err(), "{url}");
+        }
     }
 
     #[test]

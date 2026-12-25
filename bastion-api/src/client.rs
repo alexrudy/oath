@@ -156,6 +156,9 @@ impl std::fmt::Display for ErrorBody {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::OAuth(error) => error.fmt(f),
+            Self::Text(text) if text.trim().is_empty() => {
+                f.write_str("no explanation given, so check that the URL is a Bastion server's")
+            }
             Self::Text(text) => f.write_str(text),
         }
     }
@@ -541,14 +544,17 @@ where
             .header(ACCEPT, HeaderValue::from_static("application/json"))
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(namespace) = &self.namespace {
-            let value =
-                HeaderValue::from_str(namespace).map_err(|error| Error::Request(error.into()))?;
+            let value = HeaderValue::from_str(namespace).map_err(|_| {
+                Error::Request("the namespace has characters which cannot be sent".into())
+            })?;
             request = request.header("bastion-namespace", value);
         }
         if let Some(token) = token {
-            let value = token
-                .bearer()
-                .map_err(|error| Error::Request(error.into()))?;
+            let value = token.bearer().map_err(|_| {
+                Error::Request(
+                    "the token has characters which cannot be sent, such as a line break".into(),
+                )
+            })?;
             request = request.header(AUTHORIZATION, value);
         }
         let request = request
