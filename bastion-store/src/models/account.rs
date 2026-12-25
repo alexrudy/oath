@@ -157,7 +157,7 @@ impl Account {
             .find(|sp| sp.passkey.cred_id() == auth_result.cred_id())
         {
             match stored.passkey.update_credential(auth_result) {
-                None => tracing::error!("Credential mismatch"),
+                None => tracing::warn!("Credential mismatch"),
                 Some(true) => {
                     tracing::debug!("Credential updated");
                     return Ok(());

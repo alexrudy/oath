@@ -94,7 +94,7 @@ impl<'a> Accounts<'a> {
         for row in rows {
             match account_from_row(row) {
                 Ok(account) => accounts.push(account),
-                Err(error) => tracing::warn!(%error, "Failed to decode account"),
+                Err(error) => tracing::error!(%error, "Failed to decode account"),
             }
         }
         accounts.sort_by(|a, b| a.email.cmp(&b.email));

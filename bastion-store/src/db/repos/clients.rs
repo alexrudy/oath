@@ -39,7 +39,7 @@ impl<'a> Clients<'a> {
             let client_id = row.client_id.clone();
             match client_from_row(row) {
                 Ok(client) => clients.push(client),
-                Err(error) => tracing::warn!(%client_id, %error, "Failed to decode client"),
+                Err(error) => tracing::error!(%client_id, %error, "Failed to decode client"),
             }
         }
         clients.sort_by(|a, b| a.client_id.cmp(&b.client_id));

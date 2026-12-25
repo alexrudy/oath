@@ -62,7 +62,7 @@ fn account_with_passkey(
         }
         RegistrationMode::ResetPassword { account, .. }
         | RegistrationMode::SetPassword { account } => {
-            tracing::error!(account_id = %account, "Password link used on passkey path");
+            tracing::warn!(account_id = %account, "Password link used on passkey path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(*account)
                 .ceremony_type(CeremonyType::Registration)

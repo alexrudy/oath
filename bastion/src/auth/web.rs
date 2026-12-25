@@ -263,7 +263,7 @@ pub async fn register_page(
         | RegistrationMode::ResetPassword { account, .. }
         | RegistrationMode::SetPassword { account } => {
             let Some(account) = state.db.accounts().get_by_id(*account).await? else {
-                tracing::warn!(account_id = %account, "Registration link is for an account that no longer exists");
+                tracing::info!(account_id = %account, "Registration link is for an account that no longer exists");
                 return invalid_link_page(&state, &link);
             };
             Some(account.email)
@@ -316,7 +316,7 @@ pub async fn register_page(
         }
 
         RegistrationMode::AddPasskey { .. } => {
-            tracing::error!(
+            tracing::warn!(
                 "Rejecting registration link for existing account via new account link path"
             );
             return invalid_link_page(&state, &link);

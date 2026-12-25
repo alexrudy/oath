@@ -279,7 +279,7 @@ impl TrustedPublisherManager {
             if entry.fetched_at().is_none()
                 && let Err(error) = manager.refresh_if(issuer, |_, _| false).await
             {
-                tracing::error!(%issuer, %error, "Unable to fetch the keys of a trusted issuer");
+                tracing::warn!(%issuer, %error, "Unable to fetch the keys of a trusted issuer");
             }
         }
 

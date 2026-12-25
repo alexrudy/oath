@@ -348,7 +348,7 @@ pub async fn render_errors(
     if status.is_server_error() {
         tracing::error!(error = %error, ?status, is_api, is_htmx, "request error");
     } else {
-        tracing::warn!(error = %error, ?status, is_api, is_htmx, "request rejected");
+        tracing::debug!(error = %error, ?status, is_api, is_htmx, "request rejected");
     }
 
     // API clients always want the machine-readable body.

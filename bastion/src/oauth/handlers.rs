@@ -351,7 +351,7 @@ async fn handle_authorization_code_grant(
         .is_none_or(|(g_host, r_host)| g_host == r_host)
         && grant_redirect_uri.path() == redirect_uri.path())
     {
-        tracing::warn!(
+        tracing::debug!(
             "redirect_uri mismatch: grant={} vs request={}",
             grant.redirect_uri,
             redirect_uri
@@ -647,7 +647,7 @@ async fn handle_client_credentials_grant(
     let scope = match req.scope {
         Some(requested) if client.service_scopes.permits_scope_set(&requested) => requested,
         Some(requested) => {
-            tracing::warn!(
+            tracing::info!(
                 client_id = %client.client_id,
                 %requested,
                 permitted = %client.service_scopes,

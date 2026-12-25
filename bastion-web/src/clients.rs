@@ -294,7 +294,7 @@ impl ClientRegistry {
         let redirect_uris = clean_redirect_uris(&redirect_uris)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
-            tracing::warn!(
+            tracing::debug!(
                 "client id starts with '{}', refusing to register",
                 BASTION_CLIENT_PREFIX
             );
@@ -795,7 +795,7 @@ fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
     let mut cleaned: Vec<String> = Vec::with_capacity(domains.len());
     for domain in domains {
         if let Err(error) = domain.parse::<Authority>() {
-            tracing::warn!("invalid redirect domain: {}", error);
+            tracing::debug!("invalid redirect domain: {}", error);
             return Err(Error::invalid_request(format!(
                 "invalid redirect domain: {domain}"
             )));
