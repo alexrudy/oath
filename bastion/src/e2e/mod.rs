@@ -17,6 +17,7 @@ mod audit;
 mod auth;
 mod authorize;
 mod bearer;
+mod browser;
 mod client_credentials;
 mod clients;
 mod csrf;

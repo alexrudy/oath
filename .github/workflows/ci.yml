@@ -158,6 +158,36 @@ jobs:
       - name: Run cargo test
         run: just test-run
 
+  browser:
+    name: Browser tests
+    needs: versions
+    # The runner image includes Google Chrome.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "${{ needs.versions.outputs.stable }}"
+
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ needs.versions.outputs.stable }}-browser
+
+      - uses: extractions/setup-just@v4
+
+      - name: Install cargo-nextest
+        uses: baptiste0928/cargo-install@v3
+        with:
+          crate: cargo-nextest
+          locked: true
+
+      - name: Run browser tests
+        run: just test-browser
+
   lints:
     name: Lints
     runs-on: ubuntu-latest

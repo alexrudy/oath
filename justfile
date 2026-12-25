@@ -137,6 +137,10 @@ test-interop *args:
 test-bastion *args:
     cargo +{{ rust }} nextest run -p bastion -p bastion-web -p bastion-publishing -p bastion-people -p bastion-store -p tailscale-whois --features tls-ring,testing {{ args }}
 
+# Run the tests which drive a real browser. Needs Chromium or Chrome.
+test-browser *args:
+    cargo +{{ rust }} nextest run -p bastion --features tls-ring,testing --run-ignored only -E 'test(e2e::browser::)' {{ args }}
+
 # Run coverage tests
 coverage:
     cargo +{{ rust }} tarpaulin -o html --workspace --features {{ features }}

@@ -95,6 +95,7 @@ utoipa-axum.workspace = true
 utoipa-swagger-ui.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
+webauthn-rs-proto.workspace = true
 zeroize.workspace = true
 
 [build-dependencies]
@@ -105,11 +106,14 @@ axum-test.workspace = true
 bastion-api = { workspace = true, features = ["client"] }
 bastion-publishing = { workspace = true, features = ["testing"] }
 bastion-store = { workspace = true, features = ["testing"] }
+chromiumoxide.workspace = true
+futures.workspace = true
 oath-resource.workspace = true
 oath-testing.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 toml.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

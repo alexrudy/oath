@@ -10,6 +10,7 @@ use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::{Passcode, PasswordError};
 use webauthn_rs::prelude::*;
+use webauthn_rs_proto::ResidentKeyRequirement;
 
 /// What using `link` on the passkey path does to the account: the new account
 /// with this passkey, or the existing account with the passkey added.
@@ -75,21 +76,16 @@ fn account_with_passkey(
     Ok(account)
 }
 
-/// The email of an existing account, which the authenticator shows as the name
-/// of the passkey. Errors if the account is gone.
-async fn existing_account_email(db: &Database, account_id: AccountId) -> Result<String> {
-    Ok(db
-        .accounts()
-        .get_by_id(account_id)
-        .await?
-        .ok_or_else(|| {
-            AuthError::builder(AuthErrorKind::AccountNotFound)
-                .account_id(account_id)
-                .ceremony_type(CeremonyType::Registration)
-                .context("account not found to register a passkey")
-                .build()
-        })?
-        .email)
+/// An existing account a link is for. Errors if the account is gone.
+async fn existing_account(db: &Database, account_id: AccountId) -> Result<Account> {
+    db.accounts().get_by_id(account_id).await?.ok_or_else(|| {
+        AuthError::builder(AuthErrorKind::AccountNotFound)
+            .account_id(account_id)
+            .ceremony_type(CeremonyType::Registration)
+            .context("account not found to register a passkey")
+            .build()
+            .into()
+    })
 }
 
 /// Manages WebAuthn passkey registration and authentication
@@ -165,6 +161,8 @@ impl PasskeyManager {
         // the authenticator shows, so it is looked up here for an existing
         // account.
         let account_id = link.account_id();
+        // The authenticator refuses to register while it holds one of these.
+        let mut exclude = None;
         let user_name = match &link.registration {
             RegistrationMode::NewAccount {
                 email, code_hash, ..
@@ -208,10 +206,15 @@ impl PasskeyManager {
                         }
                     })?;
 
-                existing_account_email(db, *account).await?
+                existing_account(db, *account).await?.email
             }
             RegistrationMode::AddPasskey { account } => {
-                existing_account_email(db, *account).await?
+                let account = existing_account(db, *account).await?;
+                // Not for a reset: that replaces the passkeys, so the same
+                // authenticator may register again.
+                let held = account.passkeys.iter();
+                exclude = Some(held.map(|p| p.passkey.cred_id().clone()).collect());
+                account.email
             }
             RegistrationMode::ResetPassword { account, .. }
             | RegistrationMode::SetPassword { account } => {
@@ -225,12 +228,19 @@ impl PasskeyManager {
         };
 
         // Start WebAuthn registration
-        let (challenge, registration_state) = self.webauthn.start_passkey_registration(
+        let (mut challenge, registration_state) = self.webauthn.start_passkey_registration(
             account_id.uuid(),
             &user_name,
             &user_name,
-            None, // No exclude credentials for new registration
+            exclude,
         )?;
+
+        // Signing in with autofill, or with no email, needs a discoverable
+        // passkey, which `webauthn-rs` asks authenticators not to make. Ask for
+        // one, but accept the passkey of an authenticator which can't.
+        if let Some(selection) = &mut challenge.public_key.authenticator_selection {
+            selection.resident_key = Some(ResidentKeyRequirement::Preferred);
+        }
 
         tracing::debug!(%account_id, "Registration challenge created");
 

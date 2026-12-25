@@ -387,7 +387,27 @@ impl TestAppBuilder {
         let bind = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = bind.local_addr().unwrap();
 
-        let app = self.issuer(format!("http://{addr}")).build().await;
+        self.issuer(format!("http://{addr}")).serve_on(bind).await
+    }
+
+    /// Like [`Self::serve`], but with `http://localhost:<port>` as the issuer,
+    /// the public origin and the WebAuthn origin. A browser only allows passkeys
+    /// for a domain name, not for an IP address.
+    pub async fn serve_localhost(mut self) -> (TestApp, Server) {
+        let bind = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://localhost:{}", bind.local_addr().unwrap().port());
+
+        self.config.webauthn.rp_id = "localhost".to_string();
+        self.config.webauthn.origin = origin.clone();
+        self.issuer(origin.clone())
+            .origin(origin)
+            .serve_on(bind)
+            .await
+    }
+
+    async fn serve_on(self, bind: tokio::net::TcpListener) -> (TestApp, Server) {
+        let addr = bind.local_addr().unwrap();
+        let app = self.build().await;
         let router = app.router.clone();
         let handle = tokio::task::spawn(async move {
             let service = router.into_make_service_with_connect_info::<Peer>();
