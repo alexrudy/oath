@@ -1,0 +1,59 @@
+{#
+  The layout from the `web-templates` crate, loading Bootstrap and htmx from
+  Bastion's own copies instead of CDNs. It replaces the crate's layout, so carry
+  over changes to that one when upgrading, along with the versions it loads.
+#}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}{% endblock %}</title>
+    <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+    <script>
+        // Bootstrap has a dark theme but does not follow the system's setting by itself.
+        // This is in the head, so a page is never drawn in the wrong one first.
+        (() => {
+            const dark = matchMedia('(prefers-color-scheme: dark)');
+            const apply = () => {
+                const theme = dark.matches ? 'dark' : 'light';
+                document.documentElement.dataset.bsTheme = theme;
+                // Parts inside something with its own theme, such as a menu in a coloured bar.
+                for (const part of document.querySelectorAll('[data-follow-theme]')) {
+                    part.dataset.bsTheme = theme;
+                }
+            };
+            apply();
+            document.addEventListener('DOMContentLoaded', apply);
+            dark.addEventListener('change', apply);
+        })();
+    </script>
+    {% block head %}{% endblock %}
+</head>
+<body class="bg-body-tertiary" {% block body_attributes %}{% endblock %}>
+    {% block navbar %}
+    <nav class="navbar navbar-expand-lg {% block navbar_class %}bg-body border-bottom{% endblock %}">
+        <div class="container">
+            <a href="/" class="navbar-brand fw-semibold">{% block brand %}{% endblock %}</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar"
+                    aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbar">
+                <ul class="navbar-nav me-auto">{% block nav %}{% endblock %}</ul>
+                <div class="d-flex align-items-center gap-2">{% block nav_end %}{% endblock %}</div>
+            </div>
+        </div>
+    </nav>
+    {% endblock %}
+    <main class="container py-4">
+        {% block content %}{% endblock %}
+    </main>
+    {% block footer %}{% endblock %}
+    <script src="/static/vendor/bootstrap.bundle.min.js"></script>
+    {% block htmx %}
+    <script src="/static/vendor/htmx.min.js"></script>
+    {% endblock %}
+    {% block scripts %}{% endblock %}
+</body>
+</html>
