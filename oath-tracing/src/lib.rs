@@ -43,7 +43,7 @@ use tracing_subscriber::{
 };
 
 mod layer;
-pub use layer::trace_router;
+pub use layer::{HttpTrace, HttpTraceLayer, TraceFuture, TraceRequest};
 
 /// Errors setting up tracing.
 #[derive(Debug, thiserror::Error)]

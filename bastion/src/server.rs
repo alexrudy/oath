@@ -236,23 +236,22 @@ pub fn create_router(state: AppState) -> Router {
         .merge(oauth_metadata_router)
         .merge(general_router);
 
-    oath_tracing::trace_router(
-        crate::openapi::serve(documented, &state)
-            .merge(auth_web_router)
-            .merge(oauth_web_router)
-            // Render any `Error` returned by a handler or extractor according to the
-            // request (JSON for `/api`, login redirect, HTMX fragment, or HTML page).
-            .layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                render_errors,
-            ))
-            .layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                render_not_found,
-            ))
-            // Add state and tracing layer
-            .with_state(state),
-    )
+    crate::openapi::serve(documented, &state)
+        .merge(auth_web_router)
+        .merge(oauth_web_router)
+        // Render any `Error` returned by a handler or extractor according to the
+        // request (JSON for `/api`, login redirect, HTMX fragment, or HTML page).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            render_errors,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            render_not_found,
+        ))
+        // Add state and tracing layer
+        .with_state(state)
+        .layer(oath_tracing::HttpTraceLayer::new())
 }
 
 /// Header HTMX sets on every request it issues.

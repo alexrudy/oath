@@ -12,13 +12,14 @@ use tower_http::{catch_panic::CatchPanicLayer, sensitive_headers::SetSensitiveHe
 /// - mark credential-bearing headers (`Authorization`, `Cookie`,
 ///   `Set-Cookie`, and the proxy variants) sensitive, so they're redacted
 ///   from traces,
-/// - copy `X-Request-Id` from the request to the response,
-/// - trace requests and responses.
+/// - trace requests and responses, giving each an `X-Request-Id`
+///   ([`oath_tracing::HttpTraceLayer`]).
 pub fn standard_layers<S>(router: Router<S>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    oath_tracing::trace_router(router)
+    router
+        .layer(oath_tracing::HttpTraceLayer::new())
         .layer(SetSensitiveHeadersLayer::new([
             header::AUTHORIZATION,
             header::COOKIE,

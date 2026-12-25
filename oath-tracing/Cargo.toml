@@ -13,10 +13,11 @@ logrolling.workspace = true
 opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
+pin-project.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tower.workspace = true
-tower-http = { workspace = true, features = ["set-header", "request-id", "util", "trace"] }
+tower-http = { workspace = true, features = ["request-id"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-journald.workspace = true
@@ -26,6 +27,7 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
 toml.workspace = true
 
 [lints]
