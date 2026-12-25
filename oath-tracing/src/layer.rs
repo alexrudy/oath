@@ -4,34 +4,47 @@ use std::{
     fmt,
     future::Future,
     pin::Pin,
+    sync::{Arc, OnceLock},
     task::{Context, Poll, ready},
     time::{Duration, Instant},
 };
 
 use axum::extract::MatchedPath;
-use http::{Method, Request, Response, Version, header};
-use pin_project::pin_project;
+use http::{Extensions, HeaderMap, Method, Request, Response, StatusCode, Version, header};
+use http_body::{Body, Frame, SizeHint};
+use opentelemetry::{
+    propagation::{Extractor, TextMapPropagator},
+    trace::{SpanContext, TraceContextExt, TraceFlags},
+};
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use pin_project::{pin_project, pinned_drop};
 use tower::{Layer, Service};
 use tower_http::request_id::{
     MakeRequestUuid, PropagateRequestId, PropagateRequestIdLayer, RequestId, SetRequestId,
     SetRequestIdLayer,
 };
-use tracing::{Span, debug, debug_span, error, field::Empty, info};
+use tracing::{Span, debug, error, field::Empty, info, info_span};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 /// Traces the requests of any HTTP [`Service`].
 ///
 /// Each request gets an `X-Request-Id`, unless it arrives with one, and the
-/// response carries the same id. When the response is ready, one event records
-/// the method, route, status, latency and request id: at `ERROR` for a server
-/// error or a failed service, and at `INFO` otherwise. Events emitted while the
-/// request is handled are inside a `DEBUG` span named `request`.
+/// response carries the same id. It is handled inside an `INFO` span named
+/// `request`, which joins the caller's trace if the request has a W3C
+/// `traceparent` header. The caller's choice not to sample is ignored, so that
+/// a client cannot keep its requests out of the exported traces.
+///
+/// One event records the outcome once the response body has been sent: at
+/// `ERROR` for a server error or a failure of the service or body, and at
+/// `INFO` otherwise, including when the body is dropped before its end. The
+/// latency is measured up to the same point.
+///
+/// Field names follow the OpenTelemetry HTTP conventions where there is one.
+/// Code which identifies the user can add them with [`record_user_id`].
 ///
 /// The route is the template the request matched, such as `/register/{token}`,
 /// because the path and query can carry secrets. It is only known to a layer
 /// added with [`axum::Router::layer`]; elsewhere it is `<unmatched>`.
-///
-/// The latency is the time until the response is ready, not until its body has
-/// been sent, and errors from the body are not logged.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HttpTraceLayer;
 
@@ -40,6 +53,26 @@ impl HttpTraceLayer {
     pub fn new() -> Self {
         Self
     }
+}
+
+/// Name the user a request was made by, for its span and outcome event.
+///
+/// `extensions` are those of the request. Only the first user named is kept.
+/// This does nothing if the request did not pass through [`HttpTraceLayer`].
+pub fn record_user_id(extensions: &Extensions, user_id: impl fmt::Display) {
+    if let Some(user) = extensions.get::<User>() {
+        let user_id = user_id.to_string();
+        if user.id.set(user_id.clone()).is_ok() {
+            user.span.record("user.id", user_id.as_str());
+        }
+    }
+}
+
+/// The request extension through which [`record_user_id`] reaches the trace.
+#[derive(Debug, Clone)]
+struct User {
+    span: Span,
+    id: Arc<OnceLock<String>>,
 }
 
 /// The service which [`HttpTraceLayer`] wraps around `S`.
@@ -66,8 +99,10 @@ impl<S, B, R> Service<Request<B>> for TraceRequest<S>
 where
     S: Service<Request<B>, Response = Response<R>>,
     S::Error: fmt::Display,
+    R: Body,
+    R::Error: fmt::Display,
 {
-    type Response = S::Response;
+    type Response = Response<TraceBody<R>>;
     type Error = S::Error;
     type Future = TraceFuture<S::Future>;
 
@@ -75,77 +110,180 @@ where
         self.inner.poll_ready(cx)
     }
 
-    fn call(&mut self, req: Request<B>) -> Self::Future {
-        let start = Instant::now();
-        let details = Details::of(&req);
-        let span = details.span(&req);
-        let inner = span.in_scope(|| {
+    fn call(&mut self, mut req: Request<B>) -> Self::Future {
+        let report = Report::new(&req);
+        req.extensions_mut().insert(User {
+            span: report.span.clone(),
+            id: report.user_id.clone(),
+        });
+        let inner = report.span.in_scope(|| {
             let user_agent = req.headers().get(header::USER_AGENT);
             debug!(
-                http.user_agent = user_agent.and_then(|value| value.to_str().ok()),
+                user_agent.original = user_agent.and_then(|value| value.to_str().ok()),
                 "request started"
             );
             self.inner.call(req)
         });
         TraceFuture {
             inner,
-            details,
-            span,
-            start,
+            report: Some(report),
         }
     }
 }
 
-/// What is kept of a request to describe its outcome.
+/// What is needed to describe the outcome of a request.
 #[derive(Debug)]
-struct Details {
+struct Report {
+    span: Span,
+    start: Instant,
     method: Method,
-    version: Version,
     route: Option<MatchedPath>,
     request_id: Option<RequestId>,
+    user_id: Arc<OnceLock<String>>,
+    status: Option<StatusCode>,
 }
 
-impl Details {
-    fn of<B>(req: &Request<B>) -> Self {
-        Self {
-            method: req.method().clone(),
-            version: req.version(),
-            route: req.extensions().get::<MatchedPath>().cloned(),
-            request_id: req.extensions().get::<RequestId>().cloned(),
-        }
-    }
+/// How the handling of a request ended.
+enum Outcome<'a> {
+    Completed,
+    Aborted,
+    Failed(&'a dyn fmt::Display),
+}
 
-    fn route(&self) -> &str {
-        self.route
-            .as_ref()
-            .map_or("<unmatched>", MatchedPath::as_str)
-    }
-
-    fn request_id(&self) -> Option<&str> {
-        self.request_id
-            .as_ref()
-            .and_then(|id| id.header_value().to_str().ok())
-    }
-
-    fn span<B>(&self, req: &Request<B>) -> Span {
-        debug_span!(
+impl Report {
+    fn new<B>(req: &Request<B>) -> Self {
+        let method = req.method().clone();
+        let route = req.extensions().get::<MatchedPath>().cloned();
+        let request_id = req.extensions().get::<RequestId>().cloned();
+        let name = match &route {
+            Some(route) => format!("{method} {}", route.as_str()),
+            None => method.to_string(),
+        };
+        let span = info_span!(
             target: "oath",
             "request",
-            http.method = %self.method,
-            http.version = ?self.version,
-            route = self.route(),
+            otel.name = name.as_str(),
+            otel.kind = "server",
+            otel.status_code = Empty,
+            http.request.method = %method,
+            network.protocol.version = protocol_version(req.version()),
+            http.route = route_name(route.as_ref()),
             htmx = req.headers().contains_key("hx-request"),
             json = req
                 .headers()
                 .get(header::ACCEPT)
                 .is_some_and(|v| v.to_str().unwrap_or("").contains("json")),
-            http.request_id = self.request_id(),
+            http.request_id = header_str(request_id.as_ref()),
             // Filled in later
-            http.status = Empty,
+            http.response.status_code = Empty,
             latency = Empty,
-            user_id = Empty,
-        )
+            user.id = Empty,
+        );
+        join_caller_trace(&span, req.headers());
+
+        Self {
+            span,
+            start: Instant::now(),
+            method,
+            route,
+            request_id,
+            user_id: Arc::default(),
+            status: None,
+        }
     }
+
+    fn set_status(&mut self, status: StatusCode) {
+        self.status = Some(status);
+        self.span
+            .record("http.response.status_code", status.as_u16());
+    }
+
+    fn emit(self, outcome: Outcome<'_>) {
+        let _entered = self.span.enter();
+        let latency = format_latency(self.start.elapsed());
+        self.span.record("latency", latency.as_str());
+
+        let status = self.status.map(|status| status.as_u16());
+        let server_error = self.status.is_some_and(|status| status.is_server_error());
+
+        macro_rules! event {
+            ($level:ident, $message:literal $(, $($field:tt)+)?) => {
+                $level!(
+                    http.request.method = %self.method,
+                    http.route = route_name(self.route.as_ref()),
+                    http.response.status_code = status,
+                    latency = latency.as_str(),
+                    http.request_id = header_str(self.request_id.as_ref()),
+                    user.id = self.user_id.get().map(String::as_str),
+                    $($($field)+,)?
+                    $message
+                )
+            };
+        }
+
+        match outcome {
+            Outcome::Failed(error) => {
+                self.span.record("otel.status_code", "ERROR");
+                event!(error, "request failed", error = %error);
+            }
+            _ if server_error => {
+                self.span.record("otel.status_code", "ERROR");
+                event!(error, "request failed");
+            }
+            Outcome::Completed => event!(info, "request completed"),
+            Outcome::Aborted => event!(info, "request aborted"),
+        }
+    }
+}
+
+fn route_name(route: Option<&MatchedPath>) -> &str {
+    route.map_or("<unmatched>", MatchedPath::as_str)
+}
+
+fn header_str(id: Option<&RequestId>) -> Option<&str> {
+    id.and_then(|id| id.header_value().to_str().ok())
+}
+
+fn protocol_version(version: Version) -> Option<&'static str> {
+    match version {
+        Version::HTTP_09 => Some("0.9"),
+        Version::HTTP_10 => Some("1.0"),
+        Version::HTTP_11 => Some("1.1"),
+        Version::HTTP_2 => Some("2"),
+        Version::HTTP_3 => Some("3"),
+        _ => None,
+    }
+}
+
+struct Headers<'a>(&'a HeaderMap);
+
+impl Extractor for Headers<'_> {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).and_then(|value| value.to_str().ok())
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.0.keys().map(|name| name.as_str()).collect()
+    }
+}
+
+/// Make `span` a child of the span named by the request's `traceparent`, if any.
+fn join_caller_trace(span: &Span, headers: &HeaderMap) {
+    let context = TraceContextPropagator::new()
+        .extract_with_context(&opentelemetry::Context::new(), &Headers(headers));
+    let caller = context.span().span_context().clone();
+    if !caller.is_valid() {
+        return;
+    }
+    let sampled = SpanContext::new(
+        caller.trace_id(),
+        caller.span_id(),
+        TraceFlags::SAMPLED,
+        true,
+        caller.trace_state().clone(),
+    );
+    // This fails when traces are not exported, and then there is nothing to join.
+    let _ = span.set_parent(opentelemetry::Context::new().with_remote_span_context(sampled));
 }
 
 /// The response future of [`TraceRequest`].
@@ -154,54 +292,122 @@ impl Details {
 pub struct TraceFuture<F> {
     #[pin]
     inner: F,
-    details: Details,
-    span: Span,
-    start: Instant,
+    report: Option<Report>,
 }
 
 impl<F, R, E> Future for TraceFuture<F>
 where
     F: Future<Output = Result<Response<R>, E>>,
     E: fmt::Display,
+    R: Body,
 {
-    type Output = F::Output;
+    type Output = Result<Response<TraceBody<R>>, E>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
-        let _entered = this.span.enter();
+        let span = this
+            .report
+            .as_ref()
+            .map_or_else(Span::none, |report| report.span.clone());
+        let _entered = span.enter();
         let result = ready!(this.inner.poll(cx));
+        let mut report = this.report.take().expect("polled after completion");
 
-        let details = this.details;
-        let latency = format_latency(this.start.elapsed());
-        this.span.record("latency", latency.as_str());
-
-        macro_rules! outcome {
-            ($level:ident, $message:literal $(, $($field:tt)+)?) => {
-                $level!(
-                    http.method = %details.method,
-                    route = details.route(),
-                    latency = latency.as_str(),
-                    http.request_id = details.request_id(),
-                    $($($field)+,)?
-                    $message
-                )
-            };
-        }
-
-        match &result {
+        Poll::Ready(match result {
             Ok(response) => {
-                let status = response.status().as_u16();
-                this.span.record("http.status", status);
-                if response.status().is_server_error() {
-                    outcome!(error, "request failed", http.status = status);
-                } else {
-                    outcome!(info, "request completed", http.status = status);
+                let status = response.status();
+                report.set_status(status);
+                // Some responses never have their body read, because they send none.
+                let bodyless = report.method == Method::HEAD
+                    || status.is_informational()
+                    || status == StatusCode::NO_CONTENT
+                    || status == StatusCode::NOT_MODIFIED;
+                Ok(response.map(|inner| {
+                    let report = if bodyless || inner.is_end_stream() {
+                        report.emit(Outcome::Completed);
+                        None
+                    } else {
+                        Some(report)
+                    };
+                    TraceBody { inner, report }
+                }))
+            }
+            Err(error) => {
+                report.emit(Outcome::Failed(&error));
+                Err(error)
+            }
+        })
+    }
+}
+
+/// A response body which reports the outcome of its request when it ends.
+#[pin_project(PinnedDrop)]
+#[derive(Debug)]
+pub struct TraceBody<B: Body> {
+    #[pin]
+    inner: B,
+    /// Taken once the outcome has been reported.
+    report: Option<Report>,
+}
+
+impl<B> Body for TraceBody<B>
+where
+    B: Body,
+    B::Error: fmt::Display,
+{
+    type Data = B::Data;
+    type Error = B::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let mut this = self.project();
+        let span = this
+            .report
+            .as_ref()
+            .map_or_else(Span::none, |report| report.span.clone());
+        let _entered = span.enter();
+        let frame = ready!(this.inner.as_mut().poll_frame(cx));
+
+        match &frame {
+            Some(Err(error)) => {
+                if let Some(report) = this.report.take() {
+                    report.emit(Outcome::Failed(error));
                 }
             }
-            Err(error) => outcome!(error, "request failed", error = %error),
+            Some(Ok(_)) if !this.inner.is_end_stream() => {}
+            _ => {
+                if let Some(report) = this.report.take() {
+                    report.emit(Outcome::Completed);
+                }
+            }
         }
+        Poll::Ready(frame)
+    }
 
-        Poll::Ready(result)
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+#[pinned_drop]
+impl<B: Body> PinnedDrop for TraceBody<B> {
+    fn drop(self: Pin<&mut Self>) {
+        let this = self.project();
+        if let Some(report) = this.report.take() {
+            // A server may drop a body as soon as it has all the bytes it was promised.
+            let sent = this.inner.is_end_stream() || this.inner.size_hint().exact() == Some(0);
+            report.emit(if sent {
+                Outcome::Completed
+            } else {
+                Outcome::Aborted
+            });
+        }
     }
 }
 
@@ -223,8 +429,11 @@ mod tests {
     };
 
     use axum::{Router, body::Body, routing::get};
-    use http::StatusCode;
+    use http_body_util::BodyExt;
+    use opentelemetry::trace::{SpanKind, TracerProvider as _};
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tower::{ServiceExt, service_fn};
+    use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
 
@@ -242,24 +451,40 @@ mod tests {
         }
     }
 
-    /// Send `req` to `service`, returning the response and what was logged at `INFO`.
-    async fn send<S>(service: S, req: Request<Body>) -> (S::Response, String)
+    impl Logs {
+        fn read(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+
+        /// Record what is logged at `INFO` on this thread while the guard lives.
+        fn capture(&self) -> tracing::subscriber::DefaultGuard {
+            let writer = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::INFO)
+                    .with_ansi(false)
+                    .with_writer(move || writer.clone())
+                    .finish(),
+            )
+        }
+    }
+
+    /// Send `req` to `service` and read the response, returning its headers and what
+    /// was logged at `INFO`.
+    async fn send<S, R>(service: S, req: Request<Body>) -> (HeaderMap, String)
     where
-        S: Service<Request<Body>>,
+        S: Service<Request<Body>, Response = Response<R>>,
         S::Error: fmt::Debug,
+        R: http_body::Body,
+        R::Error: fmt::Debug,
     {
         let logs = Logs::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
+        let _guard = logs.capture();
 
         let response = service.oneshot(req).await.unwrap();
-        let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-        (response, logged)
+        let headers = response.headers().clone();
+        response.into_body().collect().await.unwrap();
+        (headers, logs.read())
     }
 
     fn request(path: &str) -> Request<Body> {
@@ -277,9 +502,9 @@ mod tests {
         for expected in [
             "INFO",
             "request completed",
-            "http.method=GET",
-            "route=\"/register/{token}\"",
-            "http.status=404",
+            "http.request.method=GET",
+            "http.route=\"/register/{token}\"",
+            "http.response.status_code=404",
             "latency=",
             "http.request_id=",
         ] {
@@ -291,7 +516,7 @@ mod tests {
     #[tokio::test]
     async fn a_server_error_is_logged_as_an_error() {
         let service = HttpTraceLayer::new().layer(service_fn(|_: Request<Body>| async {
-            let mut response = Response::new(());
+            let mut response = Response::new(Body::empty());
             *response.status_mut() = StatusCode::BAD_GATEWAY;
             Ok::<_, io::Error>(response)
         }));
@@ -299,8 +524,8 @@ mod tests {
         let (_, logs) = send(service, request("/")).await;
 
         assert!(logs.contains("ERROR"), "{logs}");
-        assert!(logs.contains("http.status=502"), "{logs}");
-        assert!(logs.contains("route=\"<unmatched>\""), "{logs}");
+        assert!(logs.contains("http.response.status_code=502"), "{logs}");
+        assert!(logs.contains("http.route=\"<unmatched>\""), "{logs}");
     }
 
     #[tokio::test]
@@ -312,9 +537,113 @@ mod tests {
         req.headers_mut()
             .insert("x-request-id", "abc-123".parse().unwrap());
 
-        let (response, logs) = send(router, req).await;
+        let (headers, logs) = send(router, req).await;
 
-        assert_eq!(response.headers()["x-request-id"], "abc-123");
+        assert_eq!(headers["x-request-id"], "abc-123");
         assert!(logs.contains("http.request_id=\"abc-123\""), "{logs}");
+    }
+
+    /// A body which yields one chunk, and then fails if `fails`.
+    fn streaming(fails: bool) -> Body {
+        let chunks = [
+            Some(Ok("chunk")),
+            fails.then(|| Err(io::Error::other("cut off"))),
+        ];
+        Body::from_stream(futures_util::stream::iter(chunks.into_iter().flatten()))
+    }
+
+    async fn streaming_response(fails: bool) -> Response<TraceBody<Body>> {
+        HttpTraceLayer::new()
+            .layer(service_fn(move |_: Request<Body>| async move {
+                Ok::<_, io::Error>(Response::new(streaming(fails)))
+            }))
+            .oneshot(request("/"))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_outcome_waits_for_the_body() {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+
+        let response = streaming_response(false).await;
+        assert!(!logs.read().contains("request completed"));
+
+        response.into_body().collect().await.unwrap();
+        assert_eq!(logs.read().matches("request completed").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failing_body_is_logged_as_an_error() {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+
+        let response = streaming_response(true).await;
+        assert!(response.into_body().collect().await.is_err());
+
+        let logs = logs.read();
+        assert!(logs.contains("request failed"), "{logs}");
+        assert!(logs.contains("cut off"), "{logs}");
+    }
+
+    #[tokio::test]
+    async fn a_body_dropped_early_is_logged_as_aborted() {
+        let logs = Logs::default();
+        let _guard = logs.capture();
+
+        drop(streaming_response(false).await);
+
+        let logs = logs.read();
+        assert!(logs.contains("request aborted"), "{logs}");
+    }
+
+    #[tokio::test]
+    async fn the_user_is_named() {
+        let router = Router::new()
+            .route(
+                "/",
+                get(|req: Request<Body>| async move {
+                    record_user_id(req.extensions(), "someone");
+                }),
+            )
+            .layer(HttpTraceLayer::new());
+
+        let (_, logs) = send(router, request("/")).await;
+
+        assert!(logs.contains("user.id=\"someone\""), "{logs}");
+    }
+
+    #[tokio::test]
+    async fn the_span_joins_the_callers_trace_even_if_unsampled() {
+        let exporter = InMemorySpanExporter::default();
+        let provider = SdkTracerProvider::builder()
+            .with_simple_exporter(exporter.clone())
+            .build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("test")));
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let router = Router::new()
+            .route("/x/{id}", get(|| async {}))
+            .layer(HttpTraceLayer::new());
+        let mut req = request("/x/1");
+        req.headers_mut().insert(
+            "traceparent",
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"
+                .parse()
+                .unwrap(),
+        );
+        router.oneshot(req).await.unwrap();
+
+        let spans = exporter.get_finished_spans().unwrap();
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].name, "GET /x/{id}");
+        assert_eq!(spans[0].span_kind, SpanKind::Server);
+        assert_eq!(
+            spans[0].span_context.trace_id().to_string(),
+            "0af7651916cd43dd8448eb211c80319c"
+        );
+        assert_eq!(spans[0].parent_span_id.to_string(), "b7ad6b7169203331");
     }
 }

@@ -733,6 +733,7 @@ dependencies = [
  "oath-jwks",
  "oath-pkce",
  "oath-redirect",
+ "oath-tracing",
  "oath-types",
  "rand 0.10.5",
  "rust-embed",
@@ -3245,7 +3246,10 @@ name = "oath-tracing"
 version = "0.11.0"
 dependencies = [
  "axum",
+ "futures-util",
  "http",
+ "http-body",
+ "http-body-util",
  "logrolling",
  "opentelemetry",
  "opentelemetry-otlp",
@@ -3437,6 +3441,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

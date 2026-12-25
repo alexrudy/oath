@@ -35,6 +35,7 @@ oath-grants = { workspace = true, features = ["utoipa"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
+oath-tracing.workspace = true
 oath-types = { workspace = true, features = ["utoipa"] }
 rand.workspace = true
 rust-embed.workspace = true
