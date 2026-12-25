@@ -186,6 +186,7 @@ impl Fixture {
             .merge(guarded(app.state.clone()));
         let mut server = TestServer::new(router).expect("build test server");
         server.save_cookies();
+        server.add_header(http::header::ORIGIN, app.state.config.server.origin.clone());
         Self { app, server }
     }
 

@@ -59,9 +59,9 @@ impl TestApp {
         self.secrets.get(client_id).map(String::as_str)
     }
 
-    /// Mint a valid CSRF token, exactly as the server's own forms do.
-    pub fn csrf(&self) -> String {
-        self.state.csrf_manager.generate_token()
+    /// The CSRF token of the session in `cookie`, as the server's own forms carry it.
+    pub fn csrf_for(&self, session: &Cookie<'_>) -> String {
+        self.state.csrf_manager.token_for(session)
     }
 
     /// Create an active account with a password set, bypassing the HTTP registration flow.
@@ -139,17 +139,17 @@ impl TestApp {
             via: &'a str,
             csrf: &'a str,
         }
-        let csrf = self.csrf();
 
         let body = serde_urlencoded::to_string(LoginBody {
             email,
             password,
             via: "password",
-            csrf: &csrf,
+            csrf: "",
         })
         .expect("valid login body");
 
         let request = http::Request::post("/login")
+            .header(http::header::ORIGIN, &self.state.config.server.origin)
             .header(
                 http::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",

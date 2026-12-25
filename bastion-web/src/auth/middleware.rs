@@ -691,6 +691,18 @@ fn read_session(jar: &PrivateCookieJar<Key>, now: Timestamp) -> Option<Session> 
     (age.as_secs() < SESSION_LIFETIME.whole_seconds()).then_some(session)
 }
 
+/// What identifies the session of a request's cookie, if it has one which is still good at
+/// `now`: the cookie's value. Whether the account still exists is not looked up.
+pub(crate) fn session_binding(
+    headers: &http::HeaderMap,
+    key: &Key,
+    now: Timestamp,
+) -> Option<String> {
+    let jar = PrivateCookieJar::from_headers(headers, key.clone());
+    read_session(&jar, now)?;
+    Some(jar.get(COOKIE_NAME)?.value().to_owned())
+}
+
 /// The session cookie for an account which has just signed in with its own credential.
 /// Sessions are keyed by account id, so one does not outlive its account, even if the
 /// email is later registered again.

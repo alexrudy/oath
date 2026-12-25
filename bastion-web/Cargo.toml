@@ -31,6 +31,7 @@ jiff = { workspace = true, features = ["serde", "alloc"] }
 minijinja.workspace = true
 minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
+oath-csrf.workspace = true
 oath-grants = { workspace = true, features = ["utoipa"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true

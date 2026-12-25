@@ -124,10 +124,6 @@ pub struct ServerConfig {
 
     /// Public origin URL (must be HTTPS in production)
     pub origin: String,
-
-    /// CSRF token TTL
-    #[serde(with = "humantime_serde")]
-    pub csrf_ttl: Duration,
 }
 
 impl Default for ServerConfig {
@@ -139,7 +135,6 @@ impl Default for ServerConfig {
             socket: None,
             systemd: false,
             origin: "http://localhost:3000".to_string(),
-            csrf_ttl: Duration::from_hours(24 * 14),
         }
     }
 }

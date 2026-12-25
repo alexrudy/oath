@@ -45,7 +45,7 @@ const MAX_BODY: usize = 256 * 1024;
 ///     std::env::var("CLIENT_SECRET")?.into(),
 /// );
 /// let access = people.account_access(sub.parse::<AccountId>()?).await?;
-/// Ok(access.active && access.roles.iter().any(|role| role == "admin"))
+/// Ok(access.has_role("admin"))
 /// # }
 /// ```
 #[derive(Debug, Clone)]

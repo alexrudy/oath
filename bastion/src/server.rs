@@ -160,14 +160,17 @@ impl AppState {
         let trusted_publisher_manager =
             TrustedPublisherManager::new(&config.trusted, &config.oauth.issuer, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
-        let csrf_manager =
-            CsrfManager::new(config.server.csrf_ttl, key_ring.clone(), db.clock().clone());
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
         let registration_policy =
             RegistrationPolicy::new(&config.oauth.registration, tailscale.is_some())?;
         let mailer = config.mail.backend.build(&db).await?;
         let cookie_key = read_cookie_key(&db).await?;
+        let csrf_manager = CsrfManager::new(
+            cookie_key.clone(),
+            &config.server.origin,
+            db.clock().clone(),
+        )?;
         let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION));
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
 

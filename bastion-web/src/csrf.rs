@@ -1,156 +1,111 @@
-use axum::extract::FromRef;
+//! CSRF protection for the web pages' forms and `htmx` requests: see [`oath_csrf`].
+//!
+//! Every such request must come from Bastion's own origin. One made with a session must also
+//! carry that session's token. One without (a sign-in form, say) has only the origin check.
+
 use std::sync::Arc;
-use std::time::Duration;
 
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRef, FromRequestParts};
+use axum_extra::extract::cookie::{Cookie, Key};
+use http::header::{COOKIE, HeaderValue};
 use http::request::Parts;
-use jaws::SignatureBytes;
-use jaws::Token;
-use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use http::{HeaderMap, HeaderName};
+use oath_csrf::{CsrfKey, Origin};
 
+use crate::auth::middleware::session_binding;
 use crate::clock::Clock;
 use crate::error::{Error, Result};
-use crate::keyring::KeyRing;
 
-/// JWT token claims
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CSRFClaims {
-    /// Expiration time (Unix timestamp)
-    #[serde(with = "jaws::claims::jiff_jwt_serde")]
-    pub exp: Timestamp,
+const CSRF_HEADER_NAME: HeaderName = HeaderName::from_static("x-csrf-token");
 
-    /// Issued at (Unix timestamp)
-    #[serde(with = "jaws::claims::jiff_jwt_serde")]
-    pub iat: Timestamp,
-
-    /// Token ID
-    pub jti: Uuid,
-
-    /// Token type
-    #[serde(rename = "token_type")]
-    pub token_type: TokenType,
-}
-
-impl CSRFClaims {
-    /// Claims for a token issued at `now` which lasts for `ttl`.
-    pub fn new(ttl: Duration, now: Timestamp) -> Self {
-        Self {
-            exp: (now + ttl),
-            iat: now,
-            jti: Uuid::new_v4(),
-            token_type: TokenType::Csrf,
-        }
-    }
-
-    /// Check if token is expired
-    pub fn is_expired(&self, now: Timestamp) -> bool {
-        now >= self.exp
-    }
-}
-
-/// Type of csrf token
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TokenType {
-    /// A CSRF token.
-    Csrf,
-}
-
-/// Issues and checks CSRF tokens: short-lived tokens signed with Bastion's keys.
+/// Issues and checks CSRF tokens.
 #[derive(Debug, Clone)]
 pub struct CsrfManager {
-    token_ttl: Duration,
-    keys: Arc<KeyRing>,
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    key: CsrfKey,
+    /// Opens the session cookie.
+    cookie_key: CookieKey,
+    origin: Origin,
     clock: Clock,
 }
 
-impl CsrfManager {
-    /// Create a CSRF token manager which signs with the current signing key.
-    pub fn new(csrf_ttl: Duration, keys: Arc<KeyRing>, clock: Clock) -> Self {
-        tracing::debug!(ttl=?csrf_ttl, "new csrf token manager");
-        Self {
-            token_ttl: csrf_ttl,
-            keys,
-            clock,
-        }
-    }
+/// The cookie key, which is kept out of `Debug`.
+struct CookieKey(Key);
 
-    /// A new signed token.
-    pub fn generate_token(&self) -> String {
-        let claims = CSRFClaims::new(self.token_ttl, self.clock.now());
-        let signing_key = self.keys.signing();
-        let mut token = Token::compact((), claims);
-        *token.header_mut().key_id() = signing_key.id.clone();
-        let signed = token
-            .sign::<_, SignatureBytes>(&signing_key.key)
-            .expect("error signing csrf token");
-
-        signed.rendered().expect("error rendering csrf token")
-    }
-
-    /// Check that a token is signed by one of Bastion's keys and has not expired.
-    #[tracing::instrument(skip_all)]
-    pub fn verify_token(&self, token_str: &str) -> Result<()> {
-        // Parse token
-        let token: Token<CSRFClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
-            token_str.parse().map_err(|error| {
-                tracing::debug!(%error, "csrf token parse error");
-                Error::csrf("error parsing csrf token")
-            })?;
-
-        // A token names the key which signed it. A token made before keys carried
-        // names, and still live, names none, and is checked against each key.
-        let candidates = match token.header().key_id() {
-            Some(kid) => self.keys.find(kid).into_iter().collect(),
-            None => self.keys.verifying(),
-        };
-
-        // Verify signature
-        let verified = candidates
-            .iter()
-            .find_map(|key| {
-                let token = token_str.parse().ok()?;
-                let token: Token<CSRFClaims, jaws::token::Unverified<()>, jaws::token::Compact> =
-                    token;
-                token.verify::<_, SignatureBytes>(&key.key).ok()
-            })
-            .ok_or_else(|| {
-                tracing::debug!("csrf token verify error");
-                Error::csrf("error verifying csrf token")
-            })?;
-
-        // Extract claims
-        let claims = verified
-            .payload()
-            .ok_or_else(|| Error::csrf("error extracting token payload"))?
-            .clone();
-
-        // Check expiration
-        if claims.is_expired(self.clock.now()) {
-            return Err(Error::csrf("csrf has expired"));
-        }
-
-        Ok(())
+impl std::fmt::Debug for CookieKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CookieKey")
     }
 }
 
-/// Extracts the CSRF token manager, for a handler which renders or checks a form.
+impl CsrfManager {
+    /// Protect the pages served from `origin`, whose session cookies `cookie_key` seals.
+    pub fn new(cookie_key: Key, origin: &str, clock: Clock) -> Result<Self> {
+        let origin = origin
+            .parse()
+            .map_err(|error| Error::config(format!("`server.origin`: {error}")))?;
+        Ok(Self {
+            inner: Arc::new(Inner {
+                key: CsrfKey::new(cookie_key.signing(), "bastion"),
+                cookie_key: CookieKey(cookie_key),
+                origin,
+                clock,
+            }),
+        })
+    }
+
+    /// The protection for a request with these headers.
+    fn request(&self, headers: &HeaderMap) -> CsrfToken {
+        CsrfToken {
+            session: session_binding(headers, &self.inner.cookie_key.0, self.inner.clock.now()),
+            from_origin: self.inner.origin.is_source_of(headers),
+            manager: self.clone(),
+        }
+    }
+
+    /// The token of the session in `cookie`, or an empty string if it holds none.
+    pub fn token_for(&self, cookie: &Cookie<'_>) -> String {
+        let mut headers = HeaderMap::new();
+        if let Ok(value) = HeaderValue::from_str(&format!("{}={}", cookie.name(), cookie.value())) {
+            headers.insert(COOKIE, value);
+        }
+        self.request(&headers).generate()
+    }
+}
+
+/// CSRF protection for one request, for a handler which renders or checks a form.
 #[derive(Debug)]
 pub struct CsrfToken {
-    manager: Arc<CsrfManager>,
+    manager: CsrfManager,
+    /// What identifies the request's session, if it has one.
+    session: Option<String>,
+    from_origin: bool,
 }
 
 impl CsrfToken {
-    /// A new token to put in a form.
+    /// The token to put in a form. It is empty without a session, where there is none.
     pub fn generate(&self) -> String {
-        self.manager.generate_token()
+        match &self.session {
+            Some(session) => self.manager.inner.key.token(session.as_bytes()),
+            None => String::new(),
+        }
     }
 
-    /// Check the token a form sent back.
+    /// Check that a form came from one of Bastion's pages, given the token it sent back.
     pub fn verify(&self, token: &str) -> Result<(), Error> {
-        self.manager.verify_token(token)
+        if !self.from_origin {
+            return Err(Error::csrf("the request is not from Bastion's origin"));
+        }
+        match &self.session {
+            Some(session) if !self.manager.inner.key.matches(session.as_bytes(), token) => {
+                Err(Error::csrf("the token is not this session's"))
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -162,19 +117,15 @@ where
     type Rejection = std::convert::Infallible;
 
     fn from_request_parts(
-        _: &mut Parts,
+        parts: &mut Parts,
         state: &St,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
-        std::future::ready(Ok(CsrfToken {
-            manager: Arc::new(CsrfManager::from_ref(state)),
-        }))
+        std::future::ready(Ok(CsrfManager::from_ref(state).request(&parts.headers)))
     }
 }
 
-const CSRF_HEADER_NAME: http::HeaderName = http::HeaderName::from_static("x-csrf-token");
-
-/// Proof that the request carried a valid CSRF token in its `x-csrf-token` header. Extracting it
-/// fails otherwise.
+/// Proof that the request passed [`CsrfToken::verify`] with the token in its `x-csrf-token`
+/// header. Extracting it fails otherwise.
 #[derive(Debug)]
 pub struct CsrfHeader {
     _private: (),
@@ -191,16 +142,17 @@ where
         parts: &mut Parts,
         state: &St,
     ) -> impl Future<Output = Result<Self, Self::Rejection>> {
-        let token = parts
+        let sent = parts
             .headers
-            .remove(CSRF_HEADER_NAME)
-            .and_then(|value| value.to_str().map(|s| s.to_string()).ok());
+            .get(CSRF_HEADER_NAME)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
 
-        std::future::ready(match token {
-            Some(token) => CsrfManager::from_ref(state)
-                .verify_token(&token)
-                .map(|_| CsrfHeader { _private: () }),
-            None => Err(Error::csrf("csrf token not found")),
-        })
+        std::future::ready(
+            CsrfManager::from_ref(state)
+                .request(&parts.headers)
+                .verify(sent)
+                .map(|()| CsrfHeader { _private: () }),
+        )
     }
 }

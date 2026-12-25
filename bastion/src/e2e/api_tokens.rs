@@ -44,7 +44,8 @@ impl Fixture {
             .await;
         let admin = app.seed_account(ADMIN, PASSWORD, true).await;
         let other = app.seed_account(OTHER, PASSWORD, true).await;
-        let server = TestServer::new(app.router.clone()).expect("test server");
+        let mut server = TestServer::new(app.router.clone()).expect("test server");
+        server.add_header(http::header::ORIGIN, app.state.config.server.origin.clone());
         Self {
             app,
             server,
@@ -617,7 +618,7 @@ async fn records_are_kept_for_90_days_after_expiry() {
 async fn the_account_page_creates_and_revokes_tokens() {
     let fx = Fixture::new().await;
     let cookie = fx.session(fx.admin.id, SignedDuration::ZERO);
-    let csrf = fx.app.csrf();
+    let csrf = fx.app.csrf_for(&cookie);
     let path = format!("/account/{}/api-tokens", fx.admin.id);
 
     let page = fx
@@ -662,8 +663,12 @@ async fn the_account_page_creates_and_revokes_tokens() {
     let refused = fx
         .server
         .post(&path)
-        .add_cookie(stale)
-        .form(&[("name", "ui"), ("clients", "on"), ("csrf", &csrf)])
+        .add_cookie(stale.clone())
+        .form(&[
+            ("name", "ui"),
+            ("clients", "on"),
+            ("csrf", &fx.app.csrf_for(&stale)),
+        ])
         .await;
     assert_status(&refused, StatusCode::FORBIDDEN);
 
@@ -673,14 +678,18 @@ async fn the_account_page_creates_and_revokes_tokens() {
         .server
         .post(&path)
         .add_cookie(theirs.clone())
-        .form(&[("name", "x"), ("clients", "on"), ("csrf", &csrf)])
+        .form(&[
+            ("name", "x"),
+            ("clients", "on"),
+            ("csrf", &fx.app.csrf_for(&theirs)),
+        ])
         .await;
     assert_status(&refused, StatusCode::FORBIDDEN);
     let refused = fx
         .server
         .post(&format!("/account/@me/api-tokens/{}/revoke", info.id))
-        .add_cookie(theirs)
-        .form(&[("csrf", &csrf)])
+        .add_cookie(theirs.clone())
+        .form(&[("csrf", &fx.app.csrf_for(&theirs))])
         .await;
     assert_status(&refused, StatusCode::FORBIDDEN);
     assert!(!fx.revoked(info.id).await);
@@ -699,8 +708,8 @@ async fn the_account_page_creates_and_revokes_tokens() {
     let revoked = fx
         .server
         .post(&format!("{path}/{}/revoke", info.id))
-        .add_cookie(theirs)
-        .form(&[("csrf", &csrf)])
+        .add_cookie(theirs.clone())
+        .form(&[("csrf", &fx.app.csrf_for(&theirs))])
         .await;
     assert_status(&revoked, StatusCode::SEE_OTHER);
     assert!(fx.revoked(info.id).await);

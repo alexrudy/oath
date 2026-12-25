@@ -4,9 +4,8 @@
 use axum::extract::{FromRef, FromRequestParts};
 use axum::http::request::Parts;
 use http::StatusCode;
-use oath::server::{SessionData, SessionId, SessionStore as _, UserStore as _};
+use oath::server::{UserStore as _, authenticated_session};
 
-use crate::cookies::CookieJar;
 use crate::state::AppState;
 use crate::user::{AppUser, Profile};
 
@@ -29,28 +28,18 @@ where
         parts: &mut Parts,
         state: &AppState<P>,
     ) -> Result<Self, Self::Rejection> {
-        let jar = CookieJar::from_request_parts(parts, state).await.unwrap();
-        let cookie = jar
-            .signed(
-                &state.oauth_router.cookies.session,
-                &FromRef::from_ref(state),
-            )
-            .ok_or(StatusCode::UNAUTHORIZED)
-            .inspect_err(|_| tracing::trace!("No session cookie"))?;
-
-        let session_id = SessionId::from_string(cookie.value());
-        let data = state
-            .sessions_store
-            .get(&session_id)
-            .await
-            .ok()
-            .flatten()
-            .ok_or(StatusCode::UNAUTHORIZED)
-            .inspect_err(|_| tracing::trace!("Unknown session"))?;
-        let SessionData::Authenticated { provider, username } = data else {
-            tracing::trace!("Session data is not authenticated");
-            return Err(StatusCode::UNAUTHORIZED);
-        };
+        let session = authenticated_session(
+            &state.sessions_store,
+            &FromRef::from_ref(state),
+            &state.oauth_router.cookies.session,
+            &parts.headers,
+        )
+        .await
+        .ok()
+        .flatten()
+        .ok_or(StatusCode::UNAUTHORIZED)
+        .inspect_err(|_| tracing::trace!("No session"))?;
+        let (provider, username) = (session.provider, session.username);
 
         let display_name = match state.users_store.get(&provider, &username).await {
             Ok(Some(profile)) => profile.display_name().map(str::to_owned),
@@ -90,7 +79,7 @@ where
 #[cfg(test)]
 mod tests {
     use cookie::{Cookie, Key};
-    use oath::server::ProviderId;
+    use oath::server::{ProviderId, SessionData, SessionStore as _};
 
     use super::*;
     use crate::config::{ProvidersConfig, SessionsConfig};
