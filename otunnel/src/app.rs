@@ -24,7 +24,7 @@ use hyproxy::{
     upgrade::ProxyUpgradeLayer,
     uri::ProxyUriLayer,
 };
-use otool::{build_router, middleware::standard_layers, router_with_chooser};
+use otool::{build_router, router_with_chooser};
 use tower_http::request_id::SetRequestIdLayer;
 
 use crate::config::Config;
@@ -91,5 +91,5 @@ pub async fn build(
             HeaderName::from_static("x-proxy-request-id"),
             ProxyRequestId,
         ));
-    Ok(standard_layers(router))
+    Ok(web_server::StandardLayers::new().apply(router))
 }

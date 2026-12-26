@@ -14,7 +14,7 @@ async fn main() -> bastion::error::Result<()> {
     // Applying a declaration is a client of a Bastion server: it has no database or
     // configuration of its own to open.
     if let Commands::Apply(cmd) = cli.command {
-        let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
+        let _ = telemetry::TracingConfig::default().init(bastion::SERVICE);
         // Returning the error would print its `Debug` form, with a declaration's parse error
         // escaped onto one line.
         if let Err(error) = cmd.execute().await {
@@ -25,7 +25,7 @@ async fn main() -> bastion::error::Result<()> {
     }
 
     if let Commands::Config(cmd) = cli.command {
-        let _ = oath_tracing::TracingConfig::default().init(bastion::SERVICE);
+        let _ = telemetry::TracingConfig::default().init(bastion::SERVICE);
         cmd.execute().await?;
         return Ok(());
     }

@@ -13,19 +13,14 @@ use axum::{response::IntoResponse, routing::get};
 use clap::Parser;
 use eyre::Context as _;
 use http::StatusCode;
-use hyperdriver::{
-    Server,
-    server::{ServerProtocolExt, conn::Acceptor},
-};
 use oath_redirect::config::OriginExtractor;
-use otool::{
-    auth::OptionalCurrentUser, build_router, middleware::standard_layers, router_with_chooser,
-    state::AppState,
-};
+use otool::{auth::OptionalCurrentUser, build_router, router_with_chooser, state::AppState};
 use systemd_connector::sockets;
-use tower::ServiceExt;
 
 use self::config::Config;
+
+/// How long open connections may take to finish once the server is asked to stop.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod config;
 
@@ -82,37 +77,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let router = router
         .route(&config.server.verify_route, get(handle_verify))
         .with_state(state);
-    let router = standard_layers(router);
+    let router = web_server::StandardLayers::new().apply(router);
+    let shutdown = web_server::shutdown_on_signal().context("listening for shutdown")?;
 
-    #[allow(unsafe_code)]
-    let acceptor: Acceptor = if args.systemd {
-        let sockets = sockets().context("Unable to bind to systemd")?;
-        let socket = sockets
-            .into_iter()
-            .next()
-            .ok_or_else(|| eyre::eyre!("No systemd sockets available"))?;
-        let listener_std = unsafe { UnixListener::from_raw_fd(socket.as_raw_fd()) };
-        listener_std.set_nonblocking(true)?;
-        let listener = tokio::net::UnixListener::from_std(listener_std)
-            .context("Converting to Tokio listener")?;
-        tracing::info!("listening on systemd socket",);
-        listener.into()
+    if args.systemd {
+        let listener = systemd_listener()?;
+        web_server::serve(listener, router, shutdown, DRAIN).await?;
     } else {
-        config.server.listen.bind().await?.into()
-    };
-
-    let server =
-        Server::builder::<http::Request<hyperdriver::Body>>()
-            .with_acceptor(acceptor)
-            .with_shared_service(router.into_service().map_request(
-                |req: http::Request<hyperdriver::Body>| req.map(axum::body::Body::new),
-            ))
-            .with_http1()
-            .with_tokio();
-
-    server.await?;
+        let listener = config.server.listen.bind().await?;
+        web_server::serve(listener, router, shutdown, DRAIN).await?;
+    }
 
     Ok(())
+}
+
+/// The first socket systemd passed in, as a listener.
+#[allow(unsafe_code)]
+fn systemd_listener() -> eyre::Result<tokio::net::UnixListener> {
+    let sockets = sockets().context("Unable to bind to systemd")?;
+    let socket = sockets
+        .into_iter()
+        .next()
+        .ok_or_else(|| eyre::eyre!("No systemd sockets available"))?;
+    let listener_std = unsafe { UnixListener::from_raw_fd(socket.as_raw_fd()) };
+    listener_std.set_nonblocking(true)?;
+    let listener =
+        tokio::net::UnixListener::from_std(listener_std).context("Converting to Tokio listener")?;
+    tracing::info!("listening on systemd socket",);
+    Ok(listener)
 }
 
 async fn handle_verify(OptionalCurrentUser(user): OptionalCurrentUser) -> impl IntoResponse {

@@ -11,8 +11,8 @@ use axum::Router;
 use axum::routing::get;
 use clap::Parser;
 use eyre::Context as _;
+use otool::build_router_with;
 use otool::state::AppState as OtoolState;
-use otool::{build_router_with, middleware::standard_layers};
 use rust_embed::Embed;
 use tower_embed::EmbedServer;
 
@@ -39,6 +39,9 @@ struct StaticAssets;
 ///
 /// Uncommitted changes are not reflected in the commit hash.
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
+
+/// How long open connections may take to finish once the server is asked to stop.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How this program identifies itself in exported traces.
 const SERVICE: otool::telemetry::Service = otool::telemetry::Service {
@@ -90,9 +93,14 @@ async fn main() -> eyre::Result<()> {
             state.clone(),
             render_errors,
         ));
-    let app = standard_layers(app).with_state(state);
+    let app = web_server::StandardLayers::new()
+        .apply(app)
+        .with_state(state);
 
     let listener = config.server.bind().await?;
-    axum::serve(listener, app).await.wrap_err("axum::serve")?;
+    let shutdown = web_server::shutdown_on_signal().wrap_err("listening for shutdown")?;
+    web_server::serve(listener, app, shutdown, DRAIN)
+        .await
+        .wrap_err("serving")?;
     Ok(())
 }

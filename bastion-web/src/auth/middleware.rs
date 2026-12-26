@@ -370,7 +370,7 @@ pub async fn cookie_user(
         return Err(Error::unauthorized());
     }
 
-    oath_tracing::record_user_id(&parts.extensions, account.id);
+    telemetry::record_user_id(&parts.extensions, account.id);
     Ok(Some(AuthenticatedUser {
         id: account.id,
         name: account.display_or_email().to_owned(),
@@ -529,7 +529,7 @@ async fn bearer_actor(
     if let Some(Principal::User(account) | Principal::Administrator(account)) =
         actor.as_ref().map(|actor| actor.principal)
     {
-        oath_tracing::record_user_id(&parts.extensions, account);
+        telemetry::record_user_id(&parts.extensions, account);
     }
     Ok(actor)
 }

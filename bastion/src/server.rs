@@ -239,7 +239,7 @@ pub fn create_router(state: AppState) -> Router {
         .merge(oauth_metadata_router)
         .merge(general_router);
 
-    crate::openapi::serve(documented, &state)
+    let router = crate::openapi::serve(documented, &state)
         .merge(auth_web_router)
         .merge(oauth_web_router)
         // Render any `Error` returned by a handler or extractor according to the
@@ -252,9 +252,10 @@ pub fn create_router(state: AppState) -> Router {
             state.clone(),
             render_not_found,
         ))
-        // Add state and tracing layer
-        .with_state(state)
-        .layer(oath_tracing::HttpTraceLayer::new())
+        .with_state(state);
+
+    // Traces requests, sets the standard response headers and turns panics into 500s.
+    web_server::StandardLayers::new().apply(router)
 }
 
 /// Header HTMX sets on every request it issues.
@@ -501,44 +502,14 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
     // not replace the running one's token.
     let bootstrap = BootstrapManager::start(&state).await?;
 
-    let served = listen::serve(listeners, app, shutdown_signal()).await;
+    let shutdown = web_server::shutdown_on_signal()
+        .map_err(|error| Error::internal(format!("Cannot listen for shutdown signals: {error}")))?;
+    let served = listen::serve(listeners, app, shutdown).await;
 
     if let Some(bootstrap) = bootstrap {
         bootstrap.shutdown().await;
     }
     served
-}
-
-/// Resolves when the process is asked to stop, by Ctrl-C or (on unix) `SIGTERM`.
-async fn shutdown_signal() {
-    let interrupt = async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(%error, "Cannot listen for Ctrl-C");
-            std::future::pending::<()>().await;
-        }
-    };
-
-    #[cfg(unix)]
-    let terminate = async {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                terminate.recv().await;
-            }
-            Err(error) => {
-                tracing::error!(%error, "Cannot listen for SIGTERM");
-                std::future::pending::<()>().await;
-            }
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
-    tokio::select! {
-        _ = interrupt => {}
-        _ = terminate => {}
-    }
-    tracing::info!("Shutting down");
 }
 
 #[cfg(test)]

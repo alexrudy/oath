@@ -36,7 +36,6 @@ oath-grants = { workspace = true, features = ["utoipa"] }
 oath-jwks.workspace = true
 oath-pkce.workspace = true
 oath-redirect.workspace = true
-oath-tracing.workspace = true
 oath-types = { workspace = true, features = ["utoipa"] }
 rand.workspace = true
 rust-embed.workspace = true
@@ -47,6 +46,7 @@ serde_urlencoded.workspace = true
 sha2 = { workspace = true, features = ["oid"] }
 storage.workspace = true
 storage-driver.workspace = true
+telemetry = { workspace = true, features = ["axum"] }
 thiserror.workspace = true
 time = "0.3.55"
 tokio = { workspace = true, features = ["full"] }

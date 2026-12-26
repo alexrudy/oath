@@ -2,12 +2,16 @@
 //! sockets systemd passes in.
 
 pub use bastion_web::listen::Peer;
-use std::io;
 
 use axum::Router;
+use axum::extract::{ConnectInfo, Request};
+use axum::middleware::Next;
+use hyperdriver::info::{ConnectionInfo, UnixAddr};
+use std::net::SocketAddr;
+use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
 use tokio::task::JoinSet;
+use web_server::CancellationToken;
 
 use crate::config::ServerConfig;
 use crate::error::{Error, Result};
@@ -22,29 +26,53 @@ pub enum Listener {
     Unix(tokio::net::UnixListener, Option<unix::SocketFile>),
 }
 
+/// How long open connections may take to finish once the server is asked to stop.
+const DRAIN: Duration = Duration::from_secs(30);
+
 impl Listener {
-    /// Serve `app` on this listener until `stopped` becomes true.
-    async fn serve(self, app: Router, mut stopped: watch::Receiver<bool>) -> io::Result<()> {
-        let service = app.into_make_service_with_connect_info::<Peer>();
-        let stop = async move {
-            // An error means the sender is gone, which is also a reason to stop.
-            let _ = stopped.wait_for(|stop| *stop).await;
-        };
+    /// Serve `app` on this listener until `shutdown` is cancelled.
+    async fn serve(
+        self,
+        app: Router,
+        shutdown: CancellationToken,
+    ) -> Result<(), web_server::ServerError> {
+        let app = with_peer(app);
         match self {
-            Listener::Tcp(listener) => {
-                axum::serve(listener, service)
-                    .with_graceful_shutdown(stop)
-                    .await
-            }
+            Listener::Tcp(listener) => web_server::serve(listener, app, shutdown, DRAIN).await,
             // The file is removed when this returns.
             #[cfg(unix)]
             Listener::Unix(listener, _file) => {
-                axum::serve(listener, service)
-                    .with_graceful_shutdown(stop)
-                    .await
+                web_server::serve(listener, app, shutdown, DRAIN).await
             }
         }
     }
+}
+
+/// Give each request the [`Peer`] which local access checks read, taken from the
+/// connection's info. A connection without an address gets none, so it is not
+/// local.
+fn with_peer(app: Router) -> Router {
+    app.layer(axum::middleware::from_fn(
+        |mut request: Request, next: Next| async move {
+            let peer = request
+                .extensions()
+                .get::<ConnectionInfo>()
+                .and_then(|info| {
+                    let remote = &info.remote_addr;
+                    if let Some(address) = remote.downcast_ref::<SocketAddr>() {
+                        Some(Peer::Tcp(*address))
+                    } else if remote.is::<UnixAddr>() {
+                        Some(Peer::Unix)
+                    } else {
+                        None
+                    }
+                });
+            if let Some(peer) = peer {
+                request.extensions_mut().insert(ConnectInfo(peer));
+            }
+            next.run(request).await
+        },
+    ))
 }
 
 /// Open every listener the configuration asks for.
@@ -123,36 +151,27 @@ fn systemd() -> Result<Vec<Listener>> {
     ))
 }
 
-/// Serve `app` on every listener until `shutdown` resolves, or one of them fails.
+/// Serve `app` on every listener until `shutdown` is cancelled, or one of them fails.
 pub async fn serve(
     listeners: Vec<Listener>,
     app: Router,
-    shutdown: impl Future<Output = ()>,
+    shutdown: CancellationToken,
 ) -> Result<()> {
-    let (stop, stopped) = watch::channel(false);
     let mut servers = JoinSet::new();
     for listener in listeners {
-        servers.spawn(listener.serve(app.clone(), stopped.clone()));
+        servers.spawn(listener.serve(app.clone(), shutdown.clone()));
     }
 
-    let mut shutdown = std::pin::pin!(shutdown);
-    let mut stopping = false;
     let mut result = Ok(());
-    loop {
-        tokio::select! {
-            _ = &mut shutdown, if !stopping => {}
-            finished = servers.join_next() => {
-                let Some(finished) = finished else { break };
-                let finished = finished
-                    .map_err(|error| error.to_string())
-                    .and_then(|served| served.map_err(|error| error.to_string()));
-                if let Err(error) = finished {
-                    result = Err(Error::internal(format!("Server error: {error}")));
-                }
-            }
+    while let Some(finished) = servers.join_next().await {
+        let finished = finished
+            .map_err(|error| error.to_string())
+            .and_then(|served| served.map_err(|error| error.to_string()));
+        if let Err(error) = finished {
+            result = Err(Error::internal(format!("Server error: {error}")));
         }
-        stopping = true;
-        stop.send_replace(true);
+        // One listener has stopped, so the others stop too.
+        shutdown.cancel();
     }
     result
 }
@@ -260,7 +279,6 @@ mod tests {
     use tempfile::TempDir;
     use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
     use tokio::net::{TcpStream, UnixStream};
-    use tokio::sync::oneshot;
 
     use super::*;
     use crate::testing::TestApp;
@@ -334,10 +352,8 @@ mod tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o660
         );
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve(listeners, app.router.clone(), async {
-            let _ = stopped.await;
-        }));
+        let shutdown = CancellationToken::new();
+        let server = tokio::spawn(serve(listeners, app.router.clone(), shutdown.clone()));
 
         let tcp = TcpStream::connect(address).await.unwrap();
         assert_eq!(status(tcp, &token, "").await, "HTTP/1.1 200 OK");
@@ -353,7 +369,7 @@ mod tests {
             assert_eq!(status, "HTTP/1.1 401 Unauthorized");
         }
 
-        stop.send(()).unwrap();
+        shutdown.cancel();
         server.await.unwrap().unwrap();
         assert!(!path.exists(), "the socket is removed");
         assert!(TcpStream::connect(address).await.is_err());
@@ -425,16 +441,14 @@ mod tests {
             listeners.as_slice(),
             [Listener::Unix(_, None), Listener::Tcp(_)]
         ));
-        let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve(listeners, app.router.clone(), async {
-            let _ = stopped.await;
-        }));
+        let shutdown = CancellationToken::new();
+        let server = tokio::spawn(serve(listeners, app.router.clone(), shutdown.clone()));
 
         assert_eq!(over_unix(&path, &token, "").await, "HTTP/1.1 200 OK");
         let tcp = TcpStream::connect(address).await.unwrap();
         assert_eq!(status(tcp, &token, "").await, "HTTP/1.1 200 OK");
 
-        stop.send(()).unwrap();
+        shutdown.cancel();
         server.await.unwrap().unwrap();
         assert!(path.exists(), "a socket we did not make is not removed");
     }

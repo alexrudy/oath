@@ -47,10 +47,10 @@ async fn secrets_and_emails_are_not_traced() {
     // With only one subscriber alive, `tracing` lets tests on other threads cache a
     // callsite as disabled. A second one makes it ask every subscriber.
     let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    // Everything at `TRACE`, less what `oath-tracing` never records.
+    // Everything at `TRACE`, less what `telemetry` never records.
     let _subscriber = tracing::subscriber::set_default(
         tracing_subscriber::registry()
-            .with(filter_fn(oath_tracing::is_safe_to_record))
+            .with(filter_fn(telemetry::is_safe_to_record))
             .with(output),
     );
 
