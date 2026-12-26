@@ -19,15 +19,15 @@
                             {% for host in fields.redirect_hosts %}
                             <div class="input-group mb-2" data-row>
                                 <input type="text" class="form-control font-monospace" name="redirect_host" value="{{ host }}" aria-label="Redirect host">
-                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
+                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                             </div>
                             {% endfor %}
                         </div>
-                        <button type="button" class="btn btn-sm btn-outline-primary" data-add="hosts">+ Add host</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-add="hosts"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add host</button>
                         <template id="hosts-template">
                             <div class="input-group mb-2" data-row>
                                 <input type="text" class="form-control font-monospace" name="redirect_host" placeholder="app.example.com" aria-label="Redirect host">
-                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host">&times;</button>
+                                <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove host"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                             </div>
                         </template>
                     </div>

@@ -13,7 +13,7 @@
             </select>
         </div>
         <div class="col-sm-2 text-end">
-            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-kind]').remove()" aria-label="Remove kind">&times;</button>
+            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-kind]').remove()" aria-label="Remove kind"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
     </div>
     <div class="mt-2">
@@ -22,13 +22,13 @@
             {% for action in kind.actions %}
             <div class="input-group input-group-sm mb-1" data-schema-action>
                 <input type="text" class="form-control font-monospace" name="kind-action" value="{{ action }}" placeholder="read" aria-label="Action">
-                <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-action]').remove()" aria-label="Remove action">&times;</button>
+                <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-schema-action]').remove()" aria-label="Remove action"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
             </div>
             {% endfor %}
         </div>
         <button type="button" class="btn btn-sm btn-link p-0"
                 hx-get="/clients/{{ client_id }}/grants-schema/action"
                 hx-target="previous .kind-actions"
-                hx-swap="beforeend">+ Add action</button>
+                hx-swap="beforeend"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add action</button>
     </div>
 </div>

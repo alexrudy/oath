@@ -30,7 +30,7 @@
                     <td class="text-nowrap"><span title="{{ link.created_at }}">{{ link.created_at[:10] }}</span></td>
                     <td class="text-end">
                         {% if tailscale.can_change %}
-                        <button type="button" class="btn btn-sm btn-outline-danger" data-tailscale-unlink="/api/account/{{ account.id }}/tailscale/{{ link.id }}">Unlink</button>
+                        <button type="button" class="btn btn-icon text-danger" data-tailscale-unlink="/api/account/{{ account.id }}/tailscale/{{ link.id }}" aria-label="Unlink {{ link.login_name }}" title="Unlink"><i class="bi bi-x-circle" aria-hidden="true"></i></button>
                         {% endif %}
                     </td>
                 </tr>

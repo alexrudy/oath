@@ -26,17 +26,17 @@
             <input type="text" class="form-control font-monospace" name="claim-key" value="{{ claim.key }}" placeholder="claim" aria-label="Claim name">
             <span class="input-group-text">=</span>
             <input type="text" class="form-control font-monospace" name="claim-value" value="{{ claim.value }}" placeholder="value" aria-label="Claim value">
-            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim">&times;</button>
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
         {% endfor %}
     </div>
-    <button type="button" class="btn btn-sm btn-outline-primary" data-add="claims">+ Add claim</button>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-add="claims"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add claim</button>
     <template id="claims-template">
         <div class="input-group mb-2" data-row>
             <input type="text" class="form-control font-monospace" name="claim-key" placeholder="claim" aria-label="Claim name">
             <span class="input-group-text">=</span>
             <input type="text" class="form-control font-monospace" name="claim-value" placeholder="value" aria-label="Claim value">
-            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim">&times;</button>
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove claim"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
     </template>
 </div>
@@ -48,15 +48,15 @@
         {% for scope in fields.scope %}
         <div class="input-group mb-2" data-row>
             <input type="text" class="form-control font-monospace" name="scope" value="{{ scope }}" placeholder="scope" aria-label="Scope">
-            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope">&times;</button>
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
         {% endfor %}
     </div>
-    <button type="button" class="btn btn-sm btn-outline-primary" data-add="scopes">+ Add scope</button>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-add="scopes"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add scope</button>
     <template id="scopes-template">
         <div class="input-group mb-2" data-row>
             <input type="text" class="form-control font-monospace" name="scope" placeholder="scope" aria-label="Scope">
-            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope">&times;</button>
+            <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove scope"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
     </template>
 </div>
@@ -76,7 +76,7 @@
     <button type="button" class="btn btn-sm btn-outline-primary"
             hx-get="/clients/{{ client.client_id }}/grants/row"
             hx-target="#grants"
-            hx-swap="beforeend">+ Add grant</button>
+            hx-swap="beforeend"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add grant</button>
     {% elif schema %}
     <div class="form-text">
         This client's grants schema has no kinds, so its publishers cannot have grants.

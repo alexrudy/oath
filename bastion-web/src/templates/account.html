@@ -84,7 +84,7 @@
                             <td class="text-break">{{ passkey.name }}</td>
                             <td class="text-nowrap"><span title="{{ passkey.created_at }}">{{ passkey.created_at[:10] }}</span></td>
                             <td class="text-end">
-                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/passkeys/{{ passkey.id }}">Revoke</button>
+                                <button type="button" class="btn btn-icon text-danger" hx-delete="/account/{{ account.id }}/passkeys/{{ passkey.id }}" aria-label="Revoke passkey {{ passkey.name }}" title="Revoke" hx-confirm="Revoke this passkey? It can no longer be used to sign in."><i class="bi bi-trash" aria-hidden="true"></i></button>
                             </td>
                         </tr>
                         {% else %}
@@ -110,7 +110,7 @@
                     </form>
                     {% endif %}
                     {% if account.password %}
-                    <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/password" hx-swap="none" hx-on::after-request="if (event.detail.successful) window.location.reload()">Revoke password</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/password" hx-confirm="Revoke this password? It can no longer be used to sign in." hx-swap="none" hx-on::after-request="if (event.detail.successful) window.location.reload()">Revoke password</button>
                     {% endif %}
                 </div>
             </div>
@@ -154,7 +154,7 @@
                             <td class="text-nowrap"><span title="{{ auth.granted_at }}">{{ auth.granted_at[:10] }}</span></td>
                             <td class="text-nowrap"><span title="{{ auth.last_used }}">{{ auth.last_used[:10] }}</span></td>
                             <td class="text-end">
-                                <button type="button" class="btn btn-sm btn-outline-danger" hx-delete="/account/{{ account.id }}/authorizations/{{ auth.id }}">Revoke</button>
+                                <button type="button" class="btn btn-icon text-danger" hx-delete="/account/{{ account.id }}/authorizations/{{ auth.id }}" aria-label="Revoke this application&#39;s access" title="Revoke" hx-confirm="Revoke this application? It loses access to the account until it is authorized again."><i class="bi bi-trash" aria-hidden="true"></i></button>
                             </td>
                         </tr>
                         {% else %}

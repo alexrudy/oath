@@ -75,17 +75,17 @@
                                 {% for domain in fields.domains %}
                                 <div class="input-group mb-2" data-row>
                                     <input type="text" class="form-control font-monospace" name="domain" value="{{ domain }}" aria-label="Redirect domain">
-                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain">&times;</button>
+                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                                 </div>
                                 {% endfor %}
                             </div>
                             <template id="domains-template">
                                 <div class="input-group mb-2" data-row>
                                     <input type="text" class="form-control font-monospace" name="domain" placeholder="app.example.com" aria-label="Redirect domain">
-                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain">&times;</button>
+                                    <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove domain"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
                                 </div>
                             </template>
-                            <button type="button" class="btn btn-sm btn-link p-0" data-add="domains">+ Add domain</button>
+                            <button type="button" class="btn btn-sm btn-link p-0" data-add="domains"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add domain</button>
                             <div class="form-text">The first is the default. People who already authorized this client are not asked again for a new domain.</div>
                         </div>
                     </div>
