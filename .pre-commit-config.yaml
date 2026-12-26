@@ -12,7 +12,9 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
+        exclude: ^bastion/src/static/vendor/
       - id: end-of-file-fixer
+        exclude: ^bastion/src/static/vendor/
       - id: check-yaml
       - id: check-added-large-files
   - repo: https://github.com/DevinR528/cargo-sort

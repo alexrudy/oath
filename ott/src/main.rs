@@ -88,6 +88,8 @@ async fn main() -> eyre::Result<()> {
         .route("/profile", get(handlers::profile))
         .route("/healthz", get(handlers::health))
         .route_service("/static/{*path}", static_server)
+        // Bootstrap and htmx, which the shared page layout loads
+        .merge(web_templates::assets())
         .merge(oauth_router)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
