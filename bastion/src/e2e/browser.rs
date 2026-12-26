@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chromiumoxide::cdp::browser_protocol::network::ClearBrowserCookiesParams;
 use chromiumoxide::cdp::browser_protocol::page::{
-    AddScriptToEvaluateOnNewDocumentParams, EventJavascriptDialogOpening,
+    AddScriptToEvaluateOnNewDocumentParams, DialogType, EventJavascriptDialogOpening,
     HandleJavaScriptDialogParams,
 };
 use chromiumoxide::cdp::browser_protocol::web_authn::{
@@ -42,6 +42,8 @@ struct Tab {
     authenticator: AuthenticatorId,
     /// What the page has said in `alert()`, which is how its scripts report failure.
     alerts: Arc<Mutex<Vec<String>>>,
+    /// What the page has asked with `confirm()`. Each is answered with yes.
+    confirms: Arc<Mutex<Vec<String>>>,
     tasks: [JoinHandle<()>; 2],
     _browser: Browser,
     _profile: tempfile::TempDir,
@@ -78,9 +80,14 @@ impl Tab {
             .await
             .expect("listen for dialogs");
         let alerts = Arc::new(Mutex::new(Vec::new()));
-        let (seen, dialog_page) = (alerts.clone(), page.clone());
+        let confirms = Arc::new(Mutex::new(Vec::new()));
+        let (failed, asked, dialog_page) = (alerts.clone(), confirms.clone(), page.clone());
         let dismiss = tokio::spawn(async move {
             while let Some(dialog) = dialogs.next().await {
+                let seen = match dialog.r#type {
+                    DialogType::Confirm => &asked,
+                    _ => &failed,
+                };
                 seen.lock().unwrap().push(dialog.message.clone());
                 let close = HandleJavaScriptDialogParams::new(true);
                 let _ = dialog_page.execute(close).await;
@@ -91,6 +98,7 @@ impl Tab {
             page,
             authenticator,
             alerts,
+            confirms,
             tasks: [events, dismiss],
             _browser: browser,
             _profile: profile,
@@ -343,6 +351,10 @@ async fn a_revoked_passkey_no_longer_signs_in() {
         .tab
         .wait_until("!document.querySelector(\"button[hx-delete*='/passkeys/']\")")
         .await;
+    assert_eq!(
+        *fixture.tab.confirms.lock().unwrap(),
+        ["Revoke this passkey? It can no longer be used to sign in."]
+    );
     assert!(fixture.account().await.passkeys.is_empty());
 
     fixture.tab.sign_out().await;

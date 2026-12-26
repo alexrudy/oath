@@ -43,6 +43,12 @@ run = "just docs"
 name = "test"
 run = "just test"
 
+# The passkey ceremonies, in the Chromium of the CI image. CI is set because the
+# container runs as root, where Chromium only starts without its sandbox.
+[[step]]
+name = "browser tests"
+run = "CI=true just test-browser"
+
 # Cross-compiled for the servers. ".2.36" is the oldest glibc the binaries will run on
 # (Debian 12). Each is built alone, so that no other workspace member adds features to it.
 [[step]]

@@ -2,7 +2,7 @@
 # slow the first time, and when rust-toolchain.toml changes.
 FROM rust:1-bookworm
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake jq python3-pip \
+ && apt-get install -y --no-install-recommends chromium cmake jq python3-pip \
  && pip install --break-system-packages --no-cache-dir cargo-zigbuild ziglang \
  && cargo install --locked just cargo-nextest cargo-deny
 
