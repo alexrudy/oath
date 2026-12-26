@@ -1,11 +1,12 @@
 {# One client's record for an account: the client, then its roles and grants. Needs `record`. #}
-<div class="fw-semibold">{{ record.client_name }} <small class="text-muted"><kbd>{{ record.client_id }}</kbd></small></div>
-<small>
+{% import "tokens.html" as tokens %}
+<div class="fw-semibold">{{ record.client_name }} <span class="small fw-normal font-monospace text-body-secondary">{{ record.client_id }}</span></div>
+<div class="small">
     {% for role in record.roles %}
     <span class="badge text-bg-danger me-1">{{ role }}</span>
     {% endfor %}
     {% for grant in record.grants %}
-    <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
+    {{ tokens.grant(grant.kind, grant.pattern, grant.actions) }}
     {% endfor %}
-    {% if not record.roles and not record.grants %}<span class="text-muted">Active, with no grants or roles.</span>{% endif %}
-</small>
+    {% if not record.roles and not record.grants %}<span class="text-body-secondary">Active, with no grants or roles.</span>{% endif %}
+</div>

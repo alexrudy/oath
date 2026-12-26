@@ -8,15 +8,15 @@
     {% for value in values %}
     <div class="input-group mb-2" data-row>
         <input type="text" class="form-control font-monospace" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" aria-label="{{ label }}">
-        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}">&times;</button>
+        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
     </div>
     {% endfor %}
 </div>
-<button type="button" class="btn btn-sm btn-outline-primary" data-add="{{ id }}">+ {{ add }}</button>
+<button type="button" class="btn btn-sm btn-outline-primary" data-add="{{ id }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> {{ add }}</button>
 <template id="{{ id }}-template">
     <div class="input-group mb-2" data-row>
         <input type="text" class="form-control font-monospace" name="{{ name }}" placeholder="{{ placeholder }}" aria-label="{{ label }}">
-        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}">&times;</button>
+        <button type="button" class="btn btn-outline-danger" data-remove aria-label="Remove {{ label|lower }}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
     </div>
 </template>
 {% endmacro %}

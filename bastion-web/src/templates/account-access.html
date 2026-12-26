@@ -22,9 +22,7 @@
                     <div class="text-break">
                         {% include "access-summary.html" %}
                     </div>
-                    <div class="btn-group btn-group-sm flex-shrink-0">
-                        <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-outline-secondary">Edit</a>
-                    </div>
+                    <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-icon btn-icon-link flex-shrink-0" aria-label="Edit access to {{ record.client_name }}" title="Edit access"><i class="bi bi-pencil" aria-hidden="true"></i></a>
                 </li>
                 {% else %}
                 <li class="list-group-item text-muted">This account has no access in any client.</li>
@@ -39,7 +37,7 @@
             <ul class="list-group list-group-flush">
                 {% for client in addable %}
                 <li class="list-group-item d-flex justify-content-between align-items-center">
-                    <span>{{ client.client_name }} <small class="text-muted"><kbd>{{ client.client_id }}</kbd></small></span>
+                    <span>{{ client.client_name }} <span class="small font-monospace text-body-secondary">{{ client.client_id }}</span></span>
                     <a href="/account/{{ account.id }}/access/{{ client.client_id }}" class="btn btn-sm btn-outline-primary">Add</a>
                 </li>
                 {% endfor %}

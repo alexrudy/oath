@@ -63,7 +63,7 @@
                                     {% if credential.active %}
                                     <form method="post" action="/registrars/{{ registrar.id }}/credentials/{{ credential.id }}/revoke" onsubmit="return confirm('Revoke this credential? Whatever uses it stops working.')">
                                         <input type="hidden" name="csrf" value="{{ csrf }}">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+                                        <button type="submit" class="btn btn-icon text-danger" aria-label="Revoke this credential" title="Revoke"><i class="bi bi-trash" aria-hidden="true"></i></button>
                                     </form>
                                     {% endif %}
                                 </td>

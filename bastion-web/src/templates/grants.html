@@ -2,6 +2,8 @@
 
 {% block title %}Grants - {{ site.name }}{% endblock %}
 
+{% import "tokens.html" as tokens %}
+
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-11">
@@ -59,15 +61,16 @@
                                 <td><a href="/clients/{{ row.client_id }}/">{{ row.client_name }}</a></td>
                                 <td class="text-break">
                                     <a href="/clients/{{ row.client_id }}/publishers/{{ row.publisher_id }}">{{ row.issuer }}</a>
-                                    <div><small>
+                                    <dl class="claim-grid small">
                                         {% for claim in row.claims %}
-                                        <span class="me-2"><kbd>{{ claim.key }}</kbd> = {{ claim.value }}</span>
+                                        <dt>{{ claim.key }}</dt>
+                                        <dd class="mb-0">{{ claim.value }}</dd>
                                         {% endfor %}
-                                    </small></div>
+                                    </dl>
                                 </td>
                                 <td>{{ row.kind }}</td>
-                                <td><code>{{ row.pattern }}</code></td>
-                                <td>{% for action in row.actions %}<span class="badge text-bg-secondary me-1">{{ action }}</span>{% endfor %}</td>
+                                <td class="font-monospace small text-break">{{ row.pattern }}</td>
+                                <td class="small">{{ tokens.list(row.actions) }}</td>
                             </tr>
                             {% else %}
                             <tr>

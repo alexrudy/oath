@@ -151,7 +151,7 @@ async fn an_administrator_sets_shows_and_removes_a_ceiling() {
 
     // It shows on the client's page, and is filled into the form to be edited.
     let client = app.server.get("/clients/pkg/").await.text();
-    assert!(client.contains("Longest lifetime: 600"), "{client}");
+    assert!(client.contains("600 seconds"), "{client}");
     let page = app.server.get(path).await.text();
     assert!(page.contains("Remove the ceiling"), "{page}");
     assert!(page.contains("repository=acme"), "{page}");

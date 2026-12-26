@@ -18,7 +18,7 @@
             <input type="text" class="form-control font-monospace" name="grant-pattern" value="{{ grant.pattern }}" placeholder="what it covers, such as acme/*" aria-label="Pattern">
         </div>
         <div class="col-sm-2 text-end">
-            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-grant-row]').remove()" aria-label="Remove grant">&times;</button>
+            <button type="button" class="btn btn-outline-danger" hx-on:click="this.closest('[data-grant-row]').remove()" aria-label="Remove grant"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
         </div>
     </div>
     <div class="grant-actions mt-2">
