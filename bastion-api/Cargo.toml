@@ -29,7 +29,7 @@ http-body = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 # Only for its `Body` type. Not the workspace's entry, whose features would make this
 # crate choose a TLS backend for a transport it does not have.
-hyperdriver = { version = "~0.12.3", default-features = false, optional = true }
+hyperdriver = { workspace = true, default-features = false, optional = true }
 jiff = { workspace = true, features = ["serde", "alloc"] }
 oath-grants.workspace = true
 oath-types.workspace = true

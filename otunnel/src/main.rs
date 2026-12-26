@@ -20,6 +20,9 @@ mod tests;
 /// Uncommitted changes are not reflected in the commit hash.
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
 
+/// How long open connections may take to finish once the server is asked to stop.
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How this program identifies itself in exported traces.
 const SERVICE: otool::telemetry::Service = otool::telemetry::Service {
     name: "otunnel",
@@ -56,7 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router = app::build(&state, &config, upstream).await?;
 
     let listener = config.server.bind().await?;
-    axum::serve(listener, router.into_make_service()).await?;
+    let shutdown = web_server::shutdown_on_signal()?;
+    web_server::serve(listener, router, shutdown, DRAIN).await?;
 
     Ok(())
 }

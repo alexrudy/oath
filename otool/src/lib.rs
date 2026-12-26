@@ -20,8 +20,7 @@
 //!   that load the signed-in [`user::AppUser`] (provider, `sub`, and
 //!   display name) from the session cookie.
 //!
-//! - [`middleware::standard_layers`] and [`telemetry::init_tracing`]:
-//!   the shared tower stack and tracing setup.
+//! - [`telemetry::init`]: the shared tracing setup.
 //!
 //! By default sessions and users live in memory and are lost on restart;
 //! with the `sqlite` or `valkey` feature, `[sessions.store]` can keep
@@ -42,7 +41,6 @@ pub mod auth;
 pub mod chooser;
 pub mod config;
 pub mod cookies;
-pub mod middleware;
 pub mod state;
 pub mod store;
 pub mod telemetry;

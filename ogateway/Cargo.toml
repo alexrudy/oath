@@ -39,6 +39,7 @@ systemd-connector.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tracing.workspace = true
+web-server.workspace = true
 
 [build-dependencies]
 vergen-gitcl.workspace = true

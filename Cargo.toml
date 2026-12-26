@@ -26,7 +26,6 @@ members = [
     "otunnel",
     "ovalkey",
     "tailscale-whois",
-    "tower-embed",
 ]
 
 [workspace.package]
@@ -66,14 +65,10 @@ hyper = "1"
 hyproxy = "~0.13"
 jaws = { version = "3.0.0-rc1", features = ["rand", "spki", "der"] }
 jiff = { version = "1" }
-logrolling = { git = "https://github.com/alexrudy/logrolling.git" }
 mime_guess = "2.0.5"
 minijinja = { version = "2", features = ["loader"] }
 minijinja-autoreload = { version = "2.24.0" }
 moka = { version = "0.12.16", features = ["future"] }
-opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "internal-logs"] }
-opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "internal-logs"] }
 parking_lot = "0.13"
 percent-encoding = { version = "2" }
 pin-project = "1"
@@ -97,10 +92,7 @@ toml = "1.1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["set-header"] }
 tracing = "0.1"
-tracing-appender = "0.2"
 tracing-error = "0.2"
-tracing-journald = "0.3"
-tracing-opentelemetry = { version = "0.34", default-features = false }
 url = "2"
 utoipa = "6"
 utoipa-axum = "0.3"
@@ -132,16 +124,18 @@ olite = { path = "olite", default-features = false }
 otool = { path = "otool", default-features = false }
 ovalkey = { path = "ovalkey", default-features = false }
 tailscale-whois = { path = "tailscale-whois", default-features = false }
-tower-embed = { path = "tower-embed" }
 
 # Emporium dependencies
 api-client = { git = "https://github.com/alexrudy/emporium.git" }
 secret = { git = "https://github.com/alexrudy/emporium.git" }
 storage = { git = "https://github.com/alexrudy/emporium.git" }
 storage-driver = { git = "https://github.com/alexrudy/emporium.git" }
+telemetry = { git = "https://github.com/alexrudy/emporium.git" }
+tower-embed = { git = "https://github.com/alexrudy/emporium.git" }
+web-server = { git = "https://github.com/alexrudy/emporium.git" }
 
 [workspace.dependencies.hyperdriver]
-version = "~0.12.3"
+version = "~0.14"
 features = ["stream", "tls", "server", "client", "incoming", "sni"]
 
 [workspace.dependencies.tokio]

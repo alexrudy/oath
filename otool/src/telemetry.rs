@@ -11,11 +11,11 @@ pub fn init_tracing(default_filter: &str) {
     tracing_subscriber::fmt().with_env_filter(filter).init();
 }
 
-pub use oath_tracing::{Service, TracingConfig, TracingGuard};
+pub use telemetry::{Service, TracingConfig, TracingGuard};
 
 /// Install the subscriber described by `config` (console, optional
 /// rotating log file and optional OpenTelemetry export) for `service`.
 /// Keep the returned guard alive until exit so buffered output is flushed.
-pub fn init(config: &TracingConfig, service: Service) -> Result<TracingGuard, oath_tracing::Error> {
+pub fn init(config: &TracingConfig, service: Service) -> Result<TracingGuard, telemetry::Error> {
     config.init(service)
 }

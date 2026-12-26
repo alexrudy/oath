@@ -67,7 +67,6 @@ oath-pkce.workspace = true
 oath-redirect.workspace = true
 oath-testing = { workspace = true, optional = true }
 oath-tls.workspace = true
-oath-tracing.workspace = true
 oath-types = { workspace = true, features = ["utoipa"] }
 percent-encoding.workspace = true
 rand.workspace = true
@@ -80,6 +79,7 @@ sha2 = { workspace = true, features = ["oid"] }
 storage.workspace = true
 storage-driver.workspace = true
 tailscale-whois.workspace = true
+telemetry.workspace = true
 thiserror.workspace = true
 time = "0.3.55"
 tokio = { workspace = true, features = ["full"] }
@@ -94,6 +94,7 @@ utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
 utoipa-axum.workspace = true
 utoipa-swagger-ui.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
+web-server.workspace = true
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
 zeroize.workspace = true
 

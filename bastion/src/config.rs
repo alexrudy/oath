@@ -46,7 +46,7 @@ pub struct Config {
     pub mail: MailConfig,
 
     /// Console and file logging
-    pub tracing: oath_tracing::TracingConfig,
+    pub tracing: telemetry::TracingConfig,
 
     /// A token for local scripts to administer Bastion with
     pub bootstrap: BootstrapConfig,
@@ -73,7 +73,7 @@ fn env_source() -> config::Environment {
 impl Config {
     /// Install the configured tracing subscriber. Keep the guard alive until
     /// exit so file output is flushed.
-    pub fn init_tracing(&self) -> Result<oath_tracing::TracingGuard> {
+    pub fn init_tracing(&self) -> Result<telemetry::TracingGuard> {
         self.tracing
             .init(crate::cli::SERVICE)
             .map_err(|e| Error::config(e.to_string()))

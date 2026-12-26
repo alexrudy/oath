@@ -21,7 +21,7 @@ use clap::{Parser, Subcommand};
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("VERGEN_GIT_SHA"), ")");
 
 /// How Bastion identifies itself in exported traces.
-pub const SERVICE: oath_tracing::Service = oath_tracing::Service {
+pub const SERVICE: telemetry::Service = telemetry::Service {
     name: "bastion",
     version: env!("CARGO_PKG_VERSION"),
     revision: env!("VERGEN_GIT_SHA"),

@@ -171,7 +171,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "api-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -458,14 +458,13 @@ dependencies = [
 [[package]]
 name = "b2-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "api-client",
  "arc-swap",
  "async-trait",
  "bytes",
  "camino",
- "chrono",
  "dashmap",
  "echocache",
  "futures",
@@ -473,6 +472,7 @@ dependencies = [
  "http",
  "http-body-util",
  "hyperdriver",
+ "jiff 1.1.1",
  "mime",
  "percent-encoding",
  "sentry",
@@ -565,7 +565,6 @@ dependencies = [
  "oath-resource",
  "oath-testing",
  "oath-tls",
- "oath-tracing",
  "oath-types",
  "percent-encoding",
  "rand 0.10.5",
@@ -579,6 +578,7 @@ dependencies = [
  "storage-driver",
  "systemd-connector",
  "tailscale-whois",
+ "telemetry",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -595,6 +595,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "vergen-gitcl",
+ "web-server",
  "webauthn-rs",
  "zeroize",
 ]
@@ -734,7 +735,6 @@ dependencies = [
  "oath-jwks",
  "oath-pkce",
  "oath-redirect",
- "oath-tracing",
  "oath-types",
  "rand 0.10.5",
  "rust-embed",
@@ -745,6 +745,7 @@ dependencies = [
  "sha2 0.11.3",
  "storage",
  "storage-driver",
+ "telemetry",
  "tempfile",
  "thiserror 2.0.21",
  "time",
@@ -971,11 +972,12 @@ dependencies = [
 
 [[package]]
 name = "chateau"
-version = "0.4.2"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "769e6b3ace61a482125c0957f4102e455cee6874bfc62bf1a58019c65903f970"
+checksum = "4d5cb0c8fb5344d84834a6a17d3f5d509cb85a52c714c5f070117a84c0275b1f"
 dependencies = [
  "futures",
+ "libc",
  "parking_lot 0.12.5",
  "pin-project",
  "rustls",
@@ -996,10 +998,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -1645,7 +1645,7 @@ dependencies = [
 [[package]]
 name = "echocache"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "futures",
  "parking_lot 0.13.0",
@@ -1725,7 +1725,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2276,9 +2276,9 @@ dependencies = [
 
 [[package]]
 name = "hyperdriver"
-version = "0.12.8"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e381ceb8c74fb7d0244b1b613d714426091b4fd9af613010ed8d5c69e8cbe160"
+checksum = "a2e8ab0618e78234407902df168df4d42a80bc0fd97f10a8bc2e3c94b4539566"
 dependencies = [
  "axum",
  "bytes",
@@ -2293,7 +2293,6 @@ dependencies = [
  "ouroboros",
  "pin-project",
  "rustls",
- "rustls-native-certs",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -2303,9 +2302,9 @@ dependencies = [
 
 [[package]]
 name = "hyproxy"
-version = "0.13.1"
+version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e789eeaab117a87b4590056f766a5449ed6438a30c10c991d062d6888ec8dd18"
+checksum = "fb3647237fd3da358db9c9597ae7446a4d9e4d49a7d914fa5d03586adbfecd1e"
 dependencies = [
  "bytes",
  "chateau",
@@ -3257,29 +3256,7 @@ dependencies = [
 name = "oath-tracing"
 version = "0.11.0"
 dependencies = [
- "axum",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "logrolling",
- "opentelemetry",
- "opentelemetry-otlp",
- "opentelemetry_sdk",
- "pin-project",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "tower",
- "tower-http 0.7.1",
- "tracing",
- "tracing-appender",
- "tracing-journald",
- "tracing-opentelemetry",
- "tracing-subscriber",
+ "telemetry",
 ]
 
 [[package]]
@@ -3342,6 +3319,7 @@ dependencies = [
  "tower",
  "tracing",
  "vergen-gitcl",
+ "web-server",
 ]
 
 [[package]]
@@ -3453,7 +3431,6 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -3483,18 +3460,17 @@ dependencies = [
  "oath",
  "oath-redirect",
  "oath-testing",
- "oath-tracing",
  "oath-types",
  "olite",
  "ovalkey",
  "secret",
  "serde",
  "serde_json",
+ "telemetry",
  "thiserror 2.0.21",
  "tokio",
  "toml",
  "tower",
- "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3526,6 +3502,7 @@ dependencies = [
  "tower-embed",
  "tracing",
  "vergen-gitcl",
+ "web-server",
 ]
 
 [[package]]
@@ -3551,6 +3528,7 @@ dependencies = [
  "tracing",
  "uuid",
  "vergen-gitcl",
+ "web-server",
 ]
 
 [[package]]
@@ -4386,7 +4364,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4536,7 +4514,7 @@ dependencies = [
 [[package]]
 name = "secret"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "http",
  "serde",
@@ -4953,13 +4931,13 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "async-trait",
  "b2-client",
  "camino",
- "chrono",
  "http",
+ "jiff 1.1.1",
  "serde",
  "storage-driver",
  "tokio",
@@ -4969,12 +4947,12 @@ dependencies = [
 [[package]]
 name = "storage-driver"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#1d46aa2a26cf98fd0c3870439f39e5d6585487c7"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "async-trait",
  "camino",
- "chrono",
  "http",
+ "jiff 1.1.1",
  "tokio",
  "tracing",
  "tracing-error",
@@ -5089,16 +5067,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "telemetry"
+version = "0.11.0"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+dependencies = [
+ "axum",
+ "http",
+ "http-body",
+ "logrolling",
+ "opentelemetry",
+ "opentelemetry-otlp",
+ "opentelemetry_sdk",
+ "pin-project",
+ "serde",
+ "thiserror 2.0.21",
+ "tower",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-appender",
+ "tracing-journald",
+ "tracing-opentelemetry",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5522,6 +5524,7 @@ dependencies = [
 [[package]]
 name = "tower-embed"
 version = "0.11.0"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
 dependencies = [
  "axum",
  "camino",
@@ -6043,6 +6046,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-server"
+version = "0.11.0"
+source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+dependencies = [
+ "axum",
+ "chateau",
+ "http",
+ "hyperdriver",
+ "telemetry",
+ "tokio",
+ "tokio-util",
+ "tower-http 0.7.1",
+ "tracing",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6141,7 +6160,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
