@@ -47,7 +47,7 @@
                         {% include "access-summary.html" %}
                     </div>
                     {% if user.admin %}
-                    <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-sm btn-outline-secondary flex-shrink-0">Edit</a>
+                    <a href="/account/{{ account.id }}/access/{{ record.client_id }}" class="btn btn-icon btn-icon-link flex-shrink-0" aria-label="Edit access to {{ record.client_name }}" title="Edit access"><i class="bi bi-pencil" aria-hidden="true"></i></a>
                     {% endif %}
                 </li>
                 {% else %}

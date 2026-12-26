@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "rows.html" as rows %}
+{% import "tokens.html" as tokens %}
 
 {% block title %}{{ client.name }} - {{ site.name }}{% endblock %}
 
@@ -159,17 +160,21 @@
                 <a href="/clients/{{ client.client_id }}/grants-schema" class="btn btn-sm btn-outline-primary">{% if schema %}View{% else %}Set{% endif %} schema</a>
             </div>
             {% if schema %}
-            <ul class="list-group list-group-flush">
-                {% for name, kind in schema.kinds|items %}
-                <li class="list-group-item">
-                    <kbd>{{ name }}</kbd> <small class="text-muted">({{ kind.pattern }})</small>:
-                    {{ kind.actions|join(", ") }}
-                </li>
-                {% endfor %}
-                {% if schema.roles %}
-                <li class="list-group-item">Roles: {% for role in schema.roles %}<kbd>{{ role }}</kbd> {% endfor %}</li>
-                {% endif %}
-            </ul>
+            <div class="card-body">
+                <dl class="detail-grid small">
+                    {% for name, kind in schema.kinds|items %}
+                    <dt class="font-monospace">{{ name }}</dt>
+                    <dd class="d-flex flex-wrap align-items-baseline column-gap-2 row-gap-1">
+                        {{ tokens.list(kind.actions) }}
+                        <span class="text-body-secondary">{{ kind.pattern }} pattern</span>
+                    </dd>
+                    {% endfor %}
+                    {% if schema.roles %}
+                    <dt>Roles</dt>
+                    <dd>{{ tokens.list(schema.roles) }}</dd>
+                    {% endif %}
+                </dl>
+            </div>
             {% else %}
             <div class="card-body text-muted">No grants schema, so this client's publishers cannot have grants.</div>
             {% endif %}
@@ -184,16 +189,16 @@
                 <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
                     <div class="text-break">
                         <div class="fw-semibold">{{ record.account_label }}</div>
-                        <small>
+                        <div class="small">
                             {% for role in record.roles %}
                             <span class="badge text-bg-danger me-1">{{ role }}</span>
                             {% endfor %}
                             {% for grant in record.grants %}
-                            <span class="me-3">{{ grant.kind }}: <kbd>{{ grant.pattern }}</kbd> = {{ grant.actions|join(", ") }}</span>
+                            {{ tokens.grant(grant.kind, grant.pattern, grant.actions) }}
                             {% endfor %}
-                        </small>
+                        </div>
                     </div>
-                    <a href="/account/{{ record.account_id }}/access/{{ client.client_id }}" class="btn btn-sm btn-outline-secondary flex-shrink-0">Edit</a>
+                    <a href="/account/{{ record.account_id }}/access/{{ client.client_id }}" class="btn btn-icon btn-icon-link flex-shrink-0" aria-label="Edit access for {{ record.account_label }}" title="Edit access"><i class="bi bi-pencil" aria-hidden="true"></i></a>
                 </li>
                 {% else %}
                 <li class="list-group-item text-muted">No account has grants or roles here. Give access from an account's page.</li>
@@ -207,15 +212,25 @@
                 <a href="/clients/{{ client.client_id }}/publisher-ceiling" class="btn btn-sm btn-outline-primary">{% if ceiling %}Edit{% else %}Set{% endif %} ceiling</a>
             </div>
             {% if ceiling %}
-            <ul class="list-group list-group-flush">
-                <li class="list-group-item">Issuers: {% for issuer in ceiling.issuers %}<kbd>{{ issuer }}</kbd> {% endfor %}</li>
-                <li class="list-group-item">
-                    Claims every publisher must require:
-                    {% for bound in ceiling.claims %}<kbd>{{ bound.key }}</kbd>{% if bound.prefix %} begins <kbd>{{ bound.prefix }}</kbd>{% endif %} {% endfor %}
-                </li>
-                <li class="list-group-item">Longest lifetime: {{ ceiling.max_lifetime }} seconds</li>
-                <li class="list-group-item">Scopes: {% if ceiling.scopes %}<kbd>{{ ceiling.scopes }}</kbd>{% else %}none{% endif %}</li>
-            </ul>
+            <div class="card-body">
+                <dl class="detail-grid small">
+                    <dt>Issuers</dt>
+                    <dd>{{ tokens.list(ceiling.issuers) }}</dd>
+                    <dt>Required claims</dt>
+                    <dd>
+                        <dl class="claim-grid">
+                            {% for bound in ceiling.claims %}
+                            <dt>{{ bound.key }}</dt>
+                            <dd>{% if bound.prefix %}<span class="text-body-secondary">begins</span> {{ bound.prefix }}{% else %}<span class="text-body-secondary">any value</span>{% endif %}</dd>
+                            {% endfor %}
+                        </dl>
+                    </dd>
+                    <dt>Longest lifetime</dt>
+                    <dd>{{ ceiling.max_lifetime }} seconds</dd>
+                    <dt>Scopes</dt>
+                    <dd>{{ tokens.list(ceiling.scopes|split if ceiling.scopes else []) }}</dd>
+                </dl>
+            </div>
             {% else %}
             <div class="card-body text-muted">
                 No ceiling, so the people who hold the <kbd>bastion:publishers</kbd> role here may look at its
@@ -231,26 +246,50 @@
             </div>
             <ul class="list-group list-group-flush" hx-target="closest li" hx-swap="outerHTML swap:1s">
                 {% for publisher in publishers %}
-                <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
-                    <div class="text-break">
-                        <div class="fw-semibold">{{ publisher.issuer }}
+                <li class="list-group-item d-flex align-items-start gap-2">
+                    <details class="publisher flex-grow-1">
+                        <summary>
+                            <span class="fw-semibold">{{ publisher.issuer }}</span>
+                            {% set leading = ["repository", "environment", "ref"] %}
+                            <span class="publisher-claims">
+                                {%- for name in leading if name in publisher.claims -%}
+                                <span title="{{ name }}">{{ publisher.claims[name] }}</span>
+                                {%- endfor -%}
+                                {%- for name, value in publisher.claims|items if name not in leading -%}
+                                <span title="{{ name }}">{{ value }}</span>
+                                {%- endfor -%}
+                            </span>
                             {% if publisher.over_ceiling %}<span class="badge text-bg-warning" title="{{ publisher.over_ceiling }}">over the ceiling</span>{% endif %}
+                        </summary>
+                        <div class="publisher-body">
+                        <dl class="detail-grid small">
+                            <dt>Claims</dt>
+                            <dd>
+                                <dl class="claim-grid">
+                                    {% for name, value in publisher.claims|items %}
+                                    <dt>{{ name }}</dt>
+                                    <dd>{{ value }}</dd>
+                                    {% endfor %}
+                                </dl>
+                            </dd>
+                            <dt>Scopes</dt>
+                            <dd>{{ tokens.list(publisher.scopes|split) }}</dd>
+                            {% if publisher.grants %}
+                            <dt>Grants</dt>
+                            <dd>
+                                {% for grant in publisher.grants %}
+                                {{ tokens.grant(grant.type, grant.identifier, grant.actions) }}
+                                {% endfor %}
+                            </dd>
+                            {% endif %}
+                        </dl>
+                            <div class="small text-body-secondary mt-2">Registered <time datetime="{{ publisher.created_at }}" title="{{ publisher.created_at }}">{{ publisher.created_at[:10] }}</time></div>
                         </div>
-                        <small>
-                            {% for name, value in publisher.claims|items %}
-                            <span class="me-3"><kbd>{{ name }}</kbd> = {{ value }}</span>
-                            {% endfor %}
-                            <span class="me-3">Scopes: <kbd>{{ publisher.scopes }}</kbd></span>
-                            {% for grant in publisher.grants %}
-                            <span class="me-3" title="Grant">{{ grant.type }}: <kbd>{{ grant.identifier }}</kbd> = {{ grant.actions|join(", ") }}</span>
-                            {% endfor %}
-                            <span class="text-muted">Registered {{ publisher.created_at }}</span>
-                        </small>
-                    </div>
-                    <div class="btn-group btn-group-sm flex-shrink-0">
-                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}/activity" class="btn btn-outline-secondary">Activity</a>
-                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-outline-secondary">Edit</a>
-                        <button type="button" class="btn btn-outline-danger" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens.">Delete</button>
+                    </details>
+                    <div class="publisher-actions d-flex align-items-center flex-shrink-0">
+                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}/activity" class="btn btn-icon text-info-emphasis" aria-label="Activity" title="Activity"><i class="bi bi-activity" aria-hidden="true"></i></a>
+                        <a href="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" class="btn btn-icon btn-icon-link" aria-label="Edit" title="Edit"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                        <button type="button" class="btn btn-icon text-danger" aria-label="Delete" title="Delete" hx-delete="/clients/{{ client.client_id }}/publishers/{{ publisher.id }}" hx-confirm="Delete this publisher? Its workloads will no longer be able to mint tokens."><i class="bi bi-trash" aria-hidden="true"></i></button>
                     </div>
                 </li>
                 {% else %}

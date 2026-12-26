@@ -179,7 +179,10 @@ async fn an_administrator_sets_a_clients_schema() {
     assert_eq!(schema.get("host").unwrap().actions, ["read", "deploy"]);
 
     let page = app.server.get("/clients/pkg/").await.text();
-    assert!(page.contains("read, deploy"), "{page}");
+    assert!(
+        page.contains(r#"<span class="token">deploy</span>"#),
+        "{page}"
+    );
     let form = app.server.get("/clients/pkg/grants-schema").await.text();
     assert!(
         form.contains(r#"name="kind-action" value="read""#),

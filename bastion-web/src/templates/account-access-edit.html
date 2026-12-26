@@ -24,7 +24,7 @@
                         {% for role in bastion_roles %}
                         <div class="form-check">
                             <input type="checkbox" class="form-check-input" id="role-{{ role }}" name="role" value="{{ role }}" {% if role in roles %}checked{% endif %}>
-                            <label class="form-check-label" for="role-{{ role }}"><kbd>{{ role }}</kbd>
+                            <label class="form-check-label" for="role-{{ role }}"><span class="font-monospace">{{ role }}</span>
                                 {% if role == "bastion:publishers" %}
                                 &mdash; may manage this client's trusted publishers, within the client's
                                 <a href="/clients/{{ client.client_id }}/publisher-ceiling">publisher ceiling</a>
