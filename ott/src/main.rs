@@ -77,7 +77,7 @@ async fn main() -> eyre::Result<()> {
         .into_router();
 
     let state = AppState {
-        templates: Arc::new(templates::environment()),
+        templates: Arc::new(templates::renderer().wrap_err("loading templates")?),
         state,
     };
 

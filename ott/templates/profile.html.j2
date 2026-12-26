@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ user.display_name or user.sub }}{% endblock %}
+{% block page_title %}{{ user.display_name or user.sub }}{% endblock %}
 {% block nav_actions %}
   <form method="POST" action="/auth/logout" class="d-inline m-0">
     <button type="submit" class="btn btn-outline-secondary btn-sm">Sign out</button>

@@ -10,7 +10,6 @@ publish.workspace = true
 default = ["tls-ring"]
 tls-ring = ["hyperdriver/tls-ring"]
 tls-aws-lc = ["hyperdriver/tls-aws-lc"]
-autoreload = ["dep:minijinja-autoreload"]
 
 [dependencies]
 axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
@@ -29,7 +28,6 @@ hyperdriver.workspace = true
 jaws.workspace = true
 jiff = { workspace = true, features = ["serde", "alloc"] }
 minijinja.workspace = true
-minijinja-autoreload = { workspace = true, optional = true }
 moka = { workspace = true, features = ["future"] }
 oath-csrf.workspace = true
 oath-grants = { workspace = true, features = ["utoipa"] }
@@ -54,6 +52,7 @@ tracing.workspace = true
 tracing-error.workspace = true
 utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
 uuid = { workspace = true, features = ["v7", "serde"] }
+web-templates.workspace = true
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
 zeroize.workspace = true
 

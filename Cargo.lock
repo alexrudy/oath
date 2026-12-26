@@ -171,7 +171,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "api-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -458,7 +458,7 @@ dependencies = [
 [[package]]
 name = "b2-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "api-client",
  "arc-swap",
@@ -728,7 +728,6 @@ dependencies = [
  "jaws",
  "jiff 1.1.1",
  "minijinja",
- "minijinja-autoreload",
  "moka",
  "oath-csrf",
  "oath-grants",
@@ -755,6 +754,7 @@ dependencies = [
  "tracing-error",
  "utoipa",
  "uuid",
+ "web-templates",
  "webauthn-rs",
  "zeroize",
 ]
@@ -1645,7 +1645,7 @@ dependencies = [
 [[package]]
 name = "echocache"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "futures",
  "parking_lot 0.13.0",
@@ -2489,26 +2489,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "inotify"
-version = "0.11.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cc00ea907cab49550b7da656f80ebb97be1b997d931fbcd28d39734e17ce592"
-dependencies = [
- "bitflags",
- "inotify-sys",
- "libc",
-]
-
-[[package]]
-name = "inotify-sys"
-version = "0.1.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2742,26 +2722,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kqueue"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d763e5b24120b4ddf50de6c92308156765aabfbbccebf401da7cff2d70a41ea"
-dependencies = [
- "kqueue-sys",
- "libc",
-]
-
-[[package]]
-name = "kqueue-sys"
-version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087"
-dependencies = [
- "bitflags",
- "libc",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2904,16 +2864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "minijinja-autoreload"
-version = "2.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea5abcb21b3e6059f228897446ad9fa0ec6ad3d559c0bd1923075945c287bf65"
-dependencies = [
- "minijinja",
- "notify",
-]
-
-[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2926,7 +2876,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
 dependencies = [
  "libc",
- "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -2977,34 +2926,6 @@ checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
 dependencies = [
  "memchr",
  "minimal-lexical",
-]
-
-[[package]]
-name = "notify"
-version = "8.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
-dependencies = [
- "bitflags",
- "inotify",
- "kqueue",
- "libc",
- "log",
- "mio",
- "notify-types",
- "objc2-core-foundation",
- "objc2-core-services",
- "walkdir",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "notify-types"
-version = "2.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
-dependencies = [
- "bitflags",
 ]
 
 [[package]]
@@ -3281,25 +3202,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-core-foundation"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
-dependencies = [
- "bitflags",
-]
-
-[[package]]
-name = "objc2-core-services"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
-dependencies = [
- "libc",
- "objc2-core-foundation",
-]
-
-[[package]]
 name = "ogateway"
 version = "0.11.0"
 dependencies = [
@@ -3503,6 +3405,7 @@ dependencies = [
  "tracing",
  "vergen-gitcl",
  "web-server",
+ "web-templates",
 ]
 
 [[package]]
@@ -4514,7 +4417,7 @@ dependencies = [
 [[package]]
 name = "secret"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "http",
  "serde",
@@ -4931,7 +4834,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "async-trait",
  "b2-client",
@@ -4947,7 +4850,7 @@ dependencies = [
 [[package]]
 name = "storage-driver"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "async-trait",
  "camino",
@@ -5069,7 +4972,7 @@ dependencies = [
 [[package]]
 name = "telemetry"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "axum",
  "http",
@@ -5524,7 +5427,7 @@ dependencies = [
 [[package]]
 name = "tower-embed"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "axum",
  "camino",
@@ -6048,7 +5951,7 @@ dependencies = [
 [[package]]
 name = "web-server"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#864568fd938aa70b754355249c45114c54e6b01d"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
 dependencies = [
  "axum",
  "chateau",
@@ -6069,6 +5972,18 @@ checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web-templates"
+version = "0.11.0"
+source = "git+https://github.com/alexrudy/emporium.git#2932ff01be8ad95178ac329b5061eaa14baa3a69"
+dependencies = [
+ "axum",
+ "minijinja",
+ "rust-embed",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
