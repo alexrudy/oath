@@ -67,12 +67,9 @@ pub async fn home(
         })
         .collect();
 
-    let tmpl = state
+    let body = state
         .templates
-        .get_template("home.html")
-        .expect("home.html template was registered at startup");
-    let body = tmpl
-        .render(context! { providers => providers })
+        .render("home.html", context! { providers => providers })
         .expect("home.html renders cleanly with built-in context");
     Html(body).into_response()
 }
@@ -87,15 +84,15 @@ pub async fn profile(
 ) -> axum::response::Response {
     let user_json = serde_json::to_string_pretty(&user)
         .unwrap_or_else(|e| format!("(failed to serialize user: {e})"));
-    let tmpl = state
+    let body = state
         .templates
-        .get_template("profile.html")
-        .expect("profile.html template was registered at startup");
-    let body = tmpl
-        .render(context! {
-            user => &user,
-            user_json => user_json,
-        })
+        .render(
+            "profile.html",
+            context! {
+                user => &user,
+                user_json => user_json,
+            },
+        )
         .expect("profile.html renders cleanly with built-in context");
     Html(body).into_response()
 }
@@ -185,12 +182,7 @@ pub async fn render_errors(
     }
 
     // Default browser presentation: the full error page.
-    let tmpl = state
-        .templates
-        .get_template("error.html")
-        .expect("error.html template was registered at startup");
-
-    match tmpl.render(context! { error => error.status_code().canonical_reason(), error_description => &error.to_string() }) {
+    match state.templates.render("error.html", context! { error => error.status_code().canonical_reason(), error_description => &error.to_string() }) {
         Ok(html) => (status, Html(html)).into_response(),
         Err(render_error) => {
             tracing::error!(error = %render_error, "failed to render error.html");

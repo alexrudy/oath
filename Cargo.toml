@@ -67,7 +67,6 @@ jaws = { version = "3.0.0-rc1", features = ["rand", "spki", "der"] }
 jiff = { version = "1" }
 mime_guess = "2.0.5"
 minijinja = { version = "2", features = ["loader"] }
-minijinja-autoreload = { version = "2.24.0" }
 moka = { version = "0.12.16", features = ["future"] }
 parking_lot = "0.13"
 percent-encoding = { version = "2" }
@@ -133,6 +132,7 @@ storage-driver = { git = "https://github.com/alexrudy/emporium.git" }
 telemetry = { git = "https://github.com/alexrudy/emporium.git" }
 tower-embed = { git = "https://github.com/alexrudy/emporium.git" }
 web-server = { git = "https://github.com/alexrudy/emporium.git" }
+web-templates = { git = "https://github.com/alexrudy/emporium.git" }
 
 [workspace.dependencies.hyperdriver]
 version = "~0.14"

@@ -1,15 +1,14 @@
-//! HTML template rendering using MiniJinja
+//! HTML template rendering, through [`web_templates`].
+//!
+//! The templates are embedded in the binary. In debug builds they are read from
+//! disk for each page, so an edit shows on the next request.
 
 use std::fmt;
 
-use minijinja::Environment;
-#[cfg(feature = "autoreload")]
-use minijinja_autoreload::AutoReloader;
-#[cfg(not(feature = "autoreload"))]
+use axum::response::Html;
+use minijinja::Value;
 use rust_embed::Embed;
-// Templates are read from disk instead, so the dependency is only named.
-#[cfg(feature = "autoreload")]
-use rust_embed as _;
+use web_templates::Renderer;
 
 use crate::{
     config::SiteConfig,
@@ -17,26 +16,9 @@ use crate::{
 };
 
 /// The page templates, embedded in the binary.
-#[cfg(not(feature = "autoreload"))]
 #[derive(Debug, Embed)]
 #[folder = "./src/templates"]
 pub struct Templates;
-
-#[cfg(not(feature = "autoreload"))]
-fn embed_loader(name: &str) -> Result<Option<String>, minijinja::Error> {
-    Templates::get(name)
-        .map(|embedfile| {
-            std::str::from_utf8(&embedfile.data)
-                .map(|s| s.to_owned())
-                .map_err(|_| {
-                    minijinja::Error::new(
-                        minijinja::ErrorKind::TemplateNotFound,
-                        format!("Can't find {name}"),
-                    )
-                })
-        })
-        .transpose()
-}
 
 /// A typed view: a [`serde::Serialize`] payload bound to a template name.
 ///
@@ -51,10 +33,7 @@ pub trait View: serde::Serialize {
 
 /// Renders pages from the templates.
 pub struct Render {
-    #[cfg(feature = "autoreload")]
-    reloader: AutoReloader,
-    #[cfg(not(feature = "autoreload"))]
-    env: Environment<'static>,
+    renderer: Renderer,
 }
 
 impl fmt::Debug for Render {
@@ -65,69 +44,35 @@ impl fmt::Debug for Render {
 
 impl Render {
     /// A renderer whose templates see `site` and `version` as globals of those names.
-    pub fn new(site: &SiteConfig, version: &'static str) -> Self {
-        #[cfg(feature = "autoreload")]
-        let reloader = {
-            let site = site.clone();
-            AutoReloader::new(move |notifier| {
-                use minijinja::{Value, path_loader};
-
-                let template_path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/templates");
-                let mut env = Environment::new();
-                env.set_loader(path_loader(template_path));
-                env.add_global("site", Value::from_serialize(&site));
-                env.add_global("version", version);
-                notifier.watch_path(template_path, true);
-                Ok(env)
+    ///
+    /// Fails if an embedded template does not compile.
+    pub fn new(site: &SiteConfig, version: &'static str) -> Result<Self> {
+        let site = Value::from_serialize(site);
+        let renderer = Renderer::new::<Templates>()
+            .and_then(|renderer| {
+                renderer.configure(move |env| {
+                    env.add_global("site", site.clone());
+                    env.add_global("version", version);
+                })
             })
-        };
-
-        #[cfg(not(feature = "autoreload"))]
-        let env = {
-            use minijinja::Value;
-
-            let mut env = Environment::new();
-
-            env.set_loader(embed_loader);
-            env.add_global("site", Value::from_serialize(&site));
-            env.add_global("version", version);
-            env
-        };
-
-        Self {
-            #[cfg(feature = "autoreload")]
-            reloader,
-            #[cfg(not(feature = "autoreload"))]
-            env,
-        }
+            .map_err(template_error)?;
+        Ok(Self { renderer })
     }
 
     /// Render the template named `template_name` with `ctx`.
-    pub fn render(&self, template_name: &str, ctx: minijinja::Value) -> Result<String> {
-        #[cfg(not(feature = "autoreload"))]
-        {
-            self.env
-                .get_template(template_name)
-                .map_err(|e| Error::internal(format!("Template not found: {}", e)))?
-                .render(ctx)
-                .map_err(|e| Error::internal(format!("Template render error: {}", e)))
-        }
-        #[cfg(feature = "autoreload")]
-        {
-            let env = self.reloader.acquire_env().map_err(|e| {
-                Error::internal(format!("Unable to acquire reloader environment: {}", e))
-            })?;
-
-            env.get_template(template_name)
-                .map_err(|e| Error::internal(format!("Template not found: {}", e)))?
-                .render(ctx)
-                .map_err(|e| Error::internal(format!("Template render error: {}", e)))
-        }
+    pub fn render(&self, template_name: &str, ctx: Value) -> Result<String> {
+        self.renderer
+            .render(template_name, ctx)
+            .map_err(template_error)
     }
 
     /// Render a typed [`View`] into an HTML response body.
-    pub fn view<V: View>(&self, view: &V) -> Result<axum::response::Html<String>> {
-        let html = self.render(V::TEMPLATE, minijinja::Value::from_serialize(view))?;
-        Ok(axum::response::Html(html))
+    pub fn view<V: View>(&self, view: &V) -> Result<Html<String>> {
+        self.render(V::TEMPLATE, Value::from_serialize(view))
+            .map(Html)
     }
+}
+
+fn template_error(error: web_templates::Error) -> Error {
+    Error::internal(format!("Template error: {error}"))
 }

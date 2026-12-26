@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::extract::FromRef;
-use minijinja::Environment;
+use web_templates::Renderer;
 
 use serde::Serialize;
 
@@ -27,6 +27,6 @@ pub struct ProviderLink {
 /// the whole thing in another `Arc`.
 #[derive(Debug, Clone, FromRef)]
 pub struct AppState {
-    pub templates: Arc<Environment<'static>>,
+    pub templates: Arc<Renderer>,
     pub state: otool::state::AppState<AppUser>,
 }

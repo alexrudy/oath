@@ -171,7 +171,7 @@ impl AppState {
             &config.server.origin,
             db.clock().clone(),
         )?;
-        let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION));
+        let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION)?);
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
 
         let access = AccessState::new(AccessStateInner {

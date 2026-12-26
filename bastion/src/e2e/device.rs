@@ -526,7 +526,14 @@ async fn a_code_nobody_was_given_is_refused() {
             .add_query_param("user_code", typed)
             .await;
         assert_eq!(page.status_code(), StatusCode::BAD_REQUEST, "{typed}");
-        assert!(!page.text().contains("<script>"), "{typed} was echoed");
+        // Escaped if echoed at all. The layout has its own `<script>`, so look for the raw
+        // code where the page puts it.
+        let body = page.text();
+        assert!(
+            !body.contains(&format!("value=\"{typed}\"")),
+            "{typed} was echoed"
+        );
+        assert!(!body.contains(&format!(">{typed}<")), "{typed} was echoed");
 
         let posted = answer(&app, typed, "allow").await;
         assert_eq!(posted.status_code(), StatusCode::BAD_REQUEST, "{typed}");

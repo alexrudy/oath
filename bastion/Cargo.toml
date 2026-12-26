@@ -13,7 +13,6 @@ systemd-connector.workspace = true
 default = ["tls-ring"]
 testing = ["dep:oath-testing", "bastion-store/testing", "bastion-publishing/testing"]
 
-autoreload = ["bastion-web/autoreload"]
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.
 migration-tools = ["bastion-store/migration-tools"]
 tls-ring = [

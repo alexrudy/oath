@@ -36,6 +36,7 @@ tower.workspace = true
 tower-embed.workspace = true
 tracing.workspace = true
 web-server.workspace = true
+web-templates.workspace = true
 
 [build-dependencies]
 vergen-gitcl.workspace = true
