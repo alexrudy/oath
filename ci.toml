@@ -1,0 +1,86 @@
+# CI for Buildbot. It mirrors .github/workflows/ci.yml and toolchains.yml.
+dockerfile = ".ci/Containerfile"
+artifacts = "dist" # saved for each commit on main
+
+[env]
+CARGO_TERM_COLOR = "never"
+RUSTDOCFLAGS = "-Dwarnings"
+
+[[step]]
+name = "toolchain pin"
+run = '''
+pinned=$(awk -F'"' '/^channel/{print $2}' rust-toolchain.toml)
+msrv=$(awk -F'"' '/^rust-version/{print $2}' Cargo.toml)
+echo "rust-toolchain.toml: $pinned, Cargo.toml rust-version: $msrv"
+[ "$pinned" = "$msrv" ]
+'''
+
+[[step]]
+name = "fmt"
+run = "just fmt"
+
+[[step]]
+name = "deny"
+run = "just deny"
+
+[[step]]
+name = "clippy"
+run = "just clippy -- -D warnings"
+
+[[step]]
+name = "check"
+run = "just check"
+
+[[step]]
+name = "check crates"
+run = "just check-crates"
+
+[[step]]
+name = "docs"
+run = "just docs"
+
+[[step]]
+name = "test"
+run = "just test"
+
+# Cross-compiled for the servers. ".2.36" is the oldest glibc the binaries will run on
+# (Debian 12). Each is built alone, so that no other workspace member adds features to it.
+[[step]]
+name = "binaries"
+run = '''
+mkdir -p dist
+for bin in bastion ogateway otunnel; do
+    cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.36 -p "$bin" --bin "$bin"
+    cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/$bin" dist/
+done
+'''
+
+# oath-interop turns on bastion's `testing` feature, which refuses to compile in release builds.
+[[step]]
+name = "stable"
+when = "weekly"
+run = """
+rustup toolchain install stable --profile minimal
+cargo +stable build --release --workspace --exclude oath-interop
+"""
+
+[[step]]
+name = "beta"
+when = "weekly"
+run = """
+rustup toolchain install beta --profile minimal
+cargo +beta build --release --workspace --exclude oath-interop
+"""
+
+[[step]]
+name = "nightly"
+when = "weekly"
+run = """
+rustup toolchain install nightly --profile minimal
+cargo +nightly build --release --workspace --exclude oath-interop
+"""
+
+[[step]]
+name = "both TLS backends"
+when = "weekly"
+run = "just test-keys && just test-aws-lc --no-fail-fast"
