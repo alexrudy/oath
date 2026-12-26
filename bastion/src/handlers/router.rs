@@ -18,4 +18,6 @@ pub fn create_general_router() -> OpenApiRouter<AppState> {
             "/static/{*path}",
             EmbedServer::<Static>::with_prefix("static/"),
         )
+        // Bootstrap and htmx, which the shared page layout loads
+        .merge(web_templates::assets().into())
 }

@@ -1,17 +1,15 @@
 # Vendored assets
 
-Copies of published npm packages, unchanged, so that pages load nothing from
-another server. To upgrade one, replace the file with the same path from the new
-version of the package, and update this table.
+A copy of a published npm package's file, unchanged, so that pages load nothing
+from another server. Bootstrap and htmx come from the `web-templates` crate. To
+upgrade, replace the file with the same path from the new version of the package,
+and update this table.
 
-| File                      | Package and path                                    | License      |
-| ------------------------- | --------------------------------------------------- | ------------ |
-| `bootstrap.min.css`       | `bootstrap@5.3.3/dist/css/bootstrap.min.css`        | MIT          |
-| `bootstrap.bundle.min.js` | `bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js`   | MIT          |
-| `htmx.min.js`             | `htmx.org@2.0.4/dist/htmx.min.js`                   | 0BSD         |
-| `base64.js`               | `js-base64@3.7.4/base64.js`                         | BSD-3-Clause |
+| File        | Package and path          | License      |
+| ----------- | ------------------------- | ------------ |
+| `base64.js` | `js-base64@3.7.4/base64.js` | BSD-3-Clause |
 
-The Bootstrap files carry their own notice. The license of js-base64 follows.
+The license of js-base64 follows.
 
 Copyright (c) 2014, Dan Kogai
 All rights reserved.

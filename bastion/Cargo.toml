@@ -94,6 +94,7 @@ utoipa-axum.workspace = true
 utoipa-swagger-ui.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 web-server.workspace = true
+web-templates.workspace = true
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }
 webauthn-rs-proto.workspace = true
 zeroize.workspace = true
