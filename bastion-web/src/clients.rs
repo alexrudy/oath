@@ -672,8 +672,12 @@ impl ClientRegistry {
         Ok(true)
     }
 
-    /// Change a registered client's name, redirect domains, service scopes and resources,
-    /// held to the same rules as registration. Returns whether the client exists.
+    /// Change a registered client's name, redirect domains, redirect URIs, service scopes
+    /// and resources, held to the same rules as registration. Returns whether the client
+    /// exists.
+    ///
+    /// A client which registered itself keeps its redirect URIs and the domains taken from
+    /// them: what is given for either is ignored.
     ///
     /// Its id, type, secret and users' authorizations are kept. Tokens already issued
     /// keep their scopes until they expire, and a refresh token which names a resource the
@@ -683,6 +687,7 @@ impl ClientRegistry {
         &self,
         client_id: &str,
         redirect_domains: &[String],
+        redirect_uris: &[String],
         name: &str,
         service_scopes: ScopeSet,
         resources: &[String],
@@ -695,12 +700,22 @@ impl ClientRegistry {
         if name.is_empty() {
             return Err(Error::invalid_request("a client needs a name"));
         }
-        let redirect_domains = clean_domains(redirect_domains)?;
+        // A client which registered itself may have no domain: its URIs may have no host.
+        let (redirect_domains, redirect_uris) = if client.is_dynamic() {
+            (client.domains.clone(), client.redirect_uris.clone())
+        } else {
+            (
+                clean_domains(redirect_domains)?,
+                clean_redirect_uris(redirect_uris)?,
+            )
+        };
         check_service_scopes(&service_scopes, client.is_confidential())?;
 
         tracing::info!(
             old_domains = ?client.domains,
             new_domains = ?redirect_domains,
+            old_redirect_uris = ?client.redirect_uris,
+            new_redirect_uris = ?redirect_uris,
             old_service_scopes = %client.service_scopes,
             new_service_scopes = %service_scopes,
             "Updating client"
@@ -711,9 +726,13 @@ impl ClientRegistry {
             .await?;
         self.db
             .clients()
+            .update_redirect_uris(client_id, &redirect_uris)
+            .await?;
+        self.db
+            .clients()
             .update_resources(client_id, resources)
             .await?;
-        // A removed domain or scope must stop working now, not when the entry ages out.
+        // A removed domain, URI or scope must stop working now, not when the entry ages out.
         self.cache.invalidate(client_id).await;
         Ok(true)
     }

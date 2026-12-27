@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::support::TestApp;
+use crate::models::{OAuthClient, RegisteredVia};
 
 const PASSWORD: &str = "pw-12345678";
 
@@ -192,4 +193,83 @@ async fn discovery_advertises_introspection() {
         doc["introspection_endpoint_auth_methods_supported"],
         json!(["client_secret_basic"])
     );
+}
+
+/// The client page edits the exact redirect URIs, which are what a redirect is matched
+/// against when there are any.
+#[tokio::test]
+async fn an_administrator_edits_a_clients_redirect_uris() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+    app.server
+        .post("/api/client/register")
+        .json(&registration("app"))
+        .await;
+    let uris = async || {
+        let client = app.state.db.clients().get("app").await.unwrap().unwrap();
+        client.redirect_uris
+    };
+    let save = async |uri: &str| {
+        app.server
+            .post("/clients/app/")
+            .form(&[
+                ("name", "An app"),
+                ("domain", "app.example.com"),
+                ("redirect_uri", uri),
+                ("csrf", &app.csrf()),
+            ])
+            .await
+    };
+
+    let saved = save("https://app.example.com/callback").await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+    assert_eq!(uris().await, ["https://app.example.com/callback"]);
+    let page = app.server.get("/clients/app/").await.text();
+    assert!(page.contains(r#"name="redirect_uri""#), "{page}");
+
+    // A refused URI is shown back, and changes nothing.
+    let refused = save("http://app.example.com/callback").await;
+    assert_eq!(refused.status_code(), StatusCode::BAD_REQUEST);
+    assert!(refused.text().contains("invalid redirect URI"));
+    assert_eq!(uris().await, ["https://app.example.com/callback"]);
+
+    // A blank row is no URI, so the client goes back to being matched by domain.
+    let cleared = save("").await;
+    assert_eq!(cleared.status_code(), StatusCode::SEE_OTHER);
+    assert!(uris().await.is_empty());
+}
+
+/// A client which registered itself keeps its URIs, and can be saved even though it may
+/// have no domain.
+#[tokio::test]
+async fn a_self_registered_clients_redirects_are_not_edited() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+    let mut client = OAuthClient::new("native".into(), "unused".into(), "Native".into());
+    client.domains = Vec::new();
+    client.redirect_uris = vec!["com.example.app:/callback".into()];
+    client.registered_via = RegisteredVia::Dynamic;
+    app.state.db.clients().save(&client).await.unwrap();
+
+    let page = app.server.get("/clients/native/").await.text();
+    assert!(page.contains("com.example.app:"), "{page}");
+    assert!(!page.contains(r#"name="redirect_uri""#), "{page}");
+    assert!(!page.contains(r#"name="domain""#), "{page}");
+
+    let saved = app
+        .server
+        .post("/clients/native/")
+        .form(&[
+            ("name", "Renamed"),
+            ("redirect_uri", "https://evil.example.com/callback"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(saved.status_code(), StatusCode::SEE_OTHER);
+    let stored = app.state.db.clients().get("native").await.unwrap().unwrap();
+    assert_eq!(stored.name, "Renamed");
+    assert_eq!(stored.redirect_uris, client.redirect_uris);
+    assert!(stored.domains.is_empty());
 }

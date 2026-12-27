@@ -51,6 +51,8 @@ impl View for ClientView<'_> {
 pub struct ClientFields {
     pub name: String,
     pub domains: Vec<String>,
+    /// Exact redirect URIs. Empty if the client is matched by `domains`.
+    pub redirect_uris: Vec<String>,
     pub service_scopes: Vec<String>,
     /// The resource servers the client may ask for tokens for.
     pub resources: Vec<String>,
@@ -63,6 +65,7 @@ impl From<&OAuthClient> for ClientFields {
         Self {
             name: client.name.clone(),
             domains: client.domains.clone(),
+            redirect_uris: client.redirect_uris.clone(),
             service_scopes: client.service_scopes.to_vec_string(),
             resources: client.resources.clone(),
             device: client.may_use_device_flow(),
