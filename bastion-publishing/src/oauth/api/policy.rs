@@ -1,4 +1,4 @@
-//! What a manager or a registrar may change about a client's publishers.
+//! What a registrar may change about a client's publishers.
 
 use axum::response::Response;
 use http::StatusCode;
@@ -10,28 +10,6 @@ use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::models::OAuthClient;
-use crate::oauth::trust::PublisherValues;
-
-/// For a manager, refuse a publisher beyond the client's publisher ceiling. Anyone else is not
-/// held to it.
-#[allow(clippy::result_large_err)]
-pub(super) fn within_publisher_ceiling(
-    access: &ClientAccess,
-    client: &OAuthClient,
-    values: &PublisherValues,
-) -> Result<(), Response> {
-    let Some(ceiling) = access.manager_ceiling(client) else {
-        return Ok(());
-    };
-    match values.over_ceiling(ceiling) {
-        Some(reason) => Err(error_message(
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            format!("over this client's publisher ceiling: {reason}"),
-        )),
-        None => Ok(()),
-    }
-}
 
 /// For a registrar, refuse publisher scopes beyond the ceiling's service scopes.
 #[allow(clippy::result_large_err)]
@@ -50,26 +28,6 @@ pub(super) fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result
         )),
         None => Ok(()),
     }
-}
-
-/// For a manager, refuse a change to a publisher's grants. The ceiling bounds a publisher's
-/// issuer, claims, scopes and lifetime, but not its grants, which decide what its tokens may do
-/// at the service: a manager sends them back as they are (none, for a new publisher), and an
-/// administrator or a registrar sets them.
-#[allow(clippy::result_large_err)]
-pub(super) fn grants_unchanged_for_manager(
-    access: &ClientAccess,
-    current: &[Detail],
-    requested: &[Detail],
-) -> Result<(), Response> {
-    if !access.is_manager() || current == requested {
-        return Ok(());
-    }
-    Err(error_message(
-        StatusCode::FORBIDDEN,
-        "access_denied",
-        "a publisher manager may not change a publisher's grants",
-    ))
 }
 
 /// For a registrar, refuse to replace or remove a publisher ceiling that an administrator set.

@@ -56,8 +56,7 @@ pub struct PublisherDetail {
     /// The lifetime of the minted token, in seconds.
     pub lifetime: u64,
 
-    /// What puts the publisher over its client's publisher ceiling, if it is. A ceiling is
-    /// checked when a manager writes, so one lowered since leaves publishers above it. It is
+    /// What puts the publisher over its client's publisher ceiling, if it is. It is
     /// absent if the publisher is within it, or the client has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_ceiling: Option<String>,

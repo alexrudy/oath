@@ -132,6 +132,10 @@ pub struct AuthenticatedActor {
     /// [`API_TOKEN_AUDIENCE`].
     pub audience: oath_types::token::Audience,
 
+    /// The OAuth client the token was issued to. `None` for an API token, which was issued
+    /// to none.
+    pub client: Option<String>,
+
     /// The token's id, which revokes it.
     pub token: TokenId,
 }
@@ -412,6 +416,7 @@ async fn api_token_actor(token: &str, state: &AccessState) -> Result<Authenticat
         principal: Principal::Administrator(info.account),
         scope: info.scope,
         audience: API_TOKEN_AUDIENCE.to_owned().into(),
+        client: None,
         token: info.id,
     })
 }
@@ -507,11 +512,13 @@ pub async fn actor(
     }
 
     let claims = claims.into_inner();
+    let client = Some(claims.client().to_owned());
 
     Ok(Some(AuthenticatedActor {
         principal,
         scope: claims.scope.unwrap_or_default(),
         audience: claims.aud,
+        client,
         token: TokenId::new(claims.jti),
     }))
 }
@@ -1054,6 +1061,7 @@ mod test {
             principal: Principal::User(id),
             scope: scope.parse().unwrap(),
             audience: "web-app".into(),
+            client: Some("web-app".into()),
             token: TokenId::new(Uuid::now_v7()),
         }
     }

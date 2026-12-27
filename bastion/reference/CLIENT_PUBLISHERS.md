@@ -1,7 +1,7 @@
 # Managing a client's trusted publishers without an administrator
 
-**Status: proposed. Steps 1 to 5 are built, and the role and the ceiling are on the admin pages as
-well as in the API. Step 6's tests are written for what exists.** Written 2026-12-15. It continues
+**Status: proposed. Steps 1 to 4 are built, and the role and the ceiling are on the admin pages as
+well as in the API. Step 5's tests are written for what exists.** Written 2026-12-15. It continues
 [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md), which says only Bastion administrators change a person's
 access and that delegation can be added later without changing what is stored. This is that
 delegation, for one thing: a client's trusted publishers.
@@ -12,7 +12,7 @@ Only an administrator (a session, the local token, an API token) or a registrar 
 `publishers` operation may create, change or delete a client's trusted publishers. A registrar's
 namespace is broad, and there are no nested namespaces, so it is the wrong tool for "this person
 looks after this one service". The person who runs a service should be able to say which CI
-systems may publish to it, within limits an administrator sets.
+systems may publish to it.
 
 ## Decisions
 
@@ -31,32 +31,38 @@ managers.
 ### A scope says the person let the application act, the role says they may
 
 `bastion:client:publishers` is a self-service scope (not reserved), granted by the person on the
-consent page, like `bastion:account`. A request needs both: a user's token holding the scope, and a
-record holding the role for the client in the path. The token's audience does not pick the
-client. See "Audience" below.
+consent page, like `bastion:account`. A request needs the scope, and a record holding the role for
+the client **the token was issued to**, which must be the client in the path. A token issued to
+one client never manages another's publishers. The token's audience does not pick the client. See
+"Audience" below.
 
-### A client has a ceiling for its own publishers
+### The client's own service makes the request
 
-A registrar's ceiling bounds what it may give a client. A *publisher ceiling* on a client bounds
-what its managers may configure, and has the same shape of rule: set by someone above it, checked
-when a manager writes, and not retroactive.
+A manager's request also carries the client's secret (a public client's
+[service secret](PEOPLE_GRANTS.md#a-public-client-may-hold-a-service-secret)) in the
+`Bastion-Service-Secret` header. The person's token says who is acting, and the secret says the
+client's service is the one asking. Without it, a person could take their token and call Bastion
+directly, skipping whatever the service checks first. A client with neither secret has no managers.
 
-It holds the issuers a publisher may use, claims every publisher must require (at least these
-keys, optionally pinned to a value or prefix), a longest lifetime, and the scopes a publisher
-may carry. **Without a ceiling a manager may do nothing**, so existing clients do not change.
-An administrator sets it. A registrar that has the `publishers` operation may set it for its own clients, and the scopes in it are bounded by the registrar's service scopes, as a publisher's scopes already are. (A registrar's ceiling holds nothing else that applies, and it could already create any publisher it likes.)
+### Bastion does not limit what a manager configures
 
-A manager cannot edit the ceiling, the grants schema, secrets, resources or redirects, or delete
-the client. Those stay with administrators and registrars.
+A manager may create, change and delete the client's publishers as an administrator may: any
+enabled issuer, claims, scopes that are not reserved, and grants that fit the client's schema.
+Which person may publish what (who owns which repository, say) is the service's knowledge, so the
+service checks it, for the claims and the grants both, before it sends the request. Bastion trusts
+the service with every publisher of that one client.
 
-The ceiling does not bound a publisher's **grants**, which decide what its tokens may do at the
-service, so a manager may not set or change them: a new publisher has none, and a replacement
-sends back what is there. An administrator or a registrar sets grants, within the client's schema.
-Bounding grants in the ceiling would let managers set them, and is left for when someone needs it.
+A manager cannot edit the grants schema, secrets, resources or redirects, or delete the client.
+Those stay with administrators and registrars.
 
-A registrar may set, replace and remove a ceiling, but only one that none set or a registrar set,
-as it may a grants schema. A ceiling an administrator set is the administrator's to change. Who set
-it is kept with it.
+### The publisher ceiling
+
+A *publisher ceiling* on a client records the issuers, claim prefixes, longest lifetime and scopes
+its publishers are expected to stay within. Publishers over it are flagged and keep working. It
+limits nobody: it was built to bound managers, before the client's service vouched for their
+requests. An administrator sets it. A registrar that has the `publishers` operation may set it for
+its own clients, with scopes bounded by the registrar's service scopes, but only one that none set
+or a registrar set. Who set it is kept with it.
 
 ### Audience
 
@@ -78,18 +84,16 @@ cannot change it. Bintainer's side is in its `docs/plans/BASTION_PUBLISHERS_PLAN
    flagged. On the client page, and at `/clients/{id}/publisher-ceiling`, which edits it. The
    account pages give the role, and a client with no grants schema may hold it (and only Bastion's
    roles).
-4. A caller for a user's token with the scope and the role, limited to the `publishers`
-   operation. It is `PublisherAccess`, which the publisher routes take instead of `ClientAccess`:
-   it accepts whoever `ClientAccess` does, and also a manager. Every other client route keeps
-   `ClientAccess`, which never produces a manager, so a route reaches one only by asking for it.
-   A manager sees only the clients it holds the role on (any other is a `404`), may read but not
-   write the ceiling, and may write nothing on a client with no ceiling.
-5. Enforcement of the ceiling in `create_publisher` and `put_publisher` for that caller: a
-   publisher over it is a `403` saying why. Built with step 4, since a manager without it could
-   write anything.
-6. Tests: no ceiling is refused; a publisher over the ceiling is refused; a token without the
-   role, or a role without the scope, is refused; a manager cannot change the ceiling or the
-   schema or grant the role; a publisher's token and a client-credentials token are refused.
+4. A caller for a user's token with the scope and the role, sent with the client's secret, and
+   limited to the `publishers` operation. It is `PublisherAccess`, which the publisher routes take
+   instead of `ClientAccess`: it accepts whoever `ClientAccess` does, and also a manager. Every
+   other client route keeps `ClientAccess`, which never produces a manager, so a route reaches one
+   only by asking for it. A manager sees only the client the token was issued to (any other is a
+   `404`), and may read but not write the ceiling.
+5. Tests: a token without the role, or a role without the scope, is refused; so is a request
+   without the client's secret, or with a token issued to another client; a manager cannot change
+   the ceiling or the schema or grant the role; a publisher's token and a client-credentials token
+   are refused.
 
 ## Not decided
 

@@ -34,8 +34,9 @@ pub trait BastionScope {
     /// grant it to an OAuth client, so it is not [reserved](BastionScope::is_reserved).
     const BASTION_ACCOUNT: Scope;
 
-    /// `bastion:client:publishers`: a user's token manages the trusted publishers of the clients
-    /// the user's account has the `bastion:publishers` role for, within each client's ceiling.
+    /// `bastion:client:publishers`: a user's token manages the trusted publishers of the client
+    /// it was issued to, if the user's account has the `bastion:publishers` role for it and the
+    /// client's service sends the request.
     /// **Self-service**: a user may grant it to an OAuth client, so it is not
     /// [reserved](BastionScope::is_reserved). The scope says the user let the application act;
     /// the role says the user may.

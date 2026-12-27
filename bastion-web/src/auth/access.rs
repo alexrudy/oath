@@ -157,8 +157,8 @@ scopes! {
     Email => Scope::EMAIL, ProtocolScope, Protocol;
     /// `bastion:account`: a user's token managing the user's own account.
     AccountSelf => Scope::BASTION_ACCOUNT, AccountScope, SelfService;
-    /// `bastion:client:publishers`: a user's token managing the trusted publishers of clients
-    /// the user looks after.
+    /// `bastion:client:publishers`: a user's token managing the trusted publishers of the
+    /// client it was issued to.
     ClientPublishers => Scope::BASTION_CLIENT_PUBLISHERS, AccountScope, SelfService;
     /// `bastion:admin:clients`: OAuth clients and their trusted publishers.
     Clients => Scope::BASTION_CLIENTS, AdminScope, Administrative;
@@ -370,8 +370,8 @@ pub enum Caller {
         /// The token's id.
         token: TokenId,
     },
-    /// A person's token holding `bastion:client:publishers`, for an account that has the
-    /// `bastion:publishers` role on the client. Never an [`Admin`], and only
+    /// A person's token holding `bastion:client:publishers`, issued to a client on which the
+    /// account has the `bastion:publishers` role, and sent by that client's service. Never an [`Admin`], and only
     /// [`PublisherAccess`](super::registrar::PublisherAccess) makes one.
     Manager {
         /// The account.
@@ -678,6 +678,7 @@ pub struct Account<S: AccountScope> {
     id: AccountId,
     admin: bool,
     via: Via,
+    client: Option<String>,
     _scope: PhantomData<fn() -> S>,
 }
 
@@ -702,6 +703,11 @@ impl<S: AccountScope> Account<S> {
         self.via
     }
 
+    /// The OAuth client the caller's token was issued to. `None` for a session.
+    pub fn client(&self) -> Option<&str> {
+        self.client.as_deref()
+    }
+
     /// The account named by an `/account/{account}/...` path segment, if this caller may
     /// manage it: `@me`, or the caller's own id, for anyone; any other account only for an
     /// administrator's session.
@@ -721,7 +727,7 @@ where
         let state = &AccessState::from_ref(state);
         mark_checked(parts);
 
-        let (id, admin, via) = match bearer(parts, state).await? {
+        let (id, admin, via, client) = match bearer(parts, state).await? {
             Some(actor) => {
                 let Principal::User(account) = actor.principal else {
                     tracing::debug!(principal = ?actor.principal, "Only a user's token manages an account");
@@ -735,11 +741,11 @@ where
                     );
                     return Err(Error::forbidden());
                 }
-                (account, false, Via::Token)
+                (account, false, Via::Token, actor.client)
             }
             None => {
                 let user = session(parts, state).await?;
-                (user.id, user.admin, Via::Session)
+                (user.id, user.admin, Via::Session, None)
             }
         };
 
@@ -747,6 +753,7 @@ where
             id,
             admin,
             via,
+            client,
             _scope: PhantomData,
         })
     }

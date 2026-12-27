@@ -1,5 +1,5 @@
-//! The page of a client's publisher ceiling: what the people who manage the client may
-//! configure for its trusted publishers (see `reference/CLIENT_PUBLISHERS.md`).
+//! The page of a client's publisher ceiling: the limits its trusted publishers are
+//! expected to stay within (see `reference/CLIENT_PUBLISHERS.md`).
 //!
 //! The web form of `/api/clients/{id}/publisher-ceiling`, which shares its checks and its audit.
 
@@ -228,7 +228,7 @@ pub async fn ceiling_form(
     Ok(Redirect::to(&format!("/clients/{client_id}/")).into_response())
 }
 
-/// Remove a client's publisher ceiling, so that its managers may do nothing.
+/// Remove a client's publisher ceiling.
 #[tracing::instrument(skip_all, fields(%client_id))]
 pub async fn delete_ceiling_form(
     State(state): State<PublishingState>,
