@@ -449,6 +449,7 @@ impl ClientSettingsForm {
     fn parse(source: &[u8]) -> Result<Self> {
         let mut name = None;
         let mut domains = Vec::new();
+        let mut redirect_uris = Vec::new();
         let mut service_scopes = Vec::new();
         let mut resources = Vec::new();
         let mut device = false;
@@ -459,6 +460,7 @@ impl ClientSettingsForm {
                 "name" => name = Some(value),
                 "resource" => resources.push(value.trim().to_string()),
                 "domain" => domains.push(value.trim().to_string()),
+                "redirect_uri" => redirect_uris.push(value.trim().to_string()),
                 "service_scope" => service_scopes.push(value),
                 // A checkbox sends `on` when checked and nothing when not.
                 "device" => device = matches!(value.as_str(), "on" | "true"),
@@ -467,12 +469,14 @@ impl ClientSettingsForm {
             }
         }
         domains.retain(|domain| !domain.is_empty());
+        redirect_uris.retain(|uri| !uri.is_empty());
         resources.retain(|resource| !resource.is_empty());
 
         Ok(Self {
             fields: ClientFields {
                 name: name.ok_or_else(|| missing_value("name"))?,
                 domains,
+                redirect_uris,
                 service_scopes,
                 resources,
                 device,
@@ -506,6 +510,7 @@ pub async fn client_form(
                 .update_client(
                     &client_id,
                     &form.fields.domains,
+                    &form.fields.redirect_uris,
                     &form.fields.name,
                     scopes,
                     &form.fields.resources,

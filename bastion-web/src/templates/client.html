@@ -31,9 +31,7 @@
             <div class="card-body">
                 {% if client.registered_via == "dynamic" %}
                 <div class="alert alert-warning" role="alert">
-                    This client registered itself, so its name is unverified. It is sent back only to
-                    its registered redirect URIs, which are not changed here:
-                    <code class="text-break">{{ client.redirect_uris|join(", ") }}</code>
+                    This client registered itself, so its name is unverified.
                 </div>
                 {% endif %}
                 {% if client.disabled_at %}
@@ -68,6 +66,19 @@
                             <input type="text" class="form-control" id="client-id" name="client-id" value="{{ client.client_id }}" disabled>
                         </div>
                     </div>
+                    {% if client.registered_via == "dynamic" %}
+                    <div class="row mb-3">
+                        <span class="col-sm-3 col-form-label">Redirect URIs</span>
+                        <div class="col-sm-9">
+                            <ul class="list-unstyled font-monospace text-break mb-0 pt-2">
+                                {% for uri in client.redirect_uris %}
+                                <li>{{ uri }}</li>
+                                {% endfor %}
+                            </ul>
+                            <div class="form-text">The client registered these itself. They are not changed here.</div>
+                        </div>
+                    </div>
+                    {% else %}
                     <div class="row mb-3">
                         <span class="col-sm-3 col-form-label">Redirect domains</span>
                         <div class="col-sm-9">
@@ -86,9 +97,17 @@
                                 </div>
                             </template>
                             <button type="button" class="btn btn-sm btn-link p-0" data-add="domains"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add domain</button>
-                            <div class="form-text">The first is the default. People who already authorized this client are not asked again for a new domain.</div>
+                            <div class="form-text">The first is the default. People who already authorized this client are not asked again for a new domain.{% if client.redirect_uris %} While redirect URIs are listed, a redirect must match one of them, not just a domain.{% endif %}</div>
                         </div>
                     </div>
+                    <div class="row mb-3">
+                        <span class="col-sm-3 col-form-label">Redirect URIs</span>
+                        <div class="col-sm-9">
+                            {{ rows.list("redirect-uris", "redirect_uri", fields.redirect_uris, "https://app.example.com/callback", "Redirect URI", "Add redirect URI") }}
+                            <div class="form-text">Matched exactly, except for the port of a loopback address. With none, any URI on the redirect domains is allowed.</div>
+                        </div>
+                    </div>
+                    {% endif %}
                     {% if client.client_secret %}
                     <div class="row mb-3">
                         <span class="col-sm-3 col-form-label">Service scopes</span>
