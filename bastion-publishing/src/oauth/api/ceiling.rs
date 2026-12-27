@@ -42,8 +42,7 @@ pub fn check_publisher_ceiling(
 
 /// Get the ceiling on a client's trusted publishers
 ///
-/// What the people who manage the client may configure for its publishers. A client without one
-/// has no managers: they may do nothing.
+/// The limits the client's publishers are expected to stay within. It limits nobody.
 #[utoipa::path(
     get,
     path = "/clients/{id}/publisher-ceiling",
@@ -157,7 +156,7 @@ pub async fn put_publisher_ceiling(
 
 /// Remove the ceiling on a client's trusted publishers
 ///
-/// The client's managers may then do nothing. Its publishers are unchanged.
+/// Its publishers are unchanged, and no longer flagged.
 #[utoipa::path(
     delete,
     path = "/clients/{id}/publisher-ceiling",

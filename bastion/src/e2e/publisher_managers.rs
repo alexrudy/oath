@@ -19,9 +19,10 @@ const REDIRECT: &str = "https://app.example.com/callback";
 const BASTION: &str = "http://localhost";
 const OTHER: &str = "https://api.example.com";
 const SCOPE: &str = "bastion:client:publishers";
+const SECRET_HEADER: &str = "bastion-service-secret";
 
-/// A signed-in person `ivy`, who holds the role on the confidential client `web-app` and
-/// whose client has a ceiling, and the client's secret. `web-app` may ask for tokens for Bastion
+/// A signed-in person `ivy`, who holds the role on the confidential client `web-app`, and the
+/// client's secret. `web-app` may ask for tokens for Bastion
 /// and for [`OTHER`].
 async fn app() -> (TestApp, String) {
     let app = TestApp::spawn_trusting(Some(KeySet::trusted())).await;
@@ -48,21 +49,6 @@ async fn app() -> (TestApp, String) {
         )
         .await
         .expect("grant the role");
-    let ceiling: bastion_api::PublisherCeiling = serde_json::from_value(json!({
-        "issuers": ["github"],
-        "claims": [{ "key": "repository", "prefix": "acme/" }],
-        "max_lifetime": 600,
-        "scopes": "publish",
-    }))
-    .expect("a ceiling");
-    app.state
-        .db
-        .clients()
-        .update_publisher_ceiling("web-app", Some(&ceiling), false)
-        .await
-        .expect("set the ceiling");
-    app.state.clients.forget_client("web-app").await;
-
     app.login("ivy@example.com", "pw-12345678").await;
     (app, secret)
 }
@@ -126,6 +112,7 @@ async fn a_person_manages_publishers_with_a_token_for_bastion() {
         .server
         .post(list)
         .authorization_bearer(&token)
+        .add_header(SECRET_HEADER, &secret)
         .json(&publisher("acme/widgets"))
         .await;
     assert_eq!(
@@ -135,18 +122,28 @@ async fn a_person_manages_publishers_with_a_token_for_bastion() {
         created.text()
     );
 
-    let listed = app.server.get(list).authorization_bearer(&token).await;
+    let listed = app
+        .server
+        .get(list)
+        .authorization_bearer(&token)
+        .add_header(SECRET_HEADER, &secret)
+        .await;
     assert_eq!(listed.status_code(), StatusCode::OK);
     assert_eq!(listed.json::<Value>().as_array().unwrap().len(), 1);
 
-    // The ceiling holds for the token as it does for any manager.
-    let over = app
+    // The person has the token, but without the client's secret it manages nothing.
+    let alone = app
         .server
         .post(list)
         .authorization_bearer(&token)
-        .json(&publisher("evil/widgets"))
+        .json(&publisher("acme/gadgets"))
         .await;
-    assert_eq!(over.status_code(), StatusCode::FORBIDDEN, "{}", over.text());
+    assert_eq!(
+        alone.status_code(),
+        StatusCode::FORBIDDEN,
+        "{}",
+        alone.text()
+    );
 }
 
 #[tokio::test]
@@ -162,7 +159,12 @@ async fn the_login_token_is_not_bastions_and_a_second_authorization_gets_one_tha
     // A second authorization by the same client, for the same person and for Bastion, which the
     // first does not stand in the way of. Bintainer asks for it when the page is opened.
     let managing = token_for(&app, &secret, &format!("openid {SCOPE}"), BASTION).await;
-    let response = app.server.get(list).authorization_bearer(&managing).await;
+    let response = app
+        .server
+        .get(list)
+        .authorization_bearer(&managing)
+        .add_header(SECRET_HEADER, &secret)
+        .await;
     assert_eq!(
         response.status_code(),
         StatusCode::OK,
@@ -188,6 +190,7 @@ async fn a_token_for_bastion_without_the_scope_is_refused() {
         .server
         .get("/api/clients/web-app/trusted-publishers")
         .authorization_bearer(&token)
+        .add_header(SECRET_HEADER, &secret)
         .await;
     assert_eq!(response.status_code(), StatusCode::FORBIDDEN);
 }

@@ -13,10 +13,9 @@
                 </p>
 
                 <p class="text-muted">
-                    How far the people who manage this client's trusted publishers may go. They hold the
-                    <kbd>bastion:publishers</kbd> role on the client (give it from an account's page), and
-                    may add or change a publisher only within this. Without a ceiling they may look and
-                    change nothing. Publishers already above it keep working and are flagged.
+                    The limits this client's trusted publishers are expected to stay within. Publishers
+                    above them keep working and are flagged. It does not limit the people who hold the
+                    <kbd>bastion:publishers</kbd> role on the client.
                 </p>
 
                 {% if error %}
@@ -67,7 +66,7 @@
                 {% if exists %}
                 <hr />
                 <form method="post" action="/clients/{{ client.client_id }}/publisher-ceiling/delete"
-                      onsubmit="return confirm('Remove the ceiling? The people who manage this client will be able to change nothing. Its publishers stay as they are.')">
+                      onsubmit="return confirm('Remove the ceiling? Its publishers stay as they are, and are no longer flagged.')">
                     <input type="hidden" name="csrf" value="{{ csrf }}" />
                     <button type="submit" class="btn btn-outline-danger w-100">Remove the ceiling</button>
                 </form>

@@ -45,7 +45,7 @@ Exist today. Advertised in `scopes_supported`.
 | Scope | Grants |
 |---|---|
 | `bastion:account` | The token's own account, and only that. List its authorizations and passkeys, read its info, revoke an authorization (`/api/account/...`) |
-| `bastion:client:publishers` | The trusted publishers of the clients the token's account holds the `bastion:publishers` role for, within each client's ceiling (see [CLIENT_PUBLISHERS.md](CLIENT_PUBLISHERS.md)). The scope alone grants nothing: the role says the account may |
+| `bastion:client:publishers` | The trusted publishers of the client the token was issued to, if the token's account holds the `bastion:publishers` role for it and the request carries that client's secret (see [CLIENT_PUBLISHERS.md](CLIENT_PUBLISHERS.md)). The scope alone grants nothing: the role says the account may |
 
 The consent page describes this plainly ("manage your Bastion account"), since it is a stronger
 grant than `openid`. It can reach only the account the token is for. An administrator's token with

@@ -1,5 +1,5 @@
-//! The ceiling on a client's trusted publishers: what the people who manage a client may
-//! configure for it. See `bastion/reference/CLIENT_PUBLISHERS.md`.
+//! The ceiling on a client's trusted publishers: the limits they are expected to stay
+//! within. See `bastion/reference/CLIENT_PUBLISHERS.md`.
 
 use std::collections::BTreeMap;
 
@@ -24,12 +24,10 @@ pub struct ClaimBound {
     pub prefix: String,
 }
 
-/// What the managers of a client may configure for its trusted publishers. An administrator,
-/// or a registrar that may manage publishers, sets it. A client with none can have its
-/// publishers managed by them only in the sense of nothing: they may do nothing.
+/// The limits a client's trusted publishers are expected to stay within. An administrator, or
+/// a registrar that may manage publishers, sets it.
 ///
-/// It is checked when a manager writes, so lowering it leaves publishers above it, which are
-/// flagged but keep working.
+/// It limits nobody: publishers above it are flagged but keep working.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct PublisherCeiling {

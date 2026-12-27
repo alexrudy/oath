@@ -6,6 +6,7 @@ mod activity;
 mod ceiling;
 mod clients;
 mod grants;
+mod managers;
 mod publishers;
 
 use std::time::Duration;

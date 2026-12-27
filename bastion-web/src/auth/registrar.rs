@@ -9,7 +9,6 @@
 // A refusal is a ready-made response, which the handlers return as it is.
 #![allow(clippy::result_large_err)]
 
-use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::time::Duration;
 
@@ -42,6 +41,10 @@ pub const PREFIX: &str = "bastion_reg_";
 
 /// The header which says which namespace a request acts in.
 pub const NAMESPACE_HEADER: &str = "bastion-namespace";
+
+/// The header with which a client's service shows that a publisher manager's request comes
+/// from it: the client's secret, or a public client's service secret.
+pub const SERVICE_SECRET_HEADER: &str = "bastion-service-secret";
 
 /// The default life of a credential, since one without an end is the one nobody replaces.
 pub const DEFAULT_CREDENTIAL_TTL: Duration = Duration::from_hours(24 * 90);
@@ -210,11 +213,12 @@ pub enum ClientScope {
         /// The namespace.
         namespace: String,
     },
-    /// The clients on which one account holds the `bastion:publishers` role. Only the
-    /// publisher routes ([`PublisherAccess`]) ever make this, and it may do nothing else.
+    /// The one client a person manages the publishers of: the client their token was issued
+    /// to. Only the publisher routes ([`PublisherAccess`]) ever make this, and it may do
+    /// nothing else.
     Manager {
-        /// The clients the account manages.
-        clients: BTreeSet<String>,
+        /// The client.
+        client: String,
     },
 }
 
@@ -294,24 +298,7 @@ impl ClientAccess {
             ClientScope::Namespace { namespace, .. } => {
                 !client.namespace.is_empty() && client.namespace == *namespace
             }
-            ClientScope::Manager { clients, .. } => clients.contains(&client.client_id),
-        }
-    }
-
-    /// Whether the caller is a publisher manager.
-    pub fn is_manager(&self) -> bool {
-        matches!(self.scope, ClientScope::Manager { .. })
-    }
-
-    /// What a manager may configure for `client`'s publishers, if the caller is one. A manager
-    /// of a client with no ceiling can do nothing to it (see [`ClientAccess::writable`]).
-    pub fn manager_ceiling<'a>(
-        &self,
-        client: &'a OAuthClient,
-    ) -> Option<&'a bastion_api::PublisherCeiling> {
-        match &self.scope {
-            ClientScope::Manager { .. } => client.publisher_ceiling.as_ref(),
-            _ => None,
+            ClientScope::Manager { client: managed } => client.client_id == *managed,
         }
     }
 
@@ -346,14 +333,6 @@ impl ClientAccess {
                 StatusCode::FORBIDDEN,
                 "access_denied",
                 "this client is disabled: an administrator must enable it",
-            ));
-        }
-        // A manager may do nothing until an administrator has said how far it may go.
-        if matches!(self.scope, ClientScope::Manager { .. }) && client.publisher_ceiling.is_none() {
-            return Err(error_response(
-                StatusCode::FORBIDDEN,
-                "access_denied",
-                "this client has no publisher ceiling, so its publishers are not yours to change",
             ));
         }
         Ok(())
@@ -511,12 +490,15 @@ where
 }
 
 /// The caller of a publisher route: whoever may use the client routes ([`ClientAccess`]), or a
-/// person's token which holds `bastion:client:publishers`, for an account that has the
-/// `bastion:publishers` role on the client in question.
+/// publisher manager. A manager is a person's token which holds `bastion:client:publishers`,
+/// for an account that has the `bastion:publishers` role on the client the token was issued
+/// to, on a request which carries that client's secret in [`SERVICE_SECRET_HEADER`].
 ///
-/// A manager reaches only the clients it holds the role on (anything else is a `404`, as it is
-/// for a registrar), may only manage publishers, and cannot write to a client without a
-/// ceiling. A route which takes [`ClientAccess`] instead refuses a manager outright, so the
+/// The secret means the client's service makes the request, so whatever it checks first (who
+/// owns a repository, say) cannot be skipped by a person calling Bastion with their token.
+///
+/// A manager reaches only that client (anything else is a `404`, as it is for a registrar) and
+/// may only manage publishers, which it may configure as an administrator may. A route which takes [`ClientAccess`] instead refuses a manager outright, so the
 /// ceiling, the grants schema, secrets and everything else stay out of its reach: a handler has
 /// to ask for this type to be reachable by one.
 #[derive(Debug)]
@@ -558,6 +540,9 @@ where
         if account.via() != Via::Token {
             return Err(refused);
         }
+        let Some(client) = account.client().map(str::to_owned) else {
+            return Err(refused);
+        };
         let account = account.id();
         let active = access
             .db
@@ -569,29 +554,52 @@ where
         if !active {
             return Err(refused);
         }
-        let clients: BTreeSet<String> = access
+        let has_role = access
             .db
             .account_grants()
             .for_account(account)
             .await
             .map_err(|e| Error::from(e).into_response())?
             .into_iter()
-            .filter(|record| {
-                record
-                    .roles
-                    .iter()
-                    .any(|role| role == crate::models::roles::PUBLISHERS_ROLE)
-            })
-            .map(|record| record.client)
-            .collect();
-        // A token with the scope and the role on nothing is what it was before: refused.
-        if clients.is_empty() {
+            .any(|record| {
+                record.client == client
+                    && record
+                        .roles
+                        .iter()
+                        .any(|role| role == crate::models::roles::PUBLISHERS_ROLE)
+            });
+        // A token with the scope and no role on its client is what it was before: refused.
+        if !has_role {
             return Err(refused);
+        }
+
+        let from_service = match parts
+            .headers
+            .get(SERVICE_SECRET_HEADER)
+            .and_then(|value| value.to_str().ok())
+        {
+            Some(secret) => access
+                .db
+                .clients()
+                .get(&client)
+                .await
+                .map_err(|e| Error::from(e).into_response())?
+                .is_some_and(|client| client.verify_service(secret)),
+            None => false,
+        };
+        if !from_service {
+            tracing::debug!(client_id = %client, "A publisher manager without the service secret");
+            return Err(error_response(
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "publishers are managed through the client's own service, which sends its \
+                 secret in Bastion-Service-Secret",
+            ));
         }
 
         Ok(Self(ClientAccess {
             caller: Caller::Manager { account },
-            scope: ClientScope::Manager { clients },
+            scope: ClientScope::Manager { client },
             credential: None,
             dry_run,
         }))

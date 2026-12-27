@@ -15,10 +15,7 @@ use oath_grants::{Detail, Grants};
 use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
-use super::policy::{
-    grants_unchanged_for_manager, grants_unchanged_for_registrar, within_ceiling,
-    within_publisher_ceiling,
-};
+use super::policy::{grants_unchanged_for_registrar, within_ceiling};
 use crate::auth::registrar::PublisherAccess;
 use crate::db::Database;
 use crate::error::{Error, Result};
@@ -167,13 +164,6 @@ pub async fn create_publisher(
         Duration::from_secs(request.lifetime),
     )
     .map_err(Error::invalid_request)?;
-    if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
-        tracing::info!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
-        return Ok(response);
-    }
-    if let Err(response) = grants_unchanged_for_manager(&admin, &[], &request.grants) {
-        return Ok(response);
-    }
     if let Err(response) = within_ceiling(&admin, &values.scopes) {
         admin
             .rejected(
@@ -336,14 +326,6 @@ pub async fn put_publisher(
         Duration::from_secs(request.lifetime),
     )
     .map_err(Error::invalid_request)?;
-    if let Err(response) = within_publisher_ceiling(&admin, &client, &values) {
-        tracing::info!(client_id, caller = %admin.caller(), "Publisher over the ceiling");
-        return Ok(response);
-    }
-    if let Err(response) = grants_unchanged_for_manager(&admin, &publisher.grants, &request.grants)
-    {
-        return Ok(response);
-    }
     if let Err(response) = within_ceiling(&admin, &values.scopes) {
         admin
             .rejected(

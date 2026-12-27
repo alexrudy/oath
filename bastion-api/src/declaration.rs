@@ -101,8 +101,8 @@ pub struct ClientDeclaration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grants_schema: Option<Schema>,
 
-    /// What the people who manage it may configure for its publishers. Left out, the ceiling
-    /// is not touched.
+    /// The limits its publishers are expected to stay within. Left out, the ceiling is not
+    /// touched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publisher_ceiling: Option<PublisherCeiling>,
 
