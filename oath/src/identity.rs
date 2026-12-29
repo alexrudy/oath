@@ -95,7 +95,7 @@ pub enum OIDCTokenError {
 pub struct IdClaimValidator<'e, 'n> {
     endpoint: &'e TokenEndpoint,
     nonce: Option<&'n Nonce>,
-    now: jiff::Timestamp,
+    now: Option<jiff::Timestamp>,
     clock_drift_offset: Duration,
     validate_issuer: bool,
 }
@@ -106,15 +106,17 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
         Self {
             endpoint,
             nonce: None,
-            now: jiff::Timestamp::now(),
+            now: None,
             clock_drift_offset: Duration::default(),
             validate_issuer: true,
         }
     }
 
     /// Sets the timestamp to use as the current time when validating the token.
+    ///
+    /// Without this, the time at which [`validate`](Self::validate) is called is used.
     pub fn with_now(mut self, timestamp: jiff::Timestamp) -> Self {
-        self.now = timestamp;
+        self.now = Some(timestamp);
         self
     }
 
@@ -192,7 +194,7 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
                 .then(|| self.endpoint.issuer())
                 .flatten(),
             self.nonce,
-            jiff::Timestamp::now(),
+            self.now.unwrap_or_else(jiff::Timestamp::now),
             self.clock_drift_offset,
         )?;
         Ok(claims)
@@ -359,6 +361,46 @@ mod tests {
         assert!(
             matches!(&error, OIDCTokenError::MissingField(field) if field == "sub"),
             "got {error:?}"
+        );
+    }
+
+    #[test]
+    fn validate_checks_expiry_at_configured_time() {
+        let key = rsa();
+        let endpoint = endpoint(Some(ISSUER), &key);
+        let claims = json!({"aud":"client","sub":"user"});
+
+        let fresh = jwt_claims(claims.clone(), &key);
+        let out = IdClaimValidator::new(&endpoint).validate(&fresh);
+        assert!(out.is_ok(), "fresh token accepted by default: {out:?}");
+
+        let far_future = Timestamp::now() + Duration::from_hours(48);
+        let out = IdClaimValidator::new(&endpoint)
+            .with_now(far_future)
+            .validate(&fresh);
+        assert!(
+            matches!(out, Err(OIDCTokenError::TokenExpired)),
+            "token refused 48h ahead: {out:?}"
+        );
+
+        // Issued two hours ago with a one-hour life, so it expired an hour ago.
+        let props = TokenProperties::new(ISSUER.into(), Duration::from_hours(1));
+        let issued = Timestamp::now() - Duration::from_hours(2);
+        let expired = jwt(TokenClaims::new_at(issued, claims, &props), &key);
+
+        let out = IdClaimValidator::new(&endpoint).validate(&expired);
+        assert!(
+            matches!(out, Err(OIDCTokenError::TokenExpired)),
+            "expired token refused by default: {out:?}"
+        );
+
+        let within_life = issued + Duration::from_mins(30);
+        let out = IdClaimValidator::new(&endpoint)
+            .with_now(within_life)
+            .validate(&expired);
+        assert!(
+            out.is_ok(),
+            "expired token accepted within its life: {out:?}"
         );
     }
 
