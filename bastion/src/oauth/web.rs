@@ -107,7 +107,7 @@ pub struct RegisterClientForm {
     device: bool,
     service_scopes: ScopeSet,
     resources: Vec<String>,
-    csrf: Option<String>,
+    csrf: String,
 }
 
 impl RegisterClientForm {
@@ -151,7 +151,7 @@ impl RegisterClientForm {
             device,
             service_scopes: parse_scopes(&service_scopes)?,
             resources,
-            csrf,
+            csrf: csrf.ok_or_else(|| missing_value("csrf"))?,
         })
     }
 }
@@ -199,9 +199,7 @@ pub async fn register_client_form(
     form: Bytes,
 ) -> Result<Response> {
     let form = RegisterClientForm::parse(&form)?;
-    if let Some(token) = &form.csrf {
-        csrf.verify(token)?;
-    }
+    csrf.verify(&form.csrf)?;
     let req = RegisterClientRequest::from(form);
 
     tracing::info!(account_id = %user.id(),

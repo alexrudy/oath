@@ -5,7 +5,7 @@
 //! it authenticates with its secret. Registering one is for administrators, and an
 //! id that is taken is never replaced.
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header::ORIGIN};
 use serde_json::{Value, json};
 
 use super::support::TestApp;
@@ -58,6 +58,41 @@ async fn registering_a_client_needs_an_administrator() {
         assert!(
             app.state.db.clients().get(client).await.unwrap().is_none(),
             "{client} must not exist"
+        );
+    }
+}
+
+/// A form without its CSRF token is refused, from our origin or any other, so a page
+/// on another site cannot register a client in an administrator's browser.
+#[tokio::test]
+async fn registering_a_client_from_a_form_needs_a_csrf_token() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+
+    let ours = app.state.config.server.origin.clone();
+    for origin in [ours, "https://evil.example.com".to_owned()] {
+        let response = app
+            .server
+            .post("/clients/register")
+            .clear_headers()
+            .add_header(ORIGIN, origin.clone())
+            .form(&[
+                ("client_id", "app"),
+                ("name", "An app"),
+                ("domain", "app.example.com"),
+                ("confidential", "true"),
+            ])
+            .await;
+
+        assert!(
+            response.status_code().is_client_error(),
+            "from {origin}: {}",
+            response.text()
+        );
+        assert!(
+            app.state.db.clients().get("app").await.unwrap().is_none(),
+            "from {origin}: the client must not exist"
         );
     }
 }
