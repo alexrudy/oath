@@ -108,6 +108,32 @@ async fn a_valid_token_is_exchanged() {
     assert!(body.get("refresh_token").is_none());
 }
 
+/// The minted token lives for the publisher's lifetime, not the server-wide grant token lifetime.
+#[tokio::test]
+async fn the_minted_token_lives_for_the_publishers_lifetime() {
+    use base64::Engine;
+
+    let (app, issuer) = app().await;
+    let token = issuer.token(AUDIENCE, "lifetime");
+
+    let (status, body) = exchange(&app, &Exchange::new(&token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let payload = body["access_token"]
+        .as_str()
+        .unwrap()
+        .split('.')
+        .nth(1)
+        .unwrap();
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap();
+    let claims: Value = serde_json::from_slice(&payload).unwrap();
+    let lifetime = claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap();
+    assert_eq!(lifetime, 600);
+    assert_eq!(body["expires_in"], lifetime);
+}
+
 /// The minted token is for the publisher's resource, whatever the caller asks.
 #[tokio::test]
 async fn the_minted_token_is_for_the_publishers_resource() {

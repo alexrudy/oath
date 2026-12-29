@@ -25,7 +25,7 @@ use crate::parameters::{Parameters, ScalarValue};
 use crate::scope::BastionScopeSet;
 use bastion_api::ClaimRule;
 
-use oath_types::token::{OAuthClaims, OAuthErrorCode, TokenKind};
+use oath_types::token::{OAuthClaims, OAuthErrorCode};
 use oath_types::{PreserveFields, ScopeSet};
 
 use super::TokenManager;
@@ -635,7 +635,7 @@ impl TrustedPublisherManager {
             );
         }
 
-        let claims = tokens.prepare_claims(TokenKind::Generic, claims);
+        let claims = tokens.prepare_claims_with_ttl(claims, publisher.lifetime);
         let token = tokens.issue(db, claims.clone()).await?;
 
         db.trusted_tokens()
