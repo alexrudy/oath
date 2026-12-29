@@ -180,6 +180,7 @@ impl AppState {
             local_policy: local_policy.clone(),
             api_tokens: config.api_tokens.clone(),
             cookie_key: cookie_key.clone(),
+            secure_cookies: origin_is_https(&config.server.origin)?,
         });
         let publishers = PublisherRegistry::new(db.clone());
         let publishing = PublishingState::new(
@@ -439,6 +440,17 @@ fn html_escape(input: &str) -> String {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// Whether the public `origin` is an `https` URL. The scheme is compared as a URI scheme,
+/// which is case-insensitive.
+fn origin_is_https(origin: &str) -> Result<bool> {
+    let uri: http::Uri = origin
+        .parse()
+        .map_err(|error| Error::config(format!("`server.origin`: {error}")))?;
+    Ok(uri
+        .scheme_str()
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https")))
 }
 
 #[derive(Debug)]

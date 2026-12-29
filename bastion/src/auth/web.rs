@@ -190,7 +190,11 @@ pub async fn post_login(
         Ok(()) => {
             // Create the session cookie (see `cookie` for how long it lasts)
             let jar = jar
-                .add(cookie(account.id, state.db.clock().now()))
+                .add(cookie(
+                    account.id,
+                    state.db.clock().now(),
+                    state.access.secure_cookies,
+                ))
                 .remove(RETURN_TO_COOKIE);
 
             tracing::info!(
@@ -443,7 +447,11 @@ pub async fn register_post(
         "Registration completed successfully"
     );
 
-    jar = jar.add(cookie(account.id, state.db.clock().now()));
+    jar = jar.add(cookie(
+        account.id,
+        state.db.clock().now(),
+        state.access.secure_cookies,
+    ));
 
     let uri = relative_redirect(registration.return_to.as_deref(), "/account/@me");
     Ok((jar, Redirect::to(&uri)).into_response())

@@ -99,6 +99,7 @@ impl Fixture {
         let jar = PrivateCookieJar::new(key).add(cookie_signed_in_at(
             account,
             self.app.state.db.clock().now() - age,
+            false,
         ));
         let response = jar.into_response();
         let set = response.headers()[header::SET_COOKIE]
