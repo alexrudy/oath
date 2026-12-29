@@ -53,7 +53,6 @@ pub struct ServerConfig {
     #[serde(default)]
     pub trusted_header: Option<String>,
 
-    #[serde(default)]
     pub verify_route: String,
 }
 
@@ -524,5 +523,17 @@ mod tests {
     #[test]
     fn no_origin_by_default() {
         assert_eq!(server("").origin().unwrap(), None);
+    }
+
+    #[test]
+    fn verify_route_defaults_to_verify() {
+        let cfg = server(r#"bind_addr = "127.0.0.1:3030""#);
+        assert_eq!(cfg.verify_route, "/verify");
+    }
+
+    #[test]
+    fn explicit_verify_route_is_kept() {
+        let cfg = server(r#"verify_route = "/proxy/verify""#);
+        assert_eq!(cfg.verify_route, "/proxy/verify");
     }
 }
