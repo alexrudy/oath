@@ -344,12 +344,13 @@ impl OAuthClient {
     ///
     /// A client with `redirect_uris` is matched against them exactly, except that a loopback
     /// URI ignores the port (RFC 8252 §7.3). A URI with no host passes only if it is one of
-    /// them. A client without them is matched by the host alone, as an administrator's are.
+    /// them. A client without them is matched by the host alone, as an administrator's are, so
+    /// a URI with no host is refused: there is no host to match.
     pub fn allows_redirect(&self, redirect_uri: &http::Uri) -> bool {
         if self.redirect_uris.is_empty() {
             return redirect_uri
                 .host()
-                .is_none_or(|host| self.allows_host(host));
+                .is_some_and(|host| self.allows_host(host));
         }
         self.redirect_uris
             .iter()

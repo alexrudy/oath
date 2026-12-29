@@ -30,8 +30,8 @@ pub struct RegisterClientRequest {
     /// The id the client will have.
     pub client_id: String,
 
-    /// The hosts its redirect URIs may have: one of these, and at least one. The first is
-    /// where a redirect with no host goes. A request may still name a single `domain`.
+    /// The hosts its redirect URIs may have: one of these, and at least one. A request may
+    /// still name a single `domain`.
     #[serde(alias = "domain", deserialize_with = "one_or_many")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
     pub domains: Vec<String>,
@@ -103,8 +103,8 @@ pub struct PutClientRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
 
-    /// The hosts its redirect URIs may have: one of these, and at least one. The first is
-    /// where a redirect with no host goes. A request may still name a single `domain`.
+    /// The hosts its redirect URIs may have: one of these, and at least one. A request may
+    /// still name a single `domain`.
     #[serde(alias = "domain", deserialize_with = "one_or_many")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Vec<String>))]
     pub domains: Vec<String>,
