@@ -107,21 +107,6 @@ impl OAuth2Manager {
         // Generate random authorization code
         let code = generate_authorization_code();
 
-        let redirect_uri = if redirect_uri.host().is_none() {
-            let mut parts = redirect_uri.into_parts();
-            // A redirect without a host goes to the client's first domain.
-            parts.authority = Some(
-                client
-                    .domains
-                    .first()
-                    .and_then(|domain| domain.parse().ok())
-                    .ok_or_else(|| Error::internal("client has no valid redirect domain"))?,
-            );
-            Uri::from_parts(parts).unwrap()
-        } else {
-            redirect_uri
-        };
-
         // Create authorization grant, recording OIDC/PKCE parameters
         let mut grant = AuthorizationGrant::new(
             code.clone(),
@@ -315,8 +300,8 @@ impl OAuth2Manager {
     }
 }
 
-/// Check a client's redirect domains and drop repeats, keeping the order: the first is
-/// where a redirect with no host goes. At least one is needed.
+/// Check a client's redirect domains and drop repeats, keeping the order. At least one is
+/// needed.
 /// A device's request, started and stored. Hand `device_code` to the device and show the
 /// person `user_code`.
 #[derive(Debug, Clone)]
@@ -1221,8 +1206,6 @@ mod tests {
         for uri in [
             "https://app.example.com/callback",
             "https://app.example.com/callback?tenant=a",
-            // No host: the registered one is filled in when the code is issued.
-            "/callback",
         ] {
             manager
                 .validate_redirect(&db, &client.client_id, uri)
@@ -1271,6 +1254,7 @@ mod tests {
                 "https://evil.test/callback",
                 "https://app.example.com.evil.test/callback",
                 "https://evil.test@app.example.com.evil.test/",
+                "/callback",
                 "not a uri",
             ] {
                 let error = manager

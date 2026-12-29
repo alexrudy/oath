@@ -13,7 +13,7 @@ pub enum ClientsCommand {
     Register {
         id: String,
         name: String,
-        /// The domains redirects may go to; the first is the default
+        /// The domains redirects may go to
         #[arg(required = true)]
         domains: Vec<String>,
         /// Register a confidential client and generate a client secret

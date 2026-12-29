@@ -45,9 +45,9 @@ contract.
 
 ### Redirects match exactly, for dynamic clients
 
-Today `check_redirect` compares only the host of a redirect URI with the client's `domains`, and
-lets a URI with no host through. That is fine for clients an administrator provisioned. It is not
-fine for a client that named itself: any path on an allowed host would be a valid redirect.
+Today `check_redirect` compares only the host of a redirect URI with the client's `domains`. That is
+fine for clients an administrator provisioned. It is not fine for a client that named itself: any
+path on an allowed host would be a valid redirect.
 
 A dynamic client stores its full `redirect_uris` and is matched exactly. Existing clients keep
 the domain rule. Two details need a decision when this is built:

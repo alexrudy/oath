@@ -309,6 +309,41 @@ async fn denying_consent_tells_the_client() {
     );
 }
 
+/// A redirect with no host names no host the client registered, so the consent POST refuses
+/// it rather than guess one.
+#[tokio::test]
+async fn consent_refuses_a_redirect_with_no_host() {
+    let (app, _) = app().await;
+    let csrf = app.csrf();
+
+    let posted = app
+        .server
+        .post("/authorize")
+        .form(&consent_form("web-app", "/callback", "allow", &csrf))
+        .await;
+    assert_refused(&posted);
+
+    let account = app
+        .state
+        .db
+        .accounts()
+        .get_by_email("ivy@example.com")
+        .await
+        .unwrap()
+        .expect("the account");
+    let granted = app
+        .state
+        .db
+        .authorizations()
+        .list(account.id)
+        .await
+        .unwrap();
+    assert!(
+        granted.iter().all(|a| a.client_id != "web-app"),
+        "consent was recorded for a redirect with no host"
+    );
+}
+
 async fn authorization_code_with_scope(
     app: &TestApp,
     client_id: &str,
