@@ -3302,8 +3302,10 @@ name = "ogateway"
 version = "0.11.0"
 dependencies = [
  "axum",
+ "bastion-api",
  "clap",
  "config",
+ "cookie",
  "eyre",
  "http",
  "hyperdriver",
@@ -3312,6 +3314,7 @@ dependencies = [
  "oath-tls",
  "otool",
  "serde",
+ "serde_json",
  "systemd-connector",
  "tokio",
  "tower",

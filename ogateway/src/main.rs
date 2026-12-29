@@ -9,12 +9,10 @@ use std::{
     sync::Arc,
 };
 
-use axum::{response::IntoResponse, routing::get};
 use clap::Parser;
 use eyre::Context as _;
-use http::StatusCode;
 use oath_redirect::config::OriginExtractor;
-use otool::{auth::OptionalCurrentUser, build_router, router_with_chooser, state::AppState};
+use otool::{build_router, router_with_chooser, state::AppState};
 use systemd_connector::sockets;
 
 use self::config::Config;
@@ -23,6 +21,7 @@ use self::config::Config;
 const DRAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod config;
+mod verify;
 
 /// The package version and the git commit it was built from.
 ///
@@ -64,6 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
+    let roles = verify::Roles::new(&config.providers);
     let state = AppState::new(config.oath, config.providers, config.sessions).await?;
 
     tracing::info!("Proxy verification at {}", config.server.verify_route);
@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         router_with_chooser(oauth_router)
     };
     let router = router
-        .route(&config.server.verify_route, get(handle_verify))
+        .merge(verify::routes(&config.server.verify_route, roles))
         .with_state(state);
     let router = web_server::StandardLayers::new().apply(router);
     let shutdown = web_server::shutdown_on_signal().context("listening for shutdown")?;
@@ -105,13 +105,4 @@ fn systemd_listener() -> eyre::Result<tokio::net::UnixListener> {
         tokio::net::UnixListener::from_std(listener_std).context("Converting to Tokio listener")?;
     tracing::info!("listening on systemd socket",);
     Ok(listener)
-}
-
-async fn handle_verify(OptionalCurrentUser(user): OptionalCurrentUser) -> impl IntoResponse {
-    if let Some(user) = user {
-        tracing::debug!(provider = %user.provider, "verify");
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        StatusCode::FORBIDDEN.into_response()
-    }
 }

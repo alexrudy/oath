@@ -14,14 +14,16 @@ Built on [`otool`](../otool) and [`oath::server`](../oath).
 ```
 Browser ──► proxy ──(GET /proxy/verify, original cookies)──► ogateway
                │   204 → serve the request
-               │   403 → redirect to /auth/login?return_to=…
+               │   401 → redirect to /auth/login?return_to=…
+               │   403 → refuse the request
                └── /auth/* ───────────────────────────────► ogateway
 ```
 
 - **`GET <verify_route>`** returns `204 No Content` if the request
-  carries a valid session cookie, `403 Forbidden` otherwise. That's the
-  contract nginx's `auth_request` expects (it only understands 2xx, 401,
-  and 403).
+  carries a valid session cookie, `401 Unauthorized` otherwise.
+- **`GET <verify_route>/<role>`** also requires the account to have that
+  role (see [Roles](#roles)). It returns `403 Forbidden` if the account
+  doesn't, and `503 Service Unavailable` if that can't be checked.
 - **`/auth/*`** is the login flow: `/auth/login` (default provider or a
   provider chooser), `/auth/<id>/login`, the callbacks, and
   `POST /auth/logout`. The proxy must route these to ogateway on every
@@ -100,6 +102,28 @@ A provider whose setup fails at startup (e.g. OIDC discovery times out)
 is logged and left out; the others keep working. See
 [otool's README](../otool/README.md#provider-setup-failures).
 
+## Roles
+
+By default everyone who can sign in may use a protected host. To let in only
+some of them, put a role in the verification path, such as
+`/proxy/verify/reader`. Each host can ask for a different one.
+
+This needs [Bastion](../bastion) as the provider, set up with an `issuer` and a
+`client_secret`. The roles are the ones an account has in the client ogateway
+signs in with (`client_id`). List them in the client's grants schema, then give
+them to accounts on Bastion's account pages.
+
+ogateway asks Bastion on every request and remembers nothing, so removing a role
+or disabling an account takes effect at once. It also means that nobody gets in
+while Bastion is down. Without a role in the path, Bastion isn't asked, and a
+disabled account keeps its access until its session ends.
+
+All hosts behind one ogateway share its client, and so its list of roles. To
+keep them apart, run an ogateway for each client.
+
+Send only `401` to the login page. Someone who gets a `403` is already signed
+in, so they would be sent round in a loop.
+
 ## Proxy setup
 
 ### Caddy
@@ -115,9 +139,9 @@ app.example.com {
 
     handle {
         forward_auth unix//run/gateway/gateway.sock {
-            uri /proxy/verify
-            @error status 403
-            handle_response @error {
+            uri /proxy/verify/reader   # or /proxy/verify for anyone signed in
+            @signed-out status 401
+            handle_response @signed-out {
                 redir * {scheme}://{host}/auth/login?return_to={%uri}
             }
         }
@@ -153,7 +177,7 @@ location = /_ogateway_verify {
 
 location / {
     auth_request /_ogateway_verify;
-    error_page 403 = @login;
+    error_page 401 = @login;
     proxy_pass http://127.0.0.1:8000;
 }
 
@@ -169,6 +193,7 @@ example doesn't pass `return_to`; users land on the login landing page
 ## Limitations
 
 - Sessions are in memory: restarting ogateway signs everyone out.
-- The verify endpoint only answers "signed in or not". It doesn't pass
-  the user's identity to the upstream (e.g. as a header), and doesn't
-  restrict which users or providers may access a host.
+- The verify endpoint doesn't pass the user's identity to the upstream
+  (e.g. as a header).
+- Only Bastion can be asked about roles. With other providers, everyone who
+  can sign in may access a host.

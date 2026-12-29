@@ -17,8 +17,8 @@ localhost:8080 {
 
             # {%uri} (Caddy 2.11+) is the query-escaped request URI, so the
             # user lands back on the page they asked for after signing in.
-            @error status 403
-            handle_response @error {
+            @signed-out status 401
+            handle_response @signed-out {
                 redir * http://localhost:8080/auth/login?return_to={%uri}
             }
         }
@@ -26,6 +26,7 @@ localhost:8080 {
 	}
 }
 
+# Require a role in Bastion: `import gateway <role>`.
 (gateway) {
 	route {
 		reverse_proxy /auth/* unix//run/gateway/gateway.sock {
@@ -42,13 +43,13 @@ localhost:8080 {
 		}
 
 		forward_auth unix//run/gateway/gateway.sock {
-			uri /proxy/verify
+			uri /proxy/verify/{args[0]}
 			transport http {
 				versions 1.1
 			}
 			# {%uri} (Caddy 2.11+) is the query-escaped request URI.
-			@error status 403
-			handle_response @error {
+			@signed-out status 401
+			handle_response @signed-out {
 				redir * {scheme}://{host}/auth/login?return_to={%uri}
 			}
 		}

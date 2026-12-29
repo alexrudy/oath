@@ -67,6 +67,8 @@ token_uri = "http://localhost:3000/api/oauth/token"
 [server]
 # Where to bind the HTTP listener. Default: "127.0.0.1:3000".
 bind_addr = "127.0.0.1:3030"
+# The proxy asks here whether a request is signed in, or at
+# "/proxy/verify/<role>" whether its account also has a role in Bastion.
 verify_route = "/proxy/verify"
 
 # Optional: one origin source for every provider, replacing each

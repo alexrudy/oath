@@ -25,6 +25,7 @@ tls-aws-lc = [
 
 [dependencies]
 axum.workspace = true
+bastion-api = { workspace = true, features = ["client"] }
 clap.workspace = true
 config.workspace = true
 eyre.workspace = true
@@ -43,6 +44,10 @@ web-server.workspace = true
 
 [build-dependencies]
 vergen-gitcl.workspace = true
+
+[dev-dependencies]
+cookie = { workspace = true, features = ["signed"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true
