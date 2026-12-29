@@ -1,11 +1,27 @@
 //! End-to-end tests for the password authentication and registration flows.
 
+use crate::auth::middleware::COOKIE_NAME;
 use crate::models::RegistrationToken;
 use axum::http::{StatusCode, header};
+use axum_extra::extract::cookie::Cookie;
+use axum_test::TestResponse;
 use http::Uri;
 use serde::Serialize;
 
 use super::support::TestApp;
+
+/// The session cookie in a response, as the server sent it. The raw `Set-Cookie` header is
+/// read, not the test client's cookie store, so that the `Secure` attribute is what the
+/// server wrote.
+fn session_set_cookie(response: &TestResponse) -> Cookie<'static> {
+    response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| Cookie::parse(value.to_str().ok()?.to_owned()).ok())
+        .find(|cookie| cookie.name() == COOKIE_NAME)
+        .expect("a session cookie")
+}
 
 #[tokio::test]
 async fn login_succeeds_and_grants_a_session() {
@@ -56,6 +72,44 @@ async fn login_with_unknown_account_is_rejected() {
 
     let resp = app.login("nobody@example.com", "whatever").await;
     assert_eq!(resp.status_code(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_session_cookie_is_secure_on_an_https_origin() {
+    let builder = crate::testing::TestApp::builder().origin("https://idp.example.com");
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("erin@example.com", "correct-horse", false)
+        .await;
+
+    let resp = app.login("erin@example.com", "correct-horse").await;
+    assert!(resp.status_code().is_redirection());
+    assert_eq!(session_set_cookie(&resp).secure(), Some(true));
+}
+
+#[tokio::test]
+async fn the_session_cookie_is_not_secure_on_a_plain_http_origin() {
+    let builder = crate::testing::TestApp::builder().origin("http://localhost");
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("frank@example.com", "correct-horse", false)
+        .await;
+
+    let resp = app.login("frank@example.com", "correct-horse").await;
+    assert!(resp.status_code().is_redirection());
+    assert!(!session_set_cookie(&resp).secure().unwrap_or(false));
+}
+
+#[tokio::test]
+async fn signing_out_removes_the_session_cookie_as_secure_on_an_https_origin() {
+    let builder = crate::testing::TestApp::builder().origin("https://idp.example.com");
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("gina@example.com", "correct-horse", false)
+        .await;
+    app.login("gina@example.com", "correct-horse").await;
+
+    let resp = app.server.get("/logout").await;
+    let removal = session_set_cookie(&resp);
+    assert!(removal.value().is_empty());
+    assert_eq!(removal.secure(), Some(true));
 }
 
 #[tokio::test]

@@ -105,6 +105,7 @@ pub struct TailscaleSignInResponse {
 #[tracing::instrument(skip_all)]
 pub async fn sign_in(
     State(state): State<TailscaleState>,
+    State(access): State<AccessState>,
     headers: HeaderMap,
     extensions: Extensions,
     jar: PrivateCookieJar<Key>,
@@ -142,7 +143,11 @@ pub async fn sign_in(
         return_to: relative_redirect(request.return_to.as_deref(), "/account/@me").into_owned(),
     };
     Ok((
-        jar.add(tailscale_cookie(account.id, state.db.clock().now())),
+        jar.add(tailscale_cookie(
+            account.id,
+            state.db.clock().now(),
+            access.secure_cookies,
+        )),
         Json(response),
     ))
 }

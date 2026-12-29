@@ -180,6 +180,9 @@ pub struct AuthenticatedUser {
     /// When the person signed in, which the cookie carries.
     #[serde(skip)]
     signed_in_at: Timestamp,
+    /// Whether the session cookie is `Secure`, so that signing out removes it the same way.
+    #[serde(skip)]
+    secure_cookies: bool,
     #[serde(skip)]
     jar: Option<PrivateCookieJar<Key>>,
 }
@@ -213,7 +216,7 @@ impl AuthenticatedUser {
     /// from.
     pub fn logout(self) -> Option<LogoutUser> {
         self.jar.map(|jar| LogoutUser {
-            jar: jar.remove(cookie(self.id, self.signed_in_at)),
+            jar: jar.remove(cookie(self.id, self.signed_in_at, self.secure_cookies)),
         })
     }
 }
@@ -382,6 +385,7 @@ pub async fn cookie_user(
         admin: account.admin && method.may_administer(),
         method,
         signed_in_at,
+        secure_cookies: state.secure_cookies,
         jar: Some(jar),
     }))
 }
@@ -712,25 +716,30 @@ pub(crate) fn session_binding(
 
 /// The session cookie for an account which has just signed in with its own credential.
 /// Sessions are keyed by account id, so one does not outlive its account, even if the
-/// email is later registered again.
-pub fn cookie(account_id: AccountId, now: Timestamp) -> Cookie<'static> {
-    cookie_signed_in_at(account_id, now)
+/// email is later registered again. `secure` is the server's `secure_cookies`.
+pub fn cookie(account_id: AccountId, now: Timestamp, secure: bool) -> Cookie<'static> {
+    cookie_signed_in_at(account_id, now, secure)
 }
 
 /// The session cookie for a person who has just signed in with Tailscale.
-pub fn tailscale_cookie(account_id: AccountId, now: Timestamp) -> Cookie<'static> {
-    session_cookie(account_id, SignInMethod::Tailscale, now)
+pub fn tailscale_cookie(account_id: AccountId, now: Timestamp, secure: bool) -> Cookie<'static> {
+    session_cookie(account_id, SignInMethod::Tailscale, now, secure)
 }
 
 /// [`cookie`], for a standard sign-in at a given time.
-pub fn cookie_signed_in_at(account_id: AccountId, signed_in_at: Timestamp) -> Cookie<'static> {
-    session_cookie(account_id, SignInMethod::Standard, signed_in_at)
+pub fn cookie_signed_in_at(
+    account_id: AccountId,
+    signed_in_at: Timestamp,
+    secure: bool,
+) -> Cookie<'static> {
+    session_cookie(account_id, SignInMethod::Standard, signed_in_at, secure)
 }
 
 fn session_cookie(
     account_id: AccountId,
     method: SignInMethod,
     signed_in_at: Timestamp,
+    secure: bool,
 ) -> Cookie<'static> {
     let mut value = format!("{account_id}.{}", signed_in_at.as_second());
     if let Some(suffix) = method.suffix() {
@@ -740,6 +749,7 @@ fn session_cookie(
     Cookie::build((COOKIE_NAME, value))
         .path("/")
         .http_only(true)
+        .secure(secure)
         .same_site(SameSite::Lax)
         .max_age(SESSION_LIFETIME)
         .build()
@@ -866,7 +876,7 @@ mod test {
 
     #[test]
     fn cookie_samesite_http_lax() {
-        let cookie = cookie(AccountId::generate(), Timestamp::now());
+        let cookie = cookie(AccountId::generate(), Timestamp::now(), false);
         assert_eq!(cookie.same_site(), Some(SameSite::Lax));
         assert!(cookie.http_only().unwrap());
         assert_eq!(cookie.path(), Some("/"));
@@ -877,7 +887,7 @@ mod test {
     fn the_session_cookie_holds_the_account_id_and_when_it_signed_in() {
         let id = AccountId::generate();
         let now = Timestamp::from_second(1_700_000_000).unwrap();
-        let jar = PrivateCookieJar::new(Key::generate()).add(cookie_signed_in_at(id, now));
+        let jar = PrivateCookieJar::new(Key::generate()).add(cookie_signed_in_at(id, now, false));
 
         let session = read_session(&jar, now).expect("a session");
         assert_eq!(session.account, id);
@@ -891,10 +901,10 @@ mod test {
         let read = |cookie| read_session(&PrivateCookieJar::new(Key::generate()).add(cookie), now);
 
         assert_eq!(
-            read(cookie_signed_in_at(id, now)).map(|s| s.method),
+            read(cookie_signed_in_at(id, now, false)).map(|s| s.method),
             Some(SignInMethod::Standard)
         );
-        let tailscale = session_cookie(id, SignInMethod::Tailscale, now);
+        let tailscale = session_cookie(id, SignInMethod::Tailscale, now, false);
         assert_eq!(
             read(tailscale).map(|s| s.method),
             Some(SignInMethod::Tailscale)
@@ -934,8 +944,11 @@ mod test {
     #[test]
     fn a_session_ends_48_hours_after_signing_in() {
         let signed_in = Timestamp::from_second(1_700_000_000).unwrap();
-        let jar = PrivateCookieJar::new(Key::generate())
-            .add(cookie_signed_in_at(AccountId::generate(), signed_in));
+        let jar = PrivateCookieJar::new(Key::generate()).add(cookie_signed_in_at(
+            AccountId::generate(),
+            signed_in,
+            false,
+        ));
         let after = |seconds| signed_in + SignedDuration::from_secs(seconds);
 
         assert!(read_session(&jar, after(48 * 3600 - 1)).is_some());
@@ -967,6 +980,7 @@ mod test {
             admin,
             method: SignInMethod::Standard,
             signed_in_at: Timestamp::now(),
+            secure_cookies: false,
             jar: Some(PrivateCookieJar::new(Key::generate())),
         }
     }

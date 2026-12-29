@@ -45,11 +45,11 @@ impl Fixture {
     }
 
     fn standard(&self) -> Cookie<'static> {
-        self.encrypted(cookie(self.admin.id, Timestamp::now()))
+        self.encrypted(cookie(self.admin.id, Timestamp::now(), false))
     }
 
     fn tailscale(&self) -> Cookie<'static> {
-        self.encrypted(tailscale_cookie(self.admin.id, Timestamp::now()))
+        self.encrypted(tailscale_cookie(self.admin.id, Timestamp::now(), false))
     }
 
     async fn get(&self, cookie: Cookie<'static>, path: &str) -> TestResponse {

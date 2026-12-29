@@ -30,6 +30,9 @@ pub struct AccessStateInner {
     pub api_tokens: ApiTokensConfig,
     /// Reads session cookies.
     pub cookie_key: Key,
+    /// Whether session cookies carry `Secure`, which is so when the public origin is `https`.
+    /// Off for a plain `http` origin, since some browsers refuse `Secure` cookies there.
+    pub secure_cookies: bool,
 }
 
 impl AccessState {
