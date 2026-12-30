@@ -27,6 +27,9 @@ pub struct AuthorizationGrantRow {
 
     pub code_challenge_method: Option<String>,
 
+    /// When the person signed in, if that is to be told to the client.
+    pub auth_time: Option<i64>,
+
     pub created_at: i64,
 
     #[index]

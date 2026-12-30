@@ -15,6 +15,7 @@ use crate::models::device::{self, DeviceGrant};
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
 use crate::scope::BastionScopeSet as _;
 use http::Uri;
+use jiff::Timestamp;
 use oath_types::ScopeSet;
 use oath_types::token::OAuthErrorCode;
 use rand::RngExt as _;
@@ -31,6 +32,8 @@ pub struct GrantParameters {
     pub nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    /// When the person signed in, for the ID token's `auth_time`.
+    pub auth_time: Option<Timestamp>,
 }
 
 /// Manages OAuth2 authorization flows
@@ -121,6 +124,7 @@ impl OAuth2Manager {
         grant.nonce = params.nonce;
         grant.code_challenge = params.code_challenge;
         grant.code_challenge_method = params.code_challenge_method;
+        grant.auth_time = params.auth_time;
 
         db.grants().create(&grant).await?;
 
@@ -1153,6 +1157,7 @@ mod tests {
                     nonce: Some("n-123".to_string()),
                     code_challenge: Some("chal".to_string()),
                     code_challenge_method: Some("S256".to_string()),
+                    auth_time: None,
                 },
             )
             .await

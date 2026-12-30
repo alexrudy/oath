@@ -145,6 +145,11 @@ pub struct AuthorizationGrant {
     /// PKCE code challenge method ("S256" or "plain")
     #[serde(default)]
     pub code_challenge_method: Option<String>,
+
+    /// When the person signed in, for the ID token. `None` if they did so in a way that does
+    /// not count.
+    #[serde(default)]
+    pub auth_time: Option<Timestamp>,
 }
 
 impl AuthorizationGrant {
@@ -169,6 +174,7 @@ impl AuthorizationGrant {
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
+            auth_time: None,
         }
     }
 

@@ -29,6 +29,7 @@ impl<'a> Grants<'a> {
             .nonce(grant.nonce.clone())
             .code_challenge(grant.code_challenge.clone())
             .code_challenge_method(grant.code_challenge_method.clone())
+            .auth_time(grant.auth_time.map(time::to_db))
             .created_at(time::to_db(grant.created_at))
             .expires_at(time::to_db(grant.expires_at))
             .exec(&mut db)
@@ -95,6 +96,7 @@ fn grant_from_row(row: &AuthorizationGrantRow) -> Result<AuthorizationGrant> {
         nonce: row.nonce.clone(),
         code_challenge: row.code_challenge.clone(),
         code_challenge_method: row.code_challenge_method.clone(),
+        auth_time: row.auth_time.map(time::from_db).transpose()?,
     })
 }
 
@@ -133,6 +135,7 @@ mod tests {
         original.nonce = Some("nonce".into());
         original.code_challenge = Some("challenge".into());
         original.code_challenge_method = Some("S256".into());
+        original.auth_time = Some(Timestamp::from_second(1_700_000_000).unwrap());
         grants.create(&original).await.unwrap();
 
         let taken = grants
@@ -147,6 +150,7 @@ mod tests {
         assert_eq!(taken.nonce.as_deref(), Some("nonce"));
         assert_eq!(taken.code_challenge.as_deref(), Some("challenge"));
         assert_eq!(taken.code_challenge_method.as_deref(), Some("S256"));
+        assert_eq!(taken.auth_time, original.auth_time);
         assert!(taken.is_valid(Timestamp::now()));
 
         assert!(

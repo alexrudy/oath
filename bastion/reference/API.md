@@ -93,13 +93,28 @@ The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page, unless the user has already approved the client for every scope requested, at every `resource` requested |
+| `GET /authorize` | Exists | Session | The authorization endpoint named in discovery. Shows the consent page, unless the user has already approved the client for every scope requested, at every `resource` requested, and `prompt` does not ask for it |
 | `POST /authorize` | Exists | Session, CSRF | Consent form: `action=allow` or deny, plus the request's own parameters |
 
 
 Request parameters: `response_type=code`, `client_id`, `redirect_uri` (must match the client's
 registered domain), `scope`, `resource` (see [Resource indicators](#resource-indicators)), `state`,
-`nonce`, `code_challenge`, `code_challenge_method`.
+`nonce`, `code_challenge`, `code_challenge_method`, `prompt`, `max_age`.
+
+`prompt` and `max_age` are those of OpenID Connect:
+
+| Parameter | Effect |
+|---|---|
+| `prompt=none` | Never shows a page. Redirects with `login_required` or `consent_required` if one is needed. Cannot be combined with another value |
+| `prompt=login`, `prompt=select_account` | The user signs in again, even if signed in |
+| `prompt=consent` | Shows the consent page, even if the client is approved |
+| `max_age` | The user signs in again if they last did so more than this many seconds ago |
+
+Only a passkey or password sign-in counts for these: a user signed in with Tailscale has to sign in
+again. Any other `prompt` redirects with `invalid_request`. The ID token from a code exchange has
+`auth_time`, when the user signed in, except for a Tailscale session. The user's browser
+carries the request and can change it, so a client which relies on a recent sign-in must check
+`auth_time`. ID tokens from a refresh or a device code do not have it.
 
 Success redirects to `redirect_uri?code=...&state=...`. Errors that are safe to redirect carry
 `error` and `error_description`. An invalid `client_id` or `redirect_uri` is shown to the user and

@@ -212,6 +212,16 @@ impl AuthenticatedUser {
         now.duration_since(self.signed_in_at) <= RECENT_SIGN_IN
     }
 
+    /// When the person proved who they are, for an app that wants to know (`auth_time`). `None`
+    /// for a [Tailscale](SignInMethod::Tailscale) session, which proves whose device it is and
+    /// not who is using it.
+    pub fn authenticated_at(&self) -> Option<Timestamp> {
+        match self.method {
+            SignInMethod::Standard => Some(self.signed_in_at),
+            SignInMethod::Tailscale => None,
+        }
+    }
+
     /// Sign out, by removing the session cookie. `None` if there is no cookie jar to remove it
     /// from.
     pub fn logout(self) -> Option<LogoutUser> {
