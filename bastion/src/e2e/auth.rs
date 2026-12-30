@@ -74,7 +74,7 @@ async fn login_with_unknown_account_is_rejected() {
     let app = TestApp::spawn().await;
 
     let resp = app.login("nobody@example.com", "whatever").await;
-    assert_eq!(resp.status_code(), StatusCode::NOT_FOUND);
+    assert_eq!(resp.status_code(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -219,6 +219,7 @@ async fn password_forgot_reset_via_link() {
         })
         .await;
     assert!(resp.status_code().is_success());
+    app.state.background.wait().await;
 
     let mut messages = app
         .state
@@ -379,6 +380,7 @@ async fn the_lost_passkey_button_asks_for_a_passkey_reset() {
         .await;
     assert_eq!(response.status_code(), StatusCode::OK);
     assert!(response.text().contains("Check your email"));
+    app.state.background.wait().await;
     assert_eq!(
         app.state
             .db
@@ -470,28 +472,11 @@ async fn disabling_an_account_ends_its_existing_sessions() {
         me.status_code()
     );
 
-    // And a fresh password login (with no stale cookie) is refused too. A 401
-    // on a page navigation is rendered as a redirect back to the login page.
+    // And a fresh password login (with no stale cookie) is refused too.
     app.server.clear_cookies();
     let retry = app.login("frank@example.com", "correct-horse").await;
-    assert!(retry.status_code().is_redirection());
-    assert!(
-        retry
-            .header(header::LOCATION)
-            .to_str()
-            .unwrap()
-            .starts_with("/login"),
-        "a disabled account must be sent back to the login page"
-    );
-
-    // No session was established.
-    let me = app.server.get("/account/@me").await;
-    assert!(
-        me.header(header::LOCATION)
-            .to_str()
-            .unwrap()
-            .starts_with("/login")
-    );
+    assert_eq!(retry.status_code(), StatusCode::FORBIDDEN);
+    assert!(retry.maybe_header(header::SET_COOKIE).is_none());
 }
 
 /// Submit the password registration form for `token`.
@@ -749,6 +734,7 @@ async fn an_account_is_sent_only_a_few_reset_mails() {
         // Always the same answer, whether or not a mail was sent.
         assert_eq!(response.status_code(), StatusCode::OK);
         assert!(response.text().contains("Check your email"));
+        app.state.background.wait().await;
     };
     let sent = async |email: &str| app.state.db.outbox().list(Some(email)).await.unwrap().len();
 
@@ -1022,4 +1008,111 @@ async fn a_set_password_link_from_before_does_not_change_a_password() {
     app.server.clear_cookies();
     let attacker = app.login(email, "an-attackers-password").await;
     assert_eq!(attacker.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+/// The page of `response` without its CSRF token, which is new each time.
+fn page_without_csrf(response: &TestResponse) -> String {
+    let text = response.text();
+    let (before, rest) = text
+        .split_once(r#"name="csrf" value=""#)
+        .unwrap_or((&text, ""));
+    let after = rest.split_once('"').map_or("", |(_, after)| after);
+    format!("{before}{after}")
+}
+
+/// Four addresses: with a password, with an account but no password, with a disabled account,
+/// and with no account.
+async fn app_with_every_kind_of_address() -> (TestApp, [&'static str; 4]) {
+    let app = TestApp::spawn().await;
+    app.seed_account("uma@example.com", "correct-horse", false)
+        .await;
+    let manager = &app.state.account_manager;
+    let no_password = Account::new("vic@example.com".into());
+    manager
+        .save_account(&app.state.db, &no_password)
+        .await
+        .expect("save account");
+    let disabled = app
+        .seed_account("wes@example.com", "correct-horse", false)
+        .await;
+    app.state
+        .db
+        .accounts()
+        .update(disabled.id, |account| {
+            account.status = crate::models::AccountStatus::Disabled;
+            Ok::<_, crate::error::Error>(())
+        })
+        .await
+        .expect("disable account");
+    let emails = [
+        "uma@example.com",
+        "vic@example.com",
+        "wes@example.com",
+        "nobody@example.com",
+    ];
+    (app, emails)
+}
+
+#[tokio::test]
+async fn the_login_page_does_not_say_who_has_an_account() {
+    let (app, emails) = app_with_every_kind_of_address().await;
+
+    let mut answers = Vec::new();
+    for email in emails {
+        let mut answer = Vec::new();
+        // The last is past the limit, so this covers the lock too.
+        for _ in 0..11 {
+            let response = app.login(email, "wrong-password").await;
+            answer.push((response.status_code(), page_without_csrf(&response)));
+        }
+        assert_eq!(answer[0].0, StatusCode::UNAUTHORIZED, "{email}");
+        assert!(answer[0].1.contains("Incorrect email or password"));
+        assert_eq!(answer[10].0, StatusCode::TOO_MANY_REQUESTS, "{email}");
+        answers.push(answer);
+    }
+    assert!(answers.iter().all(|answer| answer == &answers[0]));
+}
+
+#[tokio::test]
+async fn only_the_right_password_says_that_an_account_is_disabled() {
+    let (app, _) = app_with_every_kind_of_address().await;
+
+    let right = app.login("wes@example.com", "correct-horse").await;
+    assert_eq!(right.status_code(), StatusCode::FORBIDDEN);
+    assert!(right.text().contains("This account is disabled"));
+    assert!(right.maybe_header(header::SET_COOKIE).is_none());
+    assert!(
+        app.server
+            .get("/account/@me")
+            .await
+            .status_code()
+            .is_redirection()
+    );
+}
+
+#[tokio::test]
+async fn the_forgot_page_does_not_say_who_has_an_account() {
+    let (app, emails) = app_with_every_kind_of_address().await;
+
+    let mut answers = Vec::new();
+    for email in emails {
+        let response = app
+            .server
+            .post("/forgot")
+            .form(&[
+                ("email", email),
+                ("via", "forgot-password"),
+                ("csrf", &app.csrf()),
+            ])
+            .await;
+        answers.push((response.status_code(), response.text()));
+    }
+    assert_eq!(answers[0].0, StatusCode::OK);
+    assert!(answers.iter().all(|answer| answer == &answers[0]));
+
+    app.state.background.wait().await;
+    let sent = app.state.db.outbox().list(None).await.unwrap();
+    let mut recipients: Vec<_> = sent.iter().map(|mail| mail.recipient.as_str()).collect();
+    recipients.sort_unstable();
+    assert_eq!(recipients, ["uma@example.com", "vic@example.com"]);
 }

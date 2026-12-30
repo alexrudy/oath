@@ -9,7 +9,9 @@ use axum_extra::extract::cookie::Key;
 use oath_redirect::encode_return_to;
 use std::ops::Deref;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::task::JoinHandle;
+use tokio_util::task::TaskTracker;
 
 use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
@@ -45,6 +47,7 @@ use crate::oauth::{
     OAuth2Manager, TokenManager, create_oauth_api_router, create_oauth_metadata_router,
     create_oauth_web_router,
 };
+use crate::passwords::{GenerateSecret as _, HashSecret as _, Password, PasswordHash};
 use crate::templates::Render;
 
 /// Application state shared across handlers
@@ -67,6 +70,11 @@ pub struct AppStateInner {
     pub registration_manager: RegistrationManager,
     /// Wrong passwords entered on the login page.
     pub password_guesses: GuessLimiter<Guesser>,
+    /// The hash of a password nobody has. The login page checks against it when there is no
+    /// password to check, so that the answer takes as long as for a wrong one.
+    pub decoy_password: PasswordHash,
+    /// Work which goes on after its request is answered. The server waits for it when it stops.
+    pub background: TaskTracker,
     /// Reset mails sent to each account from the forgot page.
     pub recovery_mails: GuessLimiter<AccountId>,
     pub mail_manager: MailManager,
@@ -175,6 +183,10 @@ impl AppState {
             config.registration.password_guess_limit,
             config.registration.password_guess_window,
         );
+        let decoy_password = Password::generate().hash().await?;
+        let background = TaskTracker::new();
+        // Closed only means that `wait` returns once there is no work. More can still start.
+        background.close();
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
         let registration_policy =
@@ -224,6 +236,8 @@ impl AppState {
                 trusted_publisher_manager,
                 registration_manager,
                 password_guesses,
+                decoy_password,
+                background,
                 recovery_mails,
                 mail_manager,
                 csrf_manager,
@@ -527,6 +541,9 @@ fn warn_if_rotation_outlasted_by_a_token(config: &Config) {
     );
 }
 
+/// How long a stopping server waits for work which outlives its request.
+const BACKGROUND_GRACE: Duration = Duration::from_secs(10);
+
 /// Start the web server
 pub async fn start_server(config: Config, db: Database) -> Result<()> {
     tracing::info!(origin = %config.server.origin, "Starting server");
@@ -553,6 +570,13 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
     let shutdown = web_server::shutdown_on_signal()
         .map_err(|error| Error::internal(format!("Cannot listen for shutdown signals: {error}")))?;
     let served = listen::serve(listeners, app, shutdown).await;
+
+    if tokio::time::timeout(BACKGROUND_GRACE, state.background.wait())
+        .await
+        .is_err()
+    {
+        tracing::warn!("Stopped before all background work was done");
+    }
 
     if let Some(bootstrap) = bootstrap {
         bootstrap.shutdown().await;

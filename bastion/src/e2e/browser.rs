@@ -310,6 +310,7 @@ impl Fixture {
         self.tab
             .wait_until("document.body.innerText.includes('Check your email')")
             .await;
+        self.app.state.background.wait().await;
         self.mails().await - before
     }
 

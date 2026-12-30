@@ -20,6 +20,7 @@ use jiff::Timestamp;
 use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use crate::auth::api_tokens;
 use crate::auth::known_browser::{self, Guesser};
@@ -68,6 +69,12 @@ const RETURN_TO_COOKIE: &str = "bastion-return-to";
 
 /// What the login page says to someone who has entered too many wrong passwords.
 const TOO_MANY_PASSWORDS: &str = "Too many wrong passwords. Wait a few minutes, then try again, or sign in with a passkey if you have one.";
+
+/// What the login page says whenever a password does not sign in, whatever the reason.
+const WRONG_CREDENTIALS: &str = "Incorrect email or password";
+
+/// What the login page says to someone who knows the password of a disabled account.
+const ACCOUNT_DISABLED: &str = "This account is disabled. Ask an administrator to enable it.";
 
 /// Read a stored return-to value from the cookie, if it is still valid.
 fn stored_return_to(jar: &PrivateCookieJar<Key>) -> Option<String> {
@@ -193,38 +200,10 @@ pub async fn post_login(
 
     tracing::debug!("Starting password authentication");
 
-    // Load account
-    let account: Account = state
-        .db
-        .accounts()
-        .get_by_email(&login.email)
-        .await?
-        .ok_or_else(|| {
-            AuthError::builder(AuthErrorKind::AccountNotFound)
-                .email(&login.email)
-                .ceremony_type(CeremonyType::Authentication)
-                .context("account not found for authentication")
-                .build()
-        })?;
-
-    // Check if account is active
-    if !account.is_active() {
-        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
-            .account_id(account.id)
-            .ceremony_type(CeremonyType::Authentication)
-            .context("account is disabled")
-            .build()
-            .into());
-    }
-
-    let Some(password) = &account.password else {
-        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
-            .account_id(account.id)
-            .ceremony_type(CeremonyType::Authentication)
-            .context("account does not allow passwords")
-            .build()
-            .into());
-    };
+    // From here on, an email with no account, a disabled account, and one with no password are
+    // answered like a wrong password, after the same work. Otherwise anyone could find out who
+    // has an account.
+    let account = state.db.accounts().get_by_email(&login.email).await?;
 
     let login_error = |status: StatusCode, error: &'static str| -> Result<Response> {
         let html = state.templates.view(&LoginView {
@@ -242,18 +221,32 @@ pub async fn post_login(
     // Refused before the password is checked, so that a guesser does not learn that one is
     // right.
     let now = state.db.clock().now();
-    let guesser = Guesser::identify(&jar, &account, now);
+    let guesser = Guesser::identify(&jar, &login.email, account.as_ref(), now);
+    let account_id = account
+        .as_ref()
+        .map(|account| tracing::field::display(account.id));
     let Some(guess) = state.password_guesses.guess(guesser) else {
         tracing::warn!(
-            account_id = %account.id,
+            account_id,
             known_browser = matches!(guesser, Guesser::Known(_)),
             "Too many wrong passwords"
         );
         return login_error(StatusCode::TOO_MANY_REQUESTS, TOO_MANY_PASSWORDS);
     };
 
-    match password.verify(&login.password).await {
-        Ok(()) => {
+    let credential = account
+        .as_ref()
+        .and_then(|account| Some((account, account.password.as_ref()?)));
+    let hash = credential.map_or(&state.decoy_password, |(_, password)| password);
+    let checked = hash.verify(&login.password).await;
+
+    match (checked, credential) {
+        (Ok(()), Some((account, _))) if !account.is_active() => {
+            guess.forgive();
+            tracing::info!(account_id = %account.id, "Refused the right password of a disabled account");
+            login_error(StatusCode::FORBIDDEN, ACCOUNT_DISABLED)
+        }
+        (Ok(()), Some((account, password))) => {
             guess.forgive();
 
             // Create the session cookie (see `cookie` for how long it lasts)
@@ -271,15 +264,21 @@ pub async fn post_login(
             let uri = relative_redirect(return_to.as_deref(), "/account/@me");
             Ok((jar, Redirect::to(&uri)).into_response())
         }
-        Err(PasswordError::Internal(msg)) => {
+        (Err(PasswordError::Internal(msg)), _) => {
             guess.forgive();
             Err(Error::internal(msg))
         }
-        Err(PasswordError::Invalid) => {
+        // Not even the decoy's own password signs in, since it belongs to no account.
+        (Err(PasswordError::Invalid), _) | (Ok(()), None) => {
+            tracing::info!(
+                account_id,
+                has_password = credential.is_some(),
+                "Password sign-in refused"
+            );
             // Recoverable: re-render the login form with an inline error. This is
             // a successful response, not an `Err`, so it keeps the page's context
             // (including a fresh CSRF token).
-            login_error(StatusCode::UNAUTHORIZED, "Incorrect Password")
+            login_error(StatusCode::UNAUTHORIZED, WRONG_CREDENTIALS)
         }
     }
 }
@@ -1105,60 +1104,53 @@ pub async fn forgot_post(
             .into());
     }
 
-    tracing::debug!("Starting forgot auth flow");
+    // The rest happens after the answer, which is the same for every address. Looking up the
+    // account and sending mail first would take longer for an address with an account.
+    let mode = if login.via == "forgot-password" {
+        "password"
+    } else {
+        "passkey"
+    };
+    let background = state.clone();
+    state.background.spawn(
+        async move {
+            if let Err(error) = send_reset(&background, &login.email, mode).await {
+                tracing::error!(%error, "Could not send a reset mail");
+            }
+        }
+        .in_current_span(),
+    );
 
-    // Load account
-    let account: Account = state
-        .db
-        .accounts()
-        .get_by_email(&login.email)
-        .await?
-        .ok_or_else(|| {
-            AuthError::builder(AuthErrorKind::AccountNotFound)
-                .email(&login.email)
-                .ceremony_type(CeremonyType::Authentication)
-                .context("account not found for authentication")
-                .build()
-        })?;
+    let html = state.templates.view(&ForgotView { mode })?;
+    Ok(html.into_response())
+}
 
-    // Check if account is active
+/// Mail a reset link for the `mode` of the account with this email, if there is one which may
+/// have it.
+async fn send_reset(state: &AppState, email: &str, mode: &str) -> Result<()> {
+    let Some(account) = state.db.accounts().get_by_email(email).await? else {
+        tracing::info!("No account has the email a reset was requested for");
+        return Ok(());
+    };
     if !account.is_active() {
-        return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
-            .account_id(account.id)
-            .ceremony_type(CeremonyType::Authentication)
-            .context("account is disabled")
-            .build()
-            .into());
+        tracing::info!(account_id = %account.id, "Not sending a reset mail to a disabled account");
+        return Ok(());
     }
 
     // Nobody guesses anything here, but the limit is the same: each mail counts, and none is
-    // forgiven. The answer is the same page, so that it does not say what was done.
+    // forgiven.
     if state.recovery_mails.guess(account.id).is_none() {
         tracing::warn!(account_id = %account.id, "Too many reset mails, not sending another");
-    } else if login.via == "forgot-password" {
-        let link = state
-            .registration_manager
-            .reset_password(&state.db, account.id)
-            .await?;
-        state
-            .mail_manager
-            .reset_password(&link.email, &link, &state.config.server.origin)
-            .await?;
-    } else if login.via == "forgot-passkey" {
-        let link = state
-            .registration_manager
-            .reset_account(&state.db, account.id)
-            .await?;
+        return Ok(());
+    }
 
-        state
-            .mail_manager
-            .reset_passkey(&link.email, &link, &state.config.server.origin)
-            .await?;
-    };
-
-    let html = state.templates.view(&ForgotView {
-        mode: login.via.strip_prefix("forgot-").unwrap(),
-    })?;
-
-    Ok(html.into_response())
+    let origin = &state.config.server.origin;
+    let (links, mail) = (&state.registration_manager, &state.mail_manager);
+    if mode == "password" {
+        let link = links.reset_password(&state.db, account.id).await?;
+        mail.reset_password(&link.email, &link, origin).await
+    } else {
+        let link = links.reset_account(&state.db, account.id).await?;
+        mail.reset_passkey(&link.email, &link, origin).await
+    }
 }
