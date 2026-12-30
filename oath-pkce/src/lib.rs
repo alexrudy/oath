@@ -127,7 +127,7 @@ impl Serialize for PkceMethod {
 /// authorization-code flow and submits when exchanging the code.
 ///
 /// `Serialize`/`Deserialize` are derived so the verifier can be stashed
-/// in a pre-auth session store between the `/auth/login` and
+/// in an encrypted cookie between the `/auth/login` and
 /// `/auth/callback` requests. The wire format is the raw verifier string.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PkceVerifier(Secret);

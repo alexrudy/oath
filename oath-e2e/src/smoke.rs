@@ -98,7 +98,7 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
         profile.response.status
     );
 
-    // Someone else can't replay the callback: it needs the login's own pre-auth session.
+    // Someone else can't replay the callback: it needs the login's own pre-auth cookie.
     let replay = stack.browser().get(callback.as_str()).await?;
     ensure!(
         replay.response.status.is_client_error(),

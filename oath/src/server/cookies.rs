@@ -1,13 +1,32 @@
-//! Reading the router's cookies from a request.
+//! Building the router's cookies, and reading them from a request.
+
+use std::time::Duration;
 
 use cookie::{Cookie, CookieJar, Key};
 use http::HeaderMap;
 
+use super::config::OAuth2RouterConfig;
 use super::registry::ProviderId;
 use super::session::{SessionData, SessionId, SessionStore};
 
-/// The value of the signed cookie `name`, if the request has one which `key` signed.
-pub(crate) fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<String> {
+/// A cookie with the attributes which all the router's cookies share.
+pub(crate) fn build_cookie(
+    name: &str,
+    value: String,
+    ttl: Duration,
+    config: &OAuth2RouterConfig,
+) -> Cookie<'static> {
+    Cookie::build((name.to_owned(), value))
+        .http_only(true)
+        .secure(config.secure_cookies)
+        .same_site(config.same_site)
+        .path("/")
+        .max_age(cookie::time::Duration::seconds(ttl.as_secs() as i64))
+        .build()
+}
+
+/// All the cookies which the request sent, still signed or encrypted.
+pub(crate) fn request_cookies(headers: &HeaderMap) -> CookieJar {
     let mut jar = CookieJar::new();
     for header in headers.get_all(http::header::COOKIE) {
         let Ok(text) = header.to_str() else { continue };
@@ -15,7 +34,15 @@ pub(crate) fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> 
             jar.add_original(cookie.into_owned());
         }
     }
-    jar.signed(key).get(name).map(|c| c.value().to_owned())
+    jar
+}
+
+/// The value of the signed cookie `name`, if the request has one which `key` signed.
+pub(crate) fn read_signed_cookie(headers: &HeaderMap, key: &Key, name: &str) -> Option<String> {
+    request_cookies(headers)
+        .signed(key)
+        .get(name)
+        .map(|c| c.value().to_owned())
 }
 
 /// A signed-in session which a request presented.
@@ -34,7 +61,7 @@ pub struct AuthenticatedSession {
 ///
 /// `key` and `cookie` are the router's signing key and
 /// [`CookieNames::session`](super::CookieNames::session), and `sessions` its store. `None`
-/// if there is no such cookie, the session is gone, or the sign-in is not finished.
+/// if there is no such cookie or the session is gone.
 pub async fn authenticated_session<S: SessionStore>(
     sessions: &S,
     key: &Key,
@@ -45,20 +72,18 @@ pub async fn authenticated_session<S: SessionStore>(
         return Ok(None);
     };
     let id = SessionId::from_string(id);
-    Ok(match sessions.get(&id).await? {
-        Some(SessionData::Authenticated { provider, username }) => Some(AuthenticatedSession {
+    let session = sessions.get(&id).await?;
+    Ok(session.map(
+        |SessionData::Authenticated { provider, username }| AuthenticatedSession {
             id,
             provider,
             username,
-        }),
-        Some(SessionData::Pending { .. }) | None => None,
-    })
+        },
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use http::HeaderValue;
 
     use super::*;
