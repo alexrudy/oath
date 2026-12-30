@@ -54,7 +54,8 @@
                     {% endif %}
                     <div class="mb-3">
                         <label for="password" class="form-label">Password</label>
-                        <input type="password" class="form-control" id="password" name="password" required>
+                        <input type="password" class="form-control" id="password" name="password" minlength="{{ min_password_length }}" autocomplete="new-password" aria-describedby="password-help" required>
+                        <div class="form-text" id="password-help">At least {{ min_password_length }} characters.</div>
                         <label for="password-confirm" class="form-label">Confirm Password</label>
                         <input type="password" class="form-control" id="password-confirm" name="password-confirm" required>
                     </div>

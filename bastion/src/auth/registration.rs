@@ -346,6 +346,14 @@ impl RegistrationManager {
                 .into());
         }
 
+        if password.is_too_short() {
+            return Err(AuthError::builder(AuthErrorKind::PasswordTooShort)
+                .ceremony_type(CeremonyType::Registration)
+                .context("password is too short")
+                .build()
+                .into());
+        }
+
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
         if !link.is_valid(db.clock().now()) {
@@ -565,7 +573,7 @@ mod tests {
         let manager = insecure_manager();
         let link = manager.new_account(&db, "alice@example.com").await.unwrap();
 
-        let password = Password::from("hunter2".to_string());
+        let password = Password::from("correct horse battery".to_string());
         let account = manager
             .finish_password_registration(&db, link.token, None, &password)
             .await
@@ -607,7 +615,7 @@ mod tests {
         let link = manager.new_account(&db, "alice@example.com").await.unwrap();
         let code = link.code.clone().expect("a secure link has a code");
 
-        let password = Password::from("hunter2".to_string());
+        let password = Password::from("correct horse battery".to_string());
         let error = manager
             .finish_password_registration(&db, link.token, Some(&Passcode::generate()), &password)
             .await
@@ -647,7 +655,7 @@ mod tests {
         let replacement = Account::new("alice@example.com".into());
         db.accounts().save(&replacement).await.unwrap();
 
-        let password = Password::from("hunter2".to_string());
+        let password = Password::from("correct horse battery".to_string());
         let error = manager
             .finish_password_registration(&db, link.token, None, &password)
             .await
@@ -708,7 +716,7 @@ mod tests {
                 &db,
                 Uuid::now_v7().into(),
                 None,
-                &Password::from("x".to_string()),
+                &Password::from("correct horse battery".to_string()),
             )
             .await
             .unwrap_err();
@@ -762,5 +770,23 @@ mod tests {
                 .unwrap()
                 .is_valid(Timestamp::now())
         );
+    }
+
+    #[tokio::test]
+    async fn a_short_password_is_refused_and_does_not_spend_the_link() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let link = manager.new_account(&db, "alice@example.com").await.unwrap();
+        let finish = async |password: &str| {
+            let password = Password::from(password.to_string());
+            manager
+                .finish_password_registration(&db, link.token, None, &password)
+                .await
+        };
+
+        // Eleven characters, though more bytes.
+        let error = finish("ééééééééééé").await.unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::PasswordTooShort);
+        finish("twelve chars").await.unwrap();
     }
 }

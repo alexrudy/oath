@@ -408,6 +408,39 @@ async fn submit_registration(
 }
 
 #[tokio::test]
+async fn a_short_password_is_refused_with_the_form_again() {
+    let app = TestApp::spawn().await;
+    let email = "lee@example.com";
+    let link = app
+        .state
+        .registration_manager
+        .new_account(&app.state.db, email)
+        .await
+        .expect("create registration link");
+
+    let page = app
+        .server
+        .get(&format!("/register/{}", link.token.reveal()))
+        .await;
+    assert!(page.text().contains(r#"minlength="12""#));
+
+    let short = submit_registration(&app, link.token, email, "elevenchars").await;
+    assert_eq!(short.status_code(), StatusCode::BAD_REQUEST);
+    assert!(short.text().contains("The password is too short"));
+
+    let long = submit_registration(&app, link.token, email, "twelve-chars").await;
+    assert!(long.status_code().is_redirection(), "{}", long.text());
+}
+
+#[tokio::test]
+async fn a_short_password_from_before_the_rule_still_signs_in() {
+    let app = TestApp::spawn().await;
+    app.seed_account("max@example.com", "short", false).await;
+    let resp = app.login("max@example.com", "short").await;
+    assert!(resp.status_code().is_redirection());
+}
+
+#[tokio::test]
 async fn a_registration_link_cannot_be_used_twice() {
     let mut app = TestApp::spawn().await;
     let link = app

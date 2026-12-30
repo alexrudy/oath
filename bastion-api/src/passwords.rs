@@ -30,6 +30,15 @@ impl From<String> for Password {
 }
 
 impl Password {
+    /// The fewest characters a new password may have. A password from before this rule still
+    /// signs in.
+    pub const MIN_LENGTH: usize = 12;
+
+    /// Whether this is too short for a new password. Characters are counted, not bytes.
+    pub fn is_too_short(&self) -> bool {
+        self.0.chars().count() < Self::MIN_LENGTH
+    }
+
     /// Whether two passwords are the same.
     pub fn matches(&self, other: &Password) -> bool {
         self.0 == other.0

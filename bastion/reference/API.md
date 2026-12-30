@@ -271,7 +271,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 |---|---|---|---|
 | `GET /login`, `POST /login` | Exists | none, CSRF | Password or passkey sign-in. Sets the session cookie |
 | `GET /logout` | Exists | Session | Clears the cookie, then redirects |
-| `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset |
+| `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
 | `GET /set-password`, `POST /set-password` | Exists | Session | Set a password on the signed-in account |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
 | `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |

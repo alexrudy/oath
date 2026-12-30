@@ -35,6 +35,8 @@ pub struct RegisterView<'a> {
     /// `"password"` or `"passkey"`.
     pub mode: &'a str,
     pub needs_password: bool,
+    /// The fewest characters a new password may have: [`crate::passwords::Password::MIN_LENGTH`].
+    pub min_password_length: usize,
     pub email: &'a str,
     pub token: RegistrationToken,
     pub error: Option<Cow<'a, str>>,
