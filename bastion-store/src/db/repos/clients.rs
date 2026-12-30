@@ -567,7 +567,7 @@ mod tests {
                 .unwrap();
             database
                 .authorizations()
-                .grant(alice.id, id, &ScopeSet::default())
+                .grant(alice.id, id, &ScopeSet::default(), &[])
                 .await
                 .unwrap();
         }

@@ -1,4 +1,7 @@
-use toasty::Deferred;
+use std::collections::BTreeMap;
+
+use oath_types::ScopeSet;
+use toasty::{Deferred, Json};
 use uuid::Uuid;
 
 use super::AccountRow;
@@ -29,4 +32,9 @@ pub struct AuthorizationRow {
     pub granted_at: i64,
 
     pub last_used: i64,
+
+    /// The scopes approved at each resource. `None` in a row from before they were recorded,
+    /// which approves no resource.
+    #[column(type = text)]
+    pub resources: Option<Json<BTreeMap<String, ScopeSet>>>,
 }

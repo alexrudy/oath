@@ -176,7 +176,8 @@ impl OAuth2Manager {
         Ok(grant)
     }
 
-    /// Create or update authorization for a client, recording the granted scopes.
+    /// Create or update authorization for a client, recording the granted scopes and the
+    /// resources they were granted at.
     #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
     pub async fn authorize_client(
         &self,
@@ -184,6 +185,7 @@ impl OAuth2Manager {
         account_id: AccountId,
         client_id: String,
         scopes: &ScopeSet,
+        resources: &[String],
     ) -> Result<Authorization> {
         // Validate the client
         let _ = self.clients.client(&client_id).await?;
@@ -196,7 +198,7 @@ impl OAuth2Manager {
 
         // Scopes are kept as they were when none are requested
         db.authorizations()
-            .grant(account_id, &client_id, scopes)
+            .grant(account_id, &client_id, scopes, resources)
             .await?
             .ok_or_else(|| {
                 AuthError::builder(AuthErrorKind::AccountNotFound)
@@ -207,8 +209,8 @@ impl OAuth2Manager {
             })
     }
 
-    /// Whether the user has already approved this client for everything in `scopes`, so that
-    /// there is nothing to ask them. A request that names no scopes asks for nothing new.
+    /// Whether the user has already approved this client for everything in `scopes` at each of
+    /// `resources`, so that there is nothing to ask them: see [`Authorization::covers`].
     #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
     pub async fn is_client_authorized(
         &self,
@@ -216,14 +218,13 @@ impl OAuth2Manager {
         account_id: AccountId,
         client_id: &str,
         scopes: Option<&ScopeSet>,
+        resources: &[String],
     ) -> Result<bool> {
         // Validate the client
         let _ = self.clients.client(client_id).await?;
 
         let authorization = db.authorizations().get(account_id, client_id).await?;
-        Ok(authorization.is_some_and(|authorization| {
-            scopes.is_none_or(|scopes| authorization.scopes.permits_scope_set(scopes))
-        }))
+        Ok(authorization.is_some_and(|authorization| authorization.covers(scopes, resources)))
     }
 
     /// Get authorization for a client
@@ -780,7 +781,7 @@ mod tests {
 
         // Initially not authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None, &[])
             .await
             .unwrap();
         assert!(!is_authorized);
@@ -792,13 +793,14 @@ mod tests {
                 ACCOUNT,
                 client.client_id.clone(),
                 &"openid".parse().unwrap(),
+                &[],
             )
             .await
             .unwrap();
 
         // Now authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None, &[])
             .await
             .unwrap();
         assert!(is_authorized);
@@ -816,7 +818,7 @@ mod tests {
 
         // No longer authorized
         let is_authorized = manager
-            .is_client_authorized(&db, ACCOUNT, &client.client_id, None)
+            .is_client_authorized(&db, ACCOUNT, &client.client_id, None, &[])
             .await
             .unwrap();
         assert!(!is_authorized);
@@ -839,6 +841,7 @@ mod tests {
                 AccountId::generate(),
                 client.client_id.clone(),
                 &ScopeSet::default(),
+                &[],
             )
             .await
             .unwrap_err();
@@ -890,7 +893,7 @@ mod tests {
         assert_eq!(answered, Ok(()));
         assert!(
             manager
-                .is_client_authorized(&db, ACCOUNT, &client.client_id, Some(&scope))
+                .is_client_authorized(&db, ACCOUNT, &client.client_id, Some(&scope), &[])
                 .await
                 .unwrap()
         );
@@ -945,7 +948,7 @@ mod tests {
         assert_eq!(answered, Ok(()));
         assert!(
             !manager
-                .is_client_authorized(&db, ACCOUNT, id, None)
+                .is_client_authorized(&db, ACCOUNT, id, None, &[])
                 .await
                 .unwrap(),
             "refusing authorizes nothing"
@@ -1170,7 +1173,13 @@ mod tests {
     async fn test_deleting_a_client_stops_it_working_immediately() {
         let (manager, db, client) = setup().await;
         manager
-            .authorize_client(&db, ACCOUNT, client.client_id.clone(), &ScopeSet::default())
+            .authorize_client(
+                &db,
+                ACCOUNT,
+                client.client_id.clone(),
+                &ScopeSet::default(),
+                &[],
+            )
             .await
             .unwrap();
         // Prime the cache.

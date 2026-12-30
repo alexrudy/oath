@@ -160,8 +160,14 @@ impl<'a> DeviceGrants<'a> {
         };
         if let Decision::Approve(account) = decision {
             let scopes = grant.scope.clone().unwrap_or_default();
-            let authorized =
-                authorizations::grant_in(&mut tx, account, &grant.client_id, &scopes).await?;
+            let authorized = authorizations::grant_in(
+                &mut tx,
+                account,
+                &grant.client_id,
+                &scopes,
+                &grant.resources,
+            )
+            .await?;
             if authorized.is_none() {
                 return Ok(Decided::AccountNotFound);
             }

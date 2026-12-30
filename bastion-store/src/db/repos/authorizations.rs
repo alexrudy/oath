@@ -69,17 +69,19 @@ impl<'a> Authorizations<'a> {
     /// A first grant creates the authorization (with the model's default scopes
     /// if `scopes` is empty). A repeat grant keeps its identity and original
     /// grant time, refreshes `last_used`, and replaces the scopes if any are
-    /// given. Returns `None` if there is no such account.
+    /// given. The scopes are also added to those approved at each of `resources`.
+    /// Returns `None` if there is no such account.
     pub async fn grant(
         &self,
         account_id: AccountId,
         client_id: &str,
         scopes: &ScopeSet,
+        resources: &[String],
     ) -> Result<Option<Authorization>> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        let granted = grant_in(&mut tx, account_id, client_id, scopes).await?;
+        let granted = grant_in(&mut tx, account_id, client_id, scopes, resources).await?;
         tx.commit().await?;
         Ok(granted)
     }
@@ -140,6 +142,7 @@ pub(super) async fn grant_in(
     account_id: AccountId,
     client_id: &str,
     scopes: &ScopeSet,
+    resources: &[String],
 ) -> Result<Option<Authorization>> {
     if !account_exists(db, account_id).await? {
         return Ok(None);
@@ -156,6 +159,18 @@ pub(super) async fn grant_in(
         return Err(Error::forbidden());
     }
 
+    let mut approved =
+        AuthorizationRow::filter_by_account_id_and_client_id(account_id.uuid(), client_id)
+            .first()
+            .exec(&mut *db)
+            .await?
+            .as_ref()
+            .map(authorization_from_row)
+            .transpose()?
+            .unwrap_or_else(|| new.clone());
+    approved.approve_resources(&created_scopes, resources);
+    let resources = Some(toasty::Json(approved.resources));
+
     let last_used = time::to_db(new.last_used);
 
     let row = AuthorizationRow::upsert_by_account_id_and_client_id(account_id.uuid(), client_id)
@@ -164,9 +179,10 @@ pub(super) async fn grant_in(
                 .scopes(created_scopes.to_vec_string())
                 .granted_at(time::to_db(new.granted_at))
                 .last_used(last_used)
+                .resources(resources.clone())
         })
         .on_update(|row| {
-            let row = row.last_used(last_used);
+            let row = row.last_used(last_used).resources(resources.clone());
             if scopes.is_empty() {
                 row
             } else {
@@ -196,6 +212,11 @@ fn authorization_from_row(row: &AuthorizationRow) -> Result<Authorization> {
         granted_at: time::from_db(row.granted_at)?,
         last_used: time::from_db(row.last_used)?,
         scopes: scope::from_db(row.scopes.iter().map(|s| s.as_str()))?,
+        resources: row
+            .resources
+            .as_ref()
+            .map(|resources| resources.0.clone())
+            .unwrap_or_default(),
     })
 }
 
@@ -233,7 +254,7 @@ mod tests {
         let authorizations = database.authorizations();
 
         let granted = authorizations
-            .grant(alice, "app", &ScopeSet::default())
+            .grant(alice, "app", &ScopeSet::default(), &[])
             .await
             .unwrap()
             .unwrap();
@@ -253,7 +274,7 @@ mod tests {
         let authorizations = database.authorizations();
 
         let first = authorizations
-            .grant(alice, "app", &scopes(&["openid", "email"]))
+            .grant(alice, "app", &scopes(&["openid", "email"]), &[])
             .await
             .unwrap()
             .unwrap();
@@ -261,7 +282,7 @@ mod tests {
 
         // No scopes given: keep the ones granted before.
         let again = authorizations
-            .grant(alice, "app", &ScopeSet::default())
+            .grant(alice, "app", &ScopeSet::default(), &[])
             .await
             .unwrap()
             .unwrap();
@@ -272,7 +293,7 @@ mod tests {
 
         // New scopes replace them.
         let narrowed = authorizations
-            .grant(alice, "app", &scopes(&["openid"]))
+            .grant(alice, "app", &scopes(&["openid"]), &[])
             .await
             .unwrap()
             .unwrap();
@@ -283,12 +304,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_authorization_from_before_resources_were_recorded_approves_none() {
+        let database = database().await;
+        let alice = account(&database, "alice@example.com").await;
+        let authorizations = database.authorizations();
+        let api = ["https://api.example.com".to_owned()];
+        let openid = scopes(&["openid"]);
+        authorizations
+            .grant(alice, "app", &openid, &api)
+            .await
+            .unwrap();
+        AuthorizationRow::filter_by_account_id_and_client_id(alice.uuid(), "app")
+            .update()
+            .resources(None)
+            .exec(&mut database.handle())
+            .await
+            .unwrap();
+
+        let old = authorizations.get(alice, "app").await.unwrap().unwrap();
+        assert!(old.covers(Some(&openid), &[]));
+        assert!(!old.covers(Some(&openid), &api));
+
+        let again = authorizations
+            .grant(alice, "app", &openid, &api)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(again.covers(Some(&openid), &api));
+    }
+
+    #[tokio::test]
     async fn granting_to_an_unknown_account_does_nothing() {
         let database = database().await;
 
         let outcome = database
             .authorizations()
-            .grant(AccountId::generate(), "app", &ScopeSet::default())
+            .grant(AccountId::generate(), "app", &ScopeSet::default(), &[])
             .await
             .unwrap();
         assert!(outcome.is_none());
@@ -302,15 +353,15 @@ mod tests {
         let authorizations = database.authorizations();
 
         authorizations
-            .grant(alice, "one", &ScopeSet::default())
+            .grant(alice, "one", &ScopeSet::default(), &[])
             .await
             .unwrap();
         authorizations
-            .grant(alice, "two", &ScopeSet::default())
+            .grant(alice, "two", &ScopeSet::default(), &[])
             .await
             .unwrap();
         let bobs = authorizations
-            .grant(bob, "one", &ScopeSet::default())
+            .grant(bob, "one", &ScopeSet::default(), &[])
             .await
             .unwrap()
             .unwrap();
@@ -344,12 +395,12 @@ mod tests {
         let authorizations = database.authorizations();
 
         let one = authorizations
-            .grant(alice, "one", &ScopeSet::default())
+            .grant(alice, "one", &ScopeSet::default(), &[])
             .await
             .unwrap()
             .unwrap();
         authorizations
-            .grant(alice, "two", &ScopeSet::default())
+            .grant(alice, "two", &ScopeSet::default(), &[])
             .await
             .unwrap();
 
@@ -381,7 +432,7 @@ mod tests {
         let alice = account(&database, "alice@example.com").await;
         database
             .authorizations()
-            .grant(alice, "app", &ScopeSet::default())
+            .grant(alice, "app", &ScopeSet::default(), &[])
             .await
             .unwrap();
 
