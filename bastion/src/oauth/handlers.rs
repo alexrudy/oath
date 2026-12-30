@@ -217,7 +217,8 @@ fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> 
 }
 
 /// Verify PKCE for a grant. A stored challenge must be satisfied by `code_verifier`;
-/// public clients are required to have used PKCE, confidential clients may omit it.
+/// public clients are required to have used PKCE, confidential clients may omit it. A
+/// verifier for a grant with no challenge is refused, for any client.
 fn verify_pkce_for_grant(
     client: &OAuthClient,
     grant: &AuthorizationGrant,
@@ -255,6 +256,11 @@ fn verify_pkce_for_grant(
                     .into())
             }
         }
+        None if code_verifier.is_some() => Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .client_id(&client.client_id)
+            .context("code_verifier was sent, but the authorization request had no code_challenge")
+            .build()
+            .into()),
         None if client.is_confidential() => Ok(()),
         None => Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&client.client_id)
@@ -339,18 +345,15 @@ async fn handle_authorization_code_grant(
         .exchange_authorization_code(&state.db, &req.code.clone().into(), &client_creds.client_id)
         .await?;
 
-    // Verify redirect_uri matches
+    // Verify redirect_uri is identical to the one in the authorization request. `Uri` compares
+    // its scheme and host case-insensitively, so compare the strings: both sides were parsed
+    // and printed the same way, so the same request string always matches.
     let grant_redirect_uri: Uri = grant
         .redirect_uri
         .parse()
         .map_err(|_| Error::internal("Stored redirect URI is not a URI"))?;
 
-    if !(grant_redirect_uri
-        .host()
-        .zip(redirect_uri.host())
-        .is_none_or(|(g_host, r_host)| g_host == r_host)
-        && grant_redirect_uri.path() == redirect_uri.path())
-    {
+    if grant_redirect_uri.to_string() != redirect_uri.to_string() {
         tracing::debug!(
             "redirect_uri mismatch: grant={} vs request={}",
             grant.redirect_uri,

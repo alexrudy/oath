@@ -655,7 +655,16 @@ struct CodeBody<'a> {
     redirect_uri: &'a str,
 }
 
-/// RFC 6749 section 5.2: a code redeemed at another redirection URI is an invalid grant.
+#[derive(Serialize)]
+struct VerifierBody<'a> {
+    grant_type: &'a str,
+    code: &'a str,
+    redirect_uri: &'a str,
+    code_verifier: &'a str,
+}
+
+/// RFC 6749 section 4.1.3: the redirect URI in the token request must be identical to the one
+/// in the authorization request, so a code redeemed at another URI is an invalid grant.
 #[tokio::test]
 async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
     let (app, secret) = app().await;
@@ -663,6 +672,9 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
     for other in [
         "https://app.example.com/elsewhere",
         "https://evil.test/callback",
+        "http://app.example.com/callback",
+        "https://app.example.com:8443/callback",
+        "https://app.example.com/callback?tenant=a",
     ] {
         let code = authorization_code(&app, "web-app", REDIRECT).await;
         let response = app
@@ -682,6 +694,87 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
             "{other}"
         );
     }
+}
+
+/// A client which sends the same redirect URI string in both requests gets its code, whatever
+/// the URI holds: a query, no path, or an upper-case host.
+#[tokio::test]
+async fn a_code_redeemed_at_the_identical_redirect_uri_is_accepted() {
+    let (app, secret) = app().await;
+    let upper_secret = app
+        .register_client("upper", "UPPER.example.com", "Upper", true)
+        .await
+        .expect("confidential client has a secret");
+
+    for (client_id, client_secret, redirect) in [
+        (
+            "web-app",
+            secret.as_str(),
+            "https://app.example.com/callback?tenant=a",
+        ),
+        ("web-app", secret.as_str(), "https://app.example.com"),
+        (
+            "upper",
+            upper_secret.as_str(),
+            "https://UPPER.example.com/callback?tenant=a",
+        ),
+    ] {
+        let code = authorization_code(&app, client_id, redirect).await;
+        let response = app
+            .server
+            .post("/api/oauth/token")
+            .add_header(header::AUTHORIZATION, basic(client_id, client_secret))
+            .form(&CodeBody {
+                grant_type: "authorization_code",
+                code: &code,
+                redirect_uri: redirect,
+            })
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{redirect}: {}",
+            response.text()
+        );
+    }
+}
+
+/// RFC 9700 section 4.8.2: a verifier for a code which has no challenge is refused, even from
+/// a confidential client, as it may mean that the challenge was stripped from the request.
+#[tokio::test]
+async fn a_stray_code_verifier_is_an_invalid_grant_for_a_confidential_client() {
+    let (app, secret) = app().await;
+    let verifier = "a-sufficiently-long-pkce-code-verifier-value-123456";
+
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let response = app
+        .server
+        .post("/api/oauth/token")
+        .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+        .form(&VerifierBody {
+            grant_type: "authorization_code",
+            code: &code,
+            redirect_uri: REDIRECT,
+            code_verifier: verifier,
+        })
+        .await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+    assert_eq!(response.json::<Value>()["error"], "invalid_grant");
+
+    // The same client without a verifier is still accepted.
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let accepted = exchange(&app, "web-app", &secret, REDIRECT, &code).await;
+    assert_eq!(
+        accepted.status_code(),
+        StatusCode::OK,
+        "{}",
+        accepted.text()
+    );
 }
 
 /// A bearer token is what a client holds to act for a user. It is not the user: were it taken
