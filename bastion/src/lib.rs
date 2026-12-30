@@ -13,6 +13,7 @@ mod auth;
 mod bootstrap;
 mod cli;
 mod config;
+mod guesses;
 mod handlers;
 mod listen;
 mod mail;

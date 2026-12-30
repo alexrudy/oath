@@ -6,7 +6,6 @@ pub use bastion_web::oauth::{access, token};
 pub mod api;
 pub mod flows;
 pub mod gate;
-pub mod guesses;
 pub mod handlers;
 pub mod metadata;
 use bastion_web::oauth::pages;

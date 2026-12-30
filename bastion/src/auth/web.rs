@@ -20,6 +20,7 @@ use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::api_tokens;
+use crate::auth::known_browser::{self, Guesser};
 use crate::auth::middleware::{AdminUser, AuthenticatedUser, SignInMethod, StandardUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
@@ -53,6 +54,9 @@ pub struct LoginForm {
 
 /// Name of the cookie which retains the (Base64-encoded) post-login destination.
 const RETURN_TO_COOKIE: &str = "bastion-return-to";
+
+/// What the login page says to someone who has entered too many wrong passwords.
+const TOO_MANY_PASSWORDS: &str = "Too many wrong passwords. Wait a few minutes, then try again, or sign in with a passkey if you have one.";
 
 /// Read a stored return-to value from the cookie, if it is still valid.
 fn stored_return_to(jar: &PrivateCookieJar<Key>) -> Option<String> {
@@ -186,15 +190,40 @@ pub async fn post_login(
             .into());
     };
 
+    let login_error = |status: StatusCode, error: &'static str| -> Result<Response> {
+        let html = state.templates.view(&LoginView {
+            passwords_allowed: state.config.registration.allow_password_accounts,
+            recovery_enabled: state.config.registration.recovery_enabled,
+            error: Some(error.into()),
+            return_to: return_to.as_deref(),
+            csrf: token.generate(),
+            tailscale: state.tailscale.is_some(),
+        })?;
+        Ok((status, html).into_response())
+    };
+
+    // Refused before the password is checked, so that a guesser does not learn that one is
+    // right.
+    let now = state.db.clock().now();
+    let guesser = Guesser::identify(&jar, &account, now);
+    let Some(guess) = state.password_guesses.guess(guesser) else {
+        tracing::warn!(
+            account_id = %account.id,
+            known_browser = matches!(guesser, Guesser::Known(_)),
+            "Too many wrong passwords"
+        );
+        return login_error(StatusCode::TOO_MANY_REQUESTS, TOO_MANY_PASSWORDS);
+    };
+
     match password.verify(&login.password) {
         Ok(()) => {
+            guess.forgive();
+
             // Create the session cookie (see `cookie` for how long it lasts)
+            let secure = state.access.secure_cookies;
             let jar = jar
-                .add(cookie(
-                    account.id,
-                    state.db.clock().now(),
-                    state.access.secure_cookies,
-                ))
+                .add(cookie(account.id, now, secure))
+                .add(known_browser::cookie(account.id, password, now, secure))
                 .remove(RETURN_TO_COOKIE);
 
             tracing::info!(
@@ -205,21 +234,15 @@ pub async fn post_login(
             let uri = relative_redirect(return_to.as_deref(), "/account/@me");
             Ok((jar, Redirect::to(&uri)).into_response())
         }
-        Err(PasswordError::Internal(msg)) => Err(Error::internal(msg)),
+        Err(PasswordError::Internal(msg)) => {
+            guess.forgive();
+            Err(Error::internal(msg))
+        }
         Err(PasswordError::Invalid) => {
             // Recoverable: re-render the login form with an inline error. This is
             // a successful response, not an `Err`, so it keeps the page's context
             // (including a fresh CSRF token).
-            let html = state.templates.view(&LoginView {
-                passwords_allowed: state.config.registration.allow_password_accounts,
-                recovery_enabled: state.config.registration.recovery_enabled,
-                error: Some("Incorrect Password".into()),
-                return_to: return_to.as_deref(),
-                csrf: token.generate(),
-                tailscale: state.tailscale.is_some(),
-            })?;
-
-            Ok((StatusCode::UNAUTHORIZED, html).into_response())
+            login_error(StatusCode::UNAUTHORIZED, "Incorrect Password")
         }
     }
 }
@@ -447,11 +470,11 @@ pub async fn register_post(
         "Registration completed successfully"
     );
 
-    jar = jar.add(cookie(
-        account.id,
-        state.db.clock().now(),
-        state.access.secure_cookies,
-    ));
+    let (now, secure) = (state.db.clock().now(), state.access.secure_cookies);
+    jar = jar.add(cookie(account.id, now, secure));
+    if let Some(password) = &account.password {
+        jar = jar.add(known_browser::cookie(account.id, password, now, secure));
+    }
 
     let uri = relative_redirect(registration.return_to.as_deref(), "/account/@me");
     Ok((jar, Redirect::to(&uri)).into_response())

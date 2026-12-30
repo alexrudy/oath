@@ -10,7 +10,7 @@ use serde::Serialize;
 use tokio::task::JoinHandle;
 use tower::ServiceExt;
 
-use crate::auth::middleware::cookie_key_to_pem;
+use crate::auth::middleware::{COOKIE_NAME, cookie_key_to_pem};
 use crate::config::Config;
 use crate::db::Database;
 use crate::db::repos::SigningKeyEntry;
@@ -170,13 +170,14 @@ impl TestApp {
             response.status()
         );
 
-        let cookie = response
+        // Signing in sets more than one cookie, in no fixed order.
+        response
             .headers()
-            .get(http::header::SET_COOKIE)
-            .expect("set-cookie header")
-            .to_str()
-            .expect("valid utf-8 cookie");
-        Cookie::parse(cookie.to_owned()).expect("valid cookie")
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| Cookie::parse(value.to_str().ok()?.to_owned()).ok())
+            .find(|cookie| cookie.name() == COOKIE_NAME)
+            .expect("login set no session cookie")
     }
 
     /// The application's router, with every request arriving from the TCP peer `peer`, such

@@ -433,3 +433,71 @@ async fn a_registration_link_cannot_be_used_twice() {
     let login = app.login(email, "an-attackers-password").await;
     assert!(!login.status_code().is_redirection());
 }
+
+/// Enter `count` wrong passwords for `email`.
+async fn miss(app: &TestApp, email: &str, count: usize) {
+    for _ in 0..count {
+        let resp = app.login(email, "wrong-password").await;
+        assert_eq!(resp.status_code(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn too_many_wrong_passwords_lock_the_account_to_an_unknown_browser() {
+    let app = TestApp::spawn().await;
+    for email in ["hal@example.com", "ivy@example.com"] {
+        app.seed_account(email, "correct-horse", false).await;
+    }
+    miss(&app, "hal@example.com", 10).await;
+
+    // Even the right password is refused, or a guesser could go on and see which one works.
+    let right = app.login("hal@example.com", "correct-horse").await;
+    assert_eq!(right.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(right.text().contains("Too many wrong passwords"));
+    let wrong = app.login("hal@example.com", "wrong-password").await;
+    assert_eq!(wrong.status_code(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Nobody else is locked out.
+    let other = app.login("ivy@example.com", "correct-horse").await;
+    assert!(other.status_code().is_redirection());
+}
+
+#[tokio::test]
+async fn strangers_cannot_lock_out_a_browser_which_signed_in_before() {
+    let mut app = TestApp::spawn().await;
+    app.seed_account("jo@example.com", "correct-horse", false)
+        .await;
+    let known = app
+        .login("jo@example.com", "correct-horse")
+        .await
+        .cookie("bastion-known-browser");
+
+    // Someone else, without the cookie, uses up the guesses.
+    app.become_stranger();
+    miss(&app, "jo@example.com", 10).await;
+    let stranger = app.login("jo@example.com", "correct-horse").await;
+    assert_eq!(stranger.status_code(), StatusCode::TOO_MANY_REQUESTS);
+
+    // The known browser has guesses of its own.
+    app.server.add_cookie(known);
+    miss(&app, "jo@example.com", 9).await;
+    let owner = app.login("jo@example.com", "correct-horse").await;
+    assert!(owner.status_code().is_redirection());
+}
+
+#[tokio::test]
+async fn a_known_browser_is_limited_too() {
+    let mut app = TestApp::spawn().await;
+    app.seed_account("kim@example.com", "correct-horse", false)
+        .await;
+    let known = app
+        .login("kim@example.com", "correct-horse")
+        .await
+        .cookie("bastion-known-browser");
+    app.become_stranger();
+    app.server.add_cookie(known);
+
+    miss(&app, "kim@example.com", 10).await;
+    let locked = app.login("kim@example.com", "correct-horse").await;
+    assert_eq!(locked.status_code(), StatusCode::TOO_MANY_REQUESTS);
+}
