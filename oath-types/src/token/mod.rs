@@ -118,7 +118,11 @@ pub struct Parts {
     pub iat: Timestamp,
 
     /// Not-before time (Unix timestamp)
-    #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
+    #[serde(
+        default,
+        with = "jaws::claims::jiff_jwt_serde::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub nbf: Option<Timestamp>,
 }
 
@@ -144,7 +148,11 @@ pub struct TokenClaims<C> {
     pub iat: Timestamp,
 
     /// Not-before time (Unix timestamp)
-    #[serde(default, with = "jaws::claims::jiff_jwt_serde::opt")]
+    #[serde(
+        default,
+        with = "jaws::claims::jiff_jwt_serde::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<i64>))]
     pub nbf: Option<Timestamp>,
 
@@ -1205,5 +1213,66 @@ mod tests {
         assert_eq!(back.email_verified, Some(true));
         // Omitted optional claims must not be serialized
         assert!(!json.contains("auth_time"));
+    }
+
+    #[test]
+    fn claims_without_not_before_omit_the_nbf_key() {
+        let claims = TokenClaims::new_at(
+            Timestamp::UNIX_EPOCH,
+            IdentityClaims {
+                sub: "user-uuid".to_string(),
+                aud: "my-app".into(),
+                ..Default::default()
+            },
+            &TokenProperties::new("iss".into(), MAX_TOKEN_TTL),
+        );
+
+        let json = serde_json::to_value(&claims).unwrap();
+        assert!(json.get("nbf").is_none(), "unexpected nbf in {json}");
+
+        let (parts, _) = claims.into_parts();
+        let json = serde_json::to_value(&parts).unwrap();
+        assert!(json.get("nbf").is_none(), "unexpected nbf in {json}");
+    }
+
+    #[test]
+    fn claims_with_not_before_serialize_it_as_a_number_and_round_trip() {
+        let now = Timestamp::UNIX_EPOCH + Duration::from_secs(1_000);
+        let props = TokenProperties::new("iss".into(), MAX_TOKEN_TTL)
+            .with_nbf(Some(Duration::from_secs(60)));
+        let claims = TokenClaims::new_at(
+            now,
+            IdentityClaims {
+                sub: "user-uuid".to_string(),
+                aud: "my-app".into(),
+                ..Default::default()
+            },
+            &props,
+        );
+
+        let json = serde_json::to_value(&claims).unwrap();
+        assert_eq!(json["nbf"], serde_json::json!(1_060));
+
+        let back: TokenClaims<IdentityClaims> = serde_json::from_value(json).unwrap();
+        assert_eq!(back.nbf, Some(now + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn null_not_before_deserializes_to_none() {
+        // Tokens issued before nbf was omitted carry `"nbf": null`.
+        let json = serde_json::json!({
+            "iss": "iss",
+            "exp": 2_000,
+            "iat": 1_000,
+            "nbf": null,
+            "sub": "user-uuid",
+            "aud": "my-app",
+        });
+
+        let claims: TokenClaims<IdentityClaims> = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(claims.nbf, None);
+
+        let parts: Parts = serde_json::from_value(json).unwrap();
+        assert_eq!(parts.nbf, None);
     }
 }
