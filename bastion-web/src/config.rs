@@ -26,7 +26,7 @@ pub struct KeysConfig {
     ///
     /// Bastion keeps three signing keys: the previous, current and next. Each rotation
     /// makes a new next key and drops the oldest, so a key signs tokens for one
-    /// interval and stays published for two more. `0s` turns rotation off.
+    /// interval and stays published for one more. `0s` turns rotation off.
     #[serde(with = "humantime_serde")]
     pub rotation_interval: Duration,
 }

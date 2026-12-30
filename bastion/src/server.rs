@@ -492,9 +492,24 @@ async fn launch_cleanup_task(config: &Config, db: &Database) -> CleanupTask {
     }
 }
 
+/// Warn when a token lives longer than the rotation interval. The server still starts:
+/// existing deployments may have such a configuration.
+fn warn_if_rotation_outlasted_by_a_token(config: &Config) {
+    let Some(outlasting) = crate::config::longest_lifetime_outlasting_rotation(config) else {
+        return;
+    };
+    tracing::warn!(
+        setting = outlasting.setting,
+        lifetime = %humantime::format_duration(outlasting.lifetime),
+        rotation_interval = %humantime::format_duration(config.keys.rotation_interval),
+        "A token lifetime is longer than keys.rotation_interval, so tokens signed late in a rotation interval can stop verifying before they expire. A refresh token can then sign its owner out early. A signing key signs for one interval and is published for one more, so keep keys.rotation_interval at least as long as the longest token lifetime.",
+    );
+}
+
 /// Start the web server
 pub async fn start_server(config: Config, db: Database) -> Result<()> {
     tracing::info!(origin = %config.server.origin, "Starting server");
+    warn_if_rotation_outlasted_by_a_token(&config);
 
     let _cleanup = launch_cleanup_task(&config, &db).await;
 
