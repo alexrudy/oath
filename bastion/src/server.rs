@@ -323,6 +323,14 @@ pub async fn render_not_found(
     }
 }
 
+/// Where to send someone to sign in, and come back to `uri` afterwards.
+pub(crate) fn login_location(uri: &http::Uri) -> String {
+    match encode_return_to(uri) {
+        Some(return_to) => format!("/login?return_to={return_to}"),
+        None => "/login".to_owned(),
+    }
+}
+
 /// Top-level response-rendering middleware.
 ///
 /// Handlers and extractors return [`Error`], whose `IntoResponse` stashes it in
@@ -346,7 +354,7 @@ pub async fn render_errors(
 ) -> Response {
     let is_api = is_api(&request);
     let is_htmx = request.headers().contains_key(HX_REQUEST);
-    let return_to = encode_return_to(request.uri());
+    let login = login_location(request.uri());
     let bearer = presented_bearer(&request);
 
     let mut response = next.run(request).await;
@@ -382,20 +390,16 @@ pub async fn render_errors(
 
     // Unauthenticated navigation: send them to log in, then back where they were.
     if status == StatusCode::UNAUTHORIZED {
-        let location = match return_to {
-            Some(return_to) => format!("/login?return_to={return_to}"),
-            None => "/login".to_string(),
-        };
         if is_htmx {
             let mut response = StatusCode::NO_CONTENT.into_response();
-            if let Ok(value) = HeaderValue::from_str(&location) {
+            if let Ok(value) = HeaderValue::from_str(&login) {
                 response
                     .headers_mut()
                     .insert(HeaderName::from_static("hx-redirect"), value);
             }
             return response;
         }
-        return Redirect::to(&location).into_response();
+        return Redirect::to(&login).into_response();
     }
 
     // HTMX swaps responses into a fragment target, so a full page would be wrong.
