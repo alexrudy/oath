@@ -275,6 +275,122 @@ async fn password_forgot_reset_via_link() {
     assert!(resp.status_code().is_redirection());
 }
 
+/// With recovery off, `/forgot` refuses every request alike, so the answer does not say
+/// which addresses have an account. No mail is sent, and no link is made with one.
+#[tokio::test]
+async fn recovery_off_refuses_every_forgot_request_alike() {
+    let builder = crate::testing::TestApp::builder()
+        .configure(|config| config.registration.recovery_enabled = false);
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("quinn@example.com", "a-forgotten-password", false)
+        .await;
+
+    let mut answers = Vec::new();
+    for via in ["forgot-password", "forgot-passkey"] {
+        for email in ["quinn@example.com", "nobody@example.com"] {
+            let response = app
+                .server
+                .post("/forgot")
+                .form(&[
+                    ("email", email),
+                    ("password", ""),
+                    ("via", via),
+                    ("csrf", &app.csrf()),
+                ])
+                .await;
+            assert_eq!(
+                response.status_code(),
+                StatusCode::FORBIDDEN,
+                "{via} {email}"
+            );
+            answers.push((response.status_code(), response.text()));
+        }
+    }
+    assert!(answers.iter().all(|answer| answer == &answers[0]));
+
+    assert!(app.state.db.outbox().list(None).await.unwrap().is_empty());
+}
+
+/// An administrator's reset is not a request to `/forgot`, so it still works with recovery off.
+#[tokio::test]
+async fn an_administrator_can_still_reset_an_account_with_recovery_off() {
+    let builder = crate::testing::TestApp::builder()
+        .configure(|config| config.registration.recovery_enabled = false);
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("root@example.com", "an-admin-password", true)
+        .await;
+    let account = app
+        .seed_account("rae@example.com", "a-forgotten-password", false)
+        .await;
+    app.login("root@example.com", "an-admin-password").await;
+
+    let response = app
+        .server
+        .post("/reset/password")
+        .form(&[
+            ("account", account.id.to_string().as_str()),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert_eq!(
+        app.state
+            .db
+            .outbox()
+            .list(Some("rae@example.com"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// With passwords off, the login page's recovery button asks for a passkey reset, and that
+/// request gets the "check your email" page.
+#[tokio::test]
+async fn the_lost_passkey_button_asks_for_a_passkey_reset() {
+    let builder = crate::testing::TestApp::builder().configure(|config| {
+        config.registration.allow_password_accounts = false;
+        config.registration.recovery_enabled = true;
+    });
+    let app = TestApp::from_builder(builder).await;
+    app.seed_account("sam@example.com", "a-forgotten-password", false)
+        .await;
+
+    let page = app.server.get("/login").await.text();
+    assert!(
+        page.contains(r#"name="via" value="forgot-passkey""#),
+        "the recovery button sends forgot-passkey"
+    );
+    let csrf = page
+        .split(r#"name="csrf" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("a CSRF token on the login page");
+
+    let response = app
+        .server
+        .post("/forgot")
+        .form(&[
+            ("email", "sam@example.com"),
+            ("via", "forgot-passkey"),
+            ("csrf", csrf),
+        ])
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(response.text().contains("Check your email"));
+    assert_eq!(
+        app.state
+            .db
+            .outbox()
+            .list(Some("sam@example.com"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 #[tokio::test]
 async fn login_ignores_email_case() {
     let app = TestApp::spawn().await;

@@ -100,6 +100,20 @@ async function startConditionalSignIn() {
 }
 
 loginForm.addEventListener("submit", async (e) => {
+  // The recovery buttons post to /forgot, which takes no password, so the form
+  // submits as it is. The autofill request is no longer wanted.
+  if (
+    e.submitter &&
+    e.submitter.name === "via" &&
+    (e.submitter.value === "forgot-password" || e.submitter.value === "forgot-passkey")
+  ) {
+    if (conditionalRequest) {
+      conditionalRequest.abort();
+      conditionalRequest = null;
+    }
+    return;
+  }
+
   if (e.submitter && e.submitter.name === "via" && e.submitter.value !== "passkey") {
     const password = document.getElementById("password");
     if (password && password.value) {

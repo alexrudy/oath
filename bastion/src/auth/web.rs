@@ -54,6 +54,15 @@ pub struct LoginForm {
     pub csrf: String,
 }
 
+/// The forgot form. A reset needs no password, and the login page sends none when passwords
+/// are off.
+#[derive(Debug, Deserialize)]
+pub struct ForgotForm {
+    pub email: String,
+    pub via: String,
+    pub csrf: String,
+}
+
 /// Name of the cookie which retains the (Base64-encoded) post-login destination.
 const RETURN_TO_COOKIE: &str = "bastion-return-to";
 
@@ -1068,9 +1077,15 @@ fn set_password_error(
 pub async fn forgot_post(
     State(state): State<AppState>,
     token: CsrfToken,
-    Form(login): Form<LoginForm>,
+    Form(login): Form<ForgotForm>,
 ) -> Result<Response> {
     token.verify(&login.csrf)?;
+
+    // Refused before the account is looked up, so that every address gets the same answer.
+    // Resets an administrator starts do not come through here.
+    if !state.config.registration.recovery_enabled {
+        return Err(Error::forbidden());
+    }
 
     if !(login.via == "forgot-password" || login.via == "forgot-passkey") {
         return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)

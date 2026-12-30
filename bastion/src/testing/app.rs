@@ -239,8 +239,8 @@ struct ClientSpec {
 /// Configures and builds a [`TestApp`].
 ///
 /// The defaults are an in-memory database, shared signing and cookie keys, the
-/// issuer `http://localhost`, and password logins enabled with insecure
-/// registration (so links don't require an emailed code).
+/// issuer `http://localhost`, password logins enabled with insecure
+/// registration (so links don't require an emailed code), and recovery enabled.
 ///
 /// ```ignore
 /// let app = TestApp::builder()
@@ -265,6 +265,7 @@ impl Default for TestAppBuilder {
         let mut config = Config::default();
         config.registration.allow_password_accounts = true;
         config.registration.allow_insecure = true;
+        config.registration.recovery_enabled = true;
         config.oauth.issuer = "http://localhost".to_string();
 
         Self {

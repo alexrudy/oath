@@ -291,7 +291,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 | `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
 | `GET /set-password`, `POST /set-password` | Exists | Session, CSRF | Set or change the password of the signed-in account. An account which has a password must give its current one: a wrong or missing one is refused with `401` and is limited as wrong passwords at `/login` are, with a count of its own, and while the limit holds the form is refused with `429`, even for the right one. A new password of fewer than 12 characters, or one which does not match its confirmation, is refused with `400`. Success redirects to `/account/@me` and keeps the session and passkeys |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
-| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |
+| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail. `403` unless `registration.recovery_enabled` is on (default off), for every address |
 
 **Guessing passwords.** After 10 wrong passwords for an account in 15 minutes
 (`registration.password_guess_limit`, `registration.password_guess_window`; a limit of `0` turns it
