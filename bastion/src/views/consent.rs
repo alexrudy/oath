@@ -45,6 +45,9 @@ pub struct AuthorizeView<'a> {
     pub nonce: Option<&'a str>,
     pub code_challenge: Option<&'a str>,
     pub code_challenge_method: Option<&'a str>,
+    /// When the person signed in, if the client asked how lately they did. The form sends it
+    /// back, so that an older session cannot give the answer.
+    pub signed_in_since: Option<i64>,
     pub csrf: String,
 }
 

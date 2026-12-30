@@ -47,6 +47,7 @@
                     {% if nonce %}<input type="hidden" name="nonce" value="{{ nonce }}">{% endif %}
                     {% if code_challenge %}<input type="hidden" name="code_challenge" value="{{ code_challenge }}">{% endif %}
                     {% if code_challenge_method %}<input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}">{% endif %}
+                    {% if signed_in_since is not none %}<input type="hidden" name="signed_in_since" value="{{ signed_in_since }}">{% endif %}
                     <input type="hidden" name="csrf" value="{{ csrf }}">
 
                     <div class="d-grid gap-2">

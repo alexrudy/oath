@@ -99,3 +99,8 @@ snapshot_name = "0018_snapshot.toml"
 id = 5810708166165598502
 name = "0019_authorization_resources.sql"
 snapshot_name = "0019_snapshot.toml"
+
+[[migrations]]
+id = 1734373995160112021
+name = "0020_grant_auth_time.sql"
+snapshot_name = "0020_snapshot.toml"

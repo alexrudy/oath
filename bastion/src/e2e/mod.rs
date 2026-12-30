@@ -27,6 +27,7 @@ mod grants_web;
 mod local_access;
 mod oidc;
 mod people_grants_web;
+mod prompt;
 mod publisher_ceiling_web;
 mod publisher_managers;
 mod registrars;

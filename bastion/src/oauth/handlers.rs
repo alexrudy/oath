@@ -23,6 +23,7 @@ use axum::{
 use bastion_web::oauth::token::Access;
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
+use jiff::Timestamp;
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
 use oath_types::grant::{
     AuthorizationCodeRequest, ClientCredentials, ClientCredentialsRequest,
@@ -285,6 +286,7 @@ fn build_id_token(
     client_id: &str,
     account: &Account,
     nonce: Option<String>,
+    auth_time: Option<Timestamp>,
 ) -> Result<Option<String>> {
     let scopes = scope.cloned().unwrap_or_default();
     if !scopes.has(&Scope::OPENID) {
@@ -296,10 +298,10 @@ fn build_id_token(
     } else {
         (None, None)
     };
-    // `auth_time` is not tracked yet.
     let id_token = state.token_manager.generate_id_token(IdentityClaims {
         sub: sub.to_string(),
         aud: client_id.to_string().into(),
+        auth_time: auth_time.map(Timestamp::as_second),
         nonce,
         email,
         email_verified,
@@ -427,6 +429,7 @@ async fn handle_authorization_code_grant(
         &grant.client_id,
         &account,
         grant.nonce.clone(),
+        grant.auth_time,
     )?;
 
     tracing::info!("Authorization code exchanged for tokens");
@@ -604,13 +607,15 @@ async fn handle_device_code_grant(
                 .build()
         })?;
 
-    // A device has no redirect to carry a nonce, so the ID token has none.
+    // A device has no redirect to carry a nonce, so the ID token has none. Nor does it say when
+    // the person who approved the device signed in, which is not recorded.
     let id_token = build_id_token(
         state,
         grant.scope.as_ref(),
         &sub,
         &client.client_id,
         &account,
+        None,
         None,
     )?;
 
@@ -820,8 +825,9 @@ async fn handle_refresh_token_grant(
         )
         .await?;
 
-    // Re-issue an ID token when openid scope is present (no nonce on refresh)
-    let id_token = build_id_token(state, scope, &sub, &client_id, &account, None)?;
+    // Re-issue an ID token when openid scope is present (no nonce on refresh). `auth_time` is
+    // left out, since a refresh token does not carry it.
+    let id_token = build_id_token(state, scope, &sub, &client_id, &account, None, None)?;
 
     tracing::info!("Refresh token exchanged for new tokens");
     let expires_in = token_pair.access_token.expires_in().map(|d| d.as_secs());
