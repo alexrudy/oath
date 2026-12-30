@@ -508,9 +508,7 @@ async fn ceremony_state_round_trips() {
     let (_, registration) = webauthn
         .start_passkey_registration(Uuid::now_v7(), "alice@example.com", "alice", None)
         .unwrap();
-    let (_, authentication) = webauthn
-        .start_passkey_authentication(&[passkey(b"credential")])
-        .unwrap();
+    let (_, authentication) = webauthn.start_discoverable_authentication().unwrap();
 
     let token = Uuid::new_v4();
     toasty::create!(RegistrationSessionRow {
@@ -529,9 +527,8 @@ async fn ceremony_state_round_trips() {
     let session_id = Uuid::now_v7();
     toasty::create!(AuthSessionRow {
         id: session_id,
-        account_id: Uuid::now_v7(),
         return_to: "/account",
-        state: AuthenticationState::Account(authentication.clone()),
+        state: AuthenticationState::Discoverable(authentication.clone()),
         created_at: 0,
         expires_at: 1,
     })
@@ -553,9 +550,7 @@ async fn ceremony_state_round_trips() {
         .await
         .unwrap();
     assert_eq!(loaded.return_to.as_deref(), Some("/account"));
-    let AuthenticationState::Account(state) = &*loaded.state else {
-        panic!("expected an account ceremony");
-    };
+    let AuthenticationState::Discoverable(state) = &*loaded.state;
     assert_eq!(
         serde_json::to_value(state).unwrap(),
         serde_json::to_value(&authentication).unwrap()

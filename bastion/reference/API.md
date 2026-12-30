@@ -318,7 +318,7 @@ scripted API.
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/auth/begin` | Exists | none | Starts passkey authentication. Body: optional `email`, optional `returnTo`. Without `email` the challenge accepts any passkey the browser holds for the site (conditional UI) |
+| `POST /api/auth/begin` | Exists | none | Starts passkey authentication. Body: optional `returnTo`. The challenge accepts any passkey the browser holds for the site, and the one chosen says which account is signing in. It takes no email, so the answer does not say who has an account |
 | `POST /api/auth/finish` | Exists | none | Completes it, sets the session cookie |
 | `POST /api/register/begin` | Exists | The link token and code | Starts passkey registration |
 | `POST /api/register/finish` | Exists | The link token | Completes it |

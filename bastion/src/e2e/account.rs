@@ -430,3 +430,36 @@ async fn a_session_does_not_pass_to_a_new_account_with_the_same_email() {
     let resp = app.server.get("/api/account/@me/info").await;
     assert_eq!(resp.status_code(), StatusCode::UNAUTHORIZED);
 }
+
+/// Starting a passkey sign-in takes no email. One which is sent anyway, as the login page used
+/// to, changes nothing, so the answer does not say who has an account.
+#[tokio::test]
+async fn starting_a_passkey_sign_in_does_not_say_who_has_an_account() {
+    let app = TestApp::spawn().await;
+    let with_passkey = app
+        .seed_account("kim@example.com", "correct-horse", false)
+        .await;
+    add_passkey(&app, &with_passkey, b"kims-credential", "laptop").await;
+    app.seed_account("lee@example.com", "correct-horse", false)
+        .await;
+
+    let mut answers = Vec::new();
+    for email in ["kim@example.com", "lee@example.com", "nobody@example.com"] {
+        let response = app
+            .server
+            .post("/api/auth/begin")
+            .json(&serde_json::json!({ "email": email, "returnTo": null }))
+            .await;
+        assert_eq!(response.status_code(), StatusCode::OK, "{email}");
+        let mut answer: serde_json::Value = response.json();
+        // These two are random.
+        answer["sessionId"].take();
+        answer["options"]["publicKey"]["challenge"].take();
+        answers.push(answer);
+    }
+
+    assert!(
+        answers.iter().all(|answer| answer == &answers[0]),
+        "{answers:?}"
+    );
+}
