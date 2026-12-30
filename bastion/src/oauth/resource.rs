@@ -117,10 +117,10 @@ pub fn permit(client: &OAuthClient, resources: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The resources a token is for, when a grant was given for `granted` and the token request
-/// names `requested`. A request may repeat what was granted, and may name some if the grant
-/// named none, but may not change them: it may name fewer than were granted, which narrows
-/// the token, and none for all of them.
+/// The resources an access token is for, when a grant was given for `granted` and the token
+/// request names `requested`. A request may repeat what was granted, and may name some if the
+/// grant named none, but may not change them: it may name fewer than were granted, which
+/// narrows this access token and not the grant (see [`kept`]), and none for all of them.
 pub fn agree(
     client: &OAuthClient,
     granted: &[String],
@@ -142,6 +142,17 @@ pub fn agree(
     // The list may have changed since the grant was made.
     permit(client, resources)?;
     Ok(resources.to_vec())
+}
+
+/// The resources a grant is still for after a token request which [`agree`]d on `agreed`: those
+/// it was given for, however few the request named, so that a later refresh may name others of
+/// them. A grant given for none takes the ones first agreed on.
+pub fn kept(granted: Vec<String>, agreed: &[String]) -> Vec<String> {
+    if granted.is_empty() {
+        agreed.to_vec()
+    } else {
+        granted
+    }
 }
 
 fn invalid_target(context: &str) -> Error {
