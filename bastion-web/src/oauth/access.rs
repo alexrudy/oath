@@ -228,10 +228,8 @@ where
 
             Ok((creds, payload))
         }
-        Err(error) if creds.is_none() => {
-            tracing::trace!("Error extracting client credentials from body: {}", error);
-            Err(Error::unauthorized())
-        }
+        // The credentials may have been in this body, so an unreadable body is a bad
+        // request, not a failed login.
         Err(error) => {
             tracing::trace!("Error extracting client credentials from body: {}", error);
             Err(Error::invalid_request("unprocessable form"))

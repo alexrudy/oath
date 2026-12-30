@@ -924,7 +924,7 @@ pub struct RevokeRequest {
     security(("client_basic" = [])),
     responses(
         (status = 200, description = "The token is not usable"),
-        (status = 400, description = "The token was issued to another client", body = OAuthErrorResponse),
+        (status = 400, description = "The form could not be read, or the token was issued to another client", body = OAuthErrorResponse),
         (status = 401, description = "The client is not accepted", body = OAuthErrorResponse),
     ),
 )]

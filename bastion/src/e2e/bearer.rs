@@ -927,6 +927,43 @@ async fn introspection_reports_bad_tokens_as_inactive() {
     }
 }
 
+#[tokio::test]
+async fn an_unreadable_form_without_a_header_is_a_bad_request() {
+    let fx = Fixture::new().await;
+    let account = fx.app.seed_account("a@example.com", PASSWORD, false).await;
+    let secret = fx.client("web-app").await;
+    let token = fx.access_token(account.id, None).await;
+    let paths = ["/api/oauth/revoke", "/api/oauth/introspect"];
+
+    // The client credentials may be in this JSON body, which is not a form, so the
+    // request is malformed rather than unauthenticated.
+    let body = json!({
+        "token": token.revealed(),
+        "client_id": "web-app",
+        "client_secret": secret,
+    });
+    for path in paths {
+        let response = fx.server.post(path).json(&body).await;
+        assert_eq!(response.status_code(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(
+            response.json::<Value>()["error"],
+            "invalid_request",
+            "{path}"
+        );
+    }
+
+    // A form which can be read but has no credentials is still unauthenticated.
+    for path in paths {
+        let response = fx
+            .server
+            .post(path)
+            .form(&json!({ "token": token.revealed() }))
+            .await;
+        assert_eq!(response.status_code(), StatusCode::UNAUTHORIZED, "{path}");
+        assert!(challenge(&response).starts_with("Basic"), "{path}");
+    }
+}
+
 // ----------------------------------------------------------------------------
 // Scope-checking extractors (`auth::access`)
 // ----------------------------------------------------------------------------
