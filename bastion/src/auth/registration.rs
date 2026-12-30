@@ -9,6 +9,7 @@ use crate::config::{Config, RegistrationConfig};
 use crate::db::Database;
 use crate::db::repos::Completion;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
+use crate::guesses::{Guess, GuessLimiter};
 use crate::models::registration::RegistrationMode;
 use crate::models::{Account, RegistrationLink};
 use crate::passwords::{
@@ -167,10 +168,36 @@ async fn existing_account(db: &Database, account: AccountId) -> Result<Account> 
         .ok_or_else(|| account_not_found(account, "account not found for registration link"))
 }
 
+/// Wrong codes entered for each registration link. A link is counted only once it is found, so
+/// that made-up ones are not.
+pub type CodeGuesses = GuessLimiter<RegistrationToken>;
+
+/// Start guessing the code of `link`, before it is checked. `None` if it needs no code, and an
+/// error if too many guesses were wrong. The caller forgives the guess once the code is right.
+pub(crate) fn guess_code<'g>(
+    guesses: &'g CodeGuesses,
+    link: &RegistrationLink,
+) -> Result<Option<Guess<'g, RegistrationToken>>> {
+    if !link.requires_code() {
+        return Ok(None);
+    }
+    let guess = guesses.guess(link.token).ok_or_else(|| {
+        let account_id = link.account_id();
+        tracing::warn!(%account_id, "Too many wrong registration codes");
+        AuthError::builder(AuthErrorKind::TooManyAttempts)
+            .account_id(account_id)
+            .ceremony_type(CeremonyType::Registration)
+            .context("too many wrong registration codes")
+            .build()
+    })?;
+    Ok(Some(guess))
+}
+
 /// Manages account CRUD operations and modifications for registration tokens
 #[derive(Debug)]
 pub struct RegistrationManager {
     config: RegistrationConfig,
+    code_guesses: CodeGuesses,
 }
 
 struct PasswordInfo {
@@ -192,7 +219,16 @@ impl RegistrationManager {
     pub fn new(config: &Config) -> Self {
         Self {
             config: config.registration.clone(),
+            code_guesses: GuessLimiter::new(
+                config.registration.code_guess_limit,
+                config.registration.code_guess_window,
+            ),
         }
+    }
+
+    /// The count of wrong codes, to share with whatever else checks them.
+    pub fn code_guesses(&self) -> CodeGuesses {
+        self.code_guesses.clone()
     }
 
     async fn new_account_impl(
@@ -360,9 +396,14 @@ impl RegistrationManager {
             return Err(link_unusable(&link));
         }
 
+        let guess = guess_code(&self.code_guesses, &link)?;
+
         // Slow checks happen here, not while the database is locked.
         check_code(&link, code).await?;
         let hash = password.hash().await?;
+        if let Some(guess) = guess {
+            guess.forgive();
+        }
 
         // Then the account is written and the link spent in one transaction, so
         // a failure cannot leave one without the other, and a link used twice

@@ -1,6 +1,6 @@
 //! Passkey authentication using WebAuthn
 
-use crate::auth::registration::{completed, link_unusable, load_link};
+use crate::auth::registration::{CodeGuesses, completed, guess_code, link_unusable, load_link};
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{AuthError, AuthErrorKind, CeremonyType, Error, Result};
@@ -92,6 +92,7 @@ async fn existing_account(db: &Database, account_id: AccountId) -> Result<Accoun
 #[derive(Debug)]
 pub struct PasskeyManager {
     webauthn: Webauthn,
+    code_guesses: CodeGuesses,
 }
 
 /// The error for a link that needs a registration code when the request has none.
@@ -104,8 +105,9 @@ fn missing_code() -> Error {
 }
 
 impl PasskeyManager {
-    /// Create a new passkey manager
-    pub fn new(config: &Config) -> Result<Self> {
+    /// Create a new passkey manager. `code_guesses` is the count which password registration
+    /// keeps, so that a guesser gets no more by using both.
+    pub fn new(config: &Config, code_guesses: CodeGuesses) -> Result<Self> {
         let rp_id = config.webauthn.rp_id.clone();
         let rp_origin = Url::parse(&config.webauthn.origin)
             .map_err(|e| Error::config(format!("Invalid WebAuthn origin: {}", e)))?;
@@ -118,7 +120,10 @@ impl PasskeyManager {
             .build()
             .map_err(|e| Error::config(format!("Failed to build WebAuthn: {}", e)))?;
 
-        Ok(Self { webauthn })
+        Ok(Self {
+            webauthn,
+            code_guesses,
+        })
     }
 
     /// Start passkey registration ceremony
@@ -161,6 +166,8 @@ impl PasskeyManager {
         // the authenticator shows, so it is looked up here for an existing
         // account.
         let account_id = link.account_id();
+        let guess = guess_code(&self.code_guesses, &link)?;
+
         // The authenticator refuses to register while it holds one of these.
         let mut exclude = None;
         let user_name = match &link.registration {
@@ -228,6 +235,10 @@ impl PasskeyManager {
                     .into());
             }
         };
+
+        if let Some(guess) = guess {
+            guess.forgive();
+        }
 
         // Start WebAuthn registration
         let (mut challenge, registration_state) = self.webauthn.start_passkey_registration(
@@ -461,13 +472,14 @@ impl PasskeyManager {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::guesses::GuessLimiter;
     use crate::passwords::{GenerateSecret as _, HashSecret as _};
     use jiff::Timestamp;
 
     #[test]
     fn test_passkey_manager_creation() {
         let config = Config::default();
-        let manager = PasskeyManager::new(&config);
+        let manager = PasskeyManager::new(&config, GuessLimiter::new(0, TTL));
         assert!(manager.is_ok());
     }
 
@@ -598,7 +610,7 @@ mod tests {
     #[tokio::test]
     async fn test_start_registration_invalid_link() {
         let config = Config::default();
-        let manager = PasskeyManager::new(&config).unwrap();
+        let manager = PasskeyManager::new(&config, GuessLimiter::new(0, TTL)).unwrap();
         let db = Database::in_memory().await.unwrap();
         db.migrate().await.unwrap();
 

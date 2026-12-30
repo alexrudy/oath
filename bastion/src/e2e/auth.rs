@@ -534,3 +534,112 @@ async fn a_known_browser_is_limited_too() {
     let locked = app.login("kim@example.com", "correct-horse").await;
     assert_eq!(locked.status_code(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+/// An app which needs the code from the mail, as in production, and a new account's link.
+async fn app_with_a_coded_link() -> (TestApp, bastion_api::RegistrationLinkInfo) {
+    let builder = crate::testing::TestApp::builder()
+        .configure(|config| config.registration.allow_insecure = false);
+    let app = TestApp::from_builder(builder).await;
+    let link = app
+        .state
+        .registration_manager
+        .new_account(&app.state.db, "nia@example.com")
+        .await
+        .expect("create registration link");
+    (app, link)
+}
+
+/// Try `code` on a link, by the password form or by starting a passkey.
+async fn try_code(
+    app: &TestApp,
+    token: RegistrationToken,
+    code: &str,
+    passkey: bool,
+) -> StatusCode {
+    let token = token.reveal().to_string();
+    let response = if passkey {
+        app.server
+            .post("/api/register/begin")
+            .json(&serde_json::json!({ "token": token, "code": code, "passkey": "laptop" }))
+            .await
+    } else {
+        let csrf = app.csrf();
+        app.server
+            .post(&format!("/register/{token}"))
+            .form(&[
+                ("email", "nia@example.com"),
+                ("password", "a-good-password"),
+                ("password-confirm", "a-good-password"),
+                ("registration-code", code),
+                ("token", &token),
+                ("via", "password"),
+                ("csrf", &csrf),
+            ])
+            .await
+    };
+    response.status_code()
+}
+
+#[tokio::test]
+async fn too_many_wrong_codes_lock_the_link_for_passwords_and_passkeys() {
+    let (app, link) = app_with_a_coded_link().await;
+    for attempt in 0..10 {
+        let status = try_code(&app, link.token, "AAAA-AAAA", attempt % 2 == 0).await;
+        assert!(
+            [StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED].contains(&status),
+            "{attempt}: {status}"
+        );
+    }
+
+    // The right code is refused too, so that a guesser does not learn it is right.
+    let code = link.code.expect("a code").to_string();
+    for passkey in [true, false] {
+        let status = try_code(&app, link.token, &code, passkey).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "passkey: {passkey}");
+    }
+
+    // Another link is not locked.
+    let other = app
+        .state
+        .registration_manager
+        .new_account(&app.state.db, "nia@example.com")
+        .await
+        .unwrap();
+    let code = other.code.expect("a code").to_string();
+    let status = try_code(&app, other.token, &code, false).await;
+    assert!(status.is_redirection(), "{status}");
+}
+
+#[tokio::test]
+async fn an_account_is_sent_only_a_few_reset_mails() {
+    let app = TestApp::spawn().await;
+    for email in ["oz@example.com", "pat@example.com"] {
+        app.seed_account(email, "a-forgotten-password", false).await;
+    }
+    let forgot = async |email: &str, via: &str| {
+        let response = app
+            .server
+            .post("/forgot")
+            .form(&[
+                ("email", email),
+                ("password", ""),
+                ("via", via),
+                ("csrf", &app.csrf()),
+            ])
+            .await;
+        // Always the same answer, whether or not a mail was sent.
+        assert_eq!(response.status_code(), StatusCode::OK);
+        assert!(response.text().contains("Check your email"));
+    };
+    let sent = async |email: &str| app.state.db.outbox().list(Some(email)).await.unwrap().len();
+
+    for via in ["forgot-password", "forgot-passkey"] {
+        for _ in 0..3 {
+            forgot("oz@example.com", via).await;
+        }
+    }
+    assert_eq!(sent("oz@example.com").await, 3);
+
+    forgot("pat@example.com", "forgot-password").await;
+    assert_eq!(sent("pat@example.com").await, 1);
+}

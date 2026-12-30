@@ -70,6 +70,7 @@ pub struct BeginRegistrationResponse {
     responses(
         (status = 200, description = "The challenge", body = BeginRegistrationResponse),
         (status = 401, description = "The link or code is not accepted", body = OAuthErrorResponse),
+        (status = 429, description = "The link has had too many wrong codes", body = OAuthErrorResponse),
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
@@ -421,6 +422,7 @@ pub async fn logout(user: AuthenticatedUser) -> impl IntoResponse {
         (status = 201, description = "The account was created", body = RegistrationResponse),
         (status = 400, description = "The request is not valid, or the email does not match the link", body = OAuthErrorResponse),
         (status = 401, description = "The link or code is not accepted, or passwords are disabled", body = OAuthErrorResponse),
+        (status = 429, description = "The link has had too many wrong codes", body = OAuthErrorResponse),
     ),
 )]
 #[tracing::instrument(skip_all)]

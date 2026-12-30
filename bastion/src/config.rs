@@ -173,6 +173,24 @@ pub struct RegistrationConfig {
     /// How long the wrong passwords count, from the first (default: 15 minutes)
     #[serde(default = "default_password_guess_window", with = "humantime_serde")]
     pub password_guess_window: Duration,
+
+    /// How many wrong codes a registration or reset link may get before it is refused further
+    /// tries (default: 10). `0` turns the limit off.
+    #[serde(default = "default_code_guess_limit")]
+    pub code_guess_limit: u32,
+
+    /// How long the wrong codes count, from the first (default: 15 minutes)
+    #[serde(default = "default_code_guess_window", with = "humantime_serde")]
+    pub code_guess_window: Duration,
+
+    /// How many reset mails the forgot page sends an account (default: 3). `0` turns the limit
+    /// off. Resets which an administrator starts are not counted.
+    #[serde(default = "default_recovery_mail_limit")]
+    pub recovery_mail_limit: u32,
+
+    /// How long the reset mails count, from the first (default: 15 minutes)
+    #[serde(default = "default_recovery_mail_window", with = "humantime_serde")]
+    pub recovery_mail_window: Duration,
 }
 
 impl Default for RegistrationConfig {
@@ -187,6 +205,10 @@ impl Default for RegistrationConfig {
             recovery_enabled: false,
             password_guess_limit: default_password_guess_limit(),
             password_guess_window: default_password_guess_window(),
+            code_guess_limit: default_code_guess_limit(),
+            code_guess_window: default_code_guess_window(),
+            recovery_mail_limit: default_recovery_mail_limit(),
+            recovery_mail_window: default_recovery_mail_window(),
         }
     }
 }
@@ -196,6 +218,22 @@ fn default_password_guess_limit() -> u32 {
 }
 
 fn default_password_guess_window() -> Duration {
+    Duration::from_mins(15)
+}
+
+fn default_code_guess_limit() -> u32 {
+    10
+}
+
+fn default_code_guess_window() -> Duration {
+    Duration::from_mins(15)
+}
+
+fn default_recovery_mail_limit() -> u32 {
+    3
+}
+
+fn default_recovery_mail_window() -> Duration {
     Duration::from_mins(15)
 }
 

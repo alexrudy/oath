@@ -64,6 +64,10 @@ allow_insecure = false
 allow_password_accounts = false
 password_guess_limit = 10
 password_guess_window = "15m"
+code_guess_limit = 10
+code_guess_window = "15m"
+recovery_mail_limit = 3
+recovery_mail_window = "15m"
 
 [site]
 name = "Bastion OAuth"
