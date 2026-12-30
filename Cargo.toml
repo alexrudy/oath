@@ -155,6 +155,15 @@ unsafe_code = "deny"
 missing_docs = "warn"
 missing_debug_implementations = "warn"
 
+# Optimize release binaries for size. The code is mostly small generic functions repeated across
+# many crates, which link-time optimization can merge or drop. Without symbols, a panic's
+# backtrace has no function names: build with `CARGO_PROFILE_RELEASE_STRIP=none` to keep them.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"
+
 # RSA key generation and signing take seconds per operation without
 # optimization, which dominated the test run. Optimize just the crates which do
 # that arithmetic, so that everything else still builds quickly and debuggably.
