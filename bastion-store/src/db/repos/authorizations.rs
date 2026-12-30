@@ -79,44 +79,9 @@ impl<'a> Authorizations<'a> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
 
-        if !account_exists(&mut tx, account_id).await? {
-            return Ok(None);
-        }
-
-        let new = Authorization::new(account_id, client_id.to_string());
-        let created_scopes = if scopes.is_empty() {
-            new.scopes.clone()
-        } else {
-            scopes.clone()
-        };
-        if let Some(reserved) = &created_scopes.reserved() {
-            tracing::warn!("Attempted to grant reserved scope: {}", reserved);
-            return Err(Error::forbidden());
-        }
-
-        let last_used = time::to_db(new.last_used);
-
-        let row =
-            AuthorizationRow::upsert_by_account_id_and_client_id(account_id.uuid(), client_id)
-                .on_create(|row| {
-                    row.id(new.id)
-                        .scopes(created_scopes.to_vec_string())
-                        .granted_at(time::to_db(new.granted_at))
-                        .last_used(last_used)
-                })
-                .on_update(|row| {
-                    let row = row.last_used(last_used);
-                    if scopes.is_empty() {
-                        row
-                    } else {
-                        row.scopes(scopes.to_vec_string())
-                    }
-                })
-                .exec(&mut tx)
-                .await?;
-
+        let granted = grant_in(&mut tx, account_id, client_id, scopes).await?;
         tx.commit().await?;
-        authorization_from_row(&row).map(Some)
+        Ok(granted)
     }
 
     /// Revoke the account's authorization for this client. Returns whether
@@ -165,6 +130,53 @@ impl<'a> Authorizations<'a> {
         tx.commit().await?;
         Ok(Some(revoked))
     }
+}
+
+/// Record a grant, as [`Authorizations::grant`] does, inside a write transaction the
+/// caller holds. For use where the grant is part of a larger change, which commits or
+/// fails as a whole. Returns `None`, and writes nothing, if there is no such account.
+pub(super) async fn grant_in(
+    db: &mut dyn toasty::Executor,
+    account_id: AccountId,
+    client_id: &str,
+    scopes: &ScopeSet,
+) -> Result<Option<Authorization>> {
+    if !account_exists(db, account_id).await? {
+        return Ok(None);
+    }
+
+    let new = Authorization::new(account_id, client_id.to_string());
+    let created_scopes = if scopes.is_empty() {
+        new.scopes.clone()
+    } else {
+        scopes.clone()
+    };
+    if let Some(reserved) = &created_scopes.reserved() {
+        tracing::warn!("Attempted to grant reserved scope: {}", reserved);
+        return Err(Error::forbidden());
+    }
+
+    let last_used = time::to_db(new.last_used);
+
+    let row = AuthorizationRow::upsert_by_account_id_and_client_id(account_id.uuid(), client_id)
+        .on_create(|row| {
+            row.id(new.id)
+                .scopes(created_scopes.to_vec_string())
+                .granted_at(time::to_db(new.granted_at))
+                .last_used(last_used)
+        })
+        .on_update(|row| {
+            let row = row.last_used(last_used);
+            if scopes.is_empty() {
+                row
+            } else {
+                row.scopes(scopes.to_vec_string())
+            }
+        })
+        .exec(db)
+        .await?;
+
+    authorization_from_row(&row).map(Some)
 }
 
 async fn account_exists(db: &mut dyn toasty::Executor, id: AccountId) -> Result<bool> {

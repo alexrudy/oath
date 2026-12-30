@@ -515,32 +515,33 @@ impl OAuth2Manager {
         };
 
         let decision = if approve {
-            self.authorize_client(
-                db,
-                account_id,
-                request.client.client_id.clone(),
-                &request.scope.clone().unwrap_or_default(),
-            )
-            .await?;
+            // The store records the authorization with the approval, in the same
+            // transaction, so only the client's existence is checked here.
+            let _ = self.clients.client(&request.client.client_id).await?;
             Decision::Approve(account_id)
         } else {
             Decision::Deny
         };
 
-        Ok(
-            match db
-                .device_grants()
-                .decide(&request.user_code, decision)
-                .await?
-            {
-                Decided::Recorded(_) => {
-                    tracing::info!(%account_id, client_id = %request.client.client_id, approve, "Device request answered");
-                    Ok(())
-                }
-                Decided::Unknown | Decided::Expired => Err(DeviceAnswerError::Unknown),
-                Decided::Answered => Err(DeviceAnswerError::Answered),
-            },
-        )
+        let decided = db
+            .device_grants()
+            .decide(&request.user_code, decision)
+            .await?;
+        Ok(match decided {
+            Decided::Recorded(_) => {
+                tracing::info!(%account_id, client_id = %request.client.client_id, approve, "Device request answered");
+                Ok(())
+            }
+            Decided::Unknown | Decided::Expired => Err(DeviceAnswerError::Unknown),
+            Decided::Answered => Err(DeviceAnswerError::Answered),
+            Decided::AccountNotFound => {
+                return Err(AuthError::builder(AuthErrorKind::AccountNotFound)
+                    .account_id(account_id)
+                    .context("account not found to authorize a client")
+                    .build()
+                    .into());
+            }
+        })
     }
 
     /// A device polls the token endpoint (RFC 8628 section 3.5).
