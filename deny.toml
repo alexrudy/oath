@@ -6,7 +6,6 @@ feature-depth = 1
 
 [advisories]
 ignore = [
-    "RUSTSEC-2023-0071", # Timing attack in the RSA crate, but RSA is not used on public endpoints.
     "RUSTSEC-2026-0542", # humantime marked unmaintained: no fixed release, and no known vulnerability.
     # SQLite can leak process memory when opening a crafted database and WAL pair.
     # Only someone who can already write our database files can supply one. Remove
