@@ -112,9 +112,9 @@ registered domain), `scope`, `resource` (see [Resource indicators](#resource-ind
 | `prompt=consent` | Shows the consent page, even if the client is approved |
 | `max_age` | The user signs in again if they last did so more than this many seconds ago |
 
-Only a passkey or password sign-in counts for these: a user signed in with Tailscale has to sign in
-again. Any other `prompt` redirects with `invalid_request`. The ID token from a code exchange has
-`auth_time`, when the user signed in, except for a Tailscale session. The user's browser
+Any way of signing in counts for these, including with Tailscale from an approved machine.
+Any other `prompt` redirects with `invalid_request`. The ID token from a code exchange has
+`auth_time`, when the user signed in. The user's browser
 carries the request and can change it, so a client which relies on a recent sign-in must check
 `auth_time`. ID tokens from a refresh or a device code do not have it.
 
@@ -334,9 +334,9 @@ Specified in [TAILSCALE.md](TAILSCALE.md). Off unless `tailscale.enabled`; while
 
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
-| `POST /api/auth/tailscale` | Exists | none (the device's Tailscale identity) | Body: `{ "returnTo"? }`. Signs in the person whose device the request comes from, if their identity is linked to an active account. `200` with `{ "accountId", "email", "returnTo" }` and a session cookie. Every refusal is the same `401` |
+| `POST /api/auth/tailscale` | Exists | none (the machine's Tailscale identity) | Body: `{ "returnTo"? }`. Signs in the person whose machine the request comes from, if they approved that machine and their account is active. `200` with `{ "accountId", "email", "returnTo" }` and a session cookie. Every refusal is the same `401` |
 
-The session this sets is for the person's own account only. See "Tailscale sessions" below.
+The session this sets has the same rights as any other. It also ends when the machine is removed.
 
 ### Scripted registration (JSON)
 
@@ -358,19 +358,13 @@ account id, or `@me` for the caller's own account. An administrator session may 
 | `GET /api/account/passkeys` | Exists | Session, or bearer `bastion:account` | Registered passkeys |
 | `POST /api/account/{account}/authorizations/revoke` | Exists | Session, or bearer `bastion:account` | Body: `{ "authorization_id" }`. Revokes the authorization and the tokens issued under it |
 
-| `GET /api/account/{account}/tailscale` | Exists | Session, or bearer `bastion:account` | The Tailscale identities that sign in to the account: id, tailnet, login name when linked |
-| `POST /api/account/{account}/tailscale` | Exists | Session that signed in with the account's own credential, from a device on an allowed tailnet | Links the identity of the device making the request, to the caller's own account only (`@me` or their id). `201`. Linking one that is already linked is the same `201`. An identity that signs in to another account is `400` |
-| `DELETE /api/account/{account}/tailscale/{link}` | Exists | Session that signed in with the account's own credential | Unlinks. An administrator's session may name any account. `204`, or `404` if the account has no such link |
+| `GET /api/account/{account}/tailscale` | Exists | Session, or bearer `bastion:account` | The Tailscale identities that sign in to the account: id, tailnet, login name when linked, and `machines`, the approved ones: id, name when last approved |
+| `POST /api/account/{account}/tailscale` | Exists | Session, from a machine on an allowed tailnet | Approves the machine making the request to sign in to the caller's own account only (`@me` or their id), linking the person's identity if it is not yet. `201`, with the identity and its machines. Approving a machine again is the same `201`. An identity that signs in to another account is `400` |
+| `DELETE /api/account/{account}/tailscale/{link}` | Exists | Session | Unlinks the identity, removes its machines, and ends their sessions. An administrator's session may name any account. `204`, or `404` if the account has no such link |
+| `DELETE /api/account/{account}/tailscale/{link}/machines/{machine}` | Exists | Session | Removes one machine and ends its sessions. The identity stays linked. An administrator's session may name any account. `204`, or `404` if the link has no such machine |
 
 As for every cookie-authenticated request that changes state, `POST` and `DELETE` must declare
 `Content-Type: application/json`.
-
-### Tailscale sessions
-
-A session set by `POST /api/auth/tailscale` is held to the person's own account. It is refused
-(`403`) on every administrative route, whatever the account is, and on creating an API token. It
-cannot link or unlink a Tailscale identity, or add or revoke a passkey or password. It can use the
-own-account routes above and approve an OAuth consent.
 
 Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 /account/{account}/authorizations/{id}`, `DELETE /account/{account}/passkeys/{id}`, `DELETE

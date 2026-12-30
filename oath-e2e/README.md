@@ -35,8 +35,8 @@ and you land on ott's profile page.
    page shows the user. A replayed callback must be refused. So must registering a client
    with no token (`401`) or with a token that only has `openid` (`403`).
    Then it walks signing in with Tailscale, against a stand-in `tailscaled` on a unix socket
-   which this tool runs (there is no tailnet): an unlinked device is refused, the user links the
-   device, the device signs in and is held to its own account, and unlinking ends it. `smoke`
+   which this tool runs (there is no tailnet): an unapproved machine is refused, the user approves
+   it, it signs in, and unlinking ends that session and signing in. `smoke`
    turns this on with `BASTION_TAILSCALE__ENABLED`; `up` leaves it off.
 
 Bastion is killed when the tool stops, so it does not remove or revoke its token. The token

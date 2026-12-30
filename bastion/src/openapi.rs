@@ -195,6 +195,7 @@ mod tests {
     /// What the document describes. A route added to the API belongs here.
     const OPERATIONS: &[&str] = &[
         "DELETE /api/account/{account}/tailscale/{link}",
+        "DELETE /api/account/{account}/tailscale/{link}/machines/{machine}",
         "DELETE /api/accounts/{id}",
         "DELETE /api/accounts/{id}/grants/{client}",
         "DELETE /api/api-tokens/current",

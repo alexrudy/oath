@@ -36,6 +36,5 @@ mod resources;
 mod serve;
 mod service_secret;
 mod tailscale;
-mod tailscale_session;
 mod telemetry;
 mod trust;

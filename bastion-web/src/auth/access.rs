@@ -759,26 +759,24 @@ where
     }
 }
 
-/// A person managing an account by **session**, who signed in with the account's own credential.
+/// A person managing an account by **session**, and never by a token.
 ///
-/// For what changes how the account may be signed in to. Never a token, and never a
-/// [Tailscale](super::middleware::SignInMethod::Tailscale) session, which is for the
-/// person's own account and no more. Like [`Account`], a request that changes state must
-/// be JSON.
-pub struct StandardAccount {
+/// For what changes how the account may be signed in to. Like [`Account`], a request that
+/// changes state must be JSON.
+pub struct SessionAccount {
     id: AccountId,
     admin: bool,
 }
 
-impl fmt::Debug for StandardAccount {
+impl fmt::Debug for SessionAccount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StandardAccount")
+        f.debug_struct("SessionAccount")
             .field("id", &self.id)
             .finish()
     }
 }
 
-impl StandardAccount {
+impl SessionAccount {
     /// The caller's own account.
     pub fn id(&self) -> AccountId {
         self.id
@@ -799,7 +797,7 @@ impl StandardAccount {
     }
 }
 
-impl<St> FromRequestParts<St> for StandardAccount
+impl<St> FromRequestParts<St> for SessionAccount
 where
     AccessState: FromRef<St>,
     St: Send + Sync,
@@ -815,10 +813,6 @@ where
             return Err(Error::forbidden());
         }
         let user = session(parts, access).await?;
-        if user.method != super::middleware::SignInMethod::Standard {
-            tracing::debug!(method = %user.method, "This session may not change how the account is signed in to");
-            return Err(Error::forbidden());
-        }
         Ok(Self {
             id: user.id,
             admin: user.admin,

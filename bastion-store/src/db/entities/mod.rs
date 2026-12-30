@@ -47,6 +47,6 @@ pub use passkey::PasskeyRow;
 pub use registrar::{RegistrarCredentialRow, RegistrarRow};
 pub use registration::RegistrationLinkRow;
 pub use session::{AuthSessionRow, RegistrationSessionRow};
-pub use tailscale::TailscaleIdentityRow;
+pub use tailscale::{TailscaleIdentityRow, TailscaleMachineRow};
 pub use token::TokenRow;
 pub use trust::{AccountGrantRow, ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow};

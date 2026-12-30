@@ -44,6 +44,7 @@ pub(crate) fn serve(socket: &Path) -> Result<()> {
                 }
                 axum::Json(json!({
                     "Node": {
+                        "StableID": "nLaptop1CNTRL",
                         "Name": format!("laptop.{TAILNET}."),
                         "ComputedName": "laptop",
                     },
@@ -84,7 +85,7 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     step("Smoke test: signing in with Tailscale");
     let idp = &stack.idp;
 
-    // Nothing is linked yet, so this device is nobody.
+    // Nothing is approved yet, so this machine is nobody's.
     let (status, _) = json(
         &mut stack.browser(),
         Method::POST,
@@ -94,10 +95,10 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     .await?;
     ensure!(
         status == StatusCode::UNAUTHORIZED,
-        "an unlinked device signed in: {status}"
+        "an unapproved machine signed in: {status}"
     );
 
-    // Alice signs in with her password and links the device she is on.
+    // Alice signs in with her password and approves the machine she is on.
     let mut alice = stack.browser();
     sign_in(&mut alice, idp).await?;
     let (status, link) = json(
@@ -109,14 +110,14 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     .await?;
     ensure!(
         status == StatusCode::CREATED && link["tailnet"] == TAILNET,
-        "linking the device: {status} {link}"
+        "approving the machine: {status} {link}"
     );
     let link_id = link["id"]
         .as_str()
         .ok_or_else(|| eyre!("no link id in {link}"))?
         .to_owned();
 
-    // Now the device signs in, with no password, and the session is hers but a limited one.
+    // Now the machine signs in, with no password, and the session is hers.
     let mut device = stack.browser();
     let (status, signed_in) = json(
         &mut device,
@@ -127,7 +128,7 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     .await?;
     ensure!(
         status == StatusCode::OK && signed_in["email"] == EMAIL,
-        "signing in from the linked device: {status} {signed_in}"
+        "signing in from the approved machine: {status} {signed_in}"
     );
     let account = device.get(idp.url("/api/account/@me/info")).await?;
     ensure!(
@@ -135,19 +136,8 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
         "the Tailscale session cannot read its own account ({})",
         account.response.status
     );
-    let (status, _) = json(
-        &mut device,
-        Method::DELETE,
-        idp.url(&format!("/api/account/@me/tailscale/{link_id}")),
-        json!({}),
-    )
-    .await?;
-    ensure!(
-        status == StatusCode::FORBIDDEN,
-        "a Tailscale session unlinked itself: {status}"
-    );
 
-    // Unlinking, by the person, ends it.
+    // Unlinking ends that session, and signing in.
     let (status, _) = json(
         &mut alice,
         Method::DELETE,
@@ -157,7 +147,13 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     .await?;
     ensure!(
         status == StatusCode::NO_CONTENT,
-        "unlinking the device: {status}"
+        "unlinking the identity: {status}"
+    );
+    let account = device.get(idp.url("/api/account/@me/info")).await?;
+    ensure!(
+        account.response.status == StatusCode::UNAUTHORIZED,
+        "the session of an unlinked machine still works ({})",
+        account.response.status
     );
     let (status, _) = json(
         &mut stack.browser(),
@@ -168,7 +164,7 @@ pub(crate) async fn run(stack: &Stack) -> Result<()> {
     .await?;
     ensure!(
         status == StatusCode::UNAUTHORIZED,
-        "an unlinked device signed in again: {status}"
+        "an unlinked machine signed in again: {status}"
     );
     Ok(())
 }

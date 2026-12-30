@@ -9,8 +9,6 @@ use crate::auth::tailscale::handlers::TailscaleLinkInfo;
 pub struct TailscaleSection {
     pub enabled: bool,
     pub links: Vec<TailscaleLinkInfo>,
-    /// Whether this session may unlink: it signed in with the account's own credential.
-    pub can_change: bool,
-    /// Whether this session may link the device it is on: also, it is the person's own page.
-    pub can_link: bool,
+    /// Whether the viewer may approve the machine they are on: it is their own page.
+    pub can_approve: bool,
 }

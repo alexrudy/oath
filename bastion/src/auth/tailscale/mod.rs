@@ -1,8 +1,8 @@
 //! Signing in with Tailscale: see `reference/TAILSCALE.md`.
 //!
 //! [`Tailscale`] says who is at the other end of a request, as Tailscale sees it. The routes
-//! in [`handlers`] turn that into a session for an account the person has linked, or into a
-//! link.
+//! in [`handlers`] turn that into a session for the person's account, if they approved the
+//! machine, or into an approval.
 
 pub mod handlers;
 

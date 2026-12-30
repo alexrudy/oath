@@ -1,10 +1,9 @@
 # Signing in with Tailscale
 
-**Status: Built, not yet tried against real Tailscale.** The `whois` client, both transports, the
-session method, linked identities, the JSON routes, the login and account pages, and a smoke
-test of the real Bastion against a stand-in `tailscaled` (`just e2e-smoke`). The pages' script
-has been read, not run in a browser. Nothing here has met a real `tailscaled` or Tailscale app,
-and the App Store app's `lsof` output is a guess at its shape.
+**Status: Built.** The `whois` lookup has been tried against the real standalone macOS app. The
+sign-in itself has only been tested against a stand-in `tailscaled` (`just e2e-smoke`), and the
+pages' script has been read, not run in a browser. The App Store app and a real `tailscaled`
+socket have not been tried, and the App Store app's `lsof` output is a guess at its shape.
 
 ## Problem
 
@@ -18,7 +17,8 @@ address?".
 
 `tailscaled` has a LocalAPI on a unix socket. `GET /localapi/v0/whois?addr=<ip:port>` names the
 node and user behind a tailnet address: the user's stable numeric `ID`, `LoginName`,
-`DisplayName`, and the node's `Name` (which ends in the tailnet) and `Tags`. Tailscale's
+`DisplayName`, and the node's `StableID`, `Name` (which ends in the tailnet), `Tags` and whether
+its key has `Expired`. Tailscale's
 `cmd/nginx-auth` is a small service that does this for nginx's `auth_request`. It takes the
 client's address from `Remote-Addr` and `Remote-Port` headers, refuses tagged nodes (they have no
 person), takes the tailnet from the node name, and can require an expected tailnet.
@@ -49,7 +49,7 @@ There are two ways to try Tailscale on the machine you are on.
   listening on it. The peer address is then the machine's own tailnet address, and `tailscaled`
   answers `whois` for its own node like any other. This needs no setting, and is the way to
   check a real setup. Passkeys need a secure context, so sign in with a password (or use
-  `tailscale serve` for HTTPS) to link.
+  `tailscale serve` for HTTPS) to approve the machine.
 * **`tailscale.loopback_is_this_node = true`** takes a direct request from loopback for this
   machine's node. Bastion asks `tailscaled` for the machine's own address (`/localapi/v0/status`)
   and runs `whois` on that. It is off by default and **not for production**: behind a reverse
@@ -57,44 +57,49 @@ There are two ways to try Tailscale on the machine you are on.
   person who owns the node. It does not apply to a request with forwarding headers, and Bastion
   logs a warning at startup when it is on.
 
-### It makes a limited session cookie, and nothing else
+### It makes a session cookie, and nothing else
 
 `POST /api/auth/tailscale` (whois, then the same `bastion-id` cookie a passkey login sets, with
-`return_to` handled as for passkeys). Every extractor stays as it is: `cookie_user` remains the
-one way a person is authenticated. We do not authenticate each request by address, as
-`nginx-auth` does. That would make every route ambient-credential, with the CSRF and
-audit-layer implications this repo has been careful to avoid.
+`return_to` handled as for passkeys). `cookie_user` remains the one way a person is authenticated.
+We do not authenticate each request by address, as `nginx-auth` does. That would make every route
+ambient-credential, with the CSRF and audit-layer implications this repo has been careful to avoid.
 
-The cookie's `Session` records how the person signed in: `passkey` or `tailscale`. A cookie
-from before this change has no method and reads as `passkey`, so nobody is signed out. A
-Tailscale session is a person acting for their own account, and no more:
+### Approved machines, with full sessions
 
-| | Passkey session | Tailscale session |
-|---|---|---|
-| Approve an OAuth consent (authorization grant) | yes | yes |
-| Own-account routes (`Account<S>`): list and revoke authorizations | yes | yes |
-| Administrative routes (`Admin<S>`) | if an administrator | **no** |
-| `RecentAdmin`: create an API token | if just signed in | **no** |
-| Add or remove a passkey, change a password | yes | **no** |
+A person signs in only from a machine they approved. Approving one is like adding a passkey: it is
+done once, from the machine itself, by someone already signed in. After that the machine is a full
+way to sign in. Its session can do whatever the account can, including administer and change how
+the account is signed in to, and counts as a new sign-in for `prompt=login` and `max_age`.
 
-An administrator who signs in with Tailscale holds a session with no administrative rights, and
-signs in again with a passkey to use them. There is no `allow_admin` switch: the useful part of
-this limit is that it has no exceptions. Enforcement is in the extractors (`Admin<S>`,
-`RecentAdmin`, and the credential-changing routes), which check the method before the account's
-rights, and a test per route class.
+These sessions used to be held to the person's own account, because any untagged machine logged in
+to Tailscale as them could make one. That still let such a machine approve OAuth consents, and it
+made every route care how a person signed in. Limiting the machines instead removes both problems.
+
+- A machine is Tailscale's stable node ID, under the linked identity. The tailnet, the user and the
+  node must all match. The machine's name is for display only.
+- The node ID stays the same when a machine signs in to Tailscale again or is updated. We expect a
+  machine that was removed from the tailnet, or reinstalled without its state, to have a new one,
+  and so to need approving again.
+- The session cookie names the approval, which is looked up on each request. Removing a machine, or
+  unlinking its identity, ends its sessions at once. Approving it again does not bring them back.
+- A machine that is tagged is refused. Logging in to it as a person removes the tags, and if its
+  node ID is the same, the old approval counts again. Remove a machine you turn into a server.
+- An identity linked before machines were approved has none, so it cannot sign in until the person
+  approves one. Session cookies from then are refused.
 
 ### Linked identities, not matching emails
 
 A new table links an account to `(tailnet, tailscale_user_id)`. Matching `LoginName` to the
 account's email is rejected: login names change, a tailnet's identity provider may not verify
-email, and a shared-in node comes from someone else's tailnet. Linking is done by a person
-who is already signed in with their account's own credential: "Link this Tailscale identity" calls
-`whois` on that request, so it links the device they are using, to their own account and no other.
-An administrator may unlink, but not link: the LocalAPI can name only the device in front of it, so
-it cannot turn a login name into an identity. There is no auto-creation of accounts.
+email, and a shared-in node comes from someone else's tailnet. The link is made
+when a person who is already signed in approves their first machine: "Approve this machine" calls
+`whois` on that request, so it approves the machine they are using, for their own account and no other.
+An administrator may unlink an identity or remove a machine, but not approve one: the LocalAPI can
+name only the machine in front of it, so it cannot turn a login name into an identity. There is no auto-creation of accounts.
 
-Refused, each as the same `401` so nothing is learned: a tagged node; a shared-in node (no
-tailnet); a tailnet not in `allowed_tailnets`; an identity with no link; a disabled account.
+Refused, each as the same `401` so nothing is learned: a tagged node; a node whose key has expired;
+a shared-in node (no tailnet); a tailnet not in `allowed_tailnets`; an identity with no link; a
+machine that is not approved; a disabled account.
 
 ### Configuration
 
@@ -113,12 +118,12 @@ client_addr = { kind = "connection" }            # as bootstrap.client_addr
 1. **Client address**: extract the resolver from `auth/local.rs`; `bootstrap` uses it unchanged.
 2. **`whois` client**: a small `auth/tailscale.rs` behind a trait, with a unix-socket
    implementation (hyperdriver, which can connect to a unix socket) and a fake for tests. Parse into our own type with only the fields above.
-3. **Session method**: add the method to the cookie `Session`; make `Admin<S>`, `RecentAdmin` and
-   the credential routes refuse a Tailscale session.
-4. **Storage**: a `tailscale_identities` table and repository (Toasty entity and migration).
+3. **Session**: the cookie names the approved machine, and is refused once that is removed.
+4. **Storage**: `tailscale_identities` and `tailscale_machines` tables and a repository (Toasty
+   entities and migrations).
 5. **macOS transport**: `transport = "macos"` with the two discovery paths above, each tested
    against recorded files and `lsof` output, and the retry on a stale port or token.
-6. **Endpoints**: sign in; link and unlink own identity; admin list and unlink. Add them to
+6. **Endpoints**: sign in; approve and remove own machines; unlink; admin list, remove and unlink. Add them to
    `API.md`, `bastion-api`, and the login page (`login.js`).
 7. **Tests**: unit tests of each refusal against the fake; a test that a header cannot stand in
    for the peer address; `oath-e2e` against a fake LocalAPI socket.
@@ -187,7 +192,9 @@ neither proves the proxy is set up right.
 
 ## Limits
 
-- **A tailnet identity is a device, not a person.** Anyone using a linked person's laptop, or any
-  process on it, can sign in as them. We accept this. The limited session above bounds the harm,
-  and the operator documentation should say it plainly.
+- **A machine is not a person.** Anyone using an approved machine, or any process on it that can
+  reach Bastion, can sign in as the person who approved it, with full access and no prompt. It could
+  then create an API token, add a passkey or approve another machine, and removing the first machine
+  does not undo those. We accept this for a person's own machines, and the account page says it
+  plainly. Do not approve a shared machine or a server.
 - **Windows** uses a named pipe and is not covered.

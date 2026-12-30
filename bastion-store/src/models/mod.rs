@@ -31,5 +31,5 @@ pub use registrar::{
 };
 pub use registration::RegistrationLink;
 pub use secrets::{AuthorizationCode, DeviceCode, RegistrationToken, SessionId, UserCode};
-pub use tailscale::TailscaleLink;
+pub use tailscale::{TailscaleLink, TailscaleMachine};
 pub use trust::{TrustedPublisher, TrustedToken};

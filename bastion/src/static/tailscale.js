@@ -1,4 +1,4 @@
-// Signing in with Tailscale, and linking and unlinking identities. The server decides
+// Signing in with Tailscale, and approving and removing machines. The server decides
 // everything: these only send the request and show what came back.
 
 async function sendJson(method, url, body) {
@@ -30,7 +30,7 @@ for (const button of document.querySelectorAll("[data-tailscale-sign-in]")) {
       } else if (response.status === 401) {
         show(
           "tailscale-error",
-          "This device is not linked to an account. Sign in another way, then link it from your account page.",
+          "This machine is not approved. Sign in another way, then approve it from your account page.",
         );
       } else {
         show("tailscale-error", "Signing in with Tailscale did not work.");
@@ -41,33 +41,33 @@ for (const button of document.querySelectorAll("[data-tailscale-sign-in]")) {
   });
 }
 
-for (const button of document.querySelectorAll("[data-tailscale-link]")) {
+for (const button of document.querySelectorAll("[data-tailscale-approve]")) {
   button.addEventListener("click", async () => {
-    const response = await sendJson("POST", button.dataset.tailscaleLink, {});
+    const response = await sendJson("POST", button.dataset.tailscaleApprove, {});
     if (response.ok) {
       window.location.reload();
     } else if (response.status === 401) {
       show(
-        "tailscale-link-error",
-        "This device is not on an allowed tailnet. Open this page from a device that is.",
+        "tailscale-section-error",
+        "This machine is not on an allowed tailnet. Open this page from one that is.",
       );
     } else {
       const body = await response.json().catch(() => ({}));
       show(
-        "tailscale-link-error",
-        body.error_description || "Linking this device did not work.",
+        "tailscale-section-error",
+        body.error_description || "Approving this machine did not work.",
       );
     }
   });
 }
 
-for (const button of document.querySelectorAll("[data-tailscale-unlink]")) {
+for (const button of document.querySelectorAll("[data-tailscale-remove]")) {
   button.addEventListener("click", async () => {
-    const response = await sendJson("DELETE", button.dataset.tailscaleUnlink);
+    const response = await sendJson("DELETE", button.dataset.tailscaleRemove);
     if (response.ok) {
       window.location.reload();
     } else {
-      show("tailscale-link-error", "Unlinking did not work.");
+      show("tailscale-section-error", "Removing it did not work.");
     }
   });
 }

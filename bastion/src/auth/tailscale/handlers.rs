@@ -1,4 +1,4 @@
-//! The routes for signing in with Tailscale and for linking identities to accounts.
+//! The routes for signing in with Tailscale, and for approving the machines to do it from.
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::auth::access::{SelfService, StandardAccount};
+use crate::auth::access::{SelfService, SessionAccount};
 use crate::auth::middleware::tailscale_cookie;
 use crate::auth::state::AccessState;
 use crate::db::Database;
-use crate::db::repos::LinkResult;
+use crate::db::repos::{ApproveResult, Device};
 use crate::error::{Error, Result};
 use crate::handlers::api::{json_body, path_params};
-use crate::models::{AccountId, TailscaleLink};
+use crate::models::{AccountId, TailscaleLink, TailscaleMachine};
 
 use super::Tailscale;
 
@@ -39,7 +39,7 @@ impl TailscaleState {
     }
 }
 
-/// The routes for signing in with Tailscale, and for linking identities.
+/// The routes for signing in with Tailscale, and for approving machines.
 ///
 /// They work under any application state which can produce what they use.
 pub fn router<S>() -> OpenApiRouter<S>
@@ -51,8 +51,9 @@ where
 {
     OpenApiRouter::new()
         .routes(routes!(sign_in))
-        .routes(routes!(list_links, link))
+        .routes(routes!(list_links, approve))
         .routes(routes!(unlink))
+        .routes(routes!(remove_machine))
 }
 
 fn enabled(state: &TailscaleState) -> Result<&Tailscale> {
@@ -86,10 +87,9 @@ pub struct TailscaleSignInResponse {
 
 /// Sign in with Tailscale
 ///
-/// Signs in the person whose device the request comes from, if their Tailscale identity is
-/// linked to an account, and sets the session cookie. The session is for that person's own
-/// account only: it does not administer, and it cannot change how the account is signed in
-/// to.
+/// Signs in the person whose machine the request comes from, if they approved the machine, and
+/// sets the session cookie. The session is like any other, and also ends when the machine is
+/// removed.
 #[utoipa::path(
     post,
     path = "/auth/tailscale",
@@ -98,7 +98,7 @@ pub struct TailscaleSignInResponse {
     responses(
         (status = 200, description = "Signed in. Sets the session cookie", body = TailscaleSignInResponse),
         (status = 400, description = "Signing in with Tailscale is not enabled", body = OAuthErrorResponse),
-        (status = 401, description = "The request is not from a linked person's device", body = OAuthErrorResponse),
+        (status = 401, description = "The request is not from an approved machine", body = OAuthErrorResponse),
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
@@ -116,27 +116,38 @@ pub async fn sign_in(
 
     let identity = tailscale.identify(&headers, &extensions).await?;
 
-    // Not linked, or linked to an account that is gone or disabled: not signed in, and not
-    // told which.
-    let account = match state
+    // Not linked, not an approved machine, or an account that is gone or disabled: not signed
+    // in, and not told which.
+    let Some((account, machine)) = state
         .db
         .tailscale()
-        .find(&identity.tailnet, identity.user)
+        .find(&identity.tailnet, identity.user, &identity.node)
         .await?
-    {
-        Some(link) => state.db.accounts().get_by_id(link.account).await?,
-        None => None,
-    }
-    .filter(|account| account.status.is_active())
-    .ok_or_else(|| {
+    else {
         tracing::info!(
             tailnet = %identity.tailnet,
-            "Tailscale sign-in refused: no active account is linked"
+            node = %identity.node,
+            "Tailscale sign-in refused: the machine is not approved"
         );
-        Error::unauthorized()
-    })?;
+        return Err(Error::unauthorized());
+    };
+    let account = state
+        .db
+        .accounts()
+        .get_by_id(account)
+        .await?
+        .filter(|account| account.status.is_active())
+        .ok_or_else(|| {
+            tracing::info!(%account, "Tailscale sign-in refused: the account is not active");
+            Error::unauthorized()
+        })?;
 
-    tracing::info!(account_id = %account.id, tailnet = %identity.tailnet, "Signed in with Tailscale");
+    tracing::info!(
+        account_id = %account.id,
+        tailnet = %identity.tailnet,
+        node = %identity.node,
+        "Signed in with Tailscale"
+    );
     let response = TailscaleSignInResponse {
         account_id: account.id,
         email: account.email,
@@ -145,6 +156,7 @@ pub async fn sign_in(
     Ok((
         jar.add(tailscale_cookie(
             account.id,
+            machine,
             state.db.clock().now(),
             access.secure_cookies,
         )),
@@ -164,6 +176,30 @@ pub struct TailscaleLinkInfo {
     pub login_name: String,
     #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
+    /// The machines it may sign in from, oldest first. It cannot sign in if there are none
+    pub machines: Vec<TailscaleMachineInfo>,
+}
+
+/// A machine approved to sign in to an account
+#[derive(utoipa::ToSchema, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TailscaleMachineInfo {
+    /// Names the approval, to remove it
+    pub id: Uuid,
+    /// The machine's name when it was last approved. For display only
+    pub name: String,
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: Timestamp,
+}
+
+impl From<TailscaleMachine> for TailscaleMachineInfo {
+    fn from(machine: TailscaleMachine) -> Self {
+        Self {
+            id: machine.id,
+            name: machine.name,
+            created_at: machine.created_at,
+        }
+    }
 }
 
 impl From<TailscaleLink> for TailscaleLinkInfo {
@@ -173,11 +209,12 @@ impl From<TailscaleLink> for TailscaleLinkInfo {
             tailnet: link.tailnet,
             login_name: link.login_name,
             created_at: link.created_at,
+            machines: link.machines.into_iter().map(Into::into).collect(),
         }
     }
 }
 
-/// List an account's Tailscale identities
+/// List an account's Tailscale identities, and the machines they sign in from
 ///
 /// An administrator's session may name any account. Anyone else may only name their own.
 #[utoipa::path(
@@ -203,12 +240,12 @@ pub async fn list_links(
     Ok(Json(links.into_iter().map(Into::into).collect()))
 }
 
-/// Link the Tailscale identity of this device to your account
+/// Approve this machine to sign in to your account
 ///
-/// Takes the identity from the device the request comes from, so it must come over the
-/// tailnet. Only the caller's own account: not another, even for an administrator. Needs a
-/// session that signed in with the account's own credential, not one that signed in with
-/// Tailscale.
+/// Anything running on the machine can then sign in as the caller, with all of the account's
+/// rights. Takes the machine and the person's Tailscale identity from the request, so it must
+/// come over the tailnet, and links the identity to the account if it is not yet. Only the
+/// caller's own account: not another, even for an administrator.
 #[utoipa::path(
     post,
     path = "/account/{account}/tailscale",
@@ -216,16 +253,16 @@ pub async fn list_links(
     params(("account" = String, Path, description = "`@me`, or the caller's own account id")),
     security(("session" = [])),
     responses(
-        (status = 201, description = "Linked. Linking an identity that is already linked is the same", body = TailscaleLinkInfo),
+        (status = 201, description = "Approved. Approving a machine again is the same", body = TailscaleLinkInfo),
         (status = 400, description = "Signing in with Tailscale is not enabled, or the identity signs in to another account", body = OAuthErrorResponse),
         (status = 401, description = "The request is not from a device on an allowed tailnet", body = OAuthErrorResponse),
         crate::openapi::AccessErrors,
     ),
 )]
 #[tracing::instrument(skip_all)]
-pub async fn link(
+pub async fn approve(
     State(state): State<TailscaleState>,
-    caller: StandardAccount,
+    caller: SessionAccount,
     headers: HeaderMap,
     extensions: Extensions,
     path: std::result::Result<Path<String>, PathRejection>,
@@ -234,32 +271,41 @@ pub async fn link(
     let account = caller.own(&path_params(path)?)?;
     let identity = tailscale.identify(&headers, &extensions).await?;
 
-    let linked = state
+    let approved = state
         .db
         .tailscale()
-        .link(
+        .approve(
             account.id(),
-            &identity.tailnet,
-            identity.user,
-            &identity.login_name,
+            Device {
+                tailnet: &identity.tailnet,
+                user: identity.user,
+                login_name: &identity.login_name,
+                node: &identity.node,
+                node_name: &identity.node_name,
+            },
         )
         .await?;
-    match linked {
-        LinkResult::Linked(link) => {
-            tracing::info!(%account, tailnet = %link.tailnet, "Linked a Tailscale identity");
+    match approved {
+        ApproveResult::Approved(link) => {
+            tracing::info!(
+                %account,
+                tailnet = %link.tailnet,
+                node = %identity.node,
+                "Approved a machine to sign in with Tailscale"
+            );
             Ok((http::StatusCode::CREATED, Json(link.into())))
         }
-        LinkResult::Taken => Err(Error::invalid_request(
+        ApproveResult::Taken => Err(Error::invalid_request(
             "this Tailscale identity signs in to another account",
         )),
-        LinkResult::NoAccount => Err(Error::unauthorized()),
+        ApproveResult::NoAccount => Err(Error::unauthorized()),
     }
 }
 
 /// Unlink a Tailscale identity from an account
 ///
-/// An administrator's session may name any account. Anyone else may only name their own.
-/// Needs a session that signed in with the account's own credential.
+/// Removes its machines too, and ends the sessions that signed in from them. An
+/// administrator's session may name any account. Anyone else may only name their own.
 #[utoipa::path(
     delete,
     path = "/account/{account}/tailscale/{link}",
@@ -278,7 +324,7 @@ pub async fn link(
 #[tracing::instrument(skip_all)]
 pub async fn unlink(
     State(state): State<TailscaleState>,
-    caller: StandardAccount,
+    caller: SessionAccount,
     path: std::result::Result<Path<(String, Uuid)>, PathRejection>,
 ) -> Result<http::StatusCode> {
     let (account, link) = path_params(path)?;
@@ -286,6 +332,49 @@ pub async fn unlink(
 
     if state.db.tailscale().unlink(account.id(), link).await? {
         tracing::info!(%account, %link, "Unlinked a Tailscale identity");
+        Ok(http::StatusCode::NO_CONTENT)
+    } else {
+        Ok(http::StatusCode::NOT_FOUND)
+    }
+}
+
+/// Remove a machine from a Tailscale identity
+///
+/// It can no longer sign in, and the sessions that signed in from it end. The identity stays
+/// linked. An administrator's session may name any account. Anyone else may only name their
+/// own.
+#[utoipa::path(
+    delete,
+    path = "/account/{account}/tailscale/{link}/machines/{machine}",
+    tag = "tailscale",
+    params(
+        ("account" = String, Path, description = "Account id, or `@me` for the caller's own"),
+        ("link" = Uuid, Path, description = "The link's id"),
+        ("machine" = Uuid, Path, description = "The id of the machine's approval"),
+    ),
+    security(("session" = [])),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = 404, description = "The link has no such machine", body = OAuthErrorResponse),
+        crate::openapi::AccessErrors,
+    ),
+)]
+#[tracing::instrument(skip_all)]
+pub async fn remove_machine(
+    State(state): State<TailscaleState>,
+    caller: SessionAccount,
+    path: std::result::Result<Path<(String, Uuid, Uuid)>, PathRejection>,
+) -> Result<http::StatusCode> {
+    let (account, link, machine) = path_params(path)?;
+    let account = caller.manage(&account)?;
+
+    if state
+        .db
+        .tailscale()
+        .remove_machine(account.id(), link, machine)
+        .await?
+    {
+        tracing::info!(%account, %link, %machine, "Removed a machine from signing in with Tailscale");
         Ok(http::StatusCode::NO_CONTENT)
     } else {
         Ok(http::StatusCode::NOT_FOUND)

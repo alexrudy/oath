@@ -24,7 +24,7 @@ use tracing::Instrument as _;
 
 use crate::auth::api_tokens;
 use crate::auth::known_browser::{self, Guesser};
-use crate::auth::middleware::{AdminUser, AuthenticatedUser, SignInMethod, StandardUser, cookie};
+use crate::auth::middleware::{AdminUser, AuthenticatedUser, cookie};
 use crate::auth::registration::load_link;
 use crate::csrf::CsrfToken;
 use crate::db::repos::Administered;
@@ -95,10 +95,7 @@ fn sign_in_asked_at(
 /// Whether a signed-in person has nothing to do on the login page: no app asked for a new
 /// sign-in, or this is one.
 fn signed_in_since(user: &AuthenticatedUser, asked_at: Option<Timestamp>) -> bool {
-    asked_at.is_none_or(|asked_at| {
-        user.authenticated_at()
-            .is_some_and(|signed_in_at| signed_in_at >= asked_at)
-    })
+    asked_at.is_none_or(|asked_at| user.authenticated_at() >= asked_at)
 }
 
 /// Login page
@@ -148,7 +145,7 @@ pub async fn login_page(
         error: params.error.as_deref().map(Cow::from),
         return_to: return_to.as_deref(),
         csrf: token.generate(),
-        tailscale: state.tailscale.is_some() && asked_at.is_none(),
+        tailscale: state.tailscale.is_some(),
         again,
     })?;
 
@@ -212,7 +209,7 @@ pub async fn post_login(
             error: Some(error.into()),
             return_to: return_to.as_deref(),
             csrf: token.generate(),
-            tailscale: state.tailscale.is_some() && asked_at.is_none(),
+            tailscale: state.tailscale.is_some(),
             again,
         })?;
         Ok((status, html).into_response())
@@ -626,12 +623,9 @@ async fn tailscale_section(
         return Ok(None);
     }
 
-    // Changing how the account is signed in to takes a session that proves the person.
-    let can_change = user.method == SignInMethod::Standard;
     Ok(Some(TailscaleSection {
         enabled,
-        can_change,
-        can_link: enabled && can_change && user.id == account,
+        can_approve: enabled && user.id == account,
         links: links.into_iter().map(Into::into).collect(),
     }))
 }
@@ -750,7 +744,7 @@ pub async fn delete_account_form(
 pub async fn new_passkey(
     State(state): State<AppState>,
     csrf: CsrfToken,
-    user: StandardUser,
+    user: AuthenticatedUser,
 ) -> Result<Response> {
     let link = state
         .registration_manager
@@ -916,7 +910,7 @@ pub struct SetPasswordForm {
 /// Page for setting or changing the password of the signed-in account
 pub async fn set_password_page(
     State(state): State<AppState>,
-    user: StandardUser,
+    user: AuthenticatedUser,
     csrf: CsrfToken,
 ) -> Result<Html<String>> {
     let account = state
@@ -930,7 +924,7 @@ pub async fn set_password_page(
         email: user.email.as_str(),
         error: None,
         csrf: csrf.generate(),
-        user: Some(&user.user),
+        user: Some(&user),
     })
 }
 
@@ -943,7 +937,7 @@ pub async fn set_password_post(
     State(state): State<AppState>,
     mut jar: PrivateCookieJar<Key>,
     csrf: CsrfToken,
-    user: StandardUser,
+    user: AuthenticatedUser,
     Form(form): Form<SetPasswordForm>,
 ) -> Result<Response> {
     csrf.verify(&form.csrf)?;
@@ -1056,7 +1050,7 @@ pub async fn set_password_post(
 /// so the next submission passes CSRF verification.
 fn set_password_error(
     state: &AppState,
-    user: &StandardUser,
+    user: &AuthenticatedUser,
     has_password: bool,
     status: StatusCode,
     error: &'static str,
@@ -1068,7 +1062,7 @@ fn set_password_error(
         email: user.email.as_str(),
         error: Some(error.into()),
         csrf,
-        user: Some(&user.user),
+        user: Some(user),
     })?;
     Ok((status, html).into_response())
 }

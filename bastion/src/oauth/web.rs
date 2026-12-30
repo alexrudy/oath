@@ -12,7 +12,6 @@ use axum::response::{IntoResponse, Response};
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
 use http::StatusCode;
-use jiff::Timestamp;
 
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
@@ -694,7 +693,7 @@ pub async fn authorize_page(
                     nonce: params.nonce.clone(),
                     code_challenge: params.code_challenge.clone(),
                     code_challenge_method: params.code_challenge_method.clone(),
-                    auth_time: user.authenticated_at(),
+                    auth_time: Some(user.authenticated_at()),
                 },
             )
             .await?;
@@ -736,8 +735,7 @@ pub async fn authorize_page(
         code_challenge_method: params.code_challenge_method.as_deref(),
         signed_in_since: freshness
             .is_required()
-            .then(|| user.authenticated_at().map(Timestamp::as_second))
-            .flatten(),
+            .then(|| user.authenticated_at().as_second()),
         csrf: csrf.generate(),
     })?;
 
@@ -818,9 +816,7 @@ pub async fn authorize_post(
 
         // The page was shown to a sign-in the client accepts. This may be another session.
         if let Some(since) = authorize.signed_in_since
-            && user
-                .authenticated_at()
-                .is_none_or(|signed_in_at| signed_in_at.as_second() < since)
+            && user.authenticated_at().as_second() < since
         {
             tracing::debug!(client_id = %authorize.client_id, "Consent from an older sign-in");
             let error_url = AuthorizationRequest::from(authorize)
@@ -856,7 +852,7 @@ pub async fn authorize_post(
                             nonce: authorize.nonce.clone(),
                             code_challenge: authorize.code_challenge.clone(),
                             code_challenge_method: authorize.code_challenge_method.clone(),
-                            auth_time: user.authenticated_at(),
+                            auth_time: Some(user.authenticated_at()),
                         },
                     )
                     .await?;

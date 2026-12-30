@@ -137,10 +137,9 @@ require_login = true
 enabled = false
 max_ttl = "90d" # the longest a token may be created to last
 
-# Let a person sign in from a device on a tailnet that Tailscale says they belong to, if they
-# have linked that identity to their account. Their session is for their own account only: it
-# does not administer, and cannot change how the account is signed in to. See
-# reference/TAILSCALE.md.
+# Let a person sign in from a machine on a tailnet, once they have approved it from their account
+# page. Anything running on an approved machine can sign in as them, with all of their account's
+# rights. See reference/TAILSCALE.md.
 [tailscale]
 enabled = false
 # "socket" for tailscaled (Linux, or the open-source one on macOS), or "macos" for the
