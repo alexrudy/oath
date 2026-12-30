@@ -174,7 +174,7 @@ Grants:
 
 | `grant_type` | Status | Result |
 |---|---|---|
-| `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified |
+| `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified. A code works once: see [Replayed codes](#replayed-codes) |
 | `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
 | `client_credentials` | Exists | For a confidential client with `service_scopes`. An access token for the client itself, or for a `resource`, and no refresh token |
@@ -195,6 +195,18 @@ Response (`200`):
   "scope": "openid email"
 }
 ```
+
+### Replayed codes
+
+An authorization code is spent the first time an authenticated client presents it (a public client only
+names itself), even if the exchange then fails. Presenting it again is `invalid_grant`, but it does
+**not** revoke the tokens from the first exchange, which RFC 6749 §4.1.2 recommends. Bastion deletes a
+spent code, so it cannot tell a replay from a code it never issued.
+
+If a code may have been stolen and used, revoke the client's authorization for that account (see
+`POST /api/account/{account}/authorizations/revoke`), which also revokes the tokens issued under it.
+This differs from refresh tokens, where presenting a spent one revokes everything issued from the same
+sign-in.
 
 ### Resource indicators
 
