@@ -13,14 +13,46 @@ use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Entries kept before the ones which have run out are cleared.
+/// Entries kept before the ones which have run out are first cleared.
 const PRUNE_AT: usize = 1024;
+
+/// The most entries kept. Some keys come from what anyone types, so there is no end of them.
+/// Past this the older half is forgotten: filling the table that often costs a guesser far more
+/// requests than the guesses it wins back.
+const MAX_ENTRIES: usize = 100_000;
 
 #[derive(Debug, Clone)]
 pub struct GuessLimiter<K> {
     limit: u32,
     window: Duration,
-    misses: Arc<Mutex<HashMap<K, Misses>>>,
+    misses: Arc<Mutex<Table<K>>>,
+}
+
+#[derive(Debug)]
+struct Table<K> {
+    entries: HashMap<K, Misses>,
+    /// How many entries there may be before the next clearing. It grows with what a clearing
+    /// leaves, so that a full table is not searched at every guess.
+    prune_at: usize,
+}
+
+impl<K: Eq + Hash> Table<K> {
+    /// Make room, if it is time to: forget what has run out, and then the older half if there
+    /// are still too many.
+    fn prune(&mut self, now: Instant, window: Duration, max: usize) {
+        if self.entries.len() < self.prune_at.min(max) {
+            return;
+        }
+        self.entries
+            .retain(|_, m| now.duration_since(m.since) < window);
+        if self.entries.len() >= max {
+            let mut ages: Vec<Instant> = self.entries.values().map(|m| m.since).collect();
+            let middle = ages.len() / 2;
+            let (_, &mut cutoff, _) = ages.select_nth_unstable(middle);
+            self.entries.retain(|_, m| m.since > cutoff);
+        }
+        self.prune_at = (self.entries.len() * 2).max(PRUNE_AT);
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -46,7 +78,7 @@ impl<K: Eq + Hash> Guess<'_, K> {
     pub fn forgive(self) {
         let mut misses = self.limiter.misses.lock().expect("guess limiter lock");
         // A window which began since does not have this guess in it.
-        if let Some(entry) = misses.get_mut(&self.key)
+        if let Some(entry) = misses.entries.get_mut(&self.key)
             && entry.since == self.since
         {
             entry.count = entry.count.saturating_sub(1);
@@ -61,7 +93,10 @@ impl<K: Copy + Eq + Hash> GuessLimiter<K> {
         Self {
             limit,
             window,
-            misses: Arc::default(),
+            misses: Arc::new(Mutex::new(Table {
+                entries: HashMap::new(),
+                prune_at: PRUNE_AT,
+            })),
         }
     }
 
@@ -72,14 +107,12 @@ impl<K: Copy + Eq + Hash> GuessLimiter<K> {
 
     fn guess_at(&self, key: K, now: Instant) -> Option<Guess<'_, K>> {
         let mut misses = self.misses.lock().expect("guess limiter lock");
-        if misses.len() >= PRUNE_AT {
-            misses.retain(|_, m| now.duration_since(m.since) < self.window);
-        }
+        misses.prune(now, self.window, MAX_ENTRIES);
         let fresh = Misses {
             since: now,
             count: 0,
         };
-        let entry = misses.entry(key).or_insert(fresh);
+        let entry = misses.entries.entry(key).or_insert(fresh);
         if now.duration_since(entry.since) >= self.window {
             *entry = fresh;
         }
@@ -197,5 +230,40 @@ mod tests {
         let limiter = GuessLimiter::new(1, WINDOW);
         assert!(limiter.clone().guess(1).is_some());
         assert!(limiter.guess(1).is_none());
+    }
+
+    fn table(ages: impl IntoIterator<Item = Instant>) -> Table<usize> {
+        let entries = ages.into_iter().enumerate();
+        Table {
+            entries: entries
+                .map(|(key, since)| (key, Misses { since, count: 1 }))
+                .collect(),
+            prune_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_full_table_forgets_its_older_half() {
+        let start = Instant::now();
+        let mut table = table((0..10).map(|n| start + Duration::from_secs(n)));
+
+        table.prune(start + Duration::from_secs(10), WINDOW, 10);
+
+        let mut kept: Vec<usize> = table.entries.into_keys().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn what_has_run_out_goes_before_what_still_counts() {
+        let start = Instant::now();
+        let later = start + WINDOW;
+        let mut table = table((0..10).map(|n| if n < 5 { start } else { later }));
+
+        table.prune(later, WINDOW, 10);
+
+        let mut kept: Vec<usize> = table.entries.into_keys().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [5, 6, 7, 8, 9]);
     }
 }

@@ -291,16 +291,20 @@ while its record is there and not revoked. ID tokens are not recorded.
 | `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
 | `GET /set-password`, `POST /set-password` | Exists | Session, CSRF | Set or change the password of the signed-in account. An account which has a password must give its current one: a wrong or missing one is refused with `401` and is limited as wrong passwords at `/login` are, with a count of its own, and while the limit holds the form is refused with `429`, even for the right one. A new password of fewer than 12 characters, or one which does not match its confirmation, is refused with `400`. Success redirects to `/account/@me` and keeps the session and passkeys |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
-| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail. `403` unless `registration.recovery_enabled` is on (default off), for every address |
+| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail. The answer is the same whether or not the address has an account, and the mail is sent after it, so a failure to send is only logged. `403` unless `registration.recovery_enabled` is on (default off), for every address |
 
-**Guessing passwords.** After 10 wrong passwords for an account in 15 minutes
-(`registration.password_guess_limit`, `registration.password_guess_window`; a limit of `0` turns it
-off), `POST /login` answers `429` for the rest of the window, even to the right password. Anyone who
-knows an address can cause that, so a browser which signed in to the account with its password in the
-last 90 days has a count of its own (the encrypted `bastion-known-browser` cookie), and others cannot
-lock it out. A new password makes every browser unknown again. Other browsers wait, or sign in with a
-passkey, which has no limit because it cannot be guessed. Counts are kept in memory, so a restart
-forgives them and each instance of Bastion has its own.
+**Who has an account.** `POST /login` answers `401` with the same page for a wrong password, an address with
+no account, a disabled account and an account with no password, and does the same work for each. Only
+someone who enters the right password of a disabled account is told that it is disabled (`403`).
+
+**Guessing passwords.** After 10 wrong passwords for an address in 15 minutes
+(`registration.password_guess_limit`, `registration.password_guess_window`; a limit of `0` turns it off),
+`POST /login` answers `429` for the rest of the window, even to the right password. An address with no
+account is locked in the same way. Anyone who knows an address can cause that, so a browser which signed
+in to the account with its password in the last 90 days has a count of its own (the encrypted
+`bastion-known-browser` cookie), and others cannot lock it out. A new password makes every browser
+unknown again. Other browsers wait, or sign in with a passkey, which has no limit because it cannot be
+guessed. Counts are kept in memory, so a restart forgives them and each instance of Bastion has its own.
 
 **Guessing codes.** After 10 wrong codes for one registration or reset link in 15 minutes
 (`registration.code_guess_limit`, `registration.code_guess_window`), the link is refused with `429` for

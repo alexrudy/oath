@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use time::Duration;
 use uuid::Uuid;
 
+use crate::models::account::normalize_email;
 use crate::models::{Account, AccountId};
 use crate::passwords::PasswordHash;
 
@@ -27,8 +28,10 @@ const LIFETIME: Duration = Duration::days(90);
 /// Whose wrong passwords are counted together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Guesser {
-    /// Every browser which has not signed in to the account before.
-    Stranger(AccountId),
+    /// Every browser which has not signed in before to the account with this email. By the email
+    /// and not the account, because one without an account must be locked in the same way, or
+    /// the lock would say which emails have one.
+    Stranger(EmailDigest),
     /// One browser which has.
     Known(Uuid),
     /// Whoever holds a session of the account, and is asked for its password again. The
@@ -37,12 +40,29 @@ pub enum Guesser {
     SignedIn(AccountId),
 }
 
+/// A digest of an email, in the form accounts are looked up by. It takes the same space however
+/// long the typed address is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EmailDigest([u8; 32]);
+
+impl EmailDigest {
+    fn new(email: &str) -> Self {
+        Self(Sha256::digest(normalize_email(email)).into())
+    }
+}
+
 impl Guesser {
-    /// Who is guessing the password of `account`, by the cookie of the request.
-    pub fn identify(jar: &PrivateCookieJar<Key>, account: &Account, now: Timestamp) -> Self {
-        match read(jar, account, now) {
+    /// Who is guessing the password for `email`, by the cookie of the request. `account` is the
+    /// one with that email, if there is one.
+    pub fn identify(
+        jar: &PrivateCookieJar<Key>,
+        email: &str,
+        account: Option<&Account>,
+        now: Timestamp,
+    ) -> Self {
+        match account.and_then(|account| read(jar, account, now)) {
             Some(browser) => Self::Known(browser),
-            None => Self::Stranger(account.id),
+            None => Self::Stranger(EmailDigest::new(email)),
         }
     }
 }
@@ -125,12 +145,12 @@ mod tests {
         let jar = jar(&alice, now);
 
         assert!(matches!(
-            Guesser::identify(&jar, &alice, now),
+            Guesser::identify(&jar, &alice.email, Some(&alice), now),
             Guesser::Known(_)
         ));
         assert_eq!(
-            Guesser::identify(&jar, &bob, now),
-            Guesser::Stranger(bob.id)
+            Guesser::identify(&jar, "bob@example.com", Some(&bob), now),
+            Guesser::identify(&jar, " Bob@Example.com", None, now)
         );
     }
 
