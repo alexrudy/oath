@@ -28,7 +28,8 @@ check-all: check-crates
 
 # Check each crate on its own, since a workspace build unifies features and hides
 # what a crate is missing. Crates with TLS features are checked with their
-# defaults, then with `aws-lc-rs` in place of them.
+# defaults, then with `aws-lc-rs` in place of them. Each crate is also checked
+# with all its features, so an optional feature missing a dependency is caught.
 check-crates:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -51,6 +52,8 @@ check-crates:
             echo "==> $crate (aws-lc-rs)"
             cargo +{{ rust }} check -p "$crate" --no-default-features --features "$aws_lc"
         fi
+        echo "==> $crate (all features)"
+        cargo +{{ rust }} check -p "$crate" --all-features
     done <<< "$crates"
 
 # Run clippy

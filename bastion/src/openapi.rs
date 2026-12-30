@@ -363,7 +363,13 @@ mod tests {
                 .replace("{publisher_id}", "00000000-0000-7000-8000-000000000001")
                 .replace("{token}", "00000000-0000-7000-8000-000000000001");
 
-            let status = server.method(method.clone(), &concrete).await.status_code();
+            let mut request = server.method(method.clone(), &concrete);
+            // These look for the client's credentials in the form too, so they need one which
+            // can be read before they can say that it has none.
+            if ["/api/oauth/revoke", "/api/oauth/introspect"].contains(&path) {
+                request = request.form(&[("token", "unknown")]);
+            }
+            let status = request.await.status_code();
 
             assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
             if required {
