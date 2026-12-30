@@ -70,6 +70,7 @@ fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata
             "aud".to_string(),
             "exp".to_string(),
             "iat".to_string(),
+            "auth_time".to_string(),
             "nonce".to_string(),
             "email".to_string(),
             "email_verified".to_string(),
@@ -213,8 +214,8 @@ mod tests {
             ["client_secret_basic", "client_secret_post", "none"]
         );
         assert!(
-            !meta.claims_supported.contains(&"auth_time".to_string()),
-            "ID tokens do not carry auth_time"
+            meta.claims_supported.contains(&"auth_time".to_string()),
+            "ID tokens from a code exchange carry auth_time"
         );
     }
 

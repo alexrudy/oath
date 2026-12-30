@@ -87,7 +87,7 @@ Advertised today: `code` response type; `authorization_code`, `refresh_token`, `
 grants, and the device authorization endpoint; `client_secret_basic`, `client_secret_post` and `none`
 token endpoint auth, the same for revocation, and `client_secret_basic` alone for introspection;
 PKCE `S256` and `plain`; scopes `openid`, `email` and `profile`; and the claims `sub`, `iss`, `aud`,
-`exp`, `iat`, `nonce`, `email`, `email_verified` and `name`. **Proposed** additions:
+`exp`, `iat`, `auth_time`, `nonce`, `email`, `email_verified` and `name`. **Proposed** additions:
 `bastion:account` in `scopes_supported`.
 The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
