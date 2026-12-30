@@ -62,6 +62,8 @@ add_passkey_ttl = "10m"
 password_reset_ttl = "30m"
 allow_insecure = false
 allow_password_accounts = false
+password_guess_limit = 10
+password_guess_window = "15m"
 
 [site]
 name = "Bastion OAuth"

@@ -15,6 +15,7 @@ use crate::error::Error;
 use crate::oauth::trust::TrustedPublisherManager;
 use crate::views::general::{ErrorView, NotFoundView};
 
+use crate::auth::known_browser::Guesser;
 use crate::auth::local::LocalPolicy;
 use crate::auth::middleware::read_cookie_key;
 use crate::auth::state::{AccessState, AccessStateInner};
@@ -30,6 +31,7 @@ use crate::config::Config;
 use crate::csrf::CsrfManager;
 use crate::db::Database;
 use crate::error::Result;
+use crate::guesses::GuessLimiter;
 use crate::handlers::create_general_router;
 use crate::keyring::KeyRing;
 use crate::listen;
@@ -62,6 +64,8 @@ pub struct AppStateInner {
     pub token_manager: Arc<TokenManager>,
     pub trusted_publisher_manager: TrustedPublisherManager,
     pub registration_manager: RegistrationManager,
+    /// Wrong passwords entered on the login page.
+    pub password_guesses: GuessLimiter<Guesser>,
     pub mail_manager: MailManager,
     pub csrf_manager: CsrfManager,
     pub key_ring: Arc<KeyRing>,
@@ -160,6 +164,10 @@ impl AppState {
         let trusted_publisher_manager =
             TrustedPublisherManager::new(&config.trusted, &config.oauth.issuer, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
+        let password_guesses = GuessLimiter::new(
+            config.registration.password_guess_limit,
+            config.registration.password_guess_window,
+        );
         let local_policy = LocalPolicy::new(&config.bootstrap)?;
         let tailscale = Tailscale::new(&config.tailscale)?;
         let registration_policy =
@@ -208,6 +216,7 @@ impl AppState {
                 token_manager,
                 trusted_publisher_manager,
                 registration_manager,
+                password_guesses,
                 mail_manager,
                 csrf_manager,
                 key_ring,

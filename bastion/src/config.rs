@@ -163,6 +163,16 @@ pub struct RegistrationConfig {
 
     #[serde(default)]
     pub recovery_enabled: bool,
+
+    /// How many wrong passwords an account may get before it is refused further tries
+    /// (default: 10). `0` turns the limit off. A browser which has signed in to the account
+    /// before is counted on its own, so that others cannot lock it out.
+    #[serde(default = "default_password_guess_limit")]
+    pub password_guess_limit: u32,
+
+    /// How long the wrong passwords count, from the first (default: 15 minutes)
+    #[serde(default = "default_password_guess_window", with = "humantime_serde")]
+    pub password_guess_window: Duration,
 }
 
 impl Default for RegistrationConfig {
@@ -175,8 +185,18 @@ impl Default for RegistrationConfig {
             allow_insecure: false,
             allow_password_accounts: false,
             recovery_enabled: false,
+            password_guess_limit: default_password_guess_limit(),
+            password_guess_window: default_password_guess_window(),
         }
     }
+}
+
+fn default_password_guess_limit() -> u32 {
+    10
+}
+
+fn default_password_guess_window() -> Duration {
+    Duration::from_mins(15)
 }
 
 fn default_new_account_ttl() -> Duration {
@@ -815,6 +835,8 @@ mod tests {
         assert_eq!(config.oauth.device_poll_interval.as_secs(), 5);
         assert_eq!(config.oauth.device_guess_limit, 5);
         assert_eq!(config.oauth.device_guess_window.as_secs(), 900);
+        assert_eq!(config.registration.password_guess_limit, 10);
+        assert_eq!(config.registration.password_guess_window.as_secs(), 900);
     }
 
     #[test]

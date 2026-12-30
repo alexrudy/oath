@@ -5,6 +5,7 @@ pub use bastion_web::auth::{access, api_tokens, client_addr, local, middleware, 
 pub mod api;
 pub mod api_token_handlers;
 pub mod audit;
+pub mod known_browser;
 pub mod management;
 pub mod passkey;
 pub mod registration;

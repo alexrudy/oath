@@ -71,6 +71,12 @@ impl TestApp {
         self.csrf.lock().unwrap().clone()
     }
 
+    /// Forget every cookie, and the session with them: a browser which was never here.
+    pub fn become_stranger(&mut self) {
+        self.server.clear_cookies();
+        self.csrf.get_mut().unwrap().clear();
+    }
+
     /// Perform a password login. The session cookie (on success) is retained for later
     /// requests because the test server persists cookies.
     pub async fn login(&self, email: &str, password: &str) -> TestResponse {
