@@ -18,6 +18,7 @@ use super::oidc::{consent, exchange};
 use super::support::TestApp;
 use super::tailscale::serve_tailscaled;
 use crate::auth::middleware::{cookie_signed_in_at, tailscale_cookie};
+use crate::db::repos::{ApproveResult, Device};
 use crate::models::Account;
 
 const REDIRECT: &str = "https://app.example.com/callback";
@@ -250,10 +251,9 @@ async fn a_sign_in_for_one_request_does_not_answer_another() {
     login_page(&fx, &fx.authorize(&other).await).await;
 }
 
-/// A wrong password, typed where an app asked for a new sign-in, must not offer Tailscale:
-/// the person at the page is already signed in, and Tailscale would sign in a device.
+/// Where an app asked for a new sign-in, Tailscale is offered as on any other login page.
 #[tokio::test]
-async fn a_wrong_password_for_prompt_login_offers_no_tailscale() {
+async fn the_page_for_prompt_login_offers_tailscale() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("tailscaled.sock");
     serve_tailscaled(&socket).await;
@@ -267,19 +267,11 @@ async fn a_wrong_password_for_prompt_login_offers_no_tailscale() {
     fx.sign_in().await;
     code(&consent(&fx.app, &REQUEST).await);
 
-    // The control: the ordinary login page of this app does offer Tailscale.
-    let ordinary = fx.other_browser().get("/login").await;
-    assert_eq!(
-        ordinary.status_code(),
-        StatusCode::OK,
-        "{}",
-        ordinary.text()
-    );
-    assert!(ordinary.text().contains("data-tailscale-sign-in"));
-
     fx.advance(Duration::from_secs(5));
-    login_page(&fx, &fx.authorize(&[("prompt", "login")]).await).await;
+    let page = login_page(&fx, &fx.authorize(&[("prompt", "login")]).await).await;
+    assert!(page.contains("data-tailscale-sign-in"), "{page}");
 
+    // And still is after a wrong password.
     let csrf = fx.app.csrf();
     let wrong = [
         ("email", EMAIL),
@@ -300,7 +292,7 @@ async fn a_wrong_password_for_prompt_login_offers_no_tailscale() {
         page.text()
     );
     assert!(
-        !page.text().contains("data-tailscale-sign-in"),
+        page.text().contains("data-tailscale-sign-in"),
         "{}",
         page.text()
     );
@@ -346,18 +338,39 @@ async fn the_id_token_says_when_the_person_signed_in() {
     }
 }
 
-/// Tailscale vouches for a device, not for the person at it now.
+/// Signing in with Tailscale from an approved machine is as good as any other sign-in.
 #[tokio::test]
-async fn a_tailscale_sign_in_is_never_a_fresh_one() {
+async fn a_tailscale_sign_in_is_a_fresh_one() {
     let fx = Fixture::approved().await;
-    let session = || fx.encrypted(tailscale_cookie(fx.account.id, fx.now(), false));
+    let device = Device {
+        tailnet: "example.ts.net",
+        user: 42,
+        login_name: EMAIL,
+        node: "nLaptop",
+        node_name: "laptop",
+    };
+    let approved = fx
+        .app
+        .state
+        .db
+        .tailscale()
+        .approve(fx.account.id, device)
+        .await;
+    let ApproveResult::Approved(link) = approved.unwrap() else {
+        panic!("not approved");
+    };
+    let machine = link.machines[0].id;
+    let signed_in = fx.now();
+    let session = || fx.encrypted(tailscale_cookie(fx.account.id, machine, signed_in, false));
 
+    let code = code(&fx.authorize_with(session(), &[("max_age", "3600")]).await);
+    let claims = fx.id_token(&code).await;
+    assert_eq!(claims["auth_time"], signed_in.as_second());
+
+    // And goes stale like any other.
+    fx.advance(Duration::from_secs(3601));
     let to_login = location(&fx.authorize_with(session(), &[("max_age", "3600")]).await);
     assert!(to_login.starts_with("/login"), "{to_login}");
-
-    // An app that does not ask is not refused, and is not told a time.
-    let code = code(&fx.authorize_with(session(), &[]).await);
-    assert_eq!(fx.id_token(&code).await.get("auth_time"), None);
 }
 
 #[tokio::test]

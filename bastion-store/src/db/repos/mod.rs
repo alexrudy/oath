@@ -37,7 +37,7 @@ pub use outbox::Outbox;
 pub use registrars::Registrars;
 pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;
-pub use tailscale::{LinkResult, TailscaleIdentities};
+pub use tailscale::{ApproveResult, Device, TailscaleIdentities};
 pub use tokens::{Rotation, Tokens};
 pub use trust::{AccountGrants, GrantSchemas, TrustedPublishers, TrustedTokens};
 

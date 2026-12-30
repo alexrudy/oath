@@ -5,8 +5,8 @@
 //! and come back to the same request. A cookie remembers when the request was made, so that
 //! coming back is enough only after signing in, and so that nobody is asked twice.
 //!
-//! Only signing in with the account's own credential counts. A Tailscale sign-in says whose
-//! device this is, not who is at it now.
+//! Any way of signing in counts. One with Tailscale takes a click on the login page, but any
+//! process on the approved machine could do the same (see `reference/TAILSCALE.md`).
 //!
 //! The parameters are in a URL which the person's browser holds, so whoever has the browser
 //! can remove them. An app which relies on them must check the ID token's `auth_time`, which
@@ -79,9 +79,7 @@ impl Freshness {
         if !self.is_required() {
             return true;
         }
-        let Some(signed_in_at) = user.authenticated_at() else {
-            return false;
-        };
+        let signed_in_at = user.authenticated_at();
         if asked_at.is_some_and(|asked_at| signed_in_at >= asked_at) {
             return true;
         }

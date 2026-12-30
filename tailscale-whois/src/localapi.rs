@@ -297,6 +297,7 @@ mod tests {
                     };
                     axum::Json(json!({
                         "Node": {
+                            "StableID": "nLaptop1CNTRL",
                             "Name": "laptop.example.ts.net.",
                             "ComputedName": "laptop",
                             "Tags": tags,

@@ -45,11 +45,6 @@
                 <li class="nav-item text-secondary">
                     {{ user.name }}
                 </li>
-                {% if user.method == "tailscale" %}
-                <li class="nav-item me-lg-2">
-                    <span class="badge text-bg-warning" title="Signed in with Tailscale">Tailscale</span>
-                </li>
-                {% endif %}
                 <li class="nav-item">
                     <a href="/logout" class="nav-link">Logout</a>
                 </li>

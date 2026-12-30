@@ -1,43 +1,54 @@
 <div class="card shadow mb-4">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h3 class="h5 mb-0">Tailscale</h3>
-        {% if tailscale.can_link %}
-        <button type="button" class="btn btn-sm btn-outline-primary" data-tailscale-link="/api/account/@me/tailscale">Link this device's Tailscale identity</button>
+        {% if tailscale.can_approve %}
+        <button type="button" class="btn btn-sm btn-outline-primary" data-tailscale-approve="/api/account/@me/tailscale">Approve this machine</button>
         {% endif %}
     </div>
     <div class="card-body">
-        <p class="text-muted mb-0">Sign in from a device on your tailnet, without a passkey. This signs in to your account only: it cannot administer, or change how you sign in.</p>
-        {% if not tailscale.can_link and tailscale.enabled and user.id == account.id and not tailscale.can_change %}
-        <p class="text-muted mt-2 mb-0">To link or unlink an identity, sign in another way.</p>
+        <p class="text-muted mb-0">Sign in from an approved machine on your tailnet, without a passkey.</p>
+        {% if tailscale.can_approve %}
+        <p class="mt-2 mb-0">Only approve a machine that is yours alone. Anything running on it can sign in as you, with full access to your account.</p>
         {% endif %}
-        <div id="tailscale-link-error" class="text-danger mt-2" hidden></div>
+        <div id="tailscale-section-error" class="text-danger mt-2" hidden></div>
     </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead>
                 <tr>
+                    <th>Machine</th>
                     <th>Identity</th>
-                    <th>Tailnet</th>
-                    <th>Linked</th>
+                    <th>Approved</th>
                     <th><span class="visually-hidden">Actions</span></th>
                 </tr>
             </thead>
+            {% for link in tailscale.links %}
             <tbody>
-                {% for link in tailscale.links %}
-                <tr>
-                    <td class="text-break">{{ link.login_name }}</td>
-                    <td>{{ link.tailnet }}</td>
-                    <td class="text-nowrap"><span title="{{ link.created_at }}">{{ link.created_at[:10] }}</span></td>
+                <tr class="table-light">
+                    <td colspan="2" class="text-break">{{ link.login_name }} on {{ link.tailnet }}</td>
+                    <td class="text-nowrap text-muted">Linked <span title="{{ link.created_at }}">{{ link.created_at[:10] }}</span></td>
                     <td class="text-end">
-                        {% if tailscale.can_change %}
-                        <button type="button" class="btn btn-icon text-danger" data-tailscale-unlink="/api/account/{{ account.id }}/tailscale/{{ link.id }}" aria-label="Unlink {{ link.login_name }}" title="Unlink"><i class="bi bi-x-circle" aria-hidden="true"></i></button>
-                        {% endif %}
+                        <button type="button" class="btn btn-icon text-danger" data-tailscale-remove="/api/account/{{ account.id }}/tailscale/{{ link.id }}" aria-label="Unlink {{ link.login_name }} and remove its machines" title="Unlink, and remove its machines"><i class="bi bi-x-circle" aria-hidden="true"></i></button>
+                    </td>
+                </tr>
+                {% for machine in link.machines %}
+                <tr>
+                    <td class="text-break">{{ machine.name }}</td>
+                    <td class="text-break text-muted">{{ link.login_name }}</td>
+                    <td class="text-nowrap"><span title="{{ machine.created_at }}">{{ machine.created_at[:10] }}</span></td>
+                    <td class="text-end">
+                        <button type="button" class="btn btn-icon text-danger" data-tailscale-remove="/api/account/{{ account.id }}/tailscale/{{ link.id }}/machines/{{ machine.id }}" aria-label="Remove {{ machine.name }}" title="Remove, and sign it out"><i class="bi bi-x-circle" aria-hidden="true"></i></button>
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="4" class="text-muted">No Tailscale identities are linked.</td></tr>
+                <tr><td colspan="4" class="text-muted">No machine is approved, so this identity cannot sign in.</td></tr>
                 {% endfor %}
             </tbody>
+            {% else %}
+            <tbody>
+                <tr><td colspan="4" class="text-muted">No machines are approved.</td></tr>
+            </tbody>
+            {% endfor %}
         </table>
     </div>
 </div>

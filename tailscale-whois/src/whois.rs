@@ -17,6 +17,10 @@ pub(super) struct WhoIsResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Node {
+    /// Stays the same when the node's key is renewed, and names no other node.
+    #[serde(rename = "StableID", default)]
+    stable_id: String,
+
     /// The node's MagicDNS name, with a trailing dot: `laptop.example.ts.net.`
     #[serde(default)]
     name: String,
@@ -29,6 +33,10 @@ struct Node {
     /// `tag:...` for a node owned by the tailnet rather than by a person.
     #[serde(default)]
     tags: Option<Vec<String>>,
+
+    /// The node's key has expired: its person has to sign in to Tailscale again.
+    #[serde(default)]
+    expired: bool,
 
     #[serde(default)]
     hostinfo: Hostinfo,
@@ -69,6 +77,13 @@ pub struct Identity {
 
     /// For display only.
     pub display_name: String,
+
+    /// Tailscale's id for the machine, which stays the same when its key is renewed.
+    pub node: String,
+
+    /// The machine's name in the tailnet, such as `laptop`. For display only: it can change,
+    /// and is not checked.
+    pub node_name: String,
 }
 
 /// Why an answer is not a person of a tailnet. For logs: the caller is only told it is
@@ -81,6 +96,9 @@ pub enum Refused {
     /// Owned by the tailnet, not by a person.
     #[error("the node is tagged")]
     Tagged,
+
+    #[error("the node's key has expired")]
+    Expired,
 
     /// From another tailnet. Its user is not one of this tailnet's.
     #[error("the node was shared in from another tailnet")]
@@ -96,8 +114,14 @@ impl WhoIsResponse {
         let (Some(node), Some(user)) = (self.node, self.user_profile) else {
             return Err(Refused::Incomplete);
         };
+        if node.stable_id.is_empty() {
+            return Err(Refused::Incomplete);
+        }
         if node.tags.is_some_and(|tags| !tags.is_empty()) {
             return Err(Refused::Tagged);
+        }
+        if node.expired {
+            return Err(Refused::Expired);
         }
         if node.hostinfo.sharee_node {
             return Err(Refused::SharedIn);
@@ -118,6 +142,8 @@ impl WhoIsResponse {
             user: user.id,
             login_name: user.login_name,
             display_name: user.display_name,
+            node: node.stable_id,
+            node_name: node.computed_name,
         })
     }
 }
@@ -138,6 +164,7 @@ mod tests {
         json!({
             "Node": {
                 "ID": 12345,
+                "StableID": "nLaptop1CNTRL",
                 "Name": "laptop.Example.ts.net.",
                 "ComputedName": "laptop",
                 "User": 42,
@@ -162,6 +189,8 @@ mod tests {
                 user: 42,
                 login_name: "alice@example.com".into(),
                 display_name: "Alice Smith".into(),
+                node: "nLaptop1CNTRL".into(),
+                node_name: "laptop".into(),
             })
         );
     }
@@ -181,6 +210,22 @@ mod tests {
             body["Node"]["Tags"] = tags;
             assert!(identity(body).is_ok());
         }
+    }
+
+    #[test]
+    fn a_node_whose_key_has_expired_is_refused() {
+        let mut body = person();
+        body["Node"]["Expired"] = json!(true);
+
+        assert_eq!(identity(body), Err(Refused::Expired));
+    }
+
+    #[test]
+    fn a_node_with_no_id_is_refused() {
+        let mut body = person();
+        body["Node"].as_object_mut().unwrap().remove("StableID");
+
+        assert_eq!(identity(body), Err(Refused::Incomplete));
     }
 
     #[test]
