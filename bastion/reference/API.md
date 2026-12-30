@@ -291,6 +291,15 @@ while its record is there and not revoked. ID tokens are not recorded.
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
 | `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |
 
+**Guessing passwords.** After 10 wrong passwords for an account in 15 minutes
+(`registration.password_guess_limit`, `registration.password_guess_window`; a limit of `0` turns it
+off), `POST /login` answers `429` for the rest of the window, even to the right password. Anyone who
+knows an address can cause that, so a browser which signed in to the account with its password in the
+last 90 days has a count of its own (the encrypted `bastion-known-browser` cookie), and others cannot
+lock it out. A new password makes every browser unknown again. Other browsers wait, or sign in with a
+passkey, which has no limit because it cannot be guessed. Counts are kept in memory, so a restart
+forgives them and each instance of Bastion has its own.
+
 ### WebAuthn ceremonies (JSON, browser only)
 
 These need an authenticator in a browser, so they are **cookie-only** and are not part of the

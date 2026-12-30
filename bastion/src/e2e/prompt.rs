@@ -16,6 +16,7 @@ use oath_testing::jwt::decode_jwt_payload;
 
 use super::oidc::{consent, exchange};
 use super::support::TestApp;
+use super::tailscale::serve_tailscaled;
 use crate::auth::middleware::{cookie_signed_in_at, tailscale_cookie};
 use crate::models::Account;
 
@@ -40,7 +41,10 @@ struct Fixture {
 impl Fixture {
     /// Nobody is signed in.
     async fn new() -> Self {
-        let app = TestApp::spawn().await;
+        Self::in_app(TestApp::spawn().await).await
+    }
+
+    async fn in_app(app: TestApp) -> Self {
         let account = app.seed_account(EMAIL, PASSWORD, false).await;
         let secret = app
             .register_client("web-app", "app.example.com", "Web App", true)
@@ -244,6 +248,62 @@ async fn a_sign_in_for_one_request_does_not_answer_another() {
 
     let other = [("prompt", "login"), ("nonce", "another")];
     login_page(&fx, &fx.authorize(&other).await).await;
+}
+
+/// A wrong password, typed where an app asked for a new sign-in, must not offer Tailscale:
+/// the person at the page is already signed in, and Tailscale would sign in a device.
+#[tokio::test]
+async fn a_wrong_password_for_prompt_login_offers_no_tailscale() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("tailscaled.sock");
+    serve_tailscaled(&socket).await;
+    let app = TestApp::from_builder(crate::testing::TestApp::builder().configure(|config| {
+        config.tailscale.enabled = true;
+        config.tailscale.socket = socket.clone();
+        config.tailscale.allowed_tailnets = vec!["example.ts.net".into()];
+    }))
+    .await;
+    let fx = Fixture::in_app(app).await;
+    fx.sign_in().await;
+    code(&consent(&fx.app, &REQUEST).await);
+
+    // The control: the ordinary login page of this app does offer Tailscale.
+    let ordinary = fx.other_browser().get("/login").await;
+    assert_eq!(
+        ordinary.status_code(),
+        StatusCode::OK,
+        "{}",
+        ordinary.text()
+    );
+    assert!(ordinary.text().contains("data-tailscale-sign-in"));
+
+    fx.advance(Duration::from_secs(5));
+    login_page(&fx, &fx.authorize(&[("prompt", "login")]).await).await;
+
+    let csrf = fx.app.csrf();
+    let wrong = [
+        ("email", EMAIL),
+        ("password", "not-the-password"),
+        ("via", "password"),
+        ("csrf", csrf.as_str()),
+    ];
+    let page = fx.app.server.post("/login").form(&wrong).await;
+    assert_eq!(
+        page.status_code(),
+        StatusCode::UNAUTHORIZED,
+        "{}",
+        page.text()
+    );
+    assert!(
+        page.text().contains("confirm that it's you"),
+        "{}",
+        page.text()
+    );
+    assert!(
+        !page.text().contains("data-tailscale-sign-in"),
+        "{}",
+        page.text()
+    );
 }
 
 #[tokio::test]

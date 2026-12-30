@@ -9,10 +9,10 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::db::repos::{Decided, Decision, Polled};
 use crate::error::{AuthError, AuthErrorKind, Error, OAuthError, Result};
+use crate::guesses::GuessLimiter;
 use crate::models::authorization::AuthorizationInfo;
 use crate::models::device::{self, DeviceGrant};
 use crate::models::{Authorization, AuthorizationGrant, OAuthClient};
-use crate::oauth::guesses::GuessLimiter;
 use crate::scope::BastionScopeSet as _;
 use http::Uri;
 use jiff::Timestamp;
@@ -42,7 +42,7 @@ pub struct OAuth2Manager {
     authorization_code_ttl: Duration,
     device_code_ttl: Duration,
     device_poll_interval: Duration,
-    device_guesses: GuessLimiter,
+    device_guesses: GuessLimiter<AccountId>,
     clients: ClientRegistry,
 }
 
@@ -455,19 +455,19 @@ impl OAuth2Manager {
         account_id: AccountId,
         typed: &str,
     ) -> Result<DeviceLookup> {
-        if self.device_guesses.is_locked(account_id) {
+        let Some(guess) = self.device_guesses.guess(account_id) else {
             tracing::warn!(%account_id, "Too many wrong device codes");
             return Ok(DeviceLookup::Locked);
-        }
+        };
 
-        let found = self.find_device_request(db, typed).await?;
-        match found {
-            Some(request) => Ok(DeviceLookup::Found(Box::new(request))),
-            None => {
-                self.device_guesses.record_miss(account_id);
-                Ok(DeviceLookup::Unknown)
-            }
+        let found = self.find_device_request(db, typed).await;
+        if !matches!(found, Ok(None)) {
+            guess.forgive();
         }
+        Ok(match found? {
+            Some(request) => DeviceLookup::Found(Box::new(request)),
+            None => DeviceLookup::Unknown,
+        })
     }
 
     async fn find_device_request(

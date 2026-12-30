@@ -77,7 +77,7 @@ fn whois(ip: &str) -> Option<Value> {
     }))
 }
 
-async fn serve_tailscaled(socket: &Path) {
+pub(super) async fn serve_tailscaled(socket: &Path) {
     let listener = UnixListener::bind(socket).unwrap();
     let app = axum::Router::new()
         // This machine is Alice's laptop.
