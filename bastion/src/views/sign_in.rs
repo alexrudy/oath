@@ -52,6 +52,23 @@ impl View for RegisterView<'_> {
     const TEMPLATE: &'static str = "register.html";
 }
 
+/// Set or change the password of the signed-in account (`set-password.html`). The current
+/// password is asked for only if the account has one.
+#[derive(Debug, Serialize)]
+pub struct SetPasswordView<'a> {
+    pub has_password: bool,
+    pub min_password_length: usize,
+    pub email: &'a str,
+    pub error: Option<Cow<'a, str>>,
+    pub csrf: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<&'a AuthenticatedUser>,
+}
+
+impl View for SetPasswordView<'_> {
+    const TEMPLATE: &'static str = "set-password.html";
+}
+
 /// "Check your email" confirmation page (`forgot.html`).
 #[derive(Debug, Serialize)]
 pub struct ForgotView<'a> {

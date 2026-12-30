@@ -1,12 +1,15 @@
 //! End-to-end tests for the password authentication and registration flows.
 
-use crate::auth::middleware::COOKIE_NAME;
-use crate::models::RegistrationToken;
+use crate::auth::middleware::{COOKIE_NAME, cookie};
+use crate::models::{Account, AccountId, RegistrationLink, RegistrationToken};
 use axum::http::{StatusCode, header};
+use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Cookie;
 use axum_test::TestResponse;
 use http::Uri;
+use jiff::Timestamp;
 use serde::Serialize;
+use std::time::Duration;
 
 use super::support::TestApp;
 
@@ -642,4 +645,265 @@ async fn an_account_is_sent_only_a_few_reset_mails() {
 
     forgot("pat@example.com", "forgot-password").await;
     assert_eq!(sent("pat@example.com").await, 1);
+}
+
+/// A session for `account`, as signing in would have set it. For an account with no password,
+/// which cannot sign in.
+fn session_for(app: &TestApp, account: AccountId) -> Cookie<'static> {
+    use axum::response::IntoResponse as _;
+
+    let jar = PrivateCookieJar::new(app.state.cookie_key.clone()).add(cookie(
+        account,
+        Timestamp::now(),
+        false,
+    ));
+    let response = jar.into_response();
+    let set = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .expect("ascii");
+    Cookie::parse(set.to_owned()).expect("a cookie")
+}
+
+/// Submit the set-password form. `old` is left out of the form when it is `None`.
+async fn submit_set_password(
+    app: &TestApp,
+    csrf: &str,
+    old: Option<&str>,
+    password: &str,
+    confirm: &str,
+) -> TestResponse {
+    #[derive(Serialize)]
+    #[serde(rename_all = "kebab-case")]
+    struct SetPasswordBody<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        old_password: Option<&'a str>,
+        password: &'a str,
+        password_confirm: &'a str,
+        csrf: &'a str,
+    }
+
+    app.server
+        .post("/set-password")
+        .form(&SetPasswordBody {
+            old_password: old,
+            password,
+            password_confirm: confirm,
+            csrf,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_signed_in_person_changes_their_password_with_the_current_one() {
+    let mut app = TestApp::spawn().await;
+    let email = "nina@example.com";
+    app.seed_account(email, "correct-horse", false).await;
+    app.login(email, "correct-horse").await;
+
+    let page = app.server.get("/set-password").await;
+    assert_eq!(page.status_code(), StatusCode::OK);
+    assert!(page.text().contains(r#"name="old-password""#));
+    assert!(page.text().contains(r#"autocomplete="current-password""#));
+
+    let csrf = app.csrf();
+    let changed = submit_set_password(
+        &app,
+        &csrf,
+        Some("correct-horse"),
+        "a-new-password",
+        "a-new-password",
+    )
+    .await;
+    assert!(changed.status_code().is_redirection(), "{}", changed.text());
+    assert_eq!(
+        changed.header(header::LOCATION).to_str().unwrap(),
+        "/account/@me"
+    );
+
+    // The session is kept, so the person is still signed in.
+    assert_eq!(
+        app.server.get("/account/@me").await.status_code(),
+        StatusCode::OK
+    );
+
+    app.server.clear_cookies();
+    let old = app.login(email, "correct-horse").await;
+    assert_eq!(old.status_code(), StatusCode::UNAUTHORIZED);
+    let new = app.login(email, "a-new-password").await;
+    assert!(new.status_code().is_redirection());
+}
+
+#[tokio::test]
+async fn a_wrong_or_missing_current_password_is_refused_and_changes_nothing() {
+    let mut app = TestApp::spawn().await;
+    let email = "olga@example.com";
+    app.seed_account(email, "correct-horse", false).await;
+    app.login(email, "correct-horse").await;
+    let csrf = app.csrf();
+
+    let wrong = submit_set_password(
+        &app,
+        &csrf,
+        Some("wrong-password"),
+        "a-new-password",
+        "a-new-password",
+    )
+    .await;
+    assert_eq!(wrong.status_code(), StatusCode::UNAUTHORIZED);
+    assert!(wrong.text().contains("Incorrect Password"));
+
+    let missing = submit_set_password(&app, &csrf, None, "a-new-password", "a-new-password").await;
+    assert_eq!(missing.status_code(), StatusCode::UNAUTHORIZED);
+
+    app.server.clear_cookies();
+    let right = app.login(email, "correct-horse").await;
+    assert!(right.status_code().is_redirection());
+    app.server.clear_cookies();
+    let new = app.login(email, "a-new-password").await;
+    assert_eq!(new.status_code(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_account_with_no_password_sets_one_without_being_asked_for_the_current_one() {
+    let mut app = TestApp::spawn().await;
+    let email = "pat@example.com";
+    let account = Account::new(email.into());
+    app.state
+        .account_manager
+        .save_account(&app.state.db, &account)
+        .await
+        .expect("save account");
+    let session = session_for(&app, account.id);
+    let csrf = app.csrf_for(&session);
+    app.server.add_cookie(session);
+
+    let page = app.server.get("/set-password").await;
+    assert_eq!(page.status_code(), StatusCode::OK);
+    assert!(!page.text().contains(r#"name="old-password""#));
+
+    let set = submit_set_password(
+        &app,
+        &csrf,
+        None,
+        "the-first-password",
+        "the-first-password",
+    )
+    .await;
+    assert!(set.status_code().is_redirection(), "{}", set.text());
+
+    app.server.clear_cookies();
+    let login = app.login(email, "the-first-password").await;
+    assert!(login.status_code().is_redirection());
+}
+
+#[tokio::test]
+async fn too_many_wrong_current_passwords_refuse_the_right_one_too() {
+    let app = TestApp::spawn().await;
+    let email = "quinn@example.com";
+    app.seed_account(email, "correct-horse", false).await;
+    app.login(email, "correct-horse").await;
+    let csrf = app.csrf();
+
+    for _ in 0..10 {
+        let wrong = submit_set_password(
+            &app,
+            &csrf,
+            Some("wrong-password"),
+            "a-new-password",
+            "a-new-password",
+        )
+        .await;
+        assert_eq!(wrong.status_code(), StatusCode::UNAUTHORIZED);
+    }
+
+    let right = submit_set_password(
+        &app,
+        &csrf,
+        Some("correct-horse"),
+        "a-new-password",
+        "a-new-password",
+    )
+    .await;
+    assert_eq!(right.status_code(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(right.text().contains("Too many wrong passwords"));
+
+    // Nothing was changed: the old password still checks, the new one does not.
+    let stored = app
+        .state
+        .db
+        .accounts()
+        .get_by_email(email)
+        .await
+        .unwrap()
+        .unwrap();
+    let old = crate::passwords::Password::from("correct-horse".to_string());
+    let new = crate::passwords::Password::from("a-new-password".to_string());
+    assert!(stored.verify_password(&old).await.is_ok());
+    assert!(stored.verify_password(&new).await.is_err());
+}
+
+/// Anyone can use up the login page's guesses for an address they know.
+#[tokio::test]
+async fn guesses_on_the_login_page_do_not_stop_a_signed_in_change() {
+    let app = TestApp::spawn().await;
+    let email = "sam@example.com";
+    let account = app.seed_account(email, "correct-horse", false).await;
+    // A session and nothing else: a browser sends the known-browser cookie only to `/login`.
+    let session = session_for(&app, account.id);
+    let csrf = app.csrf_for(&session);
+
+    for _ in 0..10 {
+        app.login(email, "wrong-password").await;
+    }
+    let locked = app.login(email, "correct-horse").await;
+    assert_eq!(locked.status_code(), StatusCode::TOO_MANY_REQUESTS);
+
+    let changed = app
+        .server
+        .post("/set-password")
+        .add_cookie(session)
+        .form(&[
+            ("old-password", "correct-horse"),
+            ("password", "a-new-password"),
+            ("password-confirm", "a-new-password"),
+            ("csrf", csrf.as_str()),
+        ])
+        .await;
+    assert!(changed.status_code().is_redirection(), "{}", changed.text());
+}
+
+#[tokio::test]
+async fn a_set_password_link_from_before_does_not_change_a_password() {
+    let mut app = TestApp::spawn().await;
+    let email = "rae@example.com";
+    app.seed_account(email, "correct-horse", false).await;
+    app.login(email, "correct-horse").await;
+
+    // The page has no registration token in it.
+    let page = app.server.get("/set-password").await;
+    assert_eq!(page.status_code(), StatusCode::OK);
+    assert!(!page.text().contains(r#"name="token""#));
+
+    // A link of the kind the page used to create, which may still be live, is refused.
+    let account = app
+        .state
+        .db
+        .accounts()
+        .get_by_email(email)
+        .await
+        .unwrap()
+        .unwrap();
+    let link =
+        RegistrationLink::set_password(account.id, Duration::from_secs(3600), Timestamp::now());
+    app.state.db.registration_links().save(&link).await.unwrap();
+
+    let posted = submit_registration(&app, link.token, email, "an-attackers-password").await;
+    assert_eq!(posted.status_code(), StatusCode::BAD_REQUEST);
+
+    app.server.clear_cookies();
+    let right = app.login(email, "correct-horse").await;
+    assert!(right.status_code().is_redirection());
+    app.server.clear_cookies();
+    let attacker = app.login(email, "an-attackers-password").await;
+    assert_eq!(attacker.status_code(), StatusCode::UNAUTHORIZED);
 }

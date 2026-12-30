@@ -46,12 +46,6 @@
                         <button type="submit" name="via" value="passkey" class="btn btn-primary">Register Passkey</button>
                     </div>
                     {% else %}
-                    {% if user %}
-                    <div class="mb-3">
-                        <label for="old-password" class="form-label">Old Password</label>
-                        <input type="password" class="form-control" id="old-password" name="old-password" required>
-                    </div>
-                    {% endif %}
                     <div class="mb-3">
                         <label for="password" class="form-label">Password</label>
                         <input type="password" class="form-control" id="password" name="password" minlength="{{ min_password_length }}" autocomplete="new-password" aria-describedby="password-help" required>

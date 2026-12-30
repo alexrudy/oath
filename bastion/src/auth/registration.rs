@@ -64,9 +64,12 @@ async fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<
     let code_hash = match &link.registration {
         RegistrationMode::NewAccount { code_hash, .. }
         | RegistrationMode::ResetPassword { code_hash, .. } => code_hash.as_ref(),
-        RegistrationMode::SetPassword { .. } => None,
-        RegistrationMode::AddPasskey { .. } | RegistrationMode::ResetPasskey { .. } => {
-            tracing::warn!(%account_id, "Passkey link used on password path");
+        // A set-password link may still be live from before the signed-in page stopped
+        // making them, so it is refused here rather than setting a password.
+        RegistrationMode::AddPasskey { .. }
+        | RegistrationMode::ResetPasskey { .. }
+        | RegistrationMode::SetPassword { .. } => {
+            tracing::warn!(%account_id, "Link not valid on the password path");
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(account_id)
                 .ceremony_type(CeremonyType::Registration)
@@ -129,9 +132,6 @@ fn account_with_password(
         RegistrationMode::ResetPassword {
             account: account_id,
             ..
-        }
-        | RegistrationMode::SetPassword {
-            account: account_id,
         } => {
             // The link names the account it was issued for. If that account has
             // since been deleted and re-registered under the same email, the
@@ -147,7 +147,8 @@ fn account_with_password(
                 })?
         }
         RegistrationMode::AddPasskey { account, .. }
-        | RegistrationMode::ResetPasskey { account, .. } => {
+        | RegistrationMode::ResetPasskey { account, .. }
+        | RegistrationMode::SetPassword { account } => {
             return Err(AuthError::builder(AuthErrorKind::RegistrationLinkInvalid)
                 .account_id(*account)
                 .ceremony_type(CeremonyType::Registration)
@@ -333,29 +334,69 @@ impl RegistrationManager {
         })
     }
 
-    pub async fn set_password(
+    /// Refuse a new password which may not be set: passwords are turned off, or it is too
+    /// short. Every way of setting a password calls this, so that none can skip it.
+    pub fn check_new_password(&self, password: &Password) -> Result<()> {
+        if !self.config.allow_password_accounts {
+            return Err(AuthError::builder(AuthErrorKind::PasswordsDisabled)
+                .ceremony_type(CeremonyType::Registration)
+                .context("passwords are disabled")
+                .build()
+                .into());
+        }
+
+        if password.is_too_short() {
+            return Err(AuthError::builder(AuthErrorKind::PasswordTooShort)
+                .ceremony_type(CeremonyType::Registration)
+                .context("password is too short")
+                .build()
+                .into());
+        }
+        Ok(())
+    }
+
+    /// Change the password of an account whose owner has just given its current one.
+    ///
+    /// `verified` is the hash that password was checked against: `None` if the account had
+    /// no password then. The change is refused if the account's password is no longer that
+    /// one, so a check made against an old password cannot overwrite a newer one. The hash
+    /// is computed before the write, which holds the database lock. Passkeys and API tokens
+    /// are kept.
+    #[tracing::instrument(skip_all, fields(account_id = %account))]
+    pub async fn change_password(
         &self,
         db: &Database,
         account: AccountId,
-    ) -> Result<RegistrationLinkInfo> {
-        tracing::info!("Creating set password link");
+        verified: Option<&PasswordHash>,
+        password: &Password,
+    ) -> Result<Account> {
+        tracing::debug!("Changing password");
 
-        let email = existing_account(db, account).await?.email;
+        self.check_new_password(password)?;
+        let hash = password.hash().await?;
 
-        let link = RegistrationLink::set_password(
-            account,
-            self.config.password_reset_ttl,
-            db.clock().now(),
-        );
+        let changed = db
+            .accounts()
+            .update(account, |stored| -> Result<Account> {
+                let unchanged = stored.password.as_ref().map(PasswordHash::as_phc)
+                    == verified.map(PasswordHash::as_phc);
+                if !unchanged {
+                    return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
+                        .account_id(account)
+                        .ceremony_type(CeremonyType::Registration)
+                        .context("password changed while it was being checked")
+                        .build()
+                        .into());
+                }
+                stored.password = Some(hash);
+                Ok(stored.clone())
+            })
+            .await?
+            .ok_or_else(|| account_not_found(account, "account not found for password change"))?;
 
-        db.registration_links().save(&link).await?;
+        tracing::info!("Password changed for account");
 
-        Ok(RegistrationLinkInfo {
-            account,
-            email,
-            token: link.token,
-            code: None,
-        })
+        Ok(changed)
     }
 
     /// Finish password registration
@@ -372,23 +413,8 @@ impl RegistrationManager {
     ) -> Result<Account> {
         tracing::debug!("Finishing password registration");
 
-        // Checked here so that every way of setting a password is covered, and
-        // first, so that a refusal says nothing about the link.
-        if !self.config.allow_password_accounts {
-            return Err(AuthError::builder(AuthErrorKind::PasswordsDisabled)
-                .ceremony_type(CeremonyType::Registration)
-                .context("passwords are disabled")
-                .build()
-                .into());
-        }
-
-        if password.is_too_short() {
-            return Err(AuthError::builder(AuthErrorKind::PasswordTooShort)
-                .ceremony_type(CeremonyType::Registration)
-                .context("password is too short")
-                .build()
-                .into());
-        }
+        // First, so that a refusal says nothing about the link.
+        self.check_new_password(password)?;
 
         // Read the link first, to reject a bad one before doing any slow work.
         let link = load_link(db, token).await?;
@@ -689,7 +715,7 @@ mod tests {
 
         let original = Account::new("alice@example.com".into());
         db.accounts().save(&original).await.unwrap();
-        let link = manager.set_password(&db, original.id).await.unwrap();
+        let link = manager.reset_password(&db, original.id).await.unwrap();
 
         // The account is replaced before the link is used.
         db.accounts().delete(original.id).await.unwrap();
@@ -728,8 +754,6 @@ mod tests {
         let nobody = AccountId::generate();
 
         let error = manager.reset_password(&db, nobody).await.unwrap_err();
-        assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
-        let error = manager.set_password(&db, nobody).await.unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
         let error = manager.reset_account(&db, nobody).await.unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
@@ -829,5 +853,177 @@ mod tests {
         let error = finish("ééééééééééé").await.unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::PasswordTooShort);
         finish("twelve chars").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_set_password_link_does_not_set_a_password() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let account = Account::new("alice@example.com".into());
+        db.accounts().save(&account).await.unwrap();
+        let link = RegistrationLink::set_password(account.id, TTL, Timestamp::now());
+        db.registration_links().save(&link).await.unwrap();
+
+        let password = Password::from("correct horse battery".to_string());
+        let error = manager
+            .finish_password_registration(&db, link.token, None, &password)
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
+        assert!(
+            db.accounts()
+                .get_by_id(account.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .password
+                .is_none()
+        );
+        assert!(
+            !db.registration_links()
+                .get(link.token)
+                .await
+                .unwrap()
+                .unwrap()
+                .used
+        );
+    }
+
+    #[tokio::test]
+    async fn changing_a_password_replaces_it_when_the_current_one_was_checked() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let mut account = Account::new("alice@example.com".into());
+        account
+            .set_password(&Password::from("old password here".to_string()))
+            .await
+            .unwrap();
+        db.accounts().save(&account).await.unwrap();
+
+        let changed = manager
+            .change_password(
+                &db,
+                account.id,
+                account.password.as_ref(),
+                &Password::from("new password here".to_string()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            changed
+                .verify_password(&Password::from("new password here".to_string()))
+                .await
+                .is_ok()
+        );
+
+        let stored = db.accounts().get_by_id(account.id).await.unwrap().unwrap();
+        assert!(
+            stored
+                .verify_password(&Password::from("old password here".to_string()))
+                .await
+                .is_err()
+        );
+        assert!(
+            stored
+                .verify_password(&Password::from("new password here".to_string()))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_is_refused_when_the_password_is_no_longer_the_one_checked() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let mut account = Account::new("alice@example.com".into());
+        account
+            .set_password(&Password::from("old password here".to_string()))
+            .await
+            .unwrap();
+        db.accounts().save(&account).await.unwrap();
+        let checked = account.password.clone();
+
+        // Someone else changes the password after it was checked.
+        let mut newer = account.clone();
+        newer
+            .set_password(&Password::from("newer password here".to_string()))
+            .await
+            .unwrap();
+        db.accounts().save(&newer).await.unwrap();
+
+        let error = manager
+            .change_password(
+                &db,
+                account.id,
+                checked.as_ref(),
+                &Password::from("attacker password".to_string()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
+
+        let stored = db.accounts().get_by_id(account.id).await.unwrap().unwrap();
+        assert!(
+            stored
+                .verify_password(&Password::from("newer password here".to_string()))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_is_refused_when_the_account_has_gained_a_password() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let account = Account::new("alice@example.com".into());
+        db.accounts().save(&account).await.unwrap();
+
+        // The check saw no password, but one was set meanwhile.
+        let mut with_password = account.clone();
+        with_password
+            .set_password(&Password::from("set meanwhile here".to_string()))
+            .await
+            .unwrap();
+        db.accounts().save(&with_password).await.unwrap();
+
+        let error = manager
+            .change_password(
+                &db,
+                account.id,
+                None,
+                &Password::from("attacker password".to_string()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
+    }
+
+    #[tokio::test]
+    async fn a_change_refuses_a_short_password_and_keeps_the_old_one() {
+        let db = database().await;
+        let manager = insecure_manager();
+        let mut account = Account::new("alice@example.com".into());
+        account
+            .set_password(&Password::from("old password here".to_string()))
+            .await
+            .unwrap();
+        db.accounts().save(&account).await.unwrap();
+
+        let error = manager
+            .change_password(
+                &db,
+                account.id,
+                account.password.as_ref(),
+                &Password::from("short".to_string()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(kind(&error), AuthErrorKind::PasswordTooShort);
+
+        let stored = db.accounts().get_by_id(account.id).await.unwrap().unwrap();
+        assert_eq!(
+            stored.password.as_ref().map(PasswordHash::as_phc),
+            account.password.as_ref().map(PasswordHash::as_phc),
+        );
     }
 }
