@@ -85,7 +85,9 @@ Discovery lists these endpoints, so clients should use discovery and not hard-co
 Advertised today: `code` response type; `authorization_code`, `refresh_token`, `client_credentials`,
 `urn:ietf:params:oauth:grant-type:device_code` and `urn:ietf:params:oauth:grant-type:token-exchange`
 grants, and the device authorization endpoint; `client_secret_basic`, `client_secret_post` and `none`
-token endpoint auth; PKCE `S256` and `plain`; scopes `openid` and `email`. **Proposed** additions:
+token endpoint auth, the same for revocation, and `client_secret_basic` alone for introspection;
+PKCE `S256` and `plain`; scopes `openid`, `email` and `profile`; and the claims `sub`, `iss`, `aud`,
+`exp`, `iat`, `nonce`, `email`, `email_verified` and `name`. **Proposed** additions:
 `bastion:account` in `scopes_supported`.
 The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
