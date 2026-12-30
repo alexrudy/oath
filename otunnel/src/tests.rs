@@ -1,6 +1,7 @@
 //! End-to-end tests of the proxy: authentication, redirects, forwarding,
 //! header handling, upstream failures, and connection upgrades.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -9,7 +10,7 @@ use cookie::Cookie;
 use http::{Request, StatusCode, Uri, header};
 use oath::provider::ProviderEndpoints;
 use oath::server::{ProviderId, SessionData, SessionStore as _};
-use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion};
+use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion, bastion_with_role};
 use oath_testing::http::Fixture;
 use oath_testing::upstream::upstream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -361,6 +362,35 @@ async fn a_required_role_is_checked_with_bastion() {
         // Someone who is signed out is still sent to sign in.
         let resp = router.get("/app").await.unwrap();
         assert!(resp.status.is_redirection(), "{}", resp.status);
+    }
+}
+
+#[tokio::test]
+async fn a_removed_role_works_until_the_kept_answer_runs_out() {
+    oath_tls::install_default_provider();
+    let (authority, _upstream) = upstream().await;
+    let account = uuid::Uuid::now_v7().to_string();
+
+    for (role_cache, expected) in [
+        (Duration::from_secs(60), StatusCode::OK),
+        // Nothing is kept for any time.
+        (Duration::ZERO, StatusCode::FORBIDDEN),
+    ] {
+        let role = Arc::new(Mutex::new("reader".to_owned()));
+        let issuer = bastion_with_role(&account, role.clone()).await;
+        let mut config = config_requiring("reader", &issuer).await;
+        config.proxy.role_cache = Some(role_cache);
+        let (router, state) = otunnel_with(config, authority.clone()).await;
+        let cookie = session_cookie_for(&state, &account).await;
+        let status = async || {
+            let request = Request::get("/app").header(header::COOKIE, cookie.clone());
+            let request = request.body(Body::empty()).unwrap();
+            router.send(request).await.unwrap().status
+        };
+
+        assert_eq!(status().await, StatusCode::OK);
+        role.lock().unwrap().clear();
+        assert_eq!(status().await, expected, "{role_cache:?}");
     }
 }
 

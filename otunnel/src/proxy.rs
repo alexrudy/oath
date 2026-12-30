@@ -39,7 +39,10 @@ impl RequiredRole {
         if name.trim().is_empty() {
             return Err(RequiredRoleError::Empty);
         }
-        let roles = Roles::for_every_provider(&config.providers)?;
+        let mut roles = Roles::for_every_provider(&config.providers)?;
+        if let Some(max_age) = config.proxy.role_cache {
+            roles = roles.caching(max_age);
+        }
         Ok(Some(Self { name, roles }))
     }
 

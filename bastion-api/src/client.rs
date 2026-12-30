@@ -61,6 +61,7 @@ pub enum SecretPolicy {
 pub use self::people::PeopleClient;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use http::{Method, Request, StatusCode, Uri};
@@ -90,6 +91,9 @@ const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'~');
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The cause of an [`Error`], shared so that the error can be cloned.
+type SharedError = Arc<dyn std::error::Error + Send + Sync>;
 
 /// `/api/clients/{id}` and what follows it.
 fn client_path(client_id: &str, rest: &str) -> String {
@@ -131,7 +135,7 @@ impl TokenSource {
 fn read_token(path: &Path) -> Result<Secret, Error> {
     let failed = |source| Error::TokenFile {
         path: path.to_owned(),
-        source,
+        source: Arc::new(source),
     };
     // A small local file, so it is read without handing it to another thread.
     let contents = Secret::from(std::fs::read_to_string(path).map_err(failed)?);
@@ -165,7 +169,9 @@ impl std::fmt::Display for ErrorBody {
 }
 
 /// Why a request did not succeed.
-#[derive(Debug, thiserror::Error)]
+///
+/// It can be cloned, since callers who shared one request each get its error.
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     /// The token could not be read from its file.
@@ -175,12 +181,12 @@ pub enum Error {
         path: PathBuf,
         /// What went wrong.
         #[source]
-        source: std::io::Error,
+        source: Arc<std::io::Error>,
     },
 
     /// The request could not be made, such as from a base URL which is not one.
     #[error("building the request")]
-    Request(#[source] BoxError),
+    Request(#[source] SharedError),
 
     /// A secret could not be written to its file. It was sent once and is not kept, so the
     /// client's secret must be replaced.
@@ -190,12 +196,12 @@ pub enum Error {
         path: PathBuf,
         /// What went wrong.
         #[source]
-        source: std::io::Error,
+        source: Arc<std::io::Error>,
     },
 
     /// The request was not answered.
     #[error("sending the request")]
-    Transport(#[source] BoxError),
+    Transport(#[source] SharedError),
 
     /// The server answered with something other than success.
     #[error("{status}: {body}")]
@@ -215,11 +221,19 @@ pub enum Error {
         status: StatusCode,
         /// What was wrong with it.
         #[source]
-        source: serde_json::Error,
+        source: Arc<serde_json::Error>,
     },
 }
 
 impl Error {
+    fn request(source: impl Into<BoxError>) -> Self {
+        Self::Request(source.into().into())
+    }
+
+    fn transport(source: impl Into<BoxError>) -> Self {
+        Self::Transport(source.into().into())
+    }
+
     /// The status of the server's answer, if it answered.
     pub fn status(&self) -> Option<StatusCode> {
         match self {
@@ -333,7 +347,7 @@ where
         let response: RegisterClientResponse = decode(status, &body)?;
         response.client_secret.ok_or_else(|| Error::Decode {
             status,
-            source: serde::de::Error::missing_field("client_secret"),
+            source: Arc::new(serde::de::Error::missing_field("client_secret")),
         })
     }
 
@@ -355,7 +369,7 @@ where
         let response: ServiceSecretResponse = decode(status, &body)?;
         response.service_secret.ok_or_else(|| Error::Decode {
             status,
-            source: serde::de::Error::missing_field("service_secret"),
+            source: Arc::new(serde::de::Error::missing_field("service_secret")),
         })
     }
 
@@ -504,7 +518,7 @@ where
         token: Option<&Secret>,
         body: &impl Serialize,
     ) -> Result<(StatusCode, Vec<u8>), Error> {
-        let body = serde_json::to_vec(body).map_err(|error| Error::Request(error.into()))?;
+        let body = serde_json::to_vec(body).map_err(Error::request)?;
         self.exchange(method, path, token, Some(body)).await
     }
 
@@ -518,7 +532,7 @@ where
     ) -> Result<(StatusCode, Vec<u8>), Error> {
         let write = method != Method::GET;
         let body = body
-            .map(|body| serde_json::to_vec(body).map_err(|error| Error::Request(error.into())))
+            .map(|body| serde_json::to_vec(body).map_err(Error::request))
             .transpose()?;
         let token = self.token.token()?;
         let path = if write && self.dry_run {
@@ -544,34 +558,31 @@ where
             .header(ACCEPT, HeaderValue::from_static("application/json"))
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(namespace) = &self.namespace {
-            let value = HeaderValue::from_str(namespace).map_err(|_| {
-                Error::Request("the namespace has characters which cannot be sent".into())
-            })?;
+            let value = HeaderValue::from_str(namespace)
+                .map_err(|_| Error::request("the namespace has characters which cannot be sent"))?;
             request = request.header("bastion-namespace", value);
         }
         if let Some(token) = token {
             let value = token.bearer().map_err(|_| {
-                Error::Request(
-                    "the token has characters which cannot be sent, such as a line break".into(),
+                Error::request(
+                    "the token has characters which cannot be sent, such as a line break",
                 )
             })?;
             request = request.header(AUTHORIZATION, value);
         }
-        let request = request
-            .body(Body::from(body))
-            .map_err(|error| Error::Request(error.into()))?;
+        let request = request.body(Body::from(body)).map_err(Error::request)?;
 
         let response = self
             .service
             .clone()
             .oneshot(request)
             .await
-            .map_err(|error| Error::Transport(error.into()))?;
+            .map_err(Error::transport)?;
         let (parts, body) = response.into_parts();
         let body = std::pin::pin!(body)
             .collect()
             .await
-            .map_err(|error| Error::Transport(error.into()))?
+            .map_err(Error::transport)?
             .to_bytes();
 
         let status = parts.status;
@@ -587,5 +598,8 @@ where
 }
 
 fn decode<T: DeserializeOwned>(status: StatusCode, body: &[u8]) -> Result<T, Error> {
-    serde_json::from_slice(body).map_err(|source| Error::Decode { status, source })
+    serde_json::from_slice(body).map_err(|source| Error::Decode {
+        status,
+        source: Arc::new(source),
+    })
 }

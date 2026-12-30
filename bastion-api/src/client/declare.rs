@@ -7,6 +7,7 @@
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use http::{Method, StatusCode};
 use oath_types::ScopeSet;
@@ -457,8 +458,8 @@ where
             return Ok(());
         }
         let (Some(secret), Some(path)) = (secret, declared.secret_file.as_deref()) else {
-            return Err(Error::Request(
-                "the client was made, but there was no secret and file to keep it in".into(),
+            return Err(Error::request(
+                "the client was made, but there was no secret and file to keep it in",
             ));
         };
         write_to(path, &secret, report)
@@ -548,7 +549,7 @@ fn describe(publisher: &PublisherDeclaration) -> String {
 fn write_to(path: &Path, secret: &Secret, report: &mut ClientReport) -> Result<(), Error> {
     write_secret(path, secret).map_err(|source| Error::SecretFile {
         path: path.to_owned(),
-        source,
+        source: Arc::new(source),
     })?;
     report.secret_file = Some(path.to_owned());
     Ok(())

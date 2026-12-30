@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use config::ConfigError;
 use oath::server::OAuth2RouterConfig;
@@ -54,6 +54,11 @@ pub struct ServerConfig {
     pub trusted_header: Option<String>,
 
     pub verify_route: String,
+
+    /// How long to keep Bastion's answer about a person's roles, such as `60s`. Without it,
+    /// Bastion is asked on every request which needs a role.
+    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::optional")]
+    pub role_cache: Option<Duration>,
 }
 
 impl Default for ServerConfig {
@@ -63,6 +68,7 @@ impl Default for ServerConfig {
             origin: None,
             trusted_header: None,
             verify_route: "/verify".into(),
+            role_cache: None,
         }
     }
 }
@@ -529,6 +535,16 @@ mod tests {
     fn verify_route_defaults_to_verify() {
         let cfg = server(r#"bind_addr = "127.0.0.1:3030""#);
         assert_eq!(cfg.verify_route, "/verify");
+    }
+
+    #[test]
+    fn role_cache_is_a_duration_and_off_by_default() {
+        assert_eq!(server("").role_cache, None);
+        let cfg = server(r#"role_cache = "1m 30s""#);
+        assert_eq!(cfg.role_cache, Some(Duration::from_secs(90)));
+
+        let cfg = from_env_vars(&[("OGATEWAY_SERVER__ROLE_CACHE", "60s")]);
+        assert_eq!(cfg.server.role_cache, Some(Duration::from_secs(60)));
     }
 
     #[test]

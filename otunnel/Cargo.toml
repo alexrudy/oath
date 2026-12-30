@@ -33,6 +33,7 @@ http.workspace = true
 hyper.workspace = true
 hyperdriver = { workspace = true }
 hyproxy = { workspace = true, features = ["upgrade", "hyperdriver"] }
+jiff = { workspace = true, features = ["serde"] }
 oath = { workspace = true, features = ["server"] }
 oath-tls.workspace = true
 otool = { workspace = true, features = ["bastion"] }
