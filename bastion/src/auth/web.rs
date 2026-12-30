@@ -186,7 +186,7 @@ pub async fn post_login(
             .into());
     };
 
-    match password.verify(&login.password) {
+    match password.verify(&login.password).await {
         Ok(()) => {
             // Create the session cookie (see `cookie` for how long it lasts)
             let jar = jar

@@ -147,15 +147,19 @@ impl ClientRegistry {
                 other => other,
             })?;
 
-        if client.is_confidential()
-            && !credentials
+        if client.is_confidential() {
+            let presented = credentials
                 .client_secret
                 .as_ref()
-                .map(secret::Secret::revealed)
-                .is_some_and(|s| client.verify_secret(s))
-        {
-            tracing::debug!(client_id=%credentials.client_id, "Confidential client failed to authenticate");
-            return Err(Error::unauthorized());
+                .map(secret::Secret::revealed);
+            let verified = match presented {
+                Some(s) => client.verify_secret(s).await,
+                None => false,
+            };
+            if !verified {
+                tracing::debug!(client_id=%credentials.client_id, "Confidential client failed to authenticate");
+                return Err(Error::unauthorized());
+            }
         }
 
         Ok(ValidatedClient {
@@ -183,13 +187,19 @@ impl ClientRegistry {
                 other => other,
             })?;
 
-        if !client.is_confidential()
-            || !credentials
+        let verified = if client.is_confidential() {
+            match credentials
                 .client_secret
                 .as_ref()
                 .map(secret::Secret::revealed)
-                .is_some_and(|secret| client.verify_secret(secret))
-        {
+            {
+                Some(secret) => client.verify_secret(secret).await,
+                None => false,
+            }
+        } else {
+            false
+        };
+        if !verified {
             tracing::debug!(client_id=%credentials.client_id, "Client failed to authenticate");
             return Err(Error::unauthorized());
         }
@@ -211,9 +221,10 @@ impl ClientRegistry {
         };
         check_service_secret_allowed(&client)?;
         let secret = Password::generate();
+        let hash = secret.hash().await?;
         self.db
             .clients()
-            .update_service_secret(client_id, Some(secret.hash()?))
+            .update_service_secret(client_id, Some(hash))
             .await?;
         // The old secret must stop working now, not when its cache entry ages out.
         self.cache.invalidate(client_id).await;
@@ -259,12 +270,15 @@ impl ClientRegistry {
                 other => other,
             })?;
 
-        if !credentials
+        let verified = match credentials
             .client_secret
             .as_ref()
             .map(secret::Secret::revealed)
-            .is_some_and(|secret| client.verify_service(secret))
         {
+            Some(secret) => client.verify_service(secret).await,
+            None => false,
+        };
+        if !verified {
             tracing::debug!(client_id=%credentials.client_id, "Service failed to authenticate");
             return Err(Error::unauthorized());
         }
@@ -321,7 +335,8 @@ impl ClientRegistry {
         let (mut client, secret) = if confidential {
             let secret = Password::generate();
             let client =
-                OAuthClient::new_confidential(client_id.into(), first, name.into(), &secret)?;
+                OAuthClient::new_confidential(client_id.into(), first, name.into(), &secret)
+                    .await?;
             (client, Some(secret))
         } else {
             (OAuthClient::new(client_id.into(), first, name.into()), None)
@@ -421,9 +436,10 @@ impl ClientRegistry {
         let client = self.client_any(client_id).await?;
         if client.client_secret.is_some() {
             let secret = Password::generate();
+            let hash = secret.hash().await?;
             self.db
                 .clients()
-                .update_secret(&client.client_id, Some(secret.hash()?))
+                .update_secret(&client.client_id, Some(hash))
                 .await?;
             // The old secret must stop working now, not when its cache entry ages out.
             self.cache.invalidate(&client.client_id).await;
@@ -919,7 +935,7 @@ mod tests {
 
         let client = registry.client("conf-client").await.unwrap();
         assert!(client.is_confidential());
-        assert!(client.verify_secret(secret.unwrap().as_ref()));
+        assert!(client.verify_secret(secret.unwrap().as_ref()).await);
 
         // Public registration returns no secret
         let none = registry
@@ -955,7 +971,10 @@ mod tests {
         let client = registry.client("app").await.unwrap();
         assert_eq!(client.domains, ["old.example.com"]);
         assert_eq!(client.name, "Old");
-        assert!(client.verify_secret(secret.as_ref()), "the secret is kept");
+        assert!(
+            client.verify_secret(secret.as_ref()).await,
+            "the secret is kept"
+        );
     }
 
     /// A client registered again after being deleted must be

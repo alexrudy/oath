@@ -64,7 +64,7 @@ async fn registering_a_taken_id_is_refused_and_the_client_is_unchanged() {
 
     let client = fx.stored("app").await.expect("stored");
     assert_eq!(client.domains, [DOMAIN]);
-    assert!(client.verify_secret(&secret));
+    assert!(client.verify_secret(&secret).await);
 }
 
 #[tokio::test]
@@ -190,7 +190,7 @@ async fn putting_the_same_client_twice_is_201_then_200_without_a_secret() {
         let kept = fx.stored(client_id).await.expect("stored");
         assert_eq!(kept.created_at, created.created_at);
         if let Some(secret) = secret {
-            assert!(kept.verify_secret(&secret), "the secret changed");
+            assert!(kept.verify_secret(&secret).await, "the secret changed");
         }
     }
 }
@@ -210,7 +210,7 @@ async fn put_with_a_different_domain_is_409() {
 
     let client = fx.stored("app").await.expect("stored");
     assert_eq!(client.domains, [DOMAIN]);
-    assert!(client.verify_secret(&secret));
+    assert!(client.verify_secret(&secret).await);
     assert_error(&response, StatusCode::CONFLICT);
 }
 
@@ -228,7 +228,7 @@ async fn put_that_would_make_a_confidential_client_public_is_409() {
         .await;
 
     let client = fx.stored("app").await.expect("stored");
-    assert!(client.verify_secret(&secret));
+    assert!(client.verify_secret(&secret).await);
     assert_error(&response, StatusCode::CONFLICT);
 }
 
@@ -464,8 +464,8 @@ async fn rotating_returns_a_new_secret_once() {
     assert_ne!(new, old);
 
     let client = fx.stored("app").await.expect("stored");
-    assert!(client.verify_secret(new));
-    assert!(!client.verify_secret(&old));
+    assert!(client.verify_secret(new).await);
+    assert!(!client.verify_secret(&old).await);
 
     let inspect = fx.script(Method::GET, "/api/clients/app").await.await;
     assert!(!inspect.text().contains(new), "the secret is shown again");

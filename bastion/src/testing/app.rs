@@ -69,6 +69,7 @@ impl TestApp {
         let mut account = Account::new(email.to_string());
         account
             .set_password(&Password::from(password.to_string()))
+            .await
             .expect("hash password");
         account.admin = admin;
         self.state

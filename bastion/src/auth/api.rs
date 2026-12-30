@@ -1606,7 +1606,7 @@ mod tests {
         fx.complete(&link, &account.email, "a-new-password").await;
         let stored = fx.stored(account.id).await.expect("stored");
         let new = Password::from("a-new-password".to_string());
-        assert!(stored.verify_password(&new).is_ok());
+        assert!(stored.verify_password(&new).await.is_ok());
     }
 
     #[tokio::test]

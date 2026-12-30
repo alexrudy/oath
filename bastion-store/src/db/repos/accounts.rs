@@ -481,6 +481,7 @@ mod tests {
         original.admin = true;
         original
             .set_password(&Password::from("hunter2".to_string()))
+            .await
             .unwrap();
         accounts.save(&original).await.unwrap();
 
@@ -500,11 +501,13 @@ mod tests {
         assert!(
             loaded
                 .verify_password(&Password::from("hunter2".to_string()))
+                .await
                 .is_ok()
         );
         assert!(
             loaded
                 .verify_password(&Password::from("nope".to_string()))
+                .await
                 .is_err()
         );
         assert_eq!(passkey_names(&loaded), ["laptop", "phone"]);
@@ -730,6 +733,7 @@ mod tests {
         let mut account = account("alice@example.com");
         account
             .set_password(&Password::from("hunter2".to_string()))
+            .await
             .unwrap();
         accounts.save(&account).await.unwrap();
 

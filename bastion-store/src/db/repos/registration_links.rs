@@ -188,7 +188,7 @@ mod tests {
         let database = database().await;
         let links = database.registration_links();
 
-        let hash = Passcode::generate().hash().unwrap();
+        let hash = Passcode::generate().hash().await.unwrap();
         let link = RegistrationLink::new(
             "alice@example.com".into(),
             hash,
@@ -222,7 +222,7 @@ mod tests {
             RegistrationLink::add_passkey(account, ttl, Timestamp::now()),
             RegistrationLink::reset_passkey(
                 account,
-                Passcode::generate().hash().unwrap(),
+                Passcode::generate().hash().await.unwrap(),
                 ttl,
                 Timestamp::now(),
             ),
