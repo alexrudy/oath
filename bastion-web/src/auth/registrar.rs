@@ -578,13 +578,18 @@ where
             .get(SERVICE_SECRET_HEADER)
             .and_then(|value| value.to_str().ok())
         {
-            Some(secret) => access
-                .db
-                .clients()
-                .get(&client)
-                .await
-                .map_err(|e| Error::from(e).into_response())?
-                .is_some_and(|client| client.verify_service(secret)),
+            Some(secret) => {
+                let found = access
+                    .db
+                    .clients()
+                    .get(&client)
+                    .await
+                    .map_err(|e| Error::from(e).into_response())?;
+                match found {
+                    Some(found) => found.verify_service(secret).await,
+                    None => false,
+                }
+            }
             None => false,
         };
         if !from_service {

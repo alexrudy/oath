@@ -17,7 +17,7 @@ use crate::bootstrap;
 use crate::testing::TestApp;
 
 const EMAIL: &str = "someone@example.com";
-const PASSWORD: &str = "pw-12345678";
+const PASSWORD: &str = "pw-123456789";
 const CLIENTS: Scope = Scope::from_static("bastion:admin:clients");
 const ACCOUNTS: Scope = Scope::from_static("bastion:admin:accounts");
 

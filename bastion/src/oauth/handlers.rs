@@ -20,6 +20,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, header},
 };
+use bastion_web::oauth::token::Access;
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
@@ -52,7 +53,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// * `authorization_code`: `code`, `redirect_uri`, `client_id`, and `code_verifier`
 ///   if the authorization request used PKCE.
-/// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`.
+/// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`, for this access
+///   token alone: the next refresh may ask for the whole scope again.
 /// * `client_credentials`: only for a confidential client which was registered with
 ///   `service_scopes`. Optionally a narrower `scope`. The token is the client's own, with
 ///   no refresh token or ID token.
@@ -67,8 +69,8 @@ use serde::{Deserialize, Serialize};
 /// Any grant but token exchange may also carry `resource` (RFC 8707), once for each resource
 /// server the access token is for. They become its `aud`, and each must be on the client's
 /// list: one the client may not have is `invalid_target`. A code, device code or refresh token
-/// which was given for resources gives tokens for those only, or for some of them if the
-/// request names fewer.
+/// which was given for resources gives access tokens for those only, or for some of them if
+/// the request names fewer. A later refresh may name the others.
 ///
 /// A confidential client authenticates with HTTP Basic or with `client_id` and
 /// `client_secret` in the form. Token exchange needs no client authentication.
@@ -80,8 +82,8 @@ use serde::{Deserialize, Serialize};
     security((), ("client_basic" = [])),
     responses(
         (status = 200, description = "The tokens", body = TokenResponse),
-        (status = 400, description = "The request or grant is not valid", body = OAuthErrorResponse),
-        (status = 401, description = "The client did not authenticate, or the form could not be read", body = OAuthErrorResponse),
+        (status = 400, description = "The form could not be read, or the request or grant is not valid", body = OAuthErrorResponse),
+        (status = 401, description = "The client did not authenticate", body = OAuthErrorResponse),
     ),
 )]
 #[tracing::instrument(skip_all, fields(grant_type = tracing::field::Empty, client_id = tracing::field::Empty))]
@@ -122,7 +124,7 @@ async fn token_response(
             Ok(read) => read,
             Err(err) => {
                 tracing::trace!("Invalid token request: {err}");
-                return Err(Error::unauthorized());
+                return Err(Error::invalid_request("the request is not a valid form"));
             }
         };
     // Token exchange names a client with a single `resource`. Every other grant names resource
@@ -201,15 +203,20 @@ async fn token_response(
 
 /// Authenticate the client. Confidential clients must present a valid secret; public
 /// clients (no stored secret) are not required to. Fails with `invalid_client`.
-fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> Result<()> {
+async fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> Result<()> {
     if client.is_confidential() {
-        match presented_secret {
-            Some(secret) if client.verify_secret(secret) => Ok(()),
-            _ => Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
+        let verified = match presented_secret {
+            Some(secret) => client.verify_secret(secret).await,
+            None => false,
+        };
+        if verified {
+            Ok(())
+        } else {
+            Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
                 .client_id(&client.client_id)
                 .context("invalid or missing client secret")
                 .build()
-                .into()),
+                .into())
         }
     } else {
         Ok(())
@@ -217,7 +224,8 @@ fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> 
 }
 
 /// Verify PKCE for a grant. A stored challenge must be satisfied by `code_verifier`;
-/// public clients are required to have used PKCE, confidential clients may omit it.
+/// public clients are required to have used PKCE, confidential clients may omit it. A
+/// verifier for a grant with no challenge is refused, for any client.
 fn verify_pkce_for_grant(
     client: &OAuthClient,
     grant: &AuthorizationGrant,
@@ -255,6 +263,11 @@ fn verify_pkce_for_grant(
                     .into())
             }
         }
+        None if code_verifier.is_some() => Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
+            .client_id(&client.client_id)
+            .context("code_verifier was sent, but the authorization request had no code_challenge")
+            .build()
+            .into()),
         None if client.is_confidential() => Ok(()),
         None => Err(OAuthError::builder(OAuthErrorCode::InvalidGrant)
             .client_id(&client.client_id)
@@ -331,7 +344,7 @@ async fn handle_authorization_code_grant(
 
     // Look up and authenticate the client
     let client = state.clients.client(&client_creds.client_id).await?;
-    authenticate_client(&client, presented_secret)?;
+    authenticate_client(&client, presented_secret).await?;
 
     // Exchange authorization code for grant
     let grant = state
@@ -339,18 +352,15 @@ async fn handle_authorization_code_grant(
         .exchange_authorization_code(&state.db, &req.code.clone().into(), &client_creds.client_id)
         .await?;
 
-    // Verify redirect_uri matches
+    // Verify redirect_uri is identical to the one in the authorization request. `Uri` compares
+    // its scheme and host case-insensitively, so compare the strings: both sides were parsed
+    // and printed the same way, so the same request string always matches.
     let grant_redirect_uri: Uri = grant
         .redirect_uri
         .parse()
         .map_err(|_| Error::internal("Stored redirect URI is not a URI"))?;
 
-    if !(grant_redirect_uri
-        .host()
-        .zip(redirect_uri.host())
-        .is_none_or(|(g_host, r_host)| g_host == r_host)
-        && grant_redirect_uri.path() == redirect_uri.path())
-    {
+    if grant_redirect_uri.to_string() != redirect_uri.to_string() {
         tracing::debug!(
             "redirect_uri mismatch: grant={} vs request={}",
             grant.redirect_uri,
@@ -381,8 +391,8 @@ async fn handle_authorization_code_grant(
     }
     let sub = account.id.to_string();
 
-    // The token is for the resources the code was given for. A request may name them again,
-    // or only some of them.
+    // The access token is for the resources the code was given for. A request may name them
+    // again, or only some of them. The refresh token is for them all.
     let resources = resource::agree(&client, &grant.resources, &requested_resources)?;
 
     // Generate access + refresh tokens
@@ -392,8 +402,14 @@ async fn handle_authorization_code_grant(
             &state.db,
             account.id,
             grant.client_id.clone(),
-            grant.scope.clone(),
-            resources,
+            Access {
+                scope: grant.scope.clone(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: grant.scope.clone(),
+                resources: resource::kept(grant.resources.clone(), &resources),
+            },
         )
         .await?
         .ok_or_else(|| {
@@ -483,7 +499,8 @@ pub async fn device_authorization(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
 
     let started = state
         .oauth_manager
@@ -527,7 +544,8 @@ async fn handle_device_code_grant(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
     // Permission may have been taken away since the codes were issued.
     if !client.may_use_device_flow() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -569,8 +587,14 @@ async fn handle_device_code_grant(
             &state.db,
             account.id,
             client.client_id.clone(),
-            grant.scope.clone(),
-            resources,
+            Access {
+                scope: grant.scope.clone(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: grant.scope.clone(),
+                resources: resource::kept(grant.resources.clone(), &resources),
+            },
         )
         .await?
         .ok_or_else(|| {
@@ -634,7 +658,8 @@ async fn handle_client_credentials_grant(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
 
     if client.service_scopes.is_empty() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -734,7 +759,7 @@ async fn handle_refresh_token_grant(
     // claim names it plainly.
     let client_id = claims.client().to_owned();
     let client = state.clients.client(&client_id).await?;
-    authenticate_client(&client, presented_secret)?;
+    authenticate_client(&client, presented_secret).await?;
 
     // Reload the account the token was issued to, to confirm it is still active.
     // The token names it by id, so a token issued to an account that was deleted
@@ -772,8 +797,8 @@ async fn handle_refresh_token_grant(
         _ => claims.scope.as_ref(),
     };
 
-    // The new access token is for the resources the old ones were. A request may name them
-    // again, or only some of them.
+    // The new access token is for the resources of the grant. A request may name them again,
+    // or only some of them. The new refresh token is for what the old one was, all the same.
     let resources = resource::agree(&client, &claims.resources(), &requested_resources)?;
 
     // Spend the old refresh token for a new pair
@@ -784,8 +809,14 @@ async fn handle_refresh_token_grant(
             TokenId::new(claims.jti),
             sub.clone(),
             client_id.clone(),
-            scope.cloned(),
-            resources,
+            Access {
+                scope: scope.cloned(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: claims.scope.clone(),
+                resources: resource::kept(claims.resources(), &resources),
+            },
         )
         .await?;
 
@@ -1114,13 +1145,14 @@ mod tests {
         OAuthClient::new("pub".into(), "app.example.com".into(), "Public".into())
     }
 
-    fn confidential_client(secret: &Password) -> OAuthClient {
+    async fn confidential_client(secret: &Password) -> OAuthClient {
         OAuthClient::new_confidential(
             "conf".into(),
             "app.example.com".into(),
             "Conf".into(),
             secret,
         )
+        .await
         .unwrap()
     }
 
@@ -1135,22 +1167,22 @@ mod tests {
         )
     }
 
-    #[test]
-    fn test_authenticate_public_client() {
+    #[tokio::test]
+    async fn test_authenticate_public_client() {
         let client = public_client();
         // Public clients need no secret
-        assert!(authenticate_client(&client, None).is_ok());
-        assert!(authenticate_client(&client, Some("anything")).is_ok());
+        assert!(authenticate_client(&client, None).await.is_ok());
+        assert!(authenticate_client(&client, Some("anything")).await.is_ok());
     }
 
-    #[test]
-    fn test_authenticate_confidential_client() {
+    #[tokio::test]
+    async fn test_authenticate_confidential_client() {
         let secret = Password::generate();
         let presented = secret.as_ref().to_string();
-        let client = confidential_client(&secret);
-        assert!(authenticate_client(&client, Some(&presented)).is_ok());
-        assert!(authenticate_client(&client, Some("wrong")).is_err());
-        assert!(authenticate_client(&client, None).is_err());
+        let client = confidential_client(&secret).await;
+        assert!(authenticate_client(&client, Some(&presented)).await.is_ok());
+        assert!(authenticate_client(&client, Some("wrong")).await.is_err());
+        assert!(authenticate_client(&client, None).await.is_err());
     }
 
     #[test]
@@ -1174,10 +1206,10 @@ mod tests {
         assert!(verify_pkce_for_grant(&client, &grant, None).is_err());
     }
 
-    #[test]
-    fn test_pkce_optional_for_confidential_without_challenge() {
+    #[tokio::test]
+    async fn test_pkce_optional_for_confidential_without_challenge() {
         let secret = Password::generate();
-        let client = confidential_client(&secret);
+        let client = confidential_client(&secret).await;
         let grant = grant_for("conf");
         assert!(verify_pkce_for_grant(&client, &grant, None).is_ok());
     }

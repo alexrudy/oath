@@ -34,11 +34,11 @@ pub enum ServerError {
     #[error("proxy callback host extraction failed: {0}")]
     ProxyCallback(#[source] BoxError),
 
-    /// No pre-auth session matched the cookie, or it has expired.
-    #[error("pre-auth session missing or expired")]
+    /// The login in the pre-auth cookie has expired, or can't be read.
+    #[error("the login took too long; start again")]
     PreauthMissing,
 
-    /// The configured `state` cookie is missing.
+    /// The pre-auth cookie is missing, or this router's key didn't encrypt it.
     #[error("missing pre-auth cookie")]
     PreauthCookieMissing,
 
@@ -86,11 +86,11 @@ pub enum ServerError {
     InvalidUsername(&'static str),
 
     /// The callback arrived on a different provider's callback route
-    /// than the one the pre-auth session was started for. Possible IdP
+    /// than the one the login was started for. Possible IdP
     /// mix-up attack, or a stale login in another tab.
-    #[error("callback for provider {actual} does not match pre-auth session for {expected}")]
+    #[error("callback for provider {actual} does not match the login started for {expected}")]
     ProviderMismatch {
-        /// Provider recorded in the pre-auth session.
+        /// Provider the login was started with.
         expected: super::ProviderId,
         /// Provider whose callback route was hit.
         actual: super::ProviderId,

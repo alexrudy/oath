@@ -449,6 +449,7 @@ mod tests {
                     "Confidential".into(),
                     &secret,
                 )
+                .await
                 .unwrap(),
             )
             .await
@@ -460,8 +461,8 @@ mod tests {
 
         let confidential = clients.get("confidential").await.unwrap().unwrap();
         assert!(confidential.is_confidential());
-        assert!(confidential.verify_secret(secret.as_ref()));
-        assert!(!confidential.verify_secret("wrong"));
+        assert!(confidential.verify_secret(secret.as_ref()).await);
+        assert!(!confidential.verify_secret("wrong").await);
 
         assert!(clients.get("missing").await.unwrap().is_none());
     }

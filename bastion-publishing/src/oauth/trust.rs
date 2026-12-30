@@ -55,7 +55,7 @@ pub struct MintedToken {
 }
 
 /// The longest lifetime a trusted publisher's tokens may have.
-const MAX_PUBLISHER_LIFETIME: std::time::Duration = std::time::Duration::from_hours(24);
+pub const MAX_PUBLISHER_LIFETIME: std::time::Duration = std::time::Duration::from_hours(24);
 
 /// The settings of a trusted publisher, checked and ready to store.
 ///

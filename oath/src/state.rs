@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 /// then call [`StateToken::verify`] with the value returned in the
 /// redirect.
 ///
-/// `Serialize`/`Deserialize` are derived so the token can be stored in
-/// a pre-auth session between the `/auth/login` and `/auth/callback`
+/// `Serialize`/`Deserialize` are derived so the token can be kept in
+/// an encrypted cookie between the `/auth/login` and `/auth/callback`
 /// requests. The wire format is the raw token string.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StateToken(Secret);

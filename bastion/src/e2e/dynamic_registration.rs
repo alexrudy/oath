@@ -378,6 +378,109 @@ async fn the_consent_page_says_the_name_is_unverified() {
     assert!(page.contains("nobody has checked"), "{page}");
 }
 
+fn form_body(pairs: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish()
+}
+
+/// A native app registers its own URI scheme. Allowing the consent sends the person to that
+/// scheme with a code, and the code redeems at the token endpoint.
+#[tokio::test]
+async fn a_custom_scheme_redirect_gets_a_code_that_redeems() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+
+    let app = network().await;
+    let redirect = "com.example.app://callback/done";
+    let reply = register(
+        &app,
+        Some(TAILNET),
+        &[],
+        json!({
+            "redirect_uris": [redirect],
+            "client_name": "Native",
+            "token_endpoint_auth_method": "none",
+        }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    let client_id = reply.body["client_id"].as_str().unwrap().to_owned();
+
+    let verifier = "a-sufficiently-long-pkce-code-verifier-value-123456";
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(sha2::Sha256::digest(verifier.as_bytes()));
+    let cookie = app.login("admin@example.com", PASSWORD).await;
+    let session = format!("{}={}", cookie.name(), cookie.value());
+    let csrf = app.csrf_for(&cookie);
+
+    let authorize = [
+        ("response_type", "code"),
+        ("client_id", client_id.as_str()),
+        ("redirect_uri", redirect),
+        ("scope", "openid"),
+        ("state", "state-xyz"),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+
+    let page = http::Request::get(format!("/authorize?{}", form_body(&authorize)))
+        .header(header::COOKIE, &session)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.router.clone().oneshot(page).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut consent = authorize.to_vec();
+    consent.extend([("action", "allow"), ("csrf", csrf.as_str())]);
+    let post = http::Request::post("/authorize")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::COOKIE, &session)
+        .header(header::ORIGIN, app.state.config.server.origin.to_string())
+        .body(Body::from(form_body(&consent)))
+        .unwrap();
+    let response = app.router.clone().oneshot(post).await.unwrap();
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .map(|value| value.to_str().unwrap().to_owned());
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(
+        status.is_redirection(),
+        "{status}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let location = location.expect("a redirect to the client");
+    let (base, query) = location.split_once('?').expect("a code in the redirect");
+    assert_eq!(base, redirect);
+    let code = form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "code")
+        .map(|(_, value)| value.into_owned())
+        .expect("a code in the redirect");
+
+    let exchange = http::Request::post("/api/oauth/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(form_body(&[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect),
+            ("client_id", client_id.as_str()),
+            ("code_verifier", verifier),
+        ])))
+        .unwrap();
+    let response = app.router.clone().oneshot(exchange).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["access_token"].is_string(), "{body}");
+}
+
 /// Both ways on, with API tokens to hold.
 async fn both() -> (TestApp, String) {
     let app = TestApp::builder()

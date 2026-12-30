@@ -113,6 +113,43 @@ async fn no_client_is_redirected_to_a_host_it_did_not_register() {
     }
 }
 
+/// A client matched by its host alone is sent only to http or https on that host: another
+/// scheme on its own host is refused, on the consent page and in the consent POST.
+#[tokio::test]
+async fn a_host_matched_client_is_refused_another_scheme_on_its_host() {
+    let (app, _) = app().await;
+
+    for (client, host) in [("web-app", "app.example.com"), ("spa", "spa.example.com")] {
+        for redirect in [
+            format!("javascript://{host}/%0aalert(1)"),
+            format!("custom://{host}/"),
+        ] {
+            let q = query(client, &redirect);
+
+            assert_refused(&app.server.get("/authorize").add_query_params(q).await);
+
+            let csrf = app.csrf();
+            for action in ["allow", "deny"] {
+                let posted = app
+                    .server
+                    .post("/authorize")
+                    .form(&consent_form(client, &redirect, action, &csrf))
+                    .await;
+                assert!(
+                    posted.maybe_header(header::LOCATION).is_none(),
+                    "{client} {action} to {redirect} redirected to {:?}",
+                    posted.maybe_header(header::LOCATION)
+                );
+                assert!(
+                    posted.status_code().is_client_error(),
+                    "{}",
+                    posted.status_code()
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_unknown_client_is_refused_not_bounced_to_login() {
     let (app, _) = app().await;
@@ -416,6 +453,37 @@ async fn a_refresh_cant_widen_scopes() {
     assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
 }
 
+/// RFC 6749 section 6: a refresh may ask for a token with fewer scopes, and the refresh token
+/// which comes with it still has the scopes of the one it replaces.
+#[tokio::test]
+async fn a_refresh_for_fewer_scopes_does_not_give_up_the_others() {
+    let (app, secret) = app().await;
+    let code = authorization_code_with_scope(&app, "web-app", REDIRECT, "openid email").await;
+    let first: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let access_scope = |body: &Value| {
+        oath_testing::jwt::decode_jwt_payload(body["access_token"].as_str().unwrap())["scope"]
+            .clone()
+    };
+    let refresh_token = |body: &Value| body["refresh_token"].as_str().unwrap().to_owned();
+
+    let narrow = refresh_with_scope(&app, &secret, &refresh_token(&first), "openid").await;
+    assert_eq!(narrow.status_code(), StatusCode::OK, "{}", narrow.text());
+    let narrow: Value = narrow.json();
+    assert_eq!(access_scope(&narrow), "openid");
+    assert_eq!(narrow["scope"], "openid");
+
+    // What the person approved is still the limit.
+    let token = refresh_token(&narrow);
+    let wider = refresh_with_scope(&app, &secret, &token, "openid email another-scope").await;
+    assert_eq!(wider.json::<Value>()["error"], "invalid_scope");
+
+    let full = refresh_with_scope(&app, &secret, &token, "openid email").await;
+    assert_eq!(full.status_code(), StatusCode::OK, "{}", full.text());
+    assert_eq!(access_scope(&full.json()), "openid email");
+}
+
 #[tokio::test]
 async fn a_refresh_cant_issue_reserved_scopes() {
     let (app, secret) = app().await;
@@ -655,7 +723,16 @@ struct CodeBody<'a> {
     redirect_uri: &'a str,
 }
 
-/// RFC 6749 section 5.2: a code redeemed at another redirection URI is an invalid grant.
+#[derive(Serialize)]
+struct VerifierBody<'a> {
+    grant_type: &'a str,
+    code: &'a str,
+    redirect_uri: &'a str,
+    code_verifier: &'a str,
+}
+
+/// RFC 6749 section 4.1.3: the redirect URI in the token request must be identical to the one
+/// in the authorization request, so a code redeemed at another URI is an invalid grant.
 #[tokio::test]
 async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
     let (app, secret) = app().await;
@@ -663,6 +740,9 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
     for other in [
         "https://app.example.com/elsewhere",
         "https://evil.test/callback",
+        "http://app.example.com/callback",
+        "https://app.example.com:8443/callback",
+        "https://app.example.com/callback?tenant=a",
     ] {
         let code = authorization_code(&app, "web-app", REDIRECT).await;
         let response = app
@@ -682,6 +762,87 @@ async fn a_code_redeemed_at_another_redirect_uri_is_an_invalid_grant() {
             "{other}"
         );
     }
+}
+
+/// A client which sends the same redirect URI string in both requests gets its code, whatever
+/// the URI holds: a query, no path, or an upper-case host.
+#[tokio::test]
+async fn a_code_redeemed_at_the_identical_redirect_uri_is_accepted() {
+    let (app, secret) = app().await;
+    let upper_secret = app
+        .register_client("upper", "UPPER.example.com", "Upper", true)
+        .await
+        .expect("confidential client has a secret");
+
+    for (client_id, client_secret, redirect) in [
+        (
+            "web-app",
+            secret.as_str(),
+            "https://app.example.com/callback?tenant=a",
+        ),
+        ("web-app", secret.as_str(), "https://app.example.com"),
+        (
+            "upper",
+            upper_secret.as_str(),
+            "https://UPPER.example.com/callback?tenant=a",
+        ),
+    ] {
+        let code = authorization_code(&app, client_id, redirect).await;
+        let response = app
+            .server
+            .post("/api/oauth/token")
+            .add_header(header::AUTHORIZATION, basic(client_id, client_secret))
+            .form(&CodeBody {
+                grant_type: "authorization_code",
+                code: &code,
+                redirect_uri: redirect,
+            })
+            .await;
+        assert_eq!(
+            response.status_code(),
+            StatusCode::OK,
+            "{redirect}: {}",
+            response.text()
+        );
+    }
+}
+
+/// RFC 9700 section 4.8.2: a verifier for a code which has no challenge is refused, even from
+/// a confidential client, as it may mean that the challenge was stripped from the request.
+#[tokio::test]
+async fn a_stray_code_verifier_is_an_invalid_grant_for_a_confidential_client() {
+    let (app, secret) = app().await;
+    let verifier = "a-sufficiently-long-pkce-code-verifier-value-123456";
+
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let response = app
+        .server
+        .post("/api/oauth/token")
+        .add_header(header::AUTHORIZATION, basic("web-app", &secret))
+        .form(&VerifierBody {
+            grant_type: "authorization_code",
+            code: &code,
+            redirect_uri: REDIRECT,
+            code_verifier: verifier,
+        })
+        .await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.text()
+    );
+    assert_eq!(response.json::<Value>()["error"], "invalid_grant");
+
+    // The same client without a verifier is still accepted.
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let accepted = exchange(&app, "web-app", &secret, REDIRECT, &code).await;
+    assert_eq!(
+        accepted.status_code(),
+        StatusCode::OK,
+        "{}",
+        accepted.text()
+    );
 }
 
 /// A bearer token is what a client holds to act for a user. It is not the user: were it taken
