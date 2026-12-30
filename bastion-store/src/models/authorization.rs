@@ -3,6 +3,7 @@
 use crate::models::AccountId;
 use crate::models::AuthorizationCode;
 use crate::passwords::HashSecret as _;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::scope::BastionScope as _;
@@ -31,8 +32,12 @@ pub struct Authorization {
     /// When authorization was last used
     pub last_used: Timestamp,
 
-    /// Scopes granted
+    /// Scopes granted, by the latest approval
     pub scopes: ScopeSet,
+
+    /// The scopes approved at each resource (RFC 8707), by every approval so far.
+    #[serde(default)]
+    pub resources: BTreeMap<String, ScopeSet>,
 }
 
 impl Authorization {
@@ -46,6 +51,33 @@ impl Authorization {
             granted_at: now,
             last_used: now,
             scopes: [Scope::OPENID].into_iter().collect(),
+            resources: BTreeMap::new(),
+        }
+    }
+
+    /// Whether the person has approved a request for `scopes` at `resources`. A request which
+    /// names no scopes asks for none, and one which names no resources is for the client itself.
+    pub fn covers(&self, scopes: Option<&ScopeSet>, resources: &[String]) -> bool {
+        let permits = |approved: &ScopeSet| {
+            scopes.is_none_or(|requested| approved.permits_scope_set(requested))
+        };
+        if resources.is_empty() {
+            return permits(&self.scopes);
+        }
+        resources
+            .iter()
+            .all(|resource| self.resources.get(resource).is_some_and(permits))
+    }
+
+    /// Add the approval of `scopes` at each of `resources` to those there are.
+    pub fn approve_resources(&mut self, scopes: &ScopeSet, resources: &[String]) {
+        for resource in resources {
+            let approved = self.resources.entry(resource.clone()).or_default();
+            for scope in scopes.iter() {
+                if !approved.has(scope) {
+                    approved.push(scope.clone());
+                }
+            }
         }
     }
 

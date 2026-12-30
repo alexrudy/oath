@@ -1566,7 +1566,7 @@ mod tests {
         let kept = fx.account("kept@example.com", false).await;
         let authorizations = fx.app.state.db.authorizations();
         authorizations
-            .grant(account.id, "app", &Default::default())
+            .grant(account.id, "app", &Default::default(), &[])
             .await
             .expect("grant");
         let token = fx.token(&account.id.to_string(), "app", "openid").await;

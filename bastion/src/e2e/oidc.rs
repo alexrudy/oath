@@ -484,6 +484,7 @@ async fn deleting_a_client_revokes_consent_and_blocks_new_codes() {
             ivan.id,
             "web-app".into(),
             &ScopeSet::default(),
+            &[],
         )
         .await
         .unwrap();

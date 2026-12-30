@@ -10,3 +10,6 @@
     {{ list(actions) }}
 </div>
 {% endmacro %}
+
+{#- Only `admin` is red. Bastion's own roles stand apart from the names a client's schema chooses. -#}
+{% macro role(name) %}<span class="badge {% if name == "admin" %}text-bg-danger{% elif name[:8] == "bastion:" %}text-bg-primary{% else %}text-bg-secondary{% endif %} me-1">{{ name }}</span>{% endmacro %}

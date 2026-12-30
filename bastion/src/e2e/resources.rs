@@ -623,6 +623,83 @@ async fn the_consent_page_says_every_resource_the_tokens_are_for() {
     );
 }
 
+/// Ask to authorize `web-app` for `scope` at each of `resources`. Whether the person was
+/// asked, rather than sent straight back with a code.
+async fn asks(app: &TestApp, scope: &str, resources: &[&str]) -> bool {
+    let response = app
+        .server
+        .get("/authorize")
+        .add_query_params(request(scope, resources))
+        .await;
+    match response.status_code() {
+        StatusCode::OK => true,
+        status => {
+            assert!(status.is_redirection(), "{status} {}", response.text());
+            let location = response.header(header::LOCATION);
+            let location = location.to_str().unwrap();
+            assert!(query_param(location, "code").is_some(), "{location}");
+            false
+        }
+    }
+}
+
+fn request<'a>(scope: &'a str, resources: &[&'a str]) -> Vec<(&'static str, &'a str)> {
+    let mut request = vec![
+        ("response_type", "code"),
+        ("client_id", "web-app"),
+        ("redirect_uri", REDIRECT),
+        ("scope", scope),
+    ];
+    request.extend(resources.iter().map(|resource| ("resource", *resource)));
+    request
+}
+
+#[tokio::test]
+async fn a_person_is_asked_again_for_a_resource_they_have_not_approved() {
+    let (app, _) = app_with_two_resources().await;
+    consent(&app, &request("openid", &[API])).await;
+    assert!(!asks(&app, "openid", &[API]).await);
+
+    assert!(asks(&app, "openid", &[OTHER]).await);
+    assert!(asks(&app, "openid", &[API, OTHER]).await);
+
+    // Approving another keeps the first.
+    consent(&app, &request("openid", &[OTHER])).await;
+    assert!(!asks(&app, "openid", &[API]).await);
+    assert!(!asks(&app, "openid", &[API, OTHER]).await);
+}
+
+#[tokio::test]
+async fn a_scope_is_approved_only_at_the_resources_it_was_asked_for() {
+    let (app, _) = app_with_two_resources().await;
+    consent(&app, &request("openid read", &[API])).await;
+    consent(&app, &request("openid write", &[OTHER])).await;
+
+    assert!(!asks(&app, "read", &[API]).await);
+    assert!(!asks(&app, "write", &[OTHER]).await);
+    assert!(asks(&app, "write", &[API]).await);
+    assert!(asks(&app, "read", &[API, OTHER]).await);
+}
+
+#[tokio::test]
+async fn revoking_an_application_forgets_its_resources() {
+    let (app, _) = app().await;
+    consent(&app, &request("openid", &[API])).await;
+    let manager = &app.state.oauth_manager;
+    let accounts = app.state.db.accounts();
+    let ivy = accounts
+        .get_by_email("ivy@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    manager
+        .revoke_authorization(&app.state.db, ivy.id, "web-app")
+        .await
+        .unwrap();
+
+    assert!(asks(&app, "openid", &[API]).await);
+}
+
 #[tokio::test]
 async fn a_token_request_may_ask_for_fewer_resources_than_the_code_was_given_for() {
     let (app, secret) = app_with_two_resources().await;
@@ -858,6 +935,34 @@ mod device {
             decode_jwt_payload(body["refresh_token"].as_str().unwrap())["resource"],
             API
         );
+    }
+
+    #[tokio::test]
+    async fn approving_a_device_approves_its_resources() {
+        let app = app().await;
+        app.allow_resources("cli", &[API, OTHER]).await;
+        let codes = tokens(start(&app, &[API]).await).await;
+        approve(&app, codes["user_code"].as_str().unwrap()).await;
+
+        for (resource, asked) in [(API, false), (OTHER, true)] {
+            let response = app
+                .server
+                .get("/authorize")
+                .add_query_params([
+                    ("response_type", "code"),
+                    ("client_id", "cli"),
+                    ("redirect_uri", "https://cli.example.com/callback"),
+                    ("scope", "openid"),
+                    ("resource", resource),
+                    (
+                        "code_challenge",
+                        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                    ),
+                    ("code_challenge_method", "S256"),
+                ])
+                .await;
+            assert_eq!(response.status_code().is_success(), asked, "{resource}");
+        }
     }
 
     #[tokio::test]

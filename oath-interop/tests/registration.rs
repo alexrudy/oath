@@ -76,6 +76,7 @@ async fn a_client_registers_and_runs_the_authorization_code_flow() {
             nonce.as_ref(),
             Duration::from_mins(1),
         )
+        .await
         .unwrap();
     assert_eq!(claims.email.as_deref(), Some(Idp::EMAIL));
 }

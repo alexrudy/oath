@@ -20,34 +20,20 @@
 //! trusted. No issuer is asked more than once per cooldown, so a flood of bad tokens does not
 //! become a flood of requests to it. If fetching fails, the keys already held are still used.
 
-use std::{
-    collections::BTreeMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
+use crate::keys::{KeySource, KeySourceError};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use jaws::{
-    Compact, Token,
-    key::{JwkSet, PublicWebKey, VerifyJWKSet},
-    token::Unverified,
-};
+use jaws::{Compact, Token, key::VerifyJWKSet, token::Unverified};
+use oath_jwks::{KeyCache, Keys};
 use oath_types::{scopes::ScopeSet, token::TokenKind};
 use serde_json::{Map, Value};
-use tokio::sync::{Mutex, RwLock};
-
-use crate::keys::KeySource;
-
-/// The shortest time between two fetches of one issuer's keys.
-const COOLDOWN: Duration = Duration::from_secs(30);
 
 /// How old keys may be before they are fetched again.
 const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// How far a token's times may be from ours, either way, before it is refused.
 const LEEWAY: i64 = 60;
-
-type Keys = Arc<JwkSet<PublicWebKey>>;
 
 /// An issuer whose tokens are accepted.
 #[derive(Debug, Clone)]
@@ -143,26 +129,15 @@ pub enum VerifyError {
     Unavailable(String),
 }
 
-#[derive(Default)]
-struct KeyState {
-    keys: Option<Keys>,
-    fetched: Option<Instant>,
-    /// Last time a fetch was started, successful or not.
-    attempted: Option<Instant>,
-}
-
 struct Provider {
     issuer: Issuer,
-    state: RwLock<KeyState>,
-    /// Held while fetching, so a burst of requests makes one fetch and not many.
-    fetching: Mutex<()>,
+    keys: KeyCache,
 }
 
 /// Verifies the tokens of a set of [`Issuer`]s.
 pub struct JwtVerifier {
     providers: BTreeMap<String, Provider>,
     source: Arc<dyn KeySource>,
-    cooldown: Duration,
     max_age: Duration,
 }
 
@@ -205,23 +180,23 @@ impl JwtVerifier {
             providers.insert(
                 issuer.id.clone(),
                 Provider {
+                    keys: KeyCache::new(&issuer.id),
                     issuer,
-                    state: RwLock::default(),
-                    fetching: Mutex::new(()),
                 },
             );
         }
         Ok(Self {
             providers,
             source,
-            cooldown: COOLDOWN,
             max_age: MAX_AGE,
         })
     }
 
     /// Use another shortest time between fetches of one issuer's keys.
     pub fn with_cooldown(mut self, cooldown: Duration) -> Self {
-        self.cooldown = cooldown;
+        for provider in self.providers.values_mut() {
+            provider.keys.set_cooldown(cooldown);
+        }
         self
     }
 
@@ -247,83 +222,9 @@ impl JwtVerifier {
         candidates.next().is_none().then_some(found)
     }
 
-    fn recently(&self, at: Option<Instant>) -> bool {
-        at.is_some_and(|at| at.elapsed() < self.cooldown)
-    }
-
-    /// Ask the source, and remember what it says. The caller holds `fetching`.
-    async fn fetch(&self, provider: &Provider) -> Result<Keys, VerifyError> {
-        provider.state.write().await.attempted = Some(Instant::now());
-        match self.source.fetch(&provider.issuer.issuer).await {
-            Ok(keys) => {
-                let mut state = provider.state.write().await;
-                state.keys = Some(keys.clone());
-                state.fetched = Some(Instant::now());
-                Ok(keys)
-            }
-            Err(error) => {
-                tracing::warn!(
-                    provider = %provider.issuer.id, %error,
-                    "could not fetch the issuer's keys"
-                );
-                Err(VerifyError::Unavailable(error.to_string()))
-            }
-        }
-    }
-
-    /// The keys held, and whether they are due to be fetched again.
-    async fn held(&self, provider: &Provider) -> (Option<Keys>, bool) {
-        let state = provider.state.read().await;
-        let old = state.fetched.is_none_or(|at| at.elapsed() >= self.max_age);
-        (state.keys.clone(), old)
-    }
-
-    /// The keys to try first.
-    async fn keys(&self, provider: &Provider) -> Result<Keys, VerifyError> {
-        let (held, old) = self.held(provider).await;
-        let _fetching = match held {
-            Some(keys) if !old => return Ok(keys),
-            // Old keys still work, so don't wait for whoever is already fetching.
-            Some(keys) => match provider.fetching.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => return Ok(keys),
-            },
-            None => provider.fetching.lock().await,
-        };
-
-        let (held, old) = self.held(provider).await;
-        if let Some(keys) = &held
-            && !old
-        {
-            return Ok(keys.clone());
-        }
-        if self.recently(provider.state.read().await.attempted) {
-            return held.ok_or_else(|| VerifyError::Unavailable("no keys".into()));
-        }
-        match (self.fetch(provider).await, held) {
-            (Ok(keys), _) => Ok(keys),
-            (Err(_), Some(held)) => Ok(held),
-            (Err(error), None) => Err(error),
-        }
-    }
-
-    /// Keys other than `tried`, which did not verify a token: the issuer may have rotated.
-    async fn newer_keys(&self, provider: &Provider, tried: &Keys) -> Option<Keys> {
-        let _fetching = provider.fetching.lock().await;
-        let (held, attempted) = {
-            let state = provider.state.read().await;
-            (state.keys.clone(), state.attempted)
-        };
-        // Someone else fetched while we were checking: try what they got.
-        if let Some(held) = held
-            && !Arc::ptr_eq(&held, tried)
-        {
-            return Some(held);
-        }
-        if self.recently(attempted) {
-            return None;
-        }
-        self.fetch(provider).await.ok()
+    /// Ask the source for an issuer's keys.
+    async fn fetch(&self, provider: &Provider) -> Result<Keys, KeySourceError> {
+        self.source.fetch(&provider.issuer.issuer).await
     }
 
     /// Verify `token` as of now.
@@ -394,13 +295,18 @@ impl JwtVerifier {
             return Err(VerifyError::Invalid);
         }
 
-        let keys = self.keys(provider).await?;
+        let fetch = async || self.fetch(provider).await;
+        let keys = provider
+            .keys
+            .keys_within(self.max_age, fetch)
+            .await
+            .map_err(|error| VerifyError::Unavailable(error.to_string()))?;
         let verified = match keys.verify_token_any(parsed.clone()) {
             Ok(verified) => verified,
             Err(_) => {
                 // Failing to look again is no reason to say anything but "invalid": the
                 // token did not verify.
-                let newer = self.newer_keys(provider, &keys).await;
+                let newer = provider.keys.newer_than(&keys, fetch).await;
                 newer
                     .and_then(|keys| keys.verify_token_any(parsed).ok())
                     .ok_or(VerifyError::Invalid)?

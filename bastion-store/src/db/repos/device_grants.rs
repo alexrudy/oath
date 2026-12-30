@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use super::authorizations;
 use crate::db::entities::DeviceGrantRow;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
@@ -32,6 +33,10 @@ pub enum Decided {
 
     /// The request was answered already, and an answer is not changed.
     Answered,
+
+    /// The request was approved for an account which does not exist. Nothing is
+    /// recorded, and the request stays pending.
+    AccountNotFound,
 }
 
 /// What a device learns by polling.
@@ -124,8 +129,11 @@ impl<'a> DeviceGrants<'a> {
 
     /// Record a person's answer to the request with this user code.
     ///
-    /// The check and the write are one transaction, so a request is answered once even
-    /// when two answers race.
+    /// An approval also authorizes the client for the account, with the scopes the
+    /// request asked for. The check, the answer and the authorization are one
+    /// transaction: if any of them fails, nothing is recorded, and the request stays
+    /// pending. So a request is answered once even when two answers race, and an
+    /// approval is never recorded without the authorization.
     pub async fn decide(&self, user_code: &UserCode, decision: Decision) -> Result<Decided> {
         let mut db = self.database.handle();
         let mut tx = Database::write_transaction(&mut db).await?;
@@ -150,6 +158,20 @@ impl<'a> DeviceGrants<'a> {
             Decision::Approve(account) => DeviceStatus::Approved(account),
             Decision::Deny => DeviceStatus::Denied,
         };
+        if let Decision::Approve(account) = decision {
+            let scopes = grant.scope.clone().unwrap_or_default();
+            let authorized = authorizations::grant_in(
+                &mut tx,
+                account,
+                &grant.client_id,
+                &scopes,
+                &grant.resources,
+            )
+            .await?;
+            if authorized.is_none() {
+                return Ok(Decided::AccountNotFound);
+            }
+        }
         DeviceGrantRow::filter_by_device_code_hash(&grant.device_code_hash)
             .update()
             .status(status_name(status))
@@ -302,13 +324,15 @@ fn from_row(row: &DeviceGrantRow) -> Result<DeviceGrant> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::DeviceCode;
     use crate::models::device::hash_device_code;
+    use crate::models::{Account, DeviceCode};
+    use oath_types::ScopeSet;
     use uuid::Uuid;
 
     const CLIENT: &str = "cli";
     const INTERVAL: Duration = Duration::from_secs(5);
 
+    /// The account which answers the requests in these tests.
     fn account() -> AccountId {
         AccountId::new(Uuid::from_u128(1))
     }
@@ -316,7 +340,14 @@ mod tests {
     async fn database() -> Database {
         let database = Database::in_memory().await.unwrap();
         database.migrate().await.unwrap();
+        save_owner(&database).await;
         database
+    }
+
+    async fn save_owner(database: &Database) {
+        let mut owner = Account::new("owner@example.com".to_string());
+        owner.id = account();
+        database.accounts().save(&owner).await.unwrap();
     }
 
     fn user(code: &str) -> UserCode {
@@ -529,6 +560,112 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(again, Polled::Unknown), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn an_approval_records_the_answer_and_the_authorization() {
+        let database = database().await;
+        let grants = database.device_grants();
+        grants.create(&live("dev", "BCDFGHJK")).await.unwrap();
+
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
+            .await
+            .unwrap();
+        assert!(matches!(decided, Decided::Recorded(_)), "{decided:?}");
+
+        let authorization = database
+            .authorizations()
+            .get(account(), CLIENT)
+            .await
+            .unwrap()
+            .expect("the approval authorizes the client");
+        assert_eq!(
+            authorization.scopes,
+            "openid email".parse::<ScopeSet>().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_of_an_expired_request_authorizes_nothing() {
+        let database = database().await;
+        let grants = database.device_grants();
+        let mut stale = live("dev", "BCDFGHJK");
+        stale.expires_at = stale.created_at - Duration::from_secs(1);
+        grants.create(&stale).await.unwrap();
+
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
+            .await
+            .unwrap();
+        assert!(matches!(decided, Decided::Expired), "{decided:?}");
+        assert!(
+            database
+                .authorizations()
+                .get(account(), CLIENT)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_of_an_answered_request_authorizes_nothing() {
+        let database = database().await;
+        let grants = database.device_grants();
+        grants.create(&live("dev", "BCDFGHJK")).await.unwrap();
+        grants
+            .decide(&user("BCDFGHJK"), Decision::Deny)
+            .await
+            .unwrap();
+
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
+            .await
+            .unwrap();
+        assert!(matches!(decided, Decided::Answered), "{decided:?}");
+        assert!(
+            database
+                .authorizations()
+                .get(account(), CLIENT)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approval_for_a_missing_account_leaves_the_request_pending() {
+        let database = database().await;
+        let grants = database.device_grants();
+        grants.create(&live("dev", "BCDFGHJK")).await.unwrap();
+        let missing = AccountId::generate();
+
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Approve(missing))
+            .await
+            .unwrap();
+        assert!(matches!(decided, Decided::AccountNotFound), "{decided:?}");
+        assert!(
+            database
+                .authorizations()
+                .get(missing, CLIENT)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let pending = grants
+            .find_by_user_code(&user("BCDFGHJK"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(pending.status, DeviceStatus::Pending);
+
+        let decided = grants
+            .decide(&user("BCDFGHJK"), Decision::Approve(account()))
+            .await
+            .unwrap();
+        assert!(matches!(decided, Decided::Recorded(_)), "{decided:?}");
     }
 
     #[tokio::test]
@@ -767,6 +904,7 @@ mod tests {
         };
         let database = Database::connect(&config).await.unwrap();
         database.migrate().await.unwrap();
+        save_owner(&database).await;
         let request = live("dev", "BCDFGHJK");
         database.device_grants().create(&request).await.unwrap();
         database
@@ -805,6 +943,7 @@ mod tests {
         };
         let database = Database::connect(&config).await.unwrap();
         database.migrate().await.unwrap();
+        save_owner(&database).await;
         database
             .device_grants()
             .create(&live("dev", "BCDFGHJK"))

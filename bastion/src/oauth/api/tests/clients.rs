@@ -409,7 +409,7 @@ async fn deleting_a_client_revokes_its_authorizations() {
     for client_id in ["app", "kept"] {
         fx.confidential(client_id).await;
         authorizations
-            .grant(account.id, client_id, &ScopeSet::new())
+            .grant(account.id, client_id, &ScopeSet::new(), &[])
             .await
             .expect("grant");
     }

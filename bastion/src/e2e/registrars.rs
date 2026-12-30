@@ -1096,7 +1096,12 @@ async fn revoking_a_registrar_disables_its_clients_and_only_an_administrator_ena
         .seed_account("alice@example.com", "pw-12345678", false)
         .await;
     db.authorizations()
-        .grant(account.id, "bintainer.users", &"openid".parse().unwrap())
+        .grant(
+            account.id,
+            "bintainer.users",
+            &"openid".parse().unwrap(),
+            &[],
+        )
         .await
         .unwrap();
     assert!(

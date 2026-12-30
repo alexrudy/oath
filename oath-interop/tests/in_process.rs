@@ -213,6 +213,7 @@ async fn authorize_confidential_client() {
     let id_token = tokens.id_token.as_deref().expect("id_token missing");
     let claims = provider
         .validate_id_token(id_token, nonce.as_ref(), Duration::from_mins(1))
+        .await
         .unwrap();
     assert_eq!(claims.email.as_deref(), Some(Idp::EMAIL));
 }
@@ -228,6 +229,7 @@ async fn authorize_public_client() {
     let id_token = tokens.id_token.as_deref().expect("id_token missing");
     let claims = provider
         .validate_id_token(id_token, nonce.as_ref(), Duration::from_mins(1))
+        .await
         .unwrap();
     assert_eq!(claims.email.as_deref(), Some(Idp::EMAIL));
 }
@@ -644,6 +646,7 @@ async fn userinfo() {
             nonce.as_ref(),
             Duration::from_mins(1),
         )
+        .await
         .unwrap();
 
     let (auth, strategy) = RefreshStrategy::from_token_set(tokens.clone()).unwrap();
@@ -835,22 +838,22 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
     let nonce: Nonce = nonce.expect("a nonce was sent");
     let real = tokens.id_token.expect("id_token issued");
     let skew = Duration::from_mins(1);
-    let validate = |token: &str| provider.validate_id_token(token, Some(&nonce), skew);
+    let validate = async |token: &str| provider.validate_id_token(token, Some(&nonce), skew).await;
 
     // The minted baseline is accepted, so each rejection below is down to its one defect.
     let good = mint(&idp, id_claims(CLIENT, nonce.revealed()), |_| {});
-    validate(&good).expect("baseline token");
+    validate(&good).await.expect("baseline token");
 
     let wrong_nonce = mint(&idp, id_claims(CLIENT, "someone-elses-nonce"), |_| {});
     assert!(matches!(
-        validate(&wrong_nonce),
+        validate(&wrong_nonce).await,
         Err(OIDCTokenError::NonceMismatch { .. })
     ));
 
     let mut no_nonce = id_claims(CLIENT, nonce.revealed());
     no_nonce.nonce = None;
     assert!(
-        validate(&mint(&idp, no_nonce, |_| {})).is_err(),
+        validate(&mint(&idp, no_nonce, |_| {})).await.is_err(),
         "replayable token"
     );
 
@@ -860,14 +863,14 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
         |_| {},
     );
     assert!(matches!(
-        validate(&wrong_audience),
+        validate(&wrong_audience).await,
         Err(OIDCTokenError::AudienceMismatch { .. })
     ));
 
     let mut wrong_party = id_claims(CLIENT, nonce.revealed());
     wrong_party.azp = Some("some-other-client".into());
     assert!(matches!(
-        validate(&mint(&idp, wrong_party, |_| {})),
+        validate(&mint(&idp, wrong_party, |_| {})).await,
         Err(OIDCTokenError::AuthorizedPartyMismatch { .. })
     ));
 
@@ -875,7 +878,7 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
         c.iss = "https://evil.test".into();
     });
     assert!(matches!(
-        validate(&wrong_issuer),
+        validate(&wrong_issuer).await,
         Err(OIDCTokenError::IssuerMismatch { .. })
     ));
 
@@ -885,14 +888,14 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
         c.exp -= two_hours;
     });
     assert!(matches!(
-        validate(&expired),
+        validate(&expired).await,
         Err(OIDCTokenError::TokenExpired)
     ));
 
     // Edited after signing.
     let forged = tamper(&real, |claims| claims["email"] = "mallory@evil.test".into());
     assert!(matches!(
-        validate(&forged),
+        validate(&forged).await,
         Err(OIDCTokenError::VerificationError { .. })
     ));
 
@@ -904,7 +907,7 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
         .prepare_claims(TokenKind::IdToken, id_claims(CLIENT, nonce.revealed()));
     let foreign = KeySet::generate().sign(foreign_claims);
     assert!(
-        validate(&foreign).is_err(),
+        validate(&foreign).await.is_err(),
         "accepted a token signed by a stranger"
     );
 
@@ -914,11 +917,14 @@ async fn oath_rejects_id_tokens_that_are_not_for_this_login() {
         use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
         let header = B64.encode(r#"{"alg":"none","typ":"JWT"}"#);
         let unsigned = format!("{header}.{}.", good.split('.').nth(1).unwrap());
-        assert!(validate(&unsigned).is_err(), "accepted an unsigned token");
+        assert!(
+            validate(&unsigned).await.is_err(),
+            "accepted an unsigned token"
+        );
     }
 
     // The real one still works after all that.
-    validate(&real).expect("the genuine ID token");
+    validate(&real).await.expect("the genuine ID token");
 }
 
 // ---------------------------------------------------------------------------------------------
