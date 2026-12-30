@@ -842,6 +842,36 @@ async fn too_many_wrong_current_passwords_refuse_the_right_one_too() {
     assert!(stored.verify_password(&new).await.is_err());
 }
 
+/// Anyone can use up the login page's guesses for an address they know.
+#[tokio::test]
+async fn guesses_on_the_login_page_do_not_stop_a_signed_in_change() {
+    let app = TestApp::spawn().await;
+    let email = "sam@example.com";
+    let account = app.seed_account(email, "correct-horse", false).await;
+    // A session and nothing else: a browser sends the known-browser cookie only to `/login`.
+    let session = session_for(&app, account.id);
+    let csrf = app.csrf_for(&session);
+
+    for _ in 0..10 {
+        app.login(email, "wrong-password").await;
+    }
+    let locked = app.login(email, "correct-horse").await;
+    assert_eq!(locked.status_code(), StatusCode::TOO_MANY_REQUESTS);
+
+    let changed = app
+        .server
+        .post("/set-password")
+        .add_cookie(session)
+        .form(&[
+            ("old-password", "correct-horse"),
+            ("password", "a-new-password"),
+            ("password-confirm", "a-new-password"),
+            ("csrf", csrf.as_str()),
+        ])
+        .await;
+    assert!(changed.status_code().is_redirection(), "{}", changed.text());
+}
+
 #[tokio::test]
 async fn a_set_password_link_from_before_does_not_change_a_password() {
     let mut app = TestApp::spawn().await;

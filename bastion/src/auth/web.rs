@@ -929,8 +929,8 @@ pub async fn set_password_page(
 /// Set or change the password of the signed-in account.
 ///
 /// An account which has a password must give it, and it is checked before the new one is
-/// set. Each check counts towards the sign-in limit, as a sign-in does. The refusals for the
-/// new password come first, so that a mistake there costs no check.
+/// set. Wrong ones are limited as on the login page, but counted apart from it. The refusals
+/// for the new password come first, so that a mistake there costs no check.
 pub async fn set_password_post(
     State(state): State<AppState>,
     mut jar: PrivateCookieJar<Key>,
@@ -979,14 +979,9 @@ pub async fn set_password_post(
     // change is written.
     let verified = account.password.clone();
     if let Some(hash) = &account.password {
-        let now = state.db.clock().now();
-        let guesser = Guesser::identify(&jar, &account, now);
+        let guesser = Guesser::SignedIn(account.id);
         let Some(guess) = state.password_guesses.guess(guesser) else {
-            tracing::warn!(
-                account_id = %account.id,
-                known_browser = matches!(guesser, Guesser::Known(_)),
-                "Too many wrong passwords"
-            );
+            tracing::warn!(account_id = %account.id, "Too many wrong current passwords");
             return set_password_error(
                 &state,
                 &user,

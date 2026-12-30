@@ -31,6 +31,10 @@ pub enum Guesser {
     Stranger(AccountId),
     /// One browser which has.
     Known(Uuid),
+    /// Whoever holds a session of the account, and is asked for its password again. The
+    /// session tells them from a stranger, so guesses on the login page cannot stop the
+    /// owner changing their password.
+    SignedIn(AccountId),
 }
 
 impl Guesser {
