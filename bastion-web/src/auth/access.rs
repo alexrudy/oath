@@ -492,7 +492,7 @@ where
                         token: actor.token,
                     },
                     Principal::User(_) | Principal::Publisher(_) => {
-                        tracing::debug!(principal = ?actor.principal, "This token is not an administrator's");
+                        tracing::debug!(principal = %actor.principal, "This token is not an administrator's");
                         return Err(Error::forbidden());
                     }
                 };
@@ -564,7 +564,7 @@ where
 
         // A bad token is a `401` as everywhere. A good one is still not a person.
         if let Some(actor) = bearer(parts, access).await? {
-            tracing::debug!(principal = ?actor.principal, "A token cannot do what needs a person");
+            tracing::debug!(principal = %actor.principal, "A token cannot do what needs a person");
             return Err(Error::forbidden());
         }
         let user = session(parts, access).await?;
@@ -608,7 +608,7 @@ where
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::Administrator(_) = actor.principal else {
-            tracing::debug!(principal = ?actor.principal, "Only an API token is an API token");
+            tracing::debug!(principal = %actor.principal, "Only an API token is an API token");
             return Err(Error::forbidden());
         };
         Ok(Self { id: actor.token })
@@ -730,7 +730,7 @@ where
         let (id, admin, via, client) = match bearer(parts, state).await? {
             Some(actor) => {
                 let Principal::User(account) = actor.principal else {
-                    tracing::debug!(principal = ?actor.principal, "Only a user's token manages an account");
+                    tracing::debug!(principal = %actor.principal, "Only a user's token manages an account");
                     return Err(Error::forbidden());
                 };
                 if !S::satisfied_by(&actor.scope) {
@@ -816,7 +816,7 @@ where
         }
         let user = session(parts, access).await?;
         if user.method != super::middleware::SignInMethod::Standard {
-            tracing::debug!(method = ?user.method, "This session may not change how the account is signed in to");
+            tracing::debug!(method = %user.method, "This session may not change how the account is signed in to");
             return Err(Error::forbidden());
         }
         Ok(Self {
@@ -893,7 +893,7 @@ where
             .await?
             .ok_or_else(Error::unauthorized)?;
         let Principal::User(account) = actor.principal else {
-            tracing::debug!(principal = ?actor.principal, "Only a user's token is a user's");
+            tracing::debug!(principal = %actor.principal, "Only a user's token is a user's");
             return Err(Error::unauthorized());
         };
         if !S::satisfied_by(&actor.scope) {
@@ -945,7 +945,7 @@ impl UncheckedActor {
             Principal::Local | Principal::Administrator(_)
         );
         if scope.is_reserved() && !administers {
-            tracing::debug!(%scope, principal = ?self.actor.principal, "Reserved scope asked of a token which may not hold one");
+            tracing::debug!(%scope, principal = %self.actor.principal, "Reserved scope asked of a token which may not hold one");
             return Err(Error::forbidden());
         }
         self.actor.require_scope(scope)?;

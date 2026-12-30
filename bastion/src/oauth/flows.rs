@@ -182,7 +182,7 @@ impl OAuth2Manager {
 
     /// Create or update authorization for a client, recording the granted scopes and the
     /// resources they were granted at.
-    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = %scopes))]
     pub async fn authorize_client(
         &self,
         db: &Database,
@@ -215,7 +215,7 @@ impl OAuth2Manager {
 
     /// Whether the user has already approved this client for everything in `scopes` at each of
     /// `resources`, so that there is nothing to ask them: see [`Authorization::covers`].
-    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = ?scopes))]
+    #[tracing::instrument(skip_all, fields(account_id = %account_id, client_id = %client_id, scopes = scopes.map(tracing::field::display)))]
     pub async fn is_client_authorized(
         &self,
         db: &Database,
@@ -382,7 +382,7 @@ impl OAuth2Manager {
     /// `bastion:admin:device` capability) may ask, and is refused with `unauthorized_client`
     /// otherwise. Whether the client is who it says is the caller's to check, if it is
     /// confidential. Asking for a reserved scope is refused with `invalid_scope`.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = scope.as_ref().map(tracing::field::display)))]
     pub async fn start_device_authorization(
         &self,
         db: &Database,

@@ -593,7 +593,7 @@ async fn change_account(
 ) -> Result<Response> {
     let id = path_params(path)?;
     let outcome = state.db.accounts().administer(id, change).await?;
-    tracing::info!(account_id = %id, ?outcome, "Administering account");
+    tracing::info!(account_id = %id, %outcome, "Administering account");
     if matches!(outcome, Administered::Done) {
         state
             .audit(caller, action, state.account_label(id).await, None)
@@ -750,7 +750,7 @@ pub async fn delete_account(
     let id = path_params(path)?;
     let label = state.account_label(id).await;
     let outcome = state.db.accounts().remove(id).await?;
-    tracing::info!(account_id = %id, ?outcome, "Deleting account");
+    tracing::info!(account_id = %id, %outcome, "Deleting account");
     if matches!(outcome, Administered::Done) {
         state
             .audit(admin.caller(), AuditAction::AccountDelete, label, None)

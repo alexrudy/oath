@@ -731,7 +731,7 @@ pub async fn delete_account_form(
 
     let label = state.account_label(account).await;
     let outcome = state.db.accounts().remove(account).await?;
-    tracing::info!(admin_id = %user.id(), account_id = %account, ?outcome, "Deleting account");
+    tracing::info!(admin_id = %user.id(), account_id = %account, %outcome, "Deleting account");
     match outcome {
         Administered::Done => {
             state

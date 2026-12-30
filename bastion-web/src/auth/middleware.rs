@@ -24,6 +24,7 @@ use crate::auth::state::AccessState;
 use crate::models::{AccountId, PublisherId, TokenId};
 use axum::extract::FromRef;
 use std::convert::Infallible;
+use std::fmt;
 
 use crate::{
     db::{COOKIE_KEY, Database},
@@ -96,6 +97,17 @@ impl Principal {
         match self {
             Principal::User(account) => Some(account),
             Principal::Publisher(_) | Principal::Local | Principal::Administrator(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for Principal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Principal::User(account) => write!(f, "user:{account}"),
+            Principal::Publisher(publisher) => write!(f, "publisher:{publisher}"),
+            Principal::Local => f.write_str("local"),
+            Principal::Administrator(account) => write!(f, "administrator:{account}"),
         }
     }
 }
@@ -474,7 +486,7 @@ pub async fn actor(
     // A token for another resource server is that server's, and is good here only if it
     // names Bastion (RFC 8707). Otherwise whoever receives it there could use it here.
     if claims.is_for_resource() && !claims.aud.contains(state.token_manager.issuer()) {
-        tracing::debug!(jti = %claims.jti, aud = ?claims.aud, "Bearer token is for another resource");
+        tracing::debug!(jti = %claims.jti, aud = %claims.aud, "Bearer token is for another resource");
         return Err(Error::unauthorized());
     }
 
@@ -483,7 +495,7 @@ pub async fn actor(
         // subject *and* audience, so a token that has only one of them is nobody's.
         None if claims.sub == LOCAL_SUBJECT => {
             if !claims.aud.is_only(LOCAL_AUDIENCE) {
-                tracing::debug!(aud = ?claims.aud, "Local token has the wrong audience");
+                tracing::debug!(aud = %claims.aud, "Local token has the wrong audience");
                 return Err(Error::unauthorized());
             }
             // The same refusal as for a bad token, so that nothing is learned from it.
@@ -655,6 +667,15 @@ pub enum SignInMethod {
     /// is for the person's own account only: it may not administer, and it may not change
     /// the account's credentials.
     Tailscale,
+}
+
+impl fmt::Display for SignInMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SignInMethod::Standard => "standard",
+            SignInMethod::Tailscale => "tailscale",
+        })
+    }
 }
 
 impl SignInMethod {

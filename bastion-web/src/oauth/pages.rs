@@ -81,7 +81,7 @@ pub async fn client_or_not_found(
     match clients.client_any(client_id).await {
         Ok(client) => Ok(Ok(client)),
         Err(Error::OAuth(error)) if matches!(error.kind(), OAuthErrorCode::InvalidClient) => {
-            tracing::debug!("Invalid client: {:?}", error.kind());
+            tracing::debug!("Invalid client: {}", error.kind());
             Ok(Err(client_not_found(templates, user, error.to_string())?))
         }
         Err(error) => Err(error),
