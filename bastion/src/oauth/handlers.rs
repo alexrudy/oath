@@ -80,8 +80,8 @@ use serde::{Deserialize, Serialize};
     security((), ("client_basic" = [])),
     responses(
         (status = 200, description = "The tokens", body = TokenResponse),
-        (status = 400, description = "The request or grant is not valid", body = OAuthErrorResponse),
-        (status = 401, description = "The client did not authenticate, or the form could not be read", body = OAuthErrorResponse),
+        (status = 400, description = "The form could not be read, or the request or grant is not valid", body = OAuthErrorResponse),
+        (status = 401, description = "The client did not authenticate", body = OAuthErrorResponse),
     ),
 )]
 #[tracing::instrument(skip_all, fields(grant_type = tracing::field::Empty, client_id = tracing::field::Empty))]
@@ -122,7 +122,7 @@ async fn token_response(
             Ok(read) => read,
             Err(err) => {
                 tracing::trace!("Invalid token request: {err}");
-                return Err(Error::unauthorized());
+                return Err(Error::invalid_request("the request is not a valid form"));
             }
         };
     // Token exchange names a client with a single `resource`. Every other grant names resource
