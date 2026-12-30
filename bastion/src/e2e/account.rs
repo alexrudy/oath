@@ -42,6 +42,7 @@ async fn authorize(app: &TestApp, account: &Account, client_id: &str) -> Uuid {
             account.id,
             client_id.into(),
             &ScopeSet::default(),
+            &[],
         )
         .await
         .expect("authorize client")
@@ -61,6 +62,7 @@ async fn the_account_page_shows_what_each_application_may_do() {
             alice.id,
             "web-app".into(),
             &"openid email library".parse().unwrap(),
+            &[],
         )
         .await
         .expect("authorize client");

@@ -94,3 +94,8 @@ snapshot_name = "0017_snapshot.toml"
 id = 4362708586579780813
 name = "0018_service_secret.sql"
 snapshot_name = "0018_snapshot.toml"
+
+[[migrations]]
+id = 5810708166165598502
+name = "0019_authorization_resources.sql"
+snapshot_name = "0019_snapshot.toml"

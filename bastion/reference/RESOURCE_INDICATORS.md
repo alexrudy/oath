@@ -26,6 +26,10 @@ client id, so `aud` named the client, not the service that reads the token. RFC 
 - **A refresh token stays the client's.** Its `aud` is the client and a `resource` claim says where
   its access tokens go. Putting the resource in `aud` would make a refresh token look like a token for
   the resource server, which accepts any token for it that is not marked as a refresh or ID token.
+- **A person approves each resource.** An authorization records the scopes approved at each resource,
+  and a request for a scope at a resource where it was not approved shows the consent page again.
+  Approvals add up, so approving one resource does not forget another. An authorization from before
+  this was recorded approves no resource, so its person is asked once more.
 - **Token exchange is unchanged.** There, `resource` still picks the publisher's client (RFC 8693).
 - **Bastion's own API refuses a token for another resource.** Such a token is that server's.
   A client which wants one for Bastion lists Bastion's issuer as a resource.
