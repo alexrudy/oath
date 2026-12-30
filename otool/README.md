@@ -92,7 +92,7 @@ issuer = "https://accounts.google.com"
 # default_provider = "google"
 
 [sessions]
-key = "<base64, at least 64 bytes>"          # openssl rand -base64 64
+key = "<base64, at least 64 bytes>"          # openssl rand -base64 64 | tr -d '\n'
 ```
 
 Every provider table accepts the same fields:

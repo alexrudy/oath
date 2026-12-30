@@ -79,7 +79,7 @@ impl ServerConfig {
     }
 }
 
-/// A base64-encoded key used for signing session cookies.
+/// A base64-encoded key used for signing session cookies, with or without padding.
 #[derive(Clone)]
 pub struct B64Key(Vec<u8>);
 
@@ -115,8 +115,15 @@ impl<'de> Deserialize<'de> for B64Key {
     where
         D: serde::Deserializer<'de>,
     {
-        let s: String = serde::Deserialize::deserialize(deserializer)?;
-        let bytes = data_encoding::BASE64_NOPAD
+        let mut s: String = serde::Deserialize::deserialize(deserializer)?;
+        // `openssl rand -base64 64` pads its output and wraps it onto a second line.
+        s.retain(|c| !c.is_ascii_whitespace());
+        let encoding = if s.ends_with('=') {
+            data_encoding::BASE64
+        } else {
+            data_encoding::BASE64_NOPAD
+        };
+        let bytes = encoding
             .decode(s.as_bytes())
             .map_err(serde::de::Error::custom)?;
         Ok(Self(bytes))
@@ -281,5 +288,28 @@ mod tests {
             cfg.validate(),
             Err(ProvidersConfigError::UnknownDefault(id("okta")))
         );
+    }
+
+    /// The documented way to make a key is `openssl rand -base64 64`, which pads its output
+    /// and wraps it onto a second line.
+    #[test]
+    fn a_session_key_may_be_padded_and_wrapped() {
+        let bytes = [7; 64];
+        let padded = data_encoding::BASE64.encode(&bytes);
+        assert!(padded.ends_with("=="));
+        let wrapped = format!("{}\n{}\n", &padded[..64], &padded[64..]);
+        let unpadded = padded.trim_end_matches('=');
+
+        for key in [unpadded, &padded, &wrapped] {
+            let key: B64Key = serde_json::from_value(key.into())
+                .unwrap_or_else(|error| panic!("{key:?}: {error}"));
+            assert_eq!(key.0, bytes);
+        }
+        for key in ["not base64!", "AAAA=", "AA==AA"] {
+            assert!(
+                serde_json::from_value::<B64Key>(key.into()).is_err(),
+                "{key:?}"
+            );
+        }
     }
 }
