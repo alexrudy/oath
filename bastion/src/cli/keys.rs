@@ -68,6 +68,10 @@ impl GenerateKeysCommand {
 
         println!("Keys generated successfully!");
         println!("Stored {KEY_COUNT} signing keys and '{COOKIE_KEY}' in the database.");
+        println!("A running server picks up the new signing keys within an hour.");
+        println!(
+            "Restart it to use them at once. The cookie key is read only at startup, so a restart is needed for it too."
+        );
         println!("Run 'bastion keys info' to show the public key.");
 
         Ok(())
