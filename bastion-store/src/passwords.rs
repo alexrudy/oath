@@ -2,10 +2,12 @@ use std::{
     fmt,
     future::Future,
     num::NonZeroUsize,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex, TryLockError},
 };
 
-use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
+use argon2::password_hash::phc::{Output, ParamsString, PasswordHash as Phc, Salt};
+use argon2::password_hash::{self, CustomizedPasswordHasher, generate_salt};
+use argon2::{Algorithm, Argon2, Block, Params, PasswordVerifier, Version};
 pub use bastion_api::{Passcode, Password};
 use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
@@ -37,6 +39,82 @@ static HASH_PERMITS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
     let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     Arc::new(Semaphore::new(cores))
 });
+
+/// The working memory for a hash which starts while no other is running. It is
+/// zero-initialized, so it takes no space in the binary, and no memory until the first hash.
+static MEMORY: Mutex<[Block; Params::DEFAULT_M_COST as usize]> =
+    Mutex::new([const { Block::new() }; Params::DEFAULT_M_COST as usize]);
+
+/// The capacity, in blocks, of a buffer allocated because [`MEMORY`] is in use: just over 32 MiB.
+///
+/// glibc serves an allocation above its `mmap` threshold with its own mapping, and unmaps it
+/// when it is freed. The threshold rises as such buffers are freed, but never past 32 MiB.
+/// Smaller buffers end up on the heap, where glibc may neither reuse them nor give them back.
+/// Only the blocks a hash uses are ever touched, so the spare capacity is address space and not
+/// memory.
+const OVERFLOW_CAPACITY: usize = 33 * 1024;
+
+/// Run `work` with `len` blocks: [`MEMORY`] if it is free and big enough, and otherwise a buffer
+/// which is freed when `work` returns.
+fn with_memory<T>(len: usize, work: impl FnOnce(&mut [Block]) -> T) -> T {
+    let shared = match MEMORY.try_lock() {
+        Ok(memory) => Some(memory),
+        // Whatever a panic left behind is overwritten by the next hash.
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    if let Some(mut memory) = shared
+        && let Some(blocks) = memory.get_mut(..len)
+    {
+        return work(blocks);
+    }
+    let mut blocks = Vec::with_capacity(len.max(OVERFLOW_CAPACITY));
+    blocks.resize(len, Block::new());
+    work(&mut blocks)
+}
+
+/// Argon2 working in memory from [`with_memory`].
+struct Hasher;
+
+impl CustomizedPasswordHasher<Phc> for Hasher {
+    type Params = Params;
+
+    fn hash_password_customized(
+        &self,
+        password: &[u8],
+        salt: &[u8],
+        algorithm: Option<&str>,
+        version: Option<u32>,
+        params: Params,
+    ) -> password_hash::Result<Phc> {
+        let algorithm = algorithm
+            .map(Algorithm::try_from)
+            .transpose()?
+            .unwrap_or_default();
+        let version = version
+            .map(Version::try_from)
+            .transpose()?
+            .unwrap_or_default();
+        let salt = Salt::new(salt)?;
+        let mut out = [0u8; Output::MAX_LENGTH];
+        let out = out
+            .get_mut(..params.output_len().unwrap_or(Params::DEFAULT_OUTPUT_LEN))
+            .ok_or(password_hash::Error::OutputSize)?;
+
+        let argon2 = Argon2::new(algorithm, version, params);
+        with_memory(argon2.params().block_count(), |memory| {
+            argon2.hash_password_into_with_memory(password, &salt, out, memory)
+        })?;
+
+        Ok(Phc {
+            algorithm: algorithm.ident(),
+            version: Some(version.into()),
+            params: ParamsString::try_from(argon2.params())?,
+            salt: Some(salt),
+            hash: Some(Output::new(out)?),
+        })
+    }
+}
 
 /// Run `work` on the blocking pool, once a permit from `permits` is free.
 ///
@@ -100,8 +178,14 @@ static ARGON2: LazyLock<Argon2<'static>> = LazyLock::new(|| {
 impl PasswordHash {
     /// Hash `password`. Runs on the blocking pool: call it only through [`HashSecret`].
     fn new(password: &[u8]) -> Result<Self, crate::error::Error> {
-        let password_hash = ARGON2
-            .hash_password(password)
+        let password_hash = Hasher
+            .hash_password_customized(
+                password,
+                &generate_salt(),
+                None,
+                None,
+                ARGON2.params().clone(),
+            )
             .map_err(|e| crate::error::Error::internal(e.to_string()))?
             .to_string();
         Ok(PasswordHash(password_hash))
@@ -131,7 +215,7 @@ impl PasswordHash {
         let parsed_hash = argon2::PasswordHash::new(&self.0)
             .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
 
-        ARGON2
+        Hasher
             .verify_password(secret, &parsed_hash)
             .map_err(|_| PasswordError::Invalid)?;
         Ok(())
@@ -302,6 +386,45 @@ mod tests {
             restored.verify_str("wrong").await,
             Err(PasswordError::Invalid)
         ));
+    }
+
+    #[test]
+    fn a_reused_buffer_agrees_with_the_library() {
+        use argon2::PasswordHasher as _;
+        // The parameters used in production, two small ones, and one too big for the buffer.
+        for m_cost in [19 * 1024, 8, 1000, 20 * 1024] {
+            let params = Params::new(m_cost, 2, 1, None).unwrap();
+            let library = Argon2::new(Algorithm::Argon2id, Version::V0x13, params.clone());
+            for password in ["one", "two"] {
+                let theirs = library.hash_password(password.as_bytes()).unwrap();
+                assert!(Hasher.verify_password(password.as_bytes(), &theirs).is_ok());
+                assert!(Hasher.verify_password(b"wrong", &theirs).is_err());
+                let ours = Hasher
+                    .hash_password_customized(
+                        password.as_bytes(),
+                        &generate_salt(),
+                        None,
+                        None,
+                        params.clone(),
+                    )
+                    .unwrap();
+                assert!(library.verify_password(password.as_bytes(), &ours).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn hashes_agree_with_the_library_while_the_shared_buffer_is_in_use() {
+        let params = Params::new(64, 2, 1, None).unwrap();
+        let len = params.block_count();
+        with_memory(len, |_held| {
+            let library = Argon2::new(Algorithm::Argon2id, Version::V0x13, params.clone());
+            let ours = Hasher
+                .hash_password_customized(b"one", &generate_salt(), None, None, params.clone())
+                .unwrap();
+            assert!(library.verify_password(b"one", &ours).is_ok());
+            assert!(library.verify_password(b"two", &ours).is_err());
+        });
     }
 
     #[test]
