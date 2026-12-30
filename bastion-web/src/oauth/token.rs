@@ -541,6 +541,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refresh_token_lasts_as_long_as_configured() {
+        let (config, database) = setup_test_keys().await;
+        let manager = TokenManager::new(&config, &database).await.unwrap();
+
+        let pair = manager
+            .generate_token_pair(&database, "user-123".into(), "my-app".into(), None)
+            .await
+            .unwrap();
+        let claims: TokenClaims<OAuthClaims> = manager
+            .decode_token(pair.refresh_token.unwrap().revealed())
+            .unwrap();
+
+        assert_eq!(config.refresh_token_ttl, Duration::from_hours(24 * 14));
+        assert_eq!(
+            claims.exp.duration_since(claims.iat).unsigned_abs(),
+            config.refresh_token_ttl
+        );
+    }
+
+    #[tokio::test]
     async fn test_id_token_generation() {
         let (config, database) = setup_test_keys().await;
         let manager = TokenManager::new(&config, &database).await.unwrap();
