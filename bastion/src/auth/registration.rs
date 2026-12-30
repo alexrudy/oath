@@ -58,7 +58,7 @@ pub(crate) fn completed(outcome: Completion) -> Result<Account> {
 ///
 /// This verifies a password hash, which is deliberately slow, so it is done
 /// before the link is completed rather than while the database is locked.
-fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
+async fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
     let account_id = link.account_id();
     let code_hash = match &link.registration {
         RegistrationMode::NewAccount { code_hash, .. }
@@ -85,15 +85,18 @@ fn check_code(link: &RegistrationLink, code: Option<&Passcode>) -> Result<()> {
             .into());
     };
 
-    code_hash.verify_code(code).map_err(|error| match error {
-        PasswordError::Internal(msg) => Error::internal(msg),
-        PasswordError::Invalid => AuthError::builder(AuthErrorKind::InvalidCredentials)
-            .ceremony_type(CeremonyType::Registration)
-            .context("Invalid registration code")
-            .account_id(account_id)
-            .build()
-            .into(),
-    })
+    code_hash
+        .verify_code(code)
+        .await
+        .map_err(|error| match error {
+            PasswordError::Internal(msg) => Error::internal(msg),
+            PasswordError::Invalid => AuthError::builder(AuthErrorKind::InvalidCredentials)
+                .ceremony_type(CeremonyType::Registration)
+                .context("Invalid registration code")
+                .account_id(account_id)
+                .build()
+                .into(),
+        })
 }
 
 /// What using `link` on the password path does to the account: the new account
@@ -176,10 +179,10 @@ struct PasswordInfo {
 }
 
 impl PasswordInfo {
-    fn new() -> Result<Self> {
+    async fn new() -> Result<Self> {
         // Generate random password
         let code = Passcode::generate();
-        let hash = code.hash()?;
+        let hash = code.hash().await?;
 
         Ok(Self { code, hash })
     }
@@ -206,7 +209,7 @@ impl RegistrationManager {
         }
 
         let (link, password) = if admin {
-            let password = PasswordInfo::new()?;
+            let password = PasswordInfo::new().await?;
             let link = RegistrationLink::new_admin_account(
                 email.to_owned(),
                 password.hash.clone(),
@@ -222,7 +225,7 @@ impl RegistrationManager {
             );
             (link, None)
         } else {
-            let password = PasswordInfo::new()?;
+            let password = PasswordInfo::new().await?;
             // Create registration link
             let link = RegistrationLink::new(
                 email.to_owned(),
@@ -272,10 +275,14 @@ impl RegistrationManager {
         let email = existing_account(db, account).await?.email;
 
         let code = (!self.config.allow_insecure).then(Passcode::generate);
+        let code_hash = match &code {
+            Some(code) => Some(code.hash().await?),
+            None => None,
+        };
 
         let link = RegistrationLink::reset_password(
             account,
-            code.as_ref().map(|p| p.hash()).transpose()?,
+            code_hash,
             self.config.password_reset_ttl,
             db.clock().now(),
         );
@@ -346,8 +353,8 @@ impl RegistrationManager {
         }
 
         // Slow checks happen here, not while the database is locked.
-        check_code(&link, code)?;
-        let hash = password.hash()?;
+        check_code(&link, code).await?;
+        let hash = password.hash().await?;
 
         // Then the account is written and the link spent in one transaction, so
         // a failure cannot leave one without the other, and a link used twice
@@ -375,7 +382,7 @@ impl RegistrationManager {
 
         let email = existing_account(db, account).await?.email;
 
-        let password = PasswordInfo::new()?;
+        let password = PasswordInfo::new().await?;
 
         // Create registration link
         let link = RegistrationLink::reset_passkey(
@@ -431,8 +438,8 @@ mod tests {
         RegistrationManager::new(&config)
     }
 
-    fn hash(password: &str) -> PasswordHash {
-        Password::from(password.to_string()).hash().unwrap()
+    async fn hash(password: &str) -> PasswordHash {
+        Password::from(password.to_string()).hash().await.unwrap()
     }
 
     fn kind(error: &Error) -> AuthErrorKind {
@@ -442,110 +449,114 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_new_account_link_creates_an_account_with_the_password() {
+    #[tokio::test]
+    async fn a_new_account_link_creates_an_account_with_the_password() {
         let link =
             RegistrationLink::new_insecure("Alice@Example.com".into(), TTL, Timestamp::now());
 
-        let account = account_with_password(&link, None, hash("hunter2")).unwrap();
+        let account = account_with_password(&link, None, hash("hunter2").await).unwrap();
         assert_eq!(account.email, "alice@example.com");
         assert_eq!(account.id, link.account_id());
         assert!(
             account
                 .verify_password(&Password::from("hunter2".to_string()))
+                .await
                 .is_ok()
         );
     }
 
-    #[test]
-    fn a_new_account_link_refuses_an_existing_account() {
+    #[tokio::test]
+    async fn a_new_account_link_refuses_an_existing_account() {
         let link =
             RegistrationLink::new_insecure("alice@example.com".into(), TTL, Timestamp::now());
         let existing = Account::new("alice@example.com".into());
 
-        let error = account_with_password(&link, Some(existing), hash("x")).unwrap_err();
+        let error = account_with_password(&link, Some(existing), hash("x").await).unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
     }
 
-    #[test]
-    fn a_reset_link_replaces_the_password_of_the_account_it_was_issued_for() {
+    #[tokio::test]
+    async fn a_reset_link_replaces_the_password_of_the_account_it_was_issued_for() {
         let mut account = Account::new("alice@example.com".into());
         account
             .set_password(&Password::from("old".to_string()))
+            .await
             .unwrap();
         let link = RegistrationLink::reset_password(account.id, None, TTL, Timestamp::now());
 
-        let reset = account_with_password(&link, Some(account.clone()), hash("new")).unwrap();
+        let reset = account_with_password(&link, Some(account.clone()), hash("new").await).unwrap();
         assert_eq!(reset.id, account.id);
         assert!(
             reset
                 .verify_password(&Password::from("new".to_string()))
+                .await
                 .is_ok()
         );
         assert!(
             reset
                 .verify_password(&Password::from("old".to_string()))
+                .await
                 .is_err()
         );
     }
 
-    #[test]
-    fn a_reset_link_does_not_apply_to_a_different_account_with_the_same_email() {
+    #[tokio::test]
+    async fn a_reset_link_does_not_apply_to_a_different_account_with_the_same_email() {
         let old_owner = Account::new("alice@example.com".into());
         let link = RegistrationLink::reset_password(old_owner.id, None, TTL, Timestamp::now());
 
         // The account was deleted and registered again: new id, same email.
         let new_owner = Account::new("alice@example.com".into());
-        let error = account_with_password(&link, Some(new_owner), hash("x")).unwrap_err();
+        let error = account_with_password(&link, Some(new_owner), hash("x").await).unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
 
-        let error = account_with_password(&link, None, hash("x")).unwrap_err();
+        let error = account_with_password(&link, None, hash("x").await).unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::AccountNotFound);
     }
 
-    #[test]
-    fn passkey_links_do_not_work_on_the_password_path() {
+    #[tokio::test]
+    async fn passkey_links_do_not_work_on_the_password_path() {
         let id = AccountId::generate();
         let links = [
             RegistrationLink::add_passkey(id, TTL, Timestamp::now()),
             RegistrationLink::reset_passkey(
                 id,
-                Passcode::generate().hash().unwrap(),
+                Passcode::generate().hash().await.unwrap(),
                 TTL,
                 Timestamp::now(),
             ),
         ];
         for link in links {
-            let error = account_with_password(&link, None, hash("x")).unwrap_err();
+            let error = account_with_password(&link, None, hash("x").await).unwrap_err();
             assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
-            let error = check_code(&link, None).unwrap_err();
+            let error = check_code(&link, None).await.unwrap_err();
             assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
         }
     }
 
-    #[test]
-    fn the_registration_code_is_checked_when_the_link_needs_one() {
+    #[tokio::test]
+    async fn the_registration_code_is_checked_when_the_link_needs_one() {
         let code = Passcode::generate();
         let link = RegistrationLink::new(
             "a@example.com".into(),
-            code.hash().unwrap(),
+            code.hash().await.unwrap(),
             TTL,
             Timestamp::now(),
         );
 
-        assert!(check_code(&link, Some(&code)).is_ok());
+        assert!(check_code(&link, Some(&code)).await.is_ok());
 
-        let missing = check_code(&link, None).unwrap_err();
+        let missing = check_code(&link, None).await.unwrap_err();
         assert_eq!(kind(&missing), AuthErrorKind::InvalidCredentials);
 
         let wrong = Passcode::generate();
-        let error = check_code(&link, Some(&wrong)).unwrap_err();
+        let error = check_code(&link, Some(&wrong)).await.unwrap_err();
         assert_eq!(kind(&error), AuthErrorKind::InvalidCredentials);
 
         // A link without a code accepts anything.
         let open = RegistrationLink::new_insecure("a@example.com".into(), TTL, Timestamp::now());
-        assert!(check_code(&open, None).is_ok());
-        assert!(check_code(&open, Some(&wrong)).is_ok());
+        assert!(check_code(&open, None).await.is_ok());
+        assert!(check_code(&open, Some(&wrong)).await.is_ok());
     }
 
     #[tokio::test]
@@ -569,7 +580,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.id, account.id);
-        assert!(stored.verify_password(&password).is_ok());
+        assert!(stored.verify_password(&password).await.is_ok());
         assert!(
             db.registration_links()
                 .get(link.token)

@@ -192,7 +192,7 @@ impl Fixture {
         let clients = self.app.state.db.clients().list().await.expect("list");
         let ids: Vec<&str> = clients.iter().map(|c| c.client_id.as_str()).collect();
         assert_eq!(ids, ["app"]);
-        assert!(clients[0].verify_secret(secret), "the secret changed");
+        assert!(clients[0].verify_secret(secret).await, "the secret changed");
     }
 }
 

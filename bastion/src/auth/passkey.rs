@@ -170,6 +170,7 @@ impl PasskeyManager {
                 if let Some(code_hash) = code_hash {
                     code_hash
                         .verify_code(registration_code.ok_or_else(missing_code)?)
+                        .await
                         .map_err(|err| match err {
                             PasswordError::Internal(msg) => crate::error::Error::internal(msg),
                             PasswordError::Invalid => {
@@ -194,6 +195,7 @@ impl PasskeyManager {
             RegistrationMode::ResetPasskey { account, code_hash } => {
                 code_hash
                     .verify_code(registration_code.ok_or_else(missing_code)?)
+                    .await
                     .map_err(|err| match err {
                         PasswordError::Internal(msg) => crate::error::Error::internal(msg),
                         PasswordError::Invalid => {
@@ -496,9 +498,9 @@ mod tests {
         assert_eq!(account.passkeys[0].name, "laptop");
     }
 
-    #[test]
-    fn an_administrators_link_creates_an_administrator() {
-        let hash = Passcode::generate().hash().unwrap();
+    #[tokio::test]
+    async fn an_administrators_link_creates_an_administrator() {
+        let hash = Passcode::generate().hash().await.unwrap();
         let link = RegistrationLink::new_admin_account(
             "root@example.com".into(),
             hash,
@@ -533,14 +535,14 @@ mod tests {
         assert_eq!(kind(&error), AuthErrorKind::RegistrationLinkInvalid);
     }
 
-    #[test]
-    fn add_and_reset_links_add_a_passkey_to_the_account_they_were_issued_for() {
+    #[tokio::test]
+    async fn add_and_reset_links_add_a_passkey_to_the_account_they_were_issued_for() {
         let account = Account::new("alice@example.com".into());
         let links = [
             RegistrationLink::add_passkey(account.id, TTL, Timestamp::now()),
             RegistrationLink::reset_passkey(
                 account.id,
-                Passcode::generate().hash().unwrap(),
+                Passcode::generate().hash().await.unwrap(),
                 TTL,
                 Timestamp::now(),
             ),

@@ -316,7 +316,7 @@ impl OAuthClient {
     }
 
     /// Create a new confidential client, hashing the provided secret.
-    pub fn new_confidential(
+    pub async fn new_confidential(
         client_id: String,
         domain: String,
         name: String,
@@ -324,7 +324,7 @@ impl OAuthClient {
     ) -> Result<Self, crate::error::Error> {
         let client = Self::new(client_id, domain, name);
         Ok(Self {
-            client_secret: Some(secret.hash()?),
+            client_secret: Some(secret.hash().await?),
             secret_set_at: Some(client.created_at),
             ..client
         })
@@ -370,20 +370,20 @@ impl OAuthClient {
     /// Verify a presented plaintext secret against the stored hash.
     ///
     /// Returns `false` for public clients (which have no secret) and on mismatch.
-    pub fn verify_secret(&self, secret: &str) -> bool {
+    pub async fn verify_secret(&self, secret: &str) -> bool {
         match &self.client_secret {
-            Some(hash) => hash.verify_str(secret).is_ok(),
+            Some(hash) => hash.verify_str(secret).await.is_ok(),
             None => false,
         }
     }
 
     /// Whether `secret` shows that a request is from the client's own service: a
     /// confidential client's secret, or a public client's service secret.
-    pub fn verify_service(&self, secret: &str) -> bool {
-        self.client_secret
-            .as_ref()
-            .or(self.service_secret.as_ref())
-            .is_some_and(|hash| hash.verify_str(secret).is_ok())
+    pub async fn verify_service(&self, secret: &str) -> bool {
+        match self.client_secret.as_ref().or(self.service_secret.as_ref()) {
+            Some(hash) => hash.verify_str(secret).await.is_ok(),
+            None => false,
+        }
     }
 }
 
@@ -497,15 +497,15 @@ mod tests {
         assert!(client.may_use_device_flow());
     }
 
-    #[test]
-    fn test_public_client_has_no_secret() {
+    #[tokio::test]
+    async fn test_public_client_has_no_secret() {
         let client = OAuthClient::new("c".into(), "app.example.com".into(), "C".into());
         assert!(!client.is_confidential());
-        assert!(!client.verify_secret("anything"));
+        assert!(!client.verify_secret("anything").await);
     }
 
-    #[test]
-    fn test_confidential_client_secret() {
+    #[tokio::test]
+    async fn test_confidential_client_secret() {
         let secret = Password::generate();
         let presented = secret.as_ref().to_string();
         let client = OAuthClient::new_confidential(
@@ -514,11 +514,12 @@ mod tests {
             "C".into(),
             &secret,
         )
+        .await
         .unwrap();
 
         assert!(client.is_confidential());
-        assert!(client.verify_secret(&presented));
-        assert!(!client.verify_secret("wrong-secret"));
+        assert!(client.verify_secret(&presented).await);
+        assert!(!client.verify_secret("wrong-secret").await);
     }
 
     #[test]

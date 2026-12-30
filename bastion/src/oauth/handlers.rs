@@ -201,15 +201,20 @@ async fn token_response(
 
 /// Authenticate the client. Confidential clients must present a valid secret; public
 /// clients (no stored secret) are not required to. Fails with `invalid_client`.
-fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> Result<()> {
+async fn authenticate_client(client: &OAuthClient, presented_secret: Option<&str>) -> Result<()> {
     if client.is_confidential() {
-        match presented_secret {
-            Some(secret) if client.verify_secret(secret) => Ok(()),
-            _ => Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
+        let verified = match presented_secret {
+            Some(secret) => client.verify_secret(secret).await,
+            None => false,
+        };
+        if verified {
+            Ok(())
+        } else {
+            Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
                 .client_id(&client.client_id)
                 .context("invalid or missing client secret")
                 .build()
-                .into()),
+                .into())
         }
     } else {
         Ok(())
@@ -331,7 +336,7 @@ async fn handle_authorization_code_grant(
 
     // Look up and authenticate the client
     let client = state.clients.client(&client_creds.client_id).await?;
-    authenticate_client(&client, presented_secret)?;
+    authenticate_client(&client, presented_secret).await?;
 
     // Exchange authorization code for grant
     let grant = state
@@ -483,7 +488,8 @@ pub async fn device_authorization(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
 
     let started = state
         .oauth_manager
@@ -527,7 +533,8 @@ async fn handle_device_code_grant(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
     // Permission may have been taken away since the codes were issued.
     if !client.may_use_device_flow() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -634,7 +641,8 @@ async fn handle_client_credentials_grant(
     authenticate_client(
         &client,
         credentials.client_secret.as_ref().map(Secret::revealed),
-    )?;
+    )
+    .await?;
 
     if client.service_scopes.is_empty() {
         return Err(OAuthError::builder(OAuthErrorCode::UnauthorizedClient)
@@ -734,7 +742,7 @@ async fn handle_refresh_token_grant(
     // claim names it plainly.
     let client_id = claims.client().to_owned();
     let client = state.clients.client(&client_id).await?;
-    authenticate_client(&client, presented_secret)?;
+    authenticate_client(&client, presented_secret).await?;
 
     // Reload the account the token was issued to, to confirm it is still active.
     // The token names it by id, so a token issued to an account that was deleted
@@ -1114,13 +1122,14 @@ mod tests {
         OAuthClient::new("pub".into(), "app.example.com".into(), "Public".into())
     }
 
-    fn confidential_client(secret: &Password) -> OAuthClient {
+    async fn confidential_client(secret: &Password) -> OAuthClient {
         OAuthClient::new_confidential(
             "conf".into(),
             "app.example.com".into(),
             "Conf".into(),
             secret,
         )
+        .await
         .unwrap()
     }
 
@@ -1135,22 +1144,22 @@ mod tests {
         )
     }
 
-    #[test]
-    fn test_authenticate_public_client() {
+    #[tokio::test]
+    async fn test_authenticate_public_client() {
         let client = public_client();
         // Public clients need no secret
-        assert!(authenticate_client(&client, None).is_ok());
-        assert!(authenticate_client(&client, Some("anything")).is_ok());
+        assert!(authenticate_client(&client, None).await.is_ok());
+        assert!(authenticate_client(&client, Some("anything")).await.is_ok());
     }
 
-    #[test]
-    fn test_authenticate_confidential_client() {
+    #[tokio::test]
+    async fn test_authenticate_confidential_client() {
         let secret = Password::generate();
         let presented = secret.as_ref().to_string();
-        let client = confidential_client(&secret);
-        assert!(authenticate_client(&client, Some(&presented)).is_ok());
-        assert!(authenticate_client(&client, Some("wrong")).is_err());
-        assert!(authenticate_client(&client, None).is_err());
+        let client = confidential_client(&secret).await;
+        assert!(authenticate_client(&client, Some(&presented)).await.is_ok());
+        assert!(authenticate_client(&client, Some("wrong")).await.is_err());
+        assert!(authenticate_client(&client, None).await.is_err());
     }
 
     #[test]
@@ -1174,10 +1183,10 @@ mod tests {
         assert!(verify_pkce_for_grant(&client, &grant, None).is_err());
     }
 
-    #[test]
-    fn test_pkce_optional_for_confidential_without_challenge() {
+    #[tokio::test]
+    async fn test_pkce_optional_for_confidential_without_challenge() {
         let secret = Password::generate();
-        let client = confidential_client(&secret);
+        let client = confidential_client(&secret).await;
         let grant = grant_for("conf");
         assert!(verify_pkce_for_grant(&client, &grant, None).is_ok());
     }
