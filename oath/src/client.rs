@@ -78,8 +78,8 @@ pub enum RefreshStrategy {
         refresh_token: RefreshToken,
         /// Optional scope set to narrow on refresh.
         scope: Option<ScopeSet>,
-        /// The resource servers (RFC 8707) to narrow to on refresh. Empty keeps the
-        /// resource the refresh token was issued for.
+        /// The resource servers (RFC 8707) to narrow to on refresh. Empty asks for all
+        /// those the refresh token was issued for.
         resources: Vec<String>,
     },
 }

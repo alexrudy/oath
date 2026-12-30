@@ -453,6 +453,37 @@ async fn a_refresh_cant_widen_scopes() {
     assert_eq!(response.status_code(), StatusCode::BAD_REQUEST);
 }
 
+/// RFC 6749 section 6: a refresh may ask for a token with fewer scopes, and the refresh token
+/// which comes with it still has the scopes of the one it replaces.
+#[tokio::test]
+async fn a_refresh_for_fewer_scopes_does_not_give_up_the_others() {
+    let (app, secret) = app().await;
+    let code = authorization_code_with_scope(&app, "web-app", REDIRECT, "openid email").await;
+    let first: Value = exchange(&app, "web-app", &secret, REDIRECT, &code)
+        .await
+        .json();
+    let access_scope = |body: &Value| {
+        oath_testing::jwt::decode_jwt_payload(body["access_token"].as_str().unwrap())["scope"]
+            .clone()
+    };
+    let refresh_token = |body: &Value| body["refresh_token"].as_str().unwrap().to_owned();
+
+    let narrow = refresh_with_scope(&app, &secret, &refresh_token(&first), "openid").await;
+    assert_eq!(narrow.status_code(), StatusCode::OK, "{}", narrow.text());
+    let narrow: Value = narrow.json();
+    assert_eq!(access_scope(&narrow), "openid");
+    assert_eq!(narrow["scope"], "openid");
+
+    // What the person approved is still the limit.
+    let token = refresh_token(&narrow);
+    let wider = refresh_with_scope(&app, &secret, &token, "openid email another-scope").await;
+    assert_eq!(wider.json::<Value>()["error"], "invalid_scope");
+
+    let full = refresh_with_scope(&app, &secret, &token, "openid email").await;
+    assert_eq!(full.status_code(), StatusCode::OK, "{}", full.text());
+    assert_eq!(access_scope(&full.json()), "openid email");
+}
+
 #[tokio::test]
 async fn a_refresh_cant_issue_reserved_scopes() {
     let (app, secret) = app().await;

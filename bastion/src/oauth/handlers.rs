@@ -20,6 +20,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, header},
 };
+use bastion_web::oauth::token::Access;
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
 use oath_pkce::{PkceChallenge, PkceMethod, PkceVerifier};
@@ -52,7 +53,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// * `authorization_code`: `code`, `redirect_uri`, `client_id`, and `code_verifier`
 ///   if the authorization request used PKCE.
-/// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`.
+/// * `refresh_token`: `refresh_token`, and optionally a narrower `scope`, for this access
+///   token alone: the next refresh may ask for the whole scope again.
 /// * `client_credentials`: only for a confidential client which was registered with
 ///   `service_scopes`. Optionally a narrower `scope`. The token is the client's own, with
 ///   no refresh token or ID token.
@@ -67,8 +69,8 @@ use serde::{Deserialize, Serialize};
 /// Any grant but token exchange may also carry `resource` (RFC 8707), once for each resource
 /// server the access token is for. They become its `aud`, and each must be on the client's
 /// list: one the client may not have is `invalid_target`. A code, device code or refresh token
-/// which was given for resources gives tokens for those only, or for some of them if the
-/// request names fewer.
+/// which was given for resources gives access tokens for those only, or for some of them if
+/// the request names fewer. A later refresh may name the others.
 ///
 /// A confidential client authenticates with HTTP Basic or with `client_id` and
 /// `client_secret` in the form. Token exchange needs no client authentication.
@@ -389,8 +391,8 @@ async fn handle_authorization_code_grant(
     }
     let sub = account.id.to_string();
 
-    // The token is for the resources the code was given for. A request may name them again,
-    // or only some of them.
+    // The access token is for the resources the code was given for. A request may name them
+    // again, or only some of them. The refresh token is for them all.
     let resources = resource::agree(&client, &grant.resources, &requested_resources)?;
 
     // Generate access + refresh tokens
@@ -400,8 +402,14 @@ async fn handle_authorization_code_grant(
             &state.db,
             account.id,
             grant.client_id.clone(),
-            grant.scope.clone(),
-            resources,
+            Access {
+                scope: grant.scope.clone(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: grant.scope.clone(),
+                resources: resource::kept(grant.resources.clone(), &resources),
+            },
         )
         .await?
         .ok_or_else(|| {
@@ -579,8 +587,14 @@ async fn handle_device_code_grant(
             &state.db,
             account.id,
             client.client_id.clone(),
-            grant.scope.clone(),
-            resources,
+            Access {
+                scope: grant.scope.clone(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: grant.scope.clone(),
+                resources: resource::kept(grant.resources.clone(), &resources),
+            },
         )
         .await?
         .ok_or_else(|| {
@@ -783,8 +797,8 @@ async fn handle_refresh_token_grant(
         _ => claims.scope.as_ref(),
     };
 
-    // The new access token is for the resources the old ones were. A request may name them
-    // again, or only some of them.
+    // The new access token is for the resources of the grant. A request may name them again,
+    // or only some of them. The new refresh token is for what the old one was, all the same.
     let resources = resource::agree(&client, &claims.resources(), &requested_resources)?;
 
     // Spend the old refresh token for a new pair
@@ -795,8 +809,14 @@ async fn handle_refresh_token_grant(
             TokenId::new(claims.jti),
             sub.clone(),
             client_id.clone(),
-            scope.cloned(),
-            resources,
+            Access {
+                scope: scope.cloned(),
+                resources: resources.clone(),
+            },
+            Access {
+                scope: claims.scope.clone(),
+                resources: resource::kept(claims.resources(), &resources),
+            },
         )
         .await?;
 

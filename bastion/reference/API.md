@@ -175,7 +175,7 @@ Grants:
 | `grant_type` | Status | Result |
 |---|---|---|
 | `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified. A code works once: see [Replayed codes](#replayed-codes) |
-| `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
+| `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope of its access token, never go beyond what was approved. The new refresh token keeps the whole scope, so a later request may ask for it again |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
 | `client_credentials` | Exists | For a confidential client with `service_scopes`. An access token for the client itself, or for a `resource`, and no refresh token |
 | `urn:ietf:params:oauth:grant-type:device_code` | Exists | Access token, refresh token, and an ID token if `openid` was granted (it has no `nonce`). See [Device authorization](#device-authorization). The grant is named by its URN alone |
@@ -223,7 +223,8 @@ and a token issued before that claim existed is read as if `client_id` were its 
 * **Where it can be asked.** `GET /authorize` (the code is given for that resource), the device
   authorization endpoint, and the token endpoint for the `authorization_code`, `refresh_token`,
   `client_credentials` and device code grants. A token request may repeat the resource its code,
-  device code or refresh token was given for, or name one if none was, and may not change it.
+  device code or refresh token was given for, or some of several, or name one if none was, and may
+  not go beyond that. Naming fewer narrows that access token alone: a later refresh may name the others.
   The list is checked again at the token endpoint, so a resource taken off it stops working at once.
 * **Refresh tokens stay the client's.** A refresh token's `aud` is the client, and it carries a
   `resource` claim so that its access tokens go to the same place. An ID token is always for the client.
