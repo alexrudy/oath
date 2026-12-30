@@ -50,6 +50,16 @@ impl TokenPropertySet {
     }
 }
 
+/// The claims of an ID token: the identity, and the `token_type` which tells an ID token from
+/// an access token. The userinfo response carries the identity alone, so the `token_type` is
+/// added here and not to [`IdentityClaims`].
+#[derive(serde::Serialize)]
+struct IdTokenClaims {
+    #[serde(flatten)]
+    identity: IdentityClaims,
+    token_type: TokenKind,
+}
+
 /// A signed pair, with the claims by which to record it.
 struct SignedPair {
     tokens: TokenSet,
@@ -184,13 +194,13 @@ impl TokenManager {
             .into())
     }
 
-    /// Sign these claims and record the token, without which it is not accepted.
+    /// Sign these access token claims and record the token, without which it is not accepted.
     pub async fn issue<C>(&self, db: &Database, claims: TokenClaims<C>) -> Result<String>
     where
         C: serde::Serialize + Clone,
         TokenClaims<C>: Into<TokenClaims<OAuthClaims>>,
     {
-        let token = self.sign_claims(claims.clone())?;
+        let token = self.sign_claims(TokenKind::AccessToken, claims.clone())?;
         db.tokens().record(&[&claims.into()]).await?;
         Ok(token)
     }
@@ -220,8 +230,8 @@ impl TokenManager {
         let access_claims = self.prepare_claims_at(TokenKind::AccessToken, access_claims, now);
         let refresh_claims = self.prepare_claims_at(TokenKind::RefreshToken, refresh_claims, now);
 
-        let access_token = self.sign_claims(access_claims.clone())?;
-        let refresh_token = self.sign_claims(refresh_claims.clone())?;
+        let access_token = self.sign_claims(TokenKind::AccessToken, access_claims.clone())?;
+        let refresh_token = self.sign_claims(TokenKind::RefreshToken, refresh_claims.clone())?;
 
         Ok(SignedPair {
             tokens: TokenSet::new(
@@ -238,19 +248,34 @@ impl TokenManager {
     /// Generate a signed OpenID Connect ID token.
     #[tracing::instrument(skip_all, fields(client_id = ?claims.aud))]
     pub fn generate_id_token(&self, claims: IdentityClaims) -> Result<String> {
+        let claims = IdTokenClaims {
+            identity: claims,
+            token_type: TokenKind::IdToken,
+        };
         self.sign_token(TokenKind::IdToken, claims)
     }
 
     /// Sign a set of claims as a compact JWT using RS256.
     pub fn sign_token<C: serde::Serialize>(&self, kind: TokenKind, claims: C) -> Result<String> {
-        let claims = self.prepare_claims(kind, claims);
-        self.sign_claims(claims)
+        let claims = self.prepare_claims(kind.clone(), claims);
+        self.sign_claims(kind, claims)
     }
 
     /// Sign claims which are already complete, as a compact JWT using the current signing key.
-    pub fn sign_claims<C: serde::Serialize>(&self, claims: TokenClaims<C>) -> Result<String> {
+    ///
+    /// The header's type is `at+jwt` for an access token, as RFC 9068 section 2.1 asks, and
+    /// `JWT` for any other kind.
+    pub fn sign_claims<C: serde::Serialize>(
+        &self,
+        kind: TokenKind,
+        claims: TokenClaims<C>,
+    ) -> Result<String> {
+        let typ = match kind {
+            TokenKind::AccessToken => "at+jwt",
+            TokenKind::RefreshToken | TokenKind::IdToken | TokenKind::Generic => "JWT",
+        };
         let mut token = Token::compact((), claims);
-        *token.header_mut().r#type() = Some("JWT".to_string());
+        *token.header_mut().r#type() = Some(typ.to_string());
         let signing_key = self.keys.signing();
         *token.header_mut().key_id() = signing_key.id.clone();
 
@@ -525,9 +550,51 @@ mod tests {
         assert_eq!(claims["nonce"], "nonce-xyz");
         assert_eq!(claims["email"], "test@example.com");
         assert_eq!(claims["email_verified"], true);
+        assert_eq!(
+            claims["token_type"],
+            "urn:ietf:params:oauth:token-type:id_token"
+        );
         // auth_time was omitted, so it must not be serialized
         assert!(claims.get("auth_time").is_none());
         assert!(claims.get("name").is_none());
+    }
+
+    /// The header of a compact JWT, read without verifying anything.
+    fn header_of(token: &str) -> serde_json::Value {
+        let header = token.split('.').next().unwrap();
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(header)
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn each_kind_of_token_says_its_type_in_the_header() {
+        let (config, database) = setup_test_keys().await;
+        let manager = TokenManager::new(&config, &database).await.unwrap();
+
+        let pair = manager
+            .generate_token_pair(
+                &database,
+                "user-123".to_string(),
+                "my-app".to_string(),
+                Some("openid".parse().unwrap()),
+            )
+            .await
+            .unwrap();
+        let refresh = pair.refresh_token.clone().unwrap();
+        let id_token = manager
+            .generate_id_token(IdentityClaims {
+                sub: "user-123".to_string(),
+                aud: "my-app".to_string().into(),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // An access token is an `at+jwt` (RFC 9068 section 2.1). Nothing else is.
+        assert_eq!(header_of(pair.access_token.revealed())["typ"], "at+jwt");
+        assert_eq!(header_of(refresh.revealed())["typ"], "JWT");
+        assert_eq!(header_of(&id_token)["typ"], "JWT");
     }
 
     #[tokio::test]

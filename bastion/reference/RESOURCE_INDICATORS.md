@@ -25,7 +25,7 @@ client id, so `aud` named the client, not the service that reads the token. RFC 
   as if `client_id` were its `aud`, so tokens issued before it stay valid.
 - **A refresh token stays the client's.** Its `aud` is the client and a `resource` claim says where
   its access tokens go. Putting the resource in `aud` would make a refresh token look like a token for
-  the resource server, which accepts any token for it that is not marked as a refresh token.
+  the resource server, which accepts any token for it that is not marked as a refresh or ID token.
 - **Token exchange is unchanged.** There, `resource` still picks the publisher's client (RFC 8693).
 - **Bastion's own API refuses a token for another resource.** Such a token is that server's.
   A client which wants one for Bastion lists Bastion's issuer as a resource.

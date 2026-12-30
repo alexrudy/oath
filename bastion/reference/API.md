@@ -236,7 +236,11 @@ and a token issued before that claim existed is read as if `client_id` were its 
   the caller (see [Trusted publishing](#trusted-publishing-machine-to-machine)).
 
 A service which accepts such tokens lists its resource as an audience of the issuer in
-`oath-resource`.
+`oath-resource`. Its access tokens have the header type `at+jwt` (RFC 9068), and an issuer in
+`oath-resource` can require that type with `requiring_access_token_type()`. Older versions of Bastion
+signed access tokens as `JWT`, so after an upgrade, turn it on only once those have expired. ID and
+refresh tokens carry a `token_type` claim, and `oath-resource` refuses them as access tokens either
+way.
 
 ### Token management and user info
 

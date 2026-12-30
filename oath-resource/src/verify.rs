@@ -12,7 +12,8 @@
 //!    (each with a minute's leeway for clock drift), and `sub` is a non-empty string.
 //! 5. It does not say it is a refresh or ID token. Bastion signs refresh tokens with the same
 //!    key, audience and subject as access tokens, and they live far longer: only its
-//!    `token_type` claim tells them apart.
+//!    `token_type` claim tells them apart. If the issuer requires the access token type, its
+//!    header must also say `typ` is `at+jwt` (RFC 9068 section 2.1).
 //!
 //! Keys are fetched when first needed, again when a token is signed by a key which is not known
 //! (the issuer has rotated), and again once they are old, so that a withdrawn key does not stay
@@ -55,6 +56,7 @@ pub struct Issuer {
     issuer: String,
     audiences: Vec<String>,
     refused: Vec<String>,
+    requires_access_token_type: bool,
 }
 
 impl Issuer {
@@ -66,6 +68,7 @@ impl Issuer {
             issuer: issuer.into(),
             audiences: Vec::new(),
             refused: Vec::new(),
+            requires_access_token_type: false,
         }
     }
 
@@ -79,6 +82,18 @@ impl Issuer {
     /// whoever sees it there could use it here.
     pub fn refusing(mut self, audience: impl Into<String>) -> Self {
         self.refused.push(audience.into());
+        self
+    }
+
+    /// Refuse a token unless its header's `typ` is `at+jwt` or `application/at+jwt`, in any
+    /// case. RFC 9068 section 2.1 asks for that type on access tokens, so this stops an ID
+    /// token or another JWT being used as one.
+    ///
+    /// Bastion signs its access tokens this way. The access tokens it issued before it did so
+    /// say `JWT`, and this refuses those too, so turn it on only once they have expired. It is
+    /// off by default because not every provider follows RFC 9068.
+    pub fn requiring_access_token_type(mut self) -> Self {
+        self.requires_access_token_type = true;
         self
     }
 }
@@ -373,6 +388,11 @@ impl JwtVerifier {
         if !parsed.header().algorithm().is_asymmetric() {
             return Err(VerifyError::Invalid);
         }
+        if provider.issuer.requires_access_token_type
+            && !is_access_token_type(parsed.header().r#type())
+        {
+            return Err(VerifyError::Invalid);
+        }
 
         let keys = self.keys(provider).await?;
         let verified = match keys.verify_token_any(parsed.clone()) {
@@ -402,6 +422,13 @@ impl JwtVerifier {
             claims,
         })
     }
+}
+
+/// Whether a header's `typ` names an access token (RFC 9068 section 2.1), in any case.
+fn is_access_token_type(typ: Option<&str>) -> bool {
+    typ.is_some_and(|typ| {
+        typ.eq_ignore_ascii_case("at+jwt") || typ.eq_ignore_ascii_case("application/at+jwt")
+    })
 }
 
 /// The `aud` claim, which is a string or a list of them.
