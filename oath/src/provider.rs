@@ -32,10 +32,11 @@ pub struct OAuthProviderConfig {
     /// Whether to validate ID tokens and provide them with token sets.
     ///
     /// On by default: a login that trusts an ID token should check its signature, so
-    /// the provider's keys (its `jwks_uri`) are fetched at startup. A provider found by
-    /// discovery that publishes no `jwks_uri` is used without keys, and then can't
-    /// return an ID token that is accepted. Set this to `false` to skip fetching the
-    /// keys, for a provider that only speaks OAuth2.
+    /// the provider's keys (its `jwks_uri`) are fetched at startup. An ID token signed
+    /// with a key they don't hold makes them fetched again, at most once per 30 seconds.
+    /// A provider found by discovery that publishes no `jwks_uri` is used without keys,
+    /// and then can't return an ID token that is accepted. Set this to `false` to skip
+    /// fetching the keys, for a provider that only speaks OAuth2.
     ///
     /// With explicit endpoints, the keys are fetched when `jwks_uri` is set, whatever this says.
     #[serde(
@@ -163,7 +164,7 @@ impl OAuthProviderConfig {
                 jwks_uri,
             } => if let Some(jwks) = jwks_uri {
                 let keys = fetch_jwks(jwks.clone()).await?;
-                builder.keys(keys)
+                builder.keys(keys).jwks_uri(jwks.clone())
             } else {
                 builder
             }
@@ -186,7 +187,8 @@ impl OAuthProviderConfig {
                     (true, Some(jwks_uri)) => {
                         let uri =
                             parse_uri(jwks_uri, "jwks_uri").map_err(MetadataError::InvalidUri)?;
-                        Some(crate::discovery::fetch_jwks(uri).await?)
+                        let keys = crate::discovery::fetch_jwks(uri.clone()).await?;
+                        Some((keys, uri))
                     }
                     (true, None) => {
                         tracing::warn!(
@@ -199,8 +201,8 @@ impl OAuthProviderConfig {
                 };
 
                 let mut builder = builder.from_metadata(&metadata)?;
-                if let Some(keys) = keys {
-                    builder = builder.keys(keys);
+                if let Some((keys, uri)) = keys {
+                    builder = builder.keys(keys).jwks_uri(uri);
                 }
                 builder
             }

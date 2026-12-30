@@ -232,6 +232,7 @@ where
         Some(
             provider
                 .validate_id_token(claims, nonce.as_ref(), CLOCK_DRIFT_OFFSET)
+                .await
                 .map_err(ServerError::InvalidIdToken)?,
         )
     } else {
