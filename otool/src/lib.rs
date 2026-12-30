@@ -92,6 +92,14 @@ pub enum ProviderSetupError {
     /// Resolving its endpoints took too long.
     #[error("timed out after {0:?}")]
     Timeout(Duration),
+    /// The provider has no keys to check ID tokens with. Logins need them, so this
+    /// provider is skipped rather than failing at the callback.
+    #[error(
+        "the provider has no signing keys, so ID tokens can't be checked: set `issuer` (its \
+         discovery document must publish a `jwks_uri`), or set `jwks_uri` beside `auth_uri` and \
+         `token_uri`. `validate_id_tokens` can't be turned off here"
+    )]
+    NoSigningKeys,
 }
 
 /// Build an OAuth2 Router for every configured provider.
@@ -105,9 +113,10 @@ pub enum ProviderSetupError {
 /// Providers are set up concurrently, each limited to
 /// [`PROVIDER_SETUP_TIMEOUT`]. A provider that fails (say, its issuer is
 /// down) is logged and left out, so the others keep working; restart to
-/// pick it up again. If it was the `default_provider`, `{prefix}/login`
-/// falls back to the usual default (the only remaining provider, or the
-/// chooser). Only if *every* provider fails is this an error.
+/// pick it up again. So is one with no keys to check ID tokens with. If it
+/// was the `default_provider`, `{prefix}/login` falls back to the usual
+/// default (the only remaining provider, or the chooser). Only if *every*
+/// provider fails is this an error.
 pub async fn build_router(state: &AppState) -> Result<OAuth2Router<Sessions, Users>, BuildError> {
     build_router_with(state, user::identity_resolver()).await
 }
@@ -227,10 +236,14 @@ async fn resolve(
     callback_path: &str,
     timeout: Duration,
 ) -> Result<oath::TokenEndpoint, ProviderSetupError> {
-    match tokio::time::timeout(timeout, config.provider(callback_path)).await {
-        Ok(result) => Ok(result?),
-        Err(_) => Err(ProviderSetupError::Timeout(timeout)),
+    let endpoint = match tokio::time::timeout(timeout, config.provider(callback_path)).await {
+        Ok(result) => result?,
+        Err(_) => return Err(ProviderSetupError::Timeout(timeout)),
+    };
+    if endpoint.keys().is_none() {
+        return Err(ProviderSetupError::NoSigningKeys);
     }
+    Ok(endpoint)
 }
 
 fn customize(provider: Provider, config: &OAuthProviderConfig) -> Provider {
@@ -325,6 +338,7 @@ mod tests {
             "slow".parse().unwrap(),
             discover(&format!("http://{}", listener.local_addr().unwrap())),
         );
+        let jwks_uri = oath_testing::jwt::serve_jwks().await;
         providers.providers.insert(
             "fast".parse().unwrap(),
             serde_json::from_value(serde_json::json!({
@@ -333,6 +347,7 @@ mod tests {
                 "endpoints": {
                     "auth_uri": "https://fast.example.com/authorize",
                     "token_uri": "https://fast.example.com/token",
+                    "jwks_uri": jwks_uri,
                 },
             }))
             .unwrap(),

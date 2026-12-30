@@ -76,7 +76,7 @@ provider_name = "Bastion"
 external_origin = "https://app.example.com"
 [provider.endpoints]
 issuer = "https://idp.example.com"          # OIDC discovery
-# or: auth_uri = "...", token_uri = "..."
+# or: auth_uri = "...", token_uri = "...", jwks_uri = "..."
 
 # Additional providers at /auth/<id>/login + /auth/<id>/callback.
 [providers.google]
@@ -104,7 +104,7 @@ Every provider table accepts the same fields:
 | `client_secret`          | none    | Omit for public clients                                            |
 | `provider_name`          | —       | Display name on the chooser page                                   |
 | `external_origin`        | none    | Public origin for the redirect URI (ignored if the app derives it per request) |
-| `endpoints`              | —       | `issuer` for discovery, or `auth_uri` + `token_uri`                |
+| `endpoints`              | —       | `issuer` for discovery, or `auth_uri` + `token_uri` + `jwks_uri`   |
 | `scopes`                 | `[oath] scopes` | Per-provider scope override                                |
 | `skip_issuer_validation` | `false` | Don't check the ID token's `iss` (`aud` is still checked)          |
 | `iss_parameter`          | `auto`  | RFC 9207 callback `iss`: `auto`, `required`, or `ignored`           |
@@ -152,7 +152,10 @@ names already contain single ones:
 `build_router` sets providers up concurrently, giving each
 `PROVIDER_SETUP_TIMEOUT` (10 seconds) for OIDC discovery. A provider that
 fails or times out is logged at `error` level and left out, so users can
-still sign in with the others; restart to retry it. If it was the
+still sign in with the others; restart to retry it. A provider with no
+`jwks_uri`, or whose discovery document publishes none, has no keys to
+check ID tokens with, so it is left out the same way: every login with it
+would fail at the callback. If it was the
 `default_provider`, `/auth/login` falls back to the only remaining
 provider or the chooser. Startup fails only if *every* provider fails
 (`BuildError::NoProviders`).

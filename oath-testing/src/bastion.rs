@@ -7,6 +7,8 @@ use axum::{Json, Router};
 use http::{HeaderMap, StatusCode, header};
 use tokio::net::TcpListener;
 
+use crate::jwt::KeySet;
+
 /// The client which may ask about accounts.
 pub const CLIENT_ID: &str = "gateway";
 
@@ -16,7 +18,7 @@ pub const CLIENT_SECRET: &str = "hunter2";
 /// A Bastion where `account` has `role` in the client [`CLIENT_ID`], and everyone else is
 /// inactive. Returns its issuer.
 ///
-/// It has a discovery document, so that apps can start, but nobody can sign in with it.
+/// It has a discovery document and a JWKS, so that apps can start, but nobody can sign in with it.
 pub async fn bastion(account: impl ToString, role: &str) -> String {
     let (account, role) = (account.to_string(), role.to_owned());
     let answer = async move |headers: HeaderMap, Path((client, asked)): Path<(String, String)>| {
@@ -39,7 +41,9 @@ pub async fn bastion(account: impl ToString, role: &str) -> String {
         "issuer": issuer,
         "authorization_endpoint": format!("{issuer}/authorize"),
         "token_endpoint": format!("{issuer}/api/oauth/token"),
+        "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
     }));
+    let jwks = Json(KeySet::keys().jwks());
     let router = Router::new()
         .route(
             "/api/clients/{client}/accounts/{account}/grants",
@@ -48,7 +52,8 @@ pub async fn bastion(account: impl ToString, role: &str) -> String {
         .route(
             "/.well-known/openid-configuration",
             get(async move || metadata),
-        );
+        )
+        .route("/.well-known/jwks.json", get(async move || jwks));
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     issuer
 }
