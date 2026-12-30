@@ -10,6 +10,7 @@ pub use bastion_publishing::config::TrustedPublishingConfig;
 pub use bastion_web::config::{
     ApiTokensConfig, BootstrapConfig, ClientAddrConfig, KeysConfig, SiteConfig,
 };
+use bastion_web::lifetime::MAX_TOKEN_LIFETIME;
 pub use bastion_web::oauth::token::TokenSettings;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -499,6 +500,51 @@ impl From<&Config> for TokenSettings {
     }
 }
 
+/// A token lifetime which is longer than the signing key rotation interval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlastingLifetime {
+    /// The setting which gives the lifetime, as named in the configuration.
+    pub setting: &'static str,
+    /// The lifetime.
+    pub lifetime: Duration,
+}
+
+/// The longest token lifetime which outlasts `keys.rotation_interval`, if there is one.
+///
+/// A key signs for one rotation interval and is published for one more, so a token
+/// signed late in an interval must not live longer than the interval. A lifetime equal
+/// to the interval is fine. Rotation off (a zero interval) has no interval to outlast.
+/// Bastion signs no token for longer than [`MAX_TOKEN_LIFETIME`], so a longer setting
+/// counts as that.
+/// Trusted publisher tokens count only when trusted publishing is configured.
+pub fn longest_lifetime_outlasting_rotation(config: &Config) -> Option<OutlastingLifetime> {
+    let interval = config.keys.rotation_interval;
+    if interval.is_zero() {
+        return None;
+    }
+
+    let oauth = &config.oauth;
+    let mut lifetimes = vec![
+        ("oauth.access_token_ttl", oauth.access_token_ttl),
+        ("oauth.refresh_token_ttl", oauth.refresh_token_ttl),
+        ("oauth.id_token_ttl", oauth.id_token_ttl),
+        ("oauth.grant_token_ttl", oauth.grant_token_ttl),
+    ];
+    if !config.trusted.issuers.is_empty() {
+        lifetimes.push((
+            "trusted publisher tokens",
+            bastion_publishing::oauth::trust::MAX_PUBLISHER_LIFETIME,
+        ));
+    }
+
+    lifetimes
+        .into_iter()
+        .map(|(setting, lifetime)| (setting, lifetime.min(MAX_TOKEN_LIFETIME)))
+        .filter(|(_, lifetime)| *lifetime > interval)
+        .max_by_key(|(_, lifetime)| *lifetime)
+        .map(|(setting, lifetime)| OutlastingLifetime { setting, lifetime })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +679,98 @@ mod tests {
         assert_eq!(config.bootstrap.token_file, PathBuf::from("bastion.token"));
         assert!(!config.bootstrap.scopes.is_empty());
         assert!(!Config::default().bootstrap.enabled);
+    }
+
+    fn with_rotation(interval: Duration) -> Config {
+        let mut config = Config::default();
+        config.keys.rotation_interval = interval;
+        config
+    }
+
+    #[test]
+    fn default_lifetimes_and_rotation_give_no_warning() {
+        assert_eq!(
+            longest_lifetime_outlasting_rotation(&Config::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_rotation_interval_shorter_than_the_refresh_lifetime_warns() {
+        let mut config = with_rotation(Duration::from_hours(24 * 2));
+        config.oauth.refresh_token_ttl = Duration::from_hours(24 * 5);
+        assert_eq!(
+            longest_lifetime_outlasting_rotation(&config),
+            Some(OutlastingLifetime {
+                setting: "oauth.refresh_token_ttl",
+                lifetime: Duration::from_hours(24 * 5),
+            })
+        );
+    }
+
+    #[test]
+    fn a_rotation_interval_equal_to_the_refresh_lifetime_does_not_warn() {
+        let mut config = with_rotation(Duration::from_hours(24 * 5));
+        config.oauth.refresh_token_ttl = Duration::from_hours(24 * 5);
+        assert_eq!(longest_lifetime_outlasting_rotation(&config), None);
+    }
+
+    #[test]
+    fn a_lifetime_counts_as_no_longer_than_the_longest_bastion_signs() {
+        let mut config = with_rotation(MAX_TOKEN_LIFETIME);
+        config.oauth.refresh_token_ttl = MAX_TOKEN_LIFETIME * 2;
+        assert_eq!(longest_lifetime_outlasting_rotation(&config), None);
+
+        config.keys.rotation_interval = MAX_TOKEN_LIFETIME - Duration::from_secs(1);
+        assert_eq!(
+            longest_lifetime_outlasting_rotation(&config),
+            Some(OutlastingLifetime {
+                setting: "oauth.refresh_token_ttl",
+                lifetime: MAX_TOKEN_LIFETIME,
+            })
+        );
+    }
+
+    #[test]
+    fn a_zero_rotation_interval_does_not_warn() {
+        let config = with_rotation(Duration::ZERO);
+        assert_eq!(longest_lifetime_outlasting_rotation(&config), None);
+    }
+
+    #[test]
+    fn the_longest_lifetime_outlasting_the_interval_is_named() {
+        let mut config = with_rotation(Duration::from_hours(1));
+        config.oauth.refresh_token_ttl = Duration::from_hours(2);
+        config.oauth.access_token_ttl = Duration::from_hours(5);
+        config.oauth.id_token_ttl = Duration::from_hours(3);
+        config.oauth.grant_token_ttl = Duration::from_hours(4);
+        assert_eq!(
+            longest_lifetime_outlasting_rotation(&config),
+            Some(OutlastingLifetime {
+                setting: "oauth.access_token_ttl",
+                lifetime: Duration::from_hours(5),
+            })
+        );
+    }
+
+    #[test]
+    fn trusted_publisher_tokens_count_only_when_publishing_is_configured() {
+        let mut config = with_rotation(Duration::from_hours(12));
+        config.oauth.access_token_ttl = Duration::from_hours(6);
+        config.oauth.refresh_token_ttl = Duration::from_hours(6);
+        assert_eq!(longest_lifetime_outlasting_rotation(&config), None);
+
+        config.trusted.issuers.insert(
+            TrustedIssuer::GITHUB,
+            bastion_publishing::config::TrustedIssuerConfig::default(),
+        );
+        assert_eq!(
+            longest_lifetime_outlasting_rotation(&config),
+            Some(OutlastingLifetime {
+                setting: "trusted publisher tokens",
+                lifetime: bastion_publishing::oauth::trust::MAX_PUBLISHER_LIFETIME,
+            })
+        );
     }
 
     #[test]
