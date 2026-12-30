@@ -56,7 +56,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::debug!(%upstream, "tunnel upstream");
 
     let state = AppState::new(config.clone()).await?;
-    let router = app::build(&state, &config, upstream).await?;
+    // `main` prints the error's `Debug` form, which for a string is the message itself.
+    let router = app::build(&state, &config, upstream)
+        .await
+        .map_err(|error| error.to_string())?;
 
     let listener = config.server.bind().await?;
     let shutdown = web_server::shutdown_on_signal()?;

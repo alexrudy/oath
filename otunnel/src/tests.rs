@@ -7,7 +7,9 @@ use axum::Router;
 use axum::body::Body;
 use cookie::Cookie;
 use http::{Request, StatusCode, Uri, header};
+use oath::provider::ProviderEndpoints;
 use oath::server::{ProviderId, SessionData, SessionStore as _};
+use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion};
 use oath_testing::http::Fixture;
 use oath_testing::upstream::upstream;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -48,7 +50,10 @@ fn config() -> Config {
 }
 
 async fn otunnel(upstream: Uri) -> (Fixture<Router>, AppState) {
-    let config = config();
+    otunnel_with(config(), upstream).await
+}
+
+async fn otunnel_with(config: Config, upstream: Uri) -> (Fixture<Router>, AppState) {
     let state = AppState::new(config.clone()).await.unwrap();
     let router = crate::app::build(&state, &config, upstream).await.unwrap();
     (Fixture(router), state)
@@ -56,12 +61,16 @@ async fn otunnel(upstream: Uri) -> (Fixture<Router>, AppState) {
 
 /// A `Cookie` header value for a fresh signed-in session.
 async fn session_cookie(state: &AppState) -> String {
+    session_cookie_for(state, "alice").await
+}
+
+async fn session_cookie_for(state: &AppState, username: &str) -> String {
     let id = state
         .inner
         .sessions_store
         .create(SessionData::Authenticated {
             provider: ProviderId::default(),
-            username: "alice".into(),
+            username: username.into(),
         })
         .await
         .unwrap();
@@ -304,4 +313,91 @@ async fn connection_upgrades_are_proxied() {
 #[tokio::test]
 async fn connection_upgrades_with_other_connection_options() {
     upgrade_round_trip("keep-alive, upgrade").await;
+}
+
+/// Requires `role` of accounts in the Bastion at `issuer`.
+fn config_requiring(role: &str, issuer: &str) -> Config {
+    let mut config = config();
+    config.proxy.required_role = Some(role.to_owned());
+    let provider = config.providers.provider.as_mut().unwrap();
+    provider.client_id = CLIENT_ID.into();
+    provider.client_secret = Some(CLIENT_SECRET.to_owned().into());
+    provider.endpoints = ProviderEndpoints::Discover {
+        issuer: issuer.parse().unwrap(),
+    };
+    config
+}
+
+#[tokio::test]
+async fn a_required_role_is_checked_with_bastion() {
+    oath_tls::install_default_provider();
+    let (authority, upstream) = upstream().await;
+    let account = uuid::Uuid::now_v7().to_string();
+    let other = uuid::Uuid::now_v7().to_string();
+    let issuer = bastion(&account, "reader").await;
+
+    for (role, username, expected) in [
+        ("reader", &account, StatusCode::OK),
+        ("admin", &account, StatusCode::FORBIDDEN),
+        ("reader", &other, StatusCode::FORBIDDEN),
+    ] {
+        let config = config_requiring(role, &issuer);
+        let (router, state) = otunnel_with(config, authority.clone()).await;
+        let cookie = session_cookie_for(&state, username).await;
+        let before = upstream.requests().len();
+
+        let request = Request::get("/app").header(header::COOKIE, cookie);
+        let resp = router
+            .send(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status, expected, "{role} {username}");
+        let forwarded = upstream.requests().len() - before;
+        assert_eq!(forwarded, usize::from(expected == StatusCode::OK));
+
+        // Someone who is signed out is still sent to sign in.
+        let resp = router.get("/app").await.unwrap();
+        assert!(resp.status.is_redirection(), "{}", resp.status);
+    }
+}
+
+#[tokio::test]
+async fn nobody_gets_in_when_the_role_cannot_be_checked() {
+    oath_tls::install_default_provider();
+    let (authority, upstream) = upstream().await;
+    let account = uuid::Uuid::now_v7().to_string();
+    let mut config = config_requiring("reader", &bastion(&account, "reader").await);
+    // Bastion refuses to answer a client with the wrong secret.
+    config.providers.provider.as_mut().unwrap().client_secret = Some("wrong".to_owned().into());
+    let (router, state) = otunnel_with(config, authority).await;
+    let cookie = session_cookie_for(&state, &account).await;
+
+    let request = Request::get("/app").header(header::COOKIE, cookie);
+    let resp = router
+        .send(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(upstream.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_role_which_cannot_be_enforced_stops_startup() {
+    oath_tls::install_default_provider();
+    // The provider has neither an issuer nor a secret.
+    let mut uncheckable = config();
+    uncheckable.proxy.required_role = Some("reader".into());
+    // What an environment variable set to nothing gives.
+    let empty = config_requiring("", "https://bastion.example.com");
+
+    for (config, expected) in [(uncheckable, "issuer"), (empty, "empty")] {
+        let state = AppState::new(config.clone()).await.unwrap();
+        let upstream = Uri::from_static("http://127.0.0.1:1");
+        let error = crate::app::build(&state, &config, upstream)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }

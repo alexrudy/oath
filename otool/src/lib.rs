@@ -20,6 +20,8 @@
 //!   that load the signed-in [`user::AppUser`] (provider, `sub`, and
 //!   display name) from the session cookie.
 //!
+//! - `roles::Roles`, with the `bastion` feature: asks Bastion which roles the
+//!   signed-in user has.
 //! - [`telemetry::init`]: the shared tracing setup.
 //!
 //! By default sessions and users live in memory and are lost on restart;
@@ -41,6 +43,8 @@ pub mod auth;
 pub mod chooser;
 pub mod config;
 pub mod cookies;
+#[cfg(feature = "bastion")]
+pub mod roles;
 pub mod state;
 pub mod store;
 pub mod telemetry;

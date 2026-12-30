@@ -1,5 +1,6 @@
 //! Test helpers for Oath crates
 
+pub mod bastion;
 pub mod browser;
 pub mod http;
 pub mod jwt;

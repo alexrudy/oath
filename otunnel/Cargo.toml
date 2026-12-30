@@ -35,8 +35,9 @@ hyperdriver = { workspace = true }
 hyproxy = { workspace = true, features = ["upgrade", "hyperdriver"] }
 oath = { workspace = true, features = ["server"] }
 oath-tls.workspace = true
-otool.workspace = true
+otool = { workspace = true, features = ["bastion"] }
 serde.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tower-http = { workspace = true, features = ["request-id"] }

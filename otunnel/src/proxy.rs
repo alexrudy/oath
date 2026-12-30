@@ -6,19 +6,63 @@ use axum::response::{IntoResponse, Redirect};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use otool::auth::OptionalCurrentUser;
+use otool::roles::{Denied, Roles, UncheckableProviders};
+use otool::user::AppUser;
 use tower_http::request_id::{MakeRequestId, RequestId};
 use uuid::Uuid;
 
+use crate::config::Config;
 use crate::state::AppState;
+
+/// The role which an account needs to reach the upstream.
+#[derive(Debug, Clone)]
+pub struct RequiredRole {
+    name: String,
+    roles: Roles,
+}
+
+/// `proxy.required_role` can't be enforced.
+#[derive(Debug, thiserror::Error)]
+pub enum RequiredRoleError {
+    #[error("proxy.required_role is empty: name a role, or remove it to let in anyone signed in")]
+    Empty,
+    #[error("proxy.required_role is set, but {0}")]
+    Providers(#[from] UncheckableProviders),
+}
+
+impl RequiredRole {
+    /// The role `config` asks for, if any.
+    pub fn from_config(config: &Config) -> Result<Option<Self>, RequiredRoleError> {
+        let Some(name) = config.proxy.required_role.clone() else {
+            return Ok(None);
+        };
+        if name.trim().is_empty() {
+            return Err(RequiredRoleError::Empty);
+        }
+        let roles = Roles::for_every_provider(&config.providers)?;
+        Ok(Some(Self { name, roles }))
+    }
+
+    /// The name of the role.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn check(&self, user: &AppUser) -> Result<(), Denied> {
+        self.roles.check(user, &self.name).await
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AuthenticateProxyLayer {
     state: AppState,
+    role: Option<RequiredRole>,
 }
 
 impl AuthenticateProxyLayer {
-    pub fn new(state: AppState) -> Self {
-        Self { state }
+    /// Let in who is signed in and, if `role` is given, has it.
+    pub fn new(state: AppState, role: Option<RequiredRole>) -> Self {
+        Self { state, role }
     }
 }
 
@@ -26,20 +70,19 @@ impl<S> tower::Layer<S> for AuthenticateProxyLayer {
     type Service = AuthenticateProxyService<S>;
 
     fn layer(&self, service: S) -> Self::Service {
-        AuthenticateProxyService::new(self.state.clone(), service)
+        AuthenticateProxyService {
+            state: self.state.clone(),
+            role: self.role.clone(),
+            service,
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct AuthenticateProxyService<S> {
     state: AppState,
+    role: Option<RequiredRole>,
     service: S,
-}
-
-impl<S> AuthenticateProxyService<S> {
-    fn new(state: AppState, service: S) -> Self {
-        Self { state, service }
-    }
 }
 
 impl<S> tower::Service<Request<Body>> for AuthenticateProxyService<S>
@@ -59,6 +102,7 @@ where
 
     fn call(&mut self, req: Request<Body>) -> Self::Future {
         let state = self.state.clone();
+        let role = self.role.clone();
         let connections = self.service.clone();
         let mut connections = std::mem::replace(&mut self.service, connections);
 
@@ -70,6 +114,12 @@ where
                     .unwrap();
 
             if let Some(user) = user {
+                if let Some(role) = &role
+                    && let Err(denied) = role.check(&user).await
+                {
+                    return Ok(denied.into_response());
+                }
+
                 //TODO: Do we need to do host translation here?
                 tracing::trace!(provider = %user.provider, "Processing request");
 
