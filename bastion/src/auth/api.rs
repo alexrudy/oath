@@ -201,11 +201,6 @@ pub async fn finish_registration(
 #[derive(utoipa::ToSchema, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeginAuthenticationRequest {
-    /// Email address of the account. Without it the browser offers the passkeys
-    /// it holds for this site, and the one chosen says which account it is.
-    #[serde(default)]
-    pub email: Option<String>,
-
     /// Return URL to redirect to after successful authentication
     #[serde(default)]
     pub return_to: Option<String>,
@@ -225,7 +220,7 @@ pub struct BeginAuthenticationResponse {
 
 /// Begin passkey authentication
 ///
-/// Returns the WebAuthn challenge for the authenticator of the account with this email. With no email, the challenge is for any passkey the browser holds for this site.
+/// Returns a WebAuthn challenge for any passkey the browser holds for this site. The one chosen says which account is signing in.
 #[utoipa::path(
     post,
     path = "/auth/begin",
@@ -233,8 +228,6 @@ pub struct BeginAuthenticationResponse {
     request_body = BeginAuthenticationRequest,
     responses(
         (status = 200, description = "The challenge", body = BeginAuthenticationResponse),
-        (status = 401, description = "The account cannot sign in with a passkey", body = OAuthErrorResponse),
-        (status = 404, description = "No account has this email", body = OAuthErrorResponse),
         (status = 422, description = "The body could not be read. This answer is plain text"),
     ),
 )]
@@ -245,34 +238,11 @@ pub async fn begin_authentication(
 ) -> Result<Json<BeginAuthenticationResponse>> {
     tracing::debug!("Begin authentication");
 
-    let Some(email) = req.email.as_deref().filter(|email| !email.is_empty()) else {
-        let (challenge, auth_state) = state.passkey_manager.start_discoverable_authentication()?;
-        let session = state
-            .session_manager
-            .store_discoverable_state(&state.db, req.return_to.clone(), &auth_state)
-            .await?;
-        return Ok(Json(BeginAuthenticationResponse {
-            options: challenge,
-            session_id: session.session_id,
-        }));
-    };
-
-    // Start the authentication ceremony
-    let (account_id, challenge, auth_state) = state
-        .passkey_manager
-        .start_authentication(&state.db, email)
-        .await?;
-
-    // Store the authentication state for the finish step
+    let (challenge, auth_state) = state.passkey_manager.start_discoverable_authentication()?;
     let session = state
         .session_manager
-        .store_authentication_state(&state.db, account_id, req.return_to.clone(), &auth_state)
+        .store_authentication_state(&state.db, req.return_to, &auth_state)
         .await?;
-
-    tracing::info!(
-        %account_id,
-        "Authentication challenge created"
-    );
 
     Ok(Json(BeginAuthenticationResponse {
         options: challenge,
@@ -336,23 +306,11 @@ pub async fn finish_authentication(
         .await?;
 
     // Complete the authentication ceremony
-    let account = match auth_state {
-        AuthenticationState::Account(auth_state) => {
-            let account_id = session.account_id.ok_or_else(|| {
-                Error::internal("authentication session for an account has no account")
-            })?;
-            state
-                .passkey_manager
-                .finish_authentication(&state.db, account_id, &req.credential, auth_state)
-                .await?
-        }
-        AuthenticationState::Discoverable(auth_state) => {
-            state
-                .passkey_manager
-                .finish_discoverable_authentication(&state.db, &req.credential, auth_state)
-                .await?
-        }
-    };
+    let AuthenticationState::Discoverable(auth_state) = auth_state;
+    let account = state
+        .passkey_manager
+        .finish_discoverable_authentication(&state.db, &req.credential, auth_state)
+        .await?;
 
     // Clean up the authentication state
     state

@@ -13,9 +13,8 @@ pub struct AuthSessionRow {
     #[key]
     pub id: Uuid,
 
-    /// The account being authenticated, or none for a discoverable ceremony.
-    /// Not a Toasty relation: a ceremony that outlives its account just fails
-    /// when the account is looked up.
+    /// Always none now: the passkey says which account is signing in. Rows from
+    /// before sign-in stopped taking an email may still name one.
     pub account_id: Option<Uuid>,
 
     pub return_to: Option<String>,

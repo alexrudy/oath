@@ -300,57 +300,12 @@ impl PasskeyManager {
         Ok(account)
     }
 
-    /// Start passkey authentication ceremony
-    ///
-    /// Initiates WebAuthn authentication for the account with this email: the
-    /// email is only how a person says who they are. Returns the id of the
-    /// account, which the rest of the ceremony uses.
-    #[tracing::instrument(skip_all)]
-    pub async fn start_authentication(
-        &self,
-        db: &Database,
-        email: &str,
-    ) -> Result<(AccountId, RequestChallengeResponse, PasskeyAuthentication)> {
-        tracing::debug!("Starting passkey authentication");
-
-        // Load account
-        let account: Account = db.accounts().get_by_email(email).await?.ok_or_else(|| {
-            AuthError::builder(AuthErrorKind::AccountNotFound)
-                .email(email)
-                .ceremony_type(CeremonyType::Authentication)
-                .context("account not found for authentication")
-                .build()
-        })?;
-
-        // Check if account is active
-        if !account.is_active() {
-            return Err(AuthError::builder(AuthErrorKind::InvalidCredentials)
-                .account_id(account.id)
-                .ceremony_type(CeremonyType::Authentication)
-                .context("account is disabled")
-                .build()
-                .into());
-        }
-
-        // Get passkeys for authentication
-        let passkeys = account.passkeys();
-
-        if passkeys.is_empty() {
-            return Err(Error::invalid_request("Account has no registered passkeys"));
-        }
-
-        // Start WebAuthn authentication
-        let (challenge, auth_state) = self.webauthn.start_passkey_authentication(&passkeys)?;
-
-        tracing::debug!(account_id = %account.id, "Authentication challenge created");
-
-        Ok((account.id, challenge, auth_state))
-    }
-
-    /// Start a passkey authentication ceremony that does not know the account.
+    /// Start a passkey authentication ceremony.
     ///
     /// The browser offers the passkeys it holds for this site, and the one the
-    /// person picks says which account is signing in.
+    /// person picks says which account is signing in. The person is not asked for
+    /// an email first: a challenge for one account would tell anyone whether that
+    /// account exists, and list its passkeys.
     #[tracing::instrument(skip_all)]
     pub fn start_discoverable_authentication(
         &self,
@@ -441,30 +396,6 @@ impl PasskeyManager {
                 .build()
                 .into()
         })
-    }
-
-    /// Finish passkey authentication ceremony
-    ///
-    /// Verifies the authentication assertion and updates the account.
-    #[tracing::instrument(skip_all, fields(account_id = %account_id))]
-    pub async fn finish_authentication(
-        &self,
-        db: &Database,
-        account_id: AccountId,
-        auth: &PublicKeyCredential,
-        state: PasskeyAuthentication,
-    ) -> Result<Account> {
-        tracing::debug!(%account_id, "Finishing passkey authentication");
-
-        // Verify the authentication
-        let auth_result = self.webauthn.finish_passkey_authentication(auth, &state)?;
-        let account = self
-            .record_authentication(db, account_id, &auth_result)
-            .await?;
-
-        tracing::info!(%account_id, "Authentication successful");
-
-        Ok(account)
     }
 }
 

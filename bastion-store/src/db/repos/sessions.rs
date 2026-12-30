@@ -90,7 +90,7 @@ impl<'a> Sessions<'a> {
     ) -> Result<()> {
         let mut db = self.database.handle();
         AuthSessionRow::upsert_by_id(session.session_id.reveal())
-            .account_id(session.account_id.map(|id| id.uuid()))
+            .account_id(None)
             .return_to(session.return_to.clone())
             .state(state.clone())
             .created_at(time::to_db(session.created_at))
@@ -113,7 +113,6 @@ impl<'a> Sessions<'a> {
         row.map(|row| {
             let session = AuthenticationSession {
                 session_id: row.id.into(),
-                account_id: row.account_id.map(AccountId::new),
                 created_at: time::from_db(row.created_at)?,
                 expires_at: time::from_db(row.expires_at)?,
                 return_to: row.return_to.clone(),
@@ -156,7 +155,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::db::testing::{passkey, webauthn};
+    use crate::db::testing::webauthn;
     use uuid::Uuid;
 
     async fn database() -> Database {
@@ -173,15 +172,6 @@ mod tests {
     }
 
     fn authentication_state() -> AuthenticationState {
-        AuthenticationState::Account(
-            webauthn()
-                .start_passkey_authentication(&[passkey(b"credential")])
-                .unwrap()
-                .1,
-        )
-    }
-
-    fn discoverable_state() -> AuthenticationState {
         AuthenticationState::Discoverable(webauthn().start_discoverable_authentication().unwrap().1)
     }
 
@@ -249,11 +239,9 @@ mod tests {
         let database = database().await;
         let sessions = database.sessions();
         let state = authentication_state();
-        let account_id = AccountId::generate();
         let session = AuthenticationSession::new(
-            account_id,
             Duration::from_secs(600),
-            None,
+            Some("/next".into()),
             Timestamp::now(),
         );
         sessions
@@ -266,8 +254,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(loaded.account_id, Some(account_id));
-        assert_eq!(loaded.return_to, None);
+        assert_eq!(loaded.return_to.as_deref(), Some("/next"));
         assert_eq!(
             serde_json::to_value(&loaded_state).unwrap(),
             serde_json::to_value(&state).unwrap()
@@ -287,89 +274,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_discoverable_ceremony_round_trips_without_an_account() {
-        let database = database().await;
-        let sessions = database.sessions();
-        let state = discoverable_state();
-        let session = AuthenticationSession::new_discoverable(
-            Duration::from_secs(600),
-            Some("/next".into()),
-            Timestamp::now(),
-        );
-        sessions
-            .store_authentication(&session, &state)
-            .await
-            .unwrap();
-
-        let (loaded, loaded_state) = sessions
-            .load_authentication(session.session_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(loaded.account_id, None);
-        assert_eq!(loaded.return_to.as_deref(), Some("/next"));
-        assert!(matches!(loaded_state, AuthenticationState::Discoverable(_)));
-    }
-
-    #[tokio::test]
-    async fn delete_expired_sweeps_discoverable_ceremonies() {
-        let database = database().await;
-        let sessions = database.sessions();
-
-        let mut stale = AuthenticationSession::new_discoverable(
-            Duration::from_secs(600),
-            None,
-            Timestamp::now(),
-        );
-        stale.expires_at = stale.created_at - Duration::from_secs(60);
-        let live = AuthenticationSession::new_discoverable(
-            Duration::from_secs(600),
-            None,
-            Timestamp::now(),
-        );
-        for session in [&stale, &live] {
-            sessions
-                .store_authentication(session, &discoverable_state())
-                .await
-                .unwrap();
-        }
-
-        database.purge_expired().await.unwrap();
-
-        assert!(
-            sessions
-                .load_authentication(stale.session_id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            sessions
-                .load_authentication(live.session_id)
-                .await
-                .unwrap()
-                .is_some()
-        );
-    }
-
-    #[tokio::test]
     async fn delete_expired_removes_both_kinds_and_keeps_live_ones() {
         let database = database().await;
         let sessions = database.sessions();
 
-        let mut stale_auth = AuthenticationSession::new(
-            AccountId::generate(),
-            Duration::from_secs(600),
-            None,
-            Timestamp::now(),
-        );
+        let mut stale_auth =
+            AuthenticationSession::new(Duration::from_secs(600), None, Timestamp::now());
         stale_auth.expires_at = stale_auth.created_at - Duration::from_secs(60);
-        let live_auth = AuthenticationSession::new(
-            AccountId::generate(),
-            Duration::from_secs(600),
-            None,
-            Timestamp::now(),
-        );
+        let live_auth =
+            AuthenticationSession::new(Duration::from_secs(600), None, Timestamp::now());
         sessions
             .store_authentication(&stale_auth, &authentication_state())
             .await

@@ -22,15 +22,14 @@ function credentialPayload(credential) {
   };
 }
 
-// Ask the server for a challenge. Without an email, it is for any passkey the
-// browser holds for this site.
-async function begin(email) {
+// Ask the server for a challenge. It is for any passkey the browser holds for
+// this site, so no email is sent.
+async function begin() {
   const returnTo = document.getElementById("returnTo");
   const response = await fetch("/api/auth/begin", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: email || null,
       returnTo: returnTo ? returnTo.value : null,
     }),
     credentials: "same-origin",
@@ -40,9 +39,6 @@ async function begin(email) {
   }
   const { options, sessionId } = await response.json();
   options.publicKey.challenge = Base64.toUint8Array(options.publicKey.challenge);
-  options.publicKey.allowCredentials?.forEach(function (listItem) {
-    listItem.id = Base64.toUint8Array(listItem.id);
-  });
   return { options, sessionId };
 }
 
@@ -79,7 +75,7 @@ async function startConditionalSignIn() {
   const controller = new AbortController();
   conditionalRequest = controller;
   try {
-    const { options, sessionId } = await begin(null);
+    const { options, sessionId } = await begin();
     const credential = await navigator.credentials.get({
       publicKey: options.publicKey,
       mediation: "conditional",
@@ -128,9 +124,8 @@ loginForm.addEventListener("submit", async (e) => {
     conditionalRequest = null;
   }
 
-  const email = document.getElementById("email");
   try {
-    const { options, sessionId } = await begin(email ? email.value : null);
+    const { options, sessionId } = await begin();
     const credential = await navigator.credentials.get({
       publicKey: options.publicKey,
     });
