@@ -45,6 +45,7 @@ fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata
             "refresh_token".to_string(),
             "client_credentials".to_string(),
             "urn:ietf:params:oauth:grant-type:device_code".to_string(),
+            "urn:ietf:params:oauth:grant-type:token-exchange".to_string(),
         ],
         subject_types_supported: vec!["public".to_string()],
         id_token_signing_alg_values_supported: vec!["RS256".to_string()],
@@ -56,7 +57,11 @@ fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata
             "client_secret_post".to_string(),
             "none".to_string(),
         ],
-        revocation_endpoint_auth_methods_supported: vec!["none".to_string()],
+        revocation_endpoint_auth_methods_supported: vec![
+            "client_secret_basic".to_string(),
+            "client_secret_post".to_string(),
+            "none".to_string(),
+        ],
         introspection_endpoint_auth_methods_supported: vec!["client_secret_basic".to_string()],
         code_challenge_methods_supported: vec!["S256".to_string(), "plain".to_string()],
         claims_supported: vec![
@@ -65,7 +70,6 @@ fn build_provider_metadata(issuer: &str, registration: bool) -> ProviderMetadata
             "aud".to_string(),
             "exp".to_string(),
             "iat".to_string(),
-            "auth_time".to_string(),
             "nonce".to_string(),
             "email".to_string(),
             "email_verified".to_string(),
@@ -193,6 +197,24 @@ mod tests {
         assert!(
             meta.id_token_signing_alg_values_supported
                 .contains(&"RS256".to_string())
+        );
+    }
+
+    #[test]
+    fn advertises_what_the_endpoints_accept() {
+        let meta = build_provider_metadata("https://auth.example.com", true);
+
+        assert!(
+            meta.grant_types_supported
+                .contains(&"urn:ietf:params:oauth:grant-type:token-exchange".to_string())
+        );
+        assert_eq!(
+            meta.revocation_endpoint_auth_methods_supported,
+            ["client_secret_basic", "client_secret_post", "none"]
+        );
+        assert!(
+            !meta.claims_supported.contains(&"auth_time".to_string()),
+            "ID tokens do not carry auth_time"
         );
     }
 
