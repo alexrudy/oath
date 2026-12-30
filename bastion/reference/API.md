@@ -289,7 +289,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 | `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
 | `GET /set-password`, `POST /set-password` | Exists | Session | Set a password on the signed-in account |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
-| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |
+| `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail. `403` unless `registration.recovery_enabled` is on (default off), for every address |
 
 **Guessing passwords.** After 10 wrong passwords for an account in 15 minutes
 (`registration.password_guess_limit`, `registration.password_guess_window`; a limit of `0` turns it

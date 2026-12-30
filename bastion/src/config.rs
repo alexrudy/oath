@@ -161,6 +161,9 @@ pub struct RegistrationConfig {
     #[serde(default)]
     pub allow_password_accounts: bool,
 
+    /// Whether people may ask for a reset link on the forgot page (default: off). When off,
+    /// the login page hides its recovery button and `POST /forgot` refuses every request.
+    /// Resets which an administrator starts are not affected.
     #[serde(default)]
     pub recovery_enabled: bool,
 

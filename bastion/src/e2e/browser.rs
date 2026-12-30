@@ -26,6 +26,7 @@ use crate::testing::{Server, TestApp};
 const EMAIL: &str = "alice@example.com";
 const TIMEOUT: Duration = Duration::from_secs(30);
 const PASSKEY_BUTTON: &str = "button[name=via][value=passkey]";
+const RECOVERY_BUTTON: &str = "button[formaction='/forgot']";
 
 /// Whether the login page may offer passkeys in the email field's autofill. It
 /// starts that as soon as it loads, so a test of the button has to turn it off
@@ -237,6 +238,8 @@ impl Fixture {
                 // With password accounts allowed, the link asks for a password.
                 config.registration.allow_password_accounts = false;
                 config.registration.allow_insecure = false;
+                // The login page shows its recovery button only when recovery is on.
+                config.registration.recovery_enabled = true;
             })
             .serve_localhost()
             .await;
@@ -278,6 +281,41 @@ impl Fixture {
         }
         self.tab.click(PASSKEY_BUTTON).await;
         self.tab.arrive_at("/account/@me").await;
+    }
+
+    /// An account with a password, and no passkey, on a server which allows passwords. Its
+    /// login page offers the forgot button.
+    async fn with_password(autofill: Autofill) -> Self {
+        let (app, server) = TestApp::builder()
+            .configure(|config| config.registration.recovery_enabled = true)
+            .serve_localhost()
+            .await;
+        app.seed_account(EMAIL, "a-forgotten-password", false).await;
+        let tab = Tab::open(autofill).await;
+
+        Self {
+            app,
+            tab,
+            _server: server,
+        }
+    }
+
+    /// Fills in the email, presses the recovery button, and waits for the "check your email"
+    /// page. Returns how many reset mails were sent to [`EMAIL`] in the meantime.
+    async fn request_reset(&self) -> usize {
+        let before = self.mails().await;
+        self.tab.fill("#email", EMAIL).await;
+        self.tab.click(RECOVERY_BUTTON).await;
+        self.tab.arrive_at("/forgot").await;
+        self.tab
+            .wait_until("document.body.innerText.includes('Check your email')")
+            .await;
+        self.mails().await - before
+    }
+
+    async fn mails(&self) -> usize {
+        let outbox = self.app.state.db.outbox();
+        outbox.list(Some(EMAIL)).await.expect("read outbox").len()
     }
 
     async fn account(&self) -> Account {
@@ -364,4 +402,22 @@ async fn a_revoked_passkey_no_longer_signs_in() {
         fixture.tab.alert().await,
         "Authentication failed: Authentication failed"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium: just test-browser"]
+async fn recovery_with_passwords_sends_a_reset_with_the_password_empty() {
+    let fixture = Fixture::with_password(Autofill::On).await;
+    fixture.tab.goto(fixture.app.url("/login")).await;
+
+    assert_eq!(fixture.request_reset().await, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium: just test-browser"]
+async fn lost_passkey_recovery_sends_a_reset_without_passwords() {
+    let fixture = Fixture::registered(Autofill::Off).await;
+    fixture.tab.arrive_at("/login").await;
+
+    assert_eq!(fixture.request_reset().await, 1);
 }
