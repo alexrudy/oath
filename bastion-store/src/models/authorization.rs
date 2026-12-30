@@ -345,12 +345,15 @@ impl OAuthClient {
     /// A client with `redirect_uris` is matched against them exactly, except that a loopback
     /// URI ignores the port (RFC 8252 §7.3). A URI with no host passes only if it is one of
     /// them. A client without them is matched by the host alone, as an administrator's are, so
-    /// a URI with no host is refused: there is no host to match.
+    /// a URI with no host is refused: there is no host to match. Such a client may be sent only
+    /// to http or https, since no other scheme was vetted for it.
     pub fn allows_redirect(&self, redirect_uri: &http::Uri) -> bool {
         if self.redirect_uris.is_empty() {
-            return redirect_uri
-                .host()
-                .is_some_and(|host| self.allows_host(host));
+            let web = matches!(redirect_uri.scheme_str(), Some("http" | "https"));
+            return web
+                && redirect_uri
+                    .host()
+                    .is_some_and(|host| self.allows_host(host));
         }
         self.redirect_uris
             .iter()
@@ -535,5 +538,39 @@ mod tests {
         assert!(grant.nonce.is_none());
         assert!(grant.code_challenge.is_none());
         assert!(grant.code_challenge_method.is_none());
+    }
+
+    fn uri(s: &str) -> http::Uri {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_client_matched_by_host_is_sent_only_to_http_or_https() {
+        let client = OAuthClient::new("web".into(), "app.example.com".into(), "Web".into());
+
+        for allowed in [
+            "https://app.example.com/callback",
+            "http://app.example.com/callback",
+            "https://app.example.com",
+        ] {
+            assert!(client.allows_redirect(&uri(allowed)), "{allowed}");
+        }
+        for refused in [
+            "javascript://app.example.com/%0aalert(1)",
+            "custom://app.example.com/",
+            "com.example.app://app.example.com/callback",
+        ] {
+            assert!(!client.allows_redirect(&uri(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_client_with_redirect_uris_is_matched_exactly_whatever_the_scheme() {
+        let mut client = OAuthClient::new("app".into(), "app.example.com".into(), "App".into());
+        client.redirect_uris = vec!["com.example.app://callback/done".into()];
+
+        assert!(client.allows_redirect(&uri("com.example.app://callback/done")));
+        assert!(!client.allows_redirect(&uri("com.example.app://callback/other")));
+        assert!(!client.allows_redirect(&uri("https://app.example.com/callback")));
     }
 }

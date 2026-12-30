@@ -113,6 +113,43 @@ async fn no_client_is_redirected_to_a_host_it_did_not_register() {
     }
 }
 
+/// A client matched by its host alone is sent only to http or https on that host: another
+/// scheme on its own host is refused, on the consent page and in the consent POST.
+#[tokio::test]
+async fn a_host_matched_client_is_refused_another_scheme_on_its_host() {
+    let (app, _) = app().await;
+
+    for (client, host) in [("web-app", "app.example.com"), ("spa", "spa.example.com")] {
+        for redirect in [
+            format!("javascript://{host}/%0aalert(1)"),
+            format!("custom://{host}/"),
+        ] {
+            let q = query(client, &redirect);
+
+            assert_refused(&app.server.get("/authorize").add_query_params(q).await);
+
+            let csrf = app.csrf();
+            for action in ["allow", "deny"] {
+                let posted = app
+                    .server
+                    .post("/authorize")
+                    .form(&consent_form(client, &redirect, action, &csrf))
+                    .await;
+                assert!(
+                    posted.maybe_header(header::LOCATION).is_none(),
+                    "{client} {action} to {redirect} redirected to {:?}",
+                    posted.maybe_header(header::LOCATION)
+                );
+                assert!(
+                    posted.status_code().is_client_error(),
+                    "{}",
+                    posted.status_code()
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_unknown_client_is_refused_not_bounced_to_login() {
     let (app, _) = app().await;
