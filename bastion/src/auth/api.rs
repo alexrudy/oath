@@ -1016,7 +1016,7 @@ mod tests {
     // ------------------------------------------------------------------------
 
     const SCOPE: &str = "bastion:admin:accounts";
-    const PASSWORD: &str = "pw-12345678";
+    const PASSWORD: &str = "pw-123456789";
     const ROOT: &str = "root@example.com";
 
     struct Fixture {

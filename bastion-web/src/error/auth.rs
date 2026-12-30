@@ -1,6 +1,7 @@
 //! Authentication and WebAuthn errors
 
 use crate::models::AccountId;
+use crate::passwords::Password;
 use axum::http::StatusCode;
 use oath_types::token::OAuthErrorCode;
 use std::backtrace::Backtrace;
@@ -64,6 +65,12 @@ pub enum AuthErrorKind {
     /// **Retryable**: Yes - user can retry with correct credentials
     /// **Action**: Re-enter password and confirm it matches
     PasswordMismatch,
+
+    /// A new password has fewer characters than [`Password::MIN_LENGTH`]
+    ///
+    /// **Retryable**: No - the same password is always refused
+    /// **Action**: Choose a longer password
+    PasswordTooShort,
 }
 
 impl AuthErrorKind {
@@ -95,7 +102,9 @@ impl AuthErrorKind {
     pub fn status_code(&self) -> StatusCode {
         match self {
             AuthErrorKind::AccountNotFound | AuthErrorKind::SessionExpired => StatusCode::NOT_FOUND,
-            AuthErrorKind::PasswordMismatch => StatusCode::BAD_REQUEST,
+            AuthErrorKind::PasswordMismatch | AuthErrorKind::PasswordTooShort => {
+                StatusCode::BAD_REQUEST
+            }
             AuthErrorKind::InvalidCredentials
             | AuthErrorKind::RegistrationLinkInvalid
             | AuthErrorKind::RegistrationLinkUsed
@@ -113,6 +122,7 @@ impl AuthErrorKind {
             | AuthErrorKind::RegistrationLinkUsed
             | AuthErrorKind::PasswordsDisabled
             | AuthErrorKind::AccountDisabled => OAuthErrorCode::AccessDenied,
+            AuthErrorKind::PasswordTooShort => OAuthErrorCode::InvalidRequest,
             _ => OAuthErrorCode::ServerError,
         }
     }
@@ -130,6 +140,11 @@ impl fmt::Display for AuthErrorKind {
             AuthErrorKind::AccountDisabled => write!(f, "account disabled"),
             AuthErrorKind::PasswordsDisabled => write!(f, "passwords disabled"),
             AuthErrorKind::PasswordMismatch => write!(f, "password mismatch"),
+            AuthErrorKind::PasswordTooShort => write!(
+                f,
+                "a password needs at least {} characters",
+                Password::MIN_LENGTH
+            ),
         }
     }
 }

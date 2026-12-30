@@ -285,6 +285,7 @@ pub async fn register_page(
                 "passkey"
             },
             needs_password: code_hash.is_some(),
+            min_password_length: Password::MIN_LENGTH,
             email: email.as_str(),
             token,
             error: query.error.as_deref().map(Cow::Borrowed),
@@ -297,6 +298,7 @@ pub async fn register_page(
             create: false,
             mode: "passkey",
             needs_password: true,
+            min_password_length: Password::MIN_LENGTH,
             email: existing_email.as_deref().unwrap_or_default(),
             token,
             error: query.error.as_deref().map(Cow::Borrowed),
@@ -310,6 +312,7 @@ pub async fn register_page(
                 create: false,
                 mode: "password",
                 needs_password: false,
+                min_password_length: Password::MIN_LENGTH,
                 email: existing_email.as_deref().unwrap_or_default(),
                 token,
                 error: query.error.as_deref().map(Cow::Borrowed),
@@ -429,6 +432,16 @@ pub async fn register_post(
                 csrf.generate(),
             );
         }
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::PasswordTooShort => {
+            return register_error_page(
+                &state,
+                &registration,
+                token,
+                link.requires_code(),
+                "The password is too short",
+                csrf.generate(),
+            );
+        }
         Err(Error::Auth(e)) if e.kind() == AuthErrorKind::InvalidCredentials => {
             return register_error_page(
                 &state,
@@ -471,6 +484,7 @@ fn register_error_page(
         create: true,
         mode: "password",
         needs_password,
+        min_password_length: Password::MIN_LENGTH,
         email: registration.email.as_str(),
         token,
         error: Some(error.into()),
@@ -676,6 +690,7 @@ pub async fn new_passkey(
     let html = state.templates.view(&RegisterView {
         create: false,
         needs_password: false,
+        min_password_length: Password::MIN_LENGTH,
         mode: "passkey",
         email: user.email.as_str(),
         token: link.token,
@@ -830,6 +845,7 @@ pub async fn set_password_page(
     state.templates.view(&RegisterView {
         create: false,
         needs_password: false,
+        min_password_length: Password::MIN_LENGTH,
         mode: "password",
         email: user.email.as_str(),
         token: link.token,
