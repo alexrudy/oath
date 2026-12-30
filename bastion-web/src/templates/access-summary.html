@@ -3,7 +3,7 @@
 <div class="fw-semibold">{{ record.client_name }} <span class="small fw-normal font-monospace text-body-secondary">{{ record.client_id }}</span></div>
 <div class="small">
     {% for role in record.roles %}
-    <span class="badge text-bg-danger me-1">{{ role }}</span>
+    {{ tokens.role(role) }}
     {% endfor %}
     {% for grant in record.grants %}
     {{ tokens.grant(grant.kind, grant.pattern, grant.actions) }}
