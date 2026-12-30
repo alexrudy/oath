@@ -10,6 +10,7 @@ pub mod guesses;
 pub mod handlers;
 pub mod metadata;
 use bastion_web::oauth::pages;
+pub mod prompt;
 pub mod register;
 pub mod registrar_web;
 pub mod resource;

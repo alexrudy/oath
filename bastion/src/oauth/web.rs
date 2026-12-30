@@ -9,7 +9,10 @@ use axum::body::Bytes;
 use axum::extract::{FromRef, OriginalUri, Path, Query, RawForm, State};
 use axum::response::{Html, Redirect};
 use axum::response::{IntoResponse, Response};
+use axum_extra::extract::PrivateCookieJar;
+use axum_extra::extract::cookie::Key;
 use http::StatusCode;
+use jiff::Timestamp;
 
 use oath_types::grant::AuthorizationRequest;
 use oath_types::token::OAuthErrorCode;
@@ -25,8 +28,11 @@ use crate::models::device::display_user_code;
 use crate::oauth::flows::{DeviceAnswerError, DeviceLookup, GrantParameters};
 use crate::oauth::pages::{client_not_found, client_or_not_found, missing_value};
 use crate::oauth::people::PeopleState;
+use crate::oauth::prompt::{
+    Freshness, Prompt, request_sign_in, sign_in_answered, sign_in_requested,
+};
 use crate::scope::{BastionScope as _, BastionScopeSet};
-use crate::server::AppState;
+use crate::server::{AppState, login_location};
 use crate::views::clients::{
     ClientFields, ClientSecretView, ClientView, ClientsView, RegisterClientView,
 };
@@ -548,18 +554,28 @@ pub async fn client_form(
 /// Authorization page (OAuth2 consent)
 pub async fn authorize_page(
     State(state): State<AppState>,
-    user: AuthenticatedUser,
+    user: Option<AuthenticatedUser>,
     csrf: CsrfToken,
+    jar: PrivateCookieJar<Key>,
     OriginalUri(uri): OriginalUri,
 ) -> Result<Response> {
     // The resource may repeat (RFC 8707), which a struct cannot read.
-    let Ok((params, resources)) =
-        crate::oauth::resource::read_query::<AuthorizationRequest>(uri.query())
-    else {
+    let query = crate::oauth::resource::read_query::<AuthorizationRequest>(uri.query());
+
+    // As for any page, a signed-out visitor signs in before anything else. A request which has
+    // something to say about that is read first.
+    let about_sign_in = query
+        .as_ref()
+        .is_ok_and(|(params, _)| params.prompt.is_some() || params.max_age.is_some());
+    if user.is_none() && !about_sign_in {
+        return Err(Error::unauthorized());
+    }
+
+    let Ok((params, resources)) = query else {
         let html = state.templates.view(&ErrorView {
             error: "Invalid Request".into(),
             error_description: Some("The request could not be read".into()),
-            user: Some(&user),
+            user: user.as_ref(),
         })?;
         return Ok((StatusCode::BAD_REQUEST, html).into_response());
     };
@@ -570,7 +586,7 @@ pub async fn authorize_page(
         let html = state.templates.view(&ErrorView {
             error: "Invalid Request".into(),
             error_description: Some(e.into()),
-            user: Some(&user),
+            user: user.as_ref(),
         })?;
         return Ok((StatusCode::BAD_REQUEST, html).into_response());
     }
@@ -585,10 +601,40 @@ pub async fn authorize_page(
         let html = state.templates.view(&ErrorView {
             error: "Invalid Request".into(),
             error_description: Some(error.public_description()),
-            user: Some(&user),
+            user: user.as_ref(),
         })?;
         return Ok((StatusCode::BAD_REQUEST, html).into_response());
     }
+
+    let prompt = match Prompt::parse(params.prompt.as_deref()) {
+        Ok(prompt) => prompt,
+        Err(problem) => {
+            tracing::debug!(problem, client_id = %params.client_id, "Refused prompt");
+            let error_url = params.build_error_url(&OAuthErrorCode::InvalidRequest, Some(problem));
+            return Ok(Redirect::to(&error_url).into_response());
+        }
+    };
+
+    // Whoever is asked must have signed in, and lately enough for the client.
+    let freshness = Freshness {
+        login: prompt.login,
+        max_age: params.max_age,
+    };
+    let now = state.db.clock().now();
+    let target = uri.path_and_query().map_or("", |target| target.as_str());
+    let asked_at = sign_in_requested(&jar, target, now);
+    let Some(user) = user.filter(|user| freshness.is_met(user, asked_at, now)) else {
+        if prompt.none {
+            let error_url = params.build_error_url(&OAuthErrorCode::LoginRequired, None);
+            return Ok(Redirect::to(&error_url).into_response());
+        }
+        let jar = if freshness.is_required() {
+            request_sign_in(jar, target, now, state.access.secure_cookies)
+        } else {
+            jar
+        };
+        return Ok((jar, Redirect::to(&login_location(&uri))).into_response());
+    };
 
     if let Some(reserved) = params.scope.as_ref().and_then(|s| s.reserved()) {
         tracing::debug!(reserved = %reserved, "Invalid authorization request scopes");
@@ -626,7 +672,7 @@ pub async fn authorize_page(
         .await
         .inspect_err(|err| tracing::debug!(error = %err, "Failed to check client authorization"))?;
 
-    if is_authorized {
+    if is_authorized && !prompt.consent {
         // Skip consent if already authorized
         tracing::trace!(
             "Client is already authorized for these scopes and resources, skipping consent"
@@ -648,12 +694,18 @@ pub async fn authorize_page(
                     nonce: params.nonce.clone(),
                     code_challenge: params.code_challenge.clone(),
                     code_challenge_method: params.code_challenge_method.clone(),
+                    auth_time: user.authenticated_at(),
                 },
             )
             .await?;
 
         let redirect_url = params.build_response_url(code.reveal());
-        return Ok(Redirect::to(&redirect_url).into_response());
+        return Ok((sign_in_answered(jar), Redirect::to(&redirect_url)).into_response());
+    }
+
+    if prompt.none {
+        let error_url = params.build_error_url(&OAuthErrorCode::ConsentRequired, None);
+        return Ok(Redirect::to(&error_url).into_response());
     }
 
     // A client which registered itself chose its own name: show it, as unverified.
@@ -682,6 +734,10 @@ pub async fn authorize_page(
         nonce: params.nonce.as_deref(),
         code_challenge: params.code_challenge.as_deref(),
         code_challenge_method: params.code_challenge_method.as_deref(),
+        signed_in_since: freshness
+            .is_required()
+            .then(|| user.authenticated_at().map(Timestamp::as_second))
+            .flatten(),
         csrf: csrf.generate(),
     })?;
 
@@ -711,6 +767,9 @@ pub struct AuthorizeForm {
     code_challenge: Option<String>,
     #[serde(default)]
     code_challenge_method: Option<String>,
+    /// The sign-in the consent page was shown to, if the client asked how lately it was.
+    #[serde(default)]
+    signed_in_since: Option<i64>,
     action: AuthorizeAction,
     csrf: String,
 }
@@ -727,6 +786,8 @@ impl From<AuthorizeForm> for AuthorizationRequest {
             nonce: form.nonce,
             code_challenge: form.code_challenge,
             code_challenge_method: form.code_challenge_method,
+            prompt: None,
+            max_age: None,
         }
     }
 }
@@ -735,6 +796,7 @@ pub async fn authorize_post(
     State(state): State<AppState>,
     user: AuthenticatedUser,
     csrf: CsrfToken,
+    jar: PrivateCookieJar<Key>,
     RawForm(form): RawForm,
 ) -> Result<Response> {
     // The resource may repeat (RFC 8707), which a struct cannot read.
@@ -753,6 +815,18 @@ pub async fn authorize_post(
 
     if authorize.action == AuthorizeAction::Allow {
         csrf.verify(&authorize.csrf)?;
+
+        // The page was shown to a sign-in the client accepts. This may be another session.
+        if let Some(since) = authorize.signed_in_since
+            && user
+                .authenticated_at()
+                .is_none_or(|signed_in_at| signed_in_at.as_second() < since)
+        {
+            tracing::debug!(client_id = %authorize.client_id, "Consent from an older sign-in");
+            let error_url = AuthorizationRequest::from(authorize)
+                .build_error_url(&OAuthErrorCode::LoginRequired, None);
+            return Ok(Redirect::to(&error_url).into_response());
+        }
 
         match state
             .oauth_manager
@@ -782,13 +856,14 @@ pub async fn authorize_post(
                             nonce: authorize.nonce.clone(),
                             code_challenge: authorize.code_challenge.clone(),
                             code_challenge_method: authorize.code_challenge_method.clone(),
+                            auth_time: user.authenticated_at(),
                         },
                     )
                     .await?;
 
                 let redirect_url =
                     AuthorizationRequest::from(authorize).build_response_url(code.reveal());
-                Ok(Redirect::to(&redirect_url).into_response())
+                Ok((sign_in_answered(jar), Redirect::to(&redirect_url)).into_response())
             }
             Err(error) => {
                 let error_url = AuthorizationRequest::from(authorize)
@@ -802,7 +877,7 @@ pub async fn authorize_post(
             &OAuthErrorCode::AccessDenied,
             Some("The user denied the request"),
         );
-        Ok(Redirect::to(&error_url).into_response())
+        Ok((sign_in_answered(jar), Redirect::to(&error_url)).into_response())
     }
 }
 

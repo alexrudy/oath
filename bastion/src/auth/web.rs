@@ -3,6 +3,7 @@
 use crate::models::RegistrationToken;
 use crate::models::{AccountId, AuditAction};
 use crate::oauth::people::PeopleState;
+use crate::oauth::prompt::sign_in_requested;
 use std::borrow::Cow;
 
 use axum::Form;
@@ -15,6 +16,7 @@ use axum::{
 };
 use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
+use jiff::Timestamp;
 use oath_redirect::cookie::{cookie_return_to, return_to_cookie};
 use oath_redirect::relative_redirect;
 use serde::{Deserialize, Serialize};
@@ -59,6 +61,26 @@ fn stored_return_to(jar: &PrivateCookieJar<Key>) -> Option<String> {
     cookie_return_to(jar.get(RETURN_TO_COOKIE).as_ref())
 }
 
+/// When an app's request for a new sign-in sent the person here, if one did: `return_to` leads
+/// back to that request.
+fn sign_in_asked_at(
+    state: &AppState,
+    jar: &PrivateCookieJar<Key>,
+    return_to: Option<&str>,
+) -> Option<Timestamp> {
+    let target = relative_redirect(return_to, "");
+    sign_in_requested(jar, &target, state.db.clock().now())
+}
+
+/// Whether a signed-in person has nothing to do on the login page: no app asked for a new
+/// sign-in, or this is one.
+fn signed_in_since(user: &AuthenticatedUser, asked_at: Option<Timestamp>) -> bool {
+    asked_at.is_none_or(|asked_at| {
+        user.authenticated_at()
+            .is_some_and(|signed_in_at| signed_in_at >= asked_at)
+    })
+}
+
 /// Login page
 pub async fn login_page(
     State(state): State<AppState>,
@@ -79,7 +101,9 @@ pub async fn login_page(
         .map(|cookie| cookie.value().to_owned())
         .or_else(|| stored_return_to(&jar));
 
-    if user.is_some() {
+    let asked_at = sign_in_asked_at(&state, &jar, return_to.as_deref());
+    let again = user.is_some();
+    if user.is_some_and(|user| signed_in_since(&user, asked_at)) {
         let uri = relative_redirect(return_to.as_deref(), "/account/@me");
         tracing::trace!("User already logged in, redirecting");
         return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
@@ -104,7 +128,8 @@ pub async fn login_page(
         error: params.error.as_deref().map(Cow::from),
         return_to: return_to.as_deref(),
         csrf: token.generate(),
-        tailscale: state.tailscale.is_some(),
+        tailscale: state.tailscale.is_some() && asked_at.is_none(),
+        again,
     })?;
 
     // Setting this header makes it easier to extract the return-to value
@@ -125,7 +150,9 @@ pub async fn post_login(
 ) -> Result<Response> {
     let return_to = login.return_to.clone().or_else(|| stored_return_to(&jar));
 
-    if user.is_some() {
+    let asked_at = sign_in_asked_at(&state, &jar, return_to.as_deref());
+    let again = user.is_some();
+    if user.is_some_and(|user| signed_in_since(&user, asked_at)) {
         let uri = relative_redirect(return_to.as_deref(), "/account/@me");
         tracing::trace!("User already logged in, redirecting");
         return Ok((jar.remove(RETURN_TO_COOKIE), Redirect::to(&uri)).into_response());
@@ -216,7 +243,8 @@ pub async fn post_login(
                 error: Some("Incorrect Password".into()),
                 return_to: return_to.as_deref(),
                 csrf: token.generate(),
-                tailscale: state.tailscale.is_some(),
+                tailscale: state.tailscale.is_some() && asked_at.is_none(),
+                again,
             })?;
 
             Ok((StatusCode::UNAUTHORIZED, html).into_response())

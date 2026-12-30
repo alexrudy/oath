@@ -341,6 +341,14 @@ pub struct AuthorizationRequest {
 
     /// PKCE code challenge method ("S256" or "plain")
     pub code_challenge_method: Option<String>,
+
+    /// OIDC `prompt`: which pages to show, space-delimited
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+
+    /// OIDC `max_age`: how long ago the person may have signed in, in seconds
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age: Option<u64>,
 }
 
 impl AuthorizationRequest {
@@ -528,6 +536,8 @@ mod tests {
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
+            prompt: None,
+            max_age: None,
         };
 
         assert!(valid_req.validate().is_ok());
@@ -577,6 +587,8 @@ mod tests {
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
+            prompt: None,
+            max_age: None,
         };
 
         let url = req.build_response_url("auth_code_123");
@@ -596,6 +608,8 @@ mod tests {
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
+            prompt: None,
+            max_age: None,
         };
 
         let url = req.build_error_url(&OAuthErrorCode::AccessDenied, Some("User denied access"));
@@ -658,6 +672,8 @@ mod tests {
             nonce: None,
             code_challenge: None,
             code_challenge_method: None,
+            prompt: None,
+            max_age: None,
         }
     }
 

@@ -461,6 +461,18 @@ pub enum OAuthErrorCode {
     /// **Action**: Verify client authorization and retry
     AccessDenied,
 
+    /// The request asked for no page, and the person has to sign in first (OIDC Core 3.1.2.6)
+    ///
+    /// **Retryable**: No - send the person again, without `prompt=none`
+    /// **Action**: Redirect user to authorization endpoint
+    LoginRequired,
+
+    /// The request asked for no page, and the person has to consent first (OIDC Core 3.1.2.6)
+    ///
+    /// **Retryable**: No - send the person again, without `prompt=none`
+    /// **Action**: Redirect user to authorization endpoint
+    ConsentRequired,
+
     /// Server error
     ///
     /// **Retryable**: Yes - indicates server error
@@ -566,6 +578,8 @@ impl OAuthErrorCode {
             | OAuthErrorCode::InvalidRedirect
             | OAuthErrorCode::ExpiredToken
             | OAuthErrorCode::SlowDown
+            | OAuthErrorCode::LoginRequired
+            | OAuthErrorCode::ConsentRequired
             | OAuthErrorCode::AuthorizationPending => StatusCode::BAD_REQUEST,
             OAuthErrorCode::AccessDenied => StatusCode::FORBIDDEN,
 
@@ -632,6 +646,8 @@ oauth_error_codes! {
     InvalidScope => "invalid_scope" | "invalid scope",
     InvalidTarget => "invalid_target" | "invalid target",
     AccessDenied => "access_denied" | "access denied",
+    LoginRequired => "login_required" | "login required",
+    ConsentRequired => "consent_required" | "consent required",
     ServerError => "server_error" | "server error",
     TemporarilyUnavailable => "temporarily_unavailable" | "temporarily unavailable",
     AuthorizationPending => "authorization_pending" | "authorization pending",
@@ -867,6 +883,8 @@ mod tests {
             (OAuthErrorCode::SlowDown, "slow_down", 400),
             (OAuthErrorCode::ExpiredToken, "expired_token", 400),
             (OAuthErrorCode::AccessDenied, "access_denied", 403),
+            (OAuthErrorCode::LoginRequired, "login_required", 400),
+            (OAuthErrorCode::ConsentRequired, "consent_required", 400),
         ] {
             assert_eq!(code.as_str(), name);
             assert_eq!(OAuthErrorCode::from(name), code);
