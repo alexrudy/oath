@@ -41,6 +41,12 @@ pub enum AuthErrorKind {
     /// **Action**: Re-prompt user for credentials
     InvalidCredentials,
 
+    /// Too many wrong guesses, so further ones are refused for a while
+    ///
+    /// **Retryable**: No - not until the window ends
+    /// **Action**: Wait a few minutes, or ask for a new link
+    TooManyAttempts,
+
     /// Session not found or expired (registration or authentication session)
     ///
     /// **Retryable**: No - session expired, must restart ceremony
@@ -83,6 +89,7 @@ impl AuthErrorKind {
                 | AuthErrorKind::RegistrationLinkInvalid
                 | AuthErrorKind::RegistrationLinkUsed
                 | AuthErrorKind::SessionExpired
+                | AuthErrorKind::TooManyAttempts
         )
     }
 
@@ -102,6 +109,7 @@ impl AuthErrorKind {
             | AuthErrorKind::PasswordsDisabled
             | AuthErrorKind::AccountDisabled => StatusCode::UNAUTHORIZED,
             AuthErrorKind::WebAuthnCeremony => StatusCode::INTERNAL_SERVER_ERROR,
+            AuthErrorKind::TooManyAttempts => StatusCode::TOO_MANY_REQUESTS,
         }
     }
 
@@ -109,6 +117,7 @@ impl AuthErrorKind {
     pub fn oauth_error_code(&self) -> OAuthErrorCode {
         match self {
             AuthErrorKind::InvalidCredentials
+            | AuthErrorKind::TooManyAttempts
             | AuthErrorKind::RegistrationLinkInvalid
             | AuthErrorKind::RegistrationLinkUsed
             | AuthErrorKind::PasswordsDisabled
@@ -126,6 +135,9 @@ impl fmt::Display for AuthErrorKind {
             AuthErrorKind::RegistrationLinkInvalid => write!(f, "registration link invalid"),
             AuthErrorKind::RegistrationLinkUsed => write!(f, "registration link used"),
             AuthErrorKind::InvalidCredentials => write!(f, "invalid credentials"),
+            AuthErrorKind::TooManyAttempts => {
+                write!(f, "too many attempts, wait a few minutes and try again")
+            }
             AuthErrorKind::SessionExpired => write!(f, "session expired"),
             AuthErrorKind::AccountDisabled => write!(f, "account disabled"),
             AuthErrorKind::PasswordsDisabled => write!(f, "passwords disabled"),

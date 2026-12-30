@@ -462,6 +462,18 @@ pub async fn register_post(
                 csrf.generate(),
             );
         }
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::TooManyAttempts => {
+            let mut response = register_error_page(
+                &state,
+                &registration,
+                token,
+                link.requires_code(),
+                "Too many wrong codes. Wait a few minutes, then try again.",
+                csrf.generate(),
+            )?;
+            *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+            return Ok(response);
+        }
         Err(e) => return Err(e),
     };
 
@@ -914,7 +926,11 @@ pub async fn forgot_post(
             .into());
     }
 
-    if login.via == "forgot-password" {
+    // Nobody guesses anything here, but the limit is the same: each mail counts, and none is
+    // forgiven. The answer is the same page, so that it does not say what was done.
+    if state.recovery_mails.guess(account.id).is_none() {
+        tracing::warn!(account_id = %account.id, "Too many reset mails, not sending another");
+    } else if login.via == "forgot-password" {
         let link = state
             .registration_manager
             .reset_password(&state.db, account.id)

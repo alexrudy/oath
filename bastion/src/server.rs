@@ -36,6 +36,7 @@ use crate::handlers::create_general_router;
 use crate::keyring::KeyRing;
 use crate::listen;
 use crate::mail::MailManager;
+use crate::models::AccountId;
 use crate::oauth::gate::RegistrationPolicy;
 use crate::oauth::people::PeopleState;
 use crate::oauth::publishers::PublisherRegistry;
@@ -66,6 +67,8 @@ pub struct AppStateInner {
     pub registration_manager: RegistrationManager,
     /// Wrong passwords entered on the login page.
     pub password_guesses: GuessLimiter<Guesser>,
+    /// Reset mails sent to each account from the forgot page.
+    pub recovery_mails: GuessLimiter<AccountId>,
     pub mail_manager: MailManager,
     pub csrf_manager: CsrfManager,
     pub key_ring: Arc<KeyRing>,
@@ -151,7 +154,6 @@ impl AppState {
         crate::keystore::ensure_keys(&config.keys, &db).await?;
 
         let account_manager = AccountManager::new();
-        let passkey_manager = PasskeyManager::new(&config)?;
         let session_manager = SessionManager::new(&config);
         let clients = ClientRegistry::new(db.clone());
         let oauth_manager = OAuth2Manager::new(&config, clients.clone());
@@ -164,6 +166,11 @@ impl AppState {
         let trusted_publisher_manager =
             TrustedPublisherManager::new(&config.trusted, &config.oauth.issuer, &db).await?;
         let registration_manager = RegistrationManager::new(&config);
+        let passkey_manager = PasskeyManager::new(&config, registration_manager.code_guesses())?;
+        let recovery_mails = GuessLimiter::new(
+            config.registration.recovery_mail_limit,
+            config.registration.recovery_mail_window,
+        );
         let password_guesses = GuessLimiter::new(
             config.registration.password_guess_limit,
             config.registration.password_guess_window,
@@ -217,6 +224,7 @@ impl AppState {
                 trusted_publisher_manager,
                 registration_manager,
                 password_guesses,
+                recovery_mails,
                 mail_manager,
                 csrf_manager,
                 key_ring,

@@ -284,6 +284,15 @@ lock it out. A new password makes every browser unknown again. Other browsers wa
 passkey, which has no limit because it cannot be guessed. Counts are kept in memory, so a restart
 forgives them and each instance of Bastion has its own.
 
+**Guessing codes.** After 10 wrong codes for one registration or reset link in 15 minutes
+(`registration.code_guess_limit`, `registration.code_guess_window`), the link is refused with `429` for
+the rest of the window, even with the right code. The password form, the JSON form and starting a
+passkey share the count.
+
+**Reset mails.** `POST /forgot` sends an account at most 3 mails in 15 minutes
+(`registration.recovery_mail_limit`, `registration.recovery_mail_window`). Past that it gives the same
+answer and sends nothing.
+
 ### WebAuthn ceremonies (JSON, browser only)
 
 These need an authenticator in a browser, so they are **cookie-only** and are not part of the
