@@ -361,9 +361,14 @@ impl AuthorizationRequest {
             return Err("redirect_uri is required".to_string());
         }
 
-        // Basic URL validation for redirect_uri
-        if !self.redirect_uri.starts_with("http://") && !self.redirect_uri.starts_with("https://") {
-            return Err("redirect_uri must be a valid HTTP(S) URL".to_string());
+        // Only an absolute URI is needed here. Which schemes a client may be sent to is decided
+        // by its registered redirect URIs, or its domains for a client matched by host.
+        let is_absolute = self
+            .redirect_uri
+            .parse::<Uri>()
+            .is_ok_and(|uri| uri.scheme_str().is_some());
+        if !is_absolute {
+            return Err("redirect_uri must be an absolute URI".to_string());
         }
 
         Ok(())
@@ -540,6 +545,24 @@ mod tests {
             ..valid_req.clone()
         };
         assert!(invalid_req.validate().is_err());
+    }
+
+    #[test]
+    fn a_redirect_uri_needs_a_scheme_whatever_the_scheme_is() {
+        for uri in [
+            "https://app.example.com/callback",
+            "com.example.app://callback/done",
+            "javascript://app.example.com/%0aalert(1)",
+        ] {
+            assert!(request(uri, None).validate().is_ok(), "{uri}");
+        }
+        for uri in [
+            "/callback",
+            "app.example.com/callback",
+            "//app.example.com/cb",
+        ] {
+            assert!(request(uri, None).validate().is_err(), "{uri}");
+        }
     }
 
     #[test]
