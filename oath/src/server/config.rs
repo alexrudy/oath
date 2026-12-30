@@ -12,7 +12,7 @@ use super::registry::ProviderId;
 /// Names of the cookies the router sets and reads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CookieNames {
-    /// Cookie holding the pre-auth session id (short-lived).
+    /// Cookie holding the encrypted login in progress (short-lived).
     pub preauth: String,
     /// Cookie holding the post-login session id (long-lived).
     pub session: String,
@@ -44,7 +44,8 @@ pub struct OAuth2RouterConfig {
     /// Scopes requested in the authorization URL.
     pub scopes: ScopeSet,
 
-    /// `Max-Age` for the pre-auth cookie.
+    /// How long a user has to finish a login at the provider. The callback
+    /// refuses an older one.
     pub preauth_ttl: Duration,
 
     /// `Max-Age` for the post-login session cookie.

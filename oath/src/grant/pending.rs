@@ -15,9 +15,9 @@ use oath_types::grant::AuthorizationCodeRequest;
 /// State the caller must persist between sending the authorization
 /// request and handling the callback redirect.
 ///
-/// Produced by [`crate::grant::AuthorizationUrl::begin`]. Stash this in
-/// the pre-auth session store keyed by a short-lived cookie, then load
-/// it back when the callback arrives and call
+/// Produced by [`crate::grant::AuthorizationUrl::begin`]. Keep this
+/// where only the server can read it, such as a short-lived encrypted
+/// cookie, then load it back when the callback arrives and call
 /// [`PendingAuthorization::complete`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingAuthorization {

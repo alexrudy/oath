@@ -73,7 +73,7 @@ async fn end_to_end_login_round_trip() {
     assert!(query.contains("code_challenge_method=S256"));
     assert!(query.contains(&format!("state={echoed_state}")));
 
-    // The webserver stashes `pending` in its pre-auth session store.
+    // The webserver stashes `pending` until the callback.
     let stashed = serde_json::to_string(&pending).expect("PendingAuthorization is serde-able");
 
     // ...user authenticates at the provider, gets redirected back...

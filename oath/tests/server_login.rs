@@ -13,6 +13,7 @@ use cookie::Key;
 use http::{Request, StatusCode, Uri, header};
 use oath::server::{
     Identity, IdentityResolver, InMemorySessionStore, JsonFileUserStore, OAuth2Router,
+    OAuth2RouterConfig, SessionData, SessionId, SessionStore,
 };
 use oath::{ScopeSet, TokenEndpoint};
 use oath_testing::jwt::KeySet;
@@ -68,11 +69,23 @@ struct Setup {
     sub: String,
     email: String,
     storage: std::sync::Arc<MemoryStorage>,
-    #[allow(dead_code)]
-    sessions: InMemorySessionStore,
 }
 
 async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
+    setup_router_with(
+        id_tok_sub,
+        id_tok_email,
+        InMemorySessionStore::default(),
+        OAuth2RouterConfig::default(),
+    )
+}
+
+fn setup_router_with(
+    id_tok_sub: &str,
+    id_tok_email: &str,
+    sessions: impl SessionStore,
+    config: OAuth2RouterConfig,
+) -> Setup {
     let mock = ScriptedMock::new();
 
     let endpoint = TokenEndpoint::builder()
@@ -108,19 +121,14 @@ async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
         })
     });
 
-    let sessions = InMemorySessionStore::default();
     let scopes: ScopeSet = "openid email".parse().unwrap();
 
-    let router = OAuth2Router::<_, _, Uri>::new(
-        endpoint,
-        sessions.clone(),
-        users,
-        identity,
-        Key::generate(),
-    )
-    .scopes(scopes)
-    .secure_cookies(false)
-    .into_router();
+    let router =
+        OAuth2Router::<_, _, Uri>::new(endpoint, sessions, users, identity, Key::generate())
+            .config(config)
+            .scopes(scopes)
+            .secure_cookies(false)
+            .into_router();
 
     Setup {
         router,
@@ -128,7 +136,6 @@ async fn setup_router(id_tok_sub: &str, id_tok_email: &str) -> Setup {
         sub: id_tok_sub.to_owned(),
         email: id_tok_email.to_owned(),
         storage,
-        sessions,
     }
 }
 
@@ -505,4 +512,101 @@ async fn callback_with_provider_error_query_is_400() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+/// A session store which refuses to be used.
+struct NoSessions;
+
+#[async_trait::async_trait]
+impl SessionStore for NoSessions {
+    type Error = std::io::Error;
+
+    async fn create(&self, _: SessionData) -> Result<SessionId, Self::Error> {
+        Err(std::io::Error::other("nobody signed in"))
+    }
+    async fn get(&self, _: &SessionId) -> Result<Option<SessionData>, Self::Error> {
+        Err(std::io::Error::other("nobody signed in"))
+    }
+    async fn delete(&self, _: &SessionId) -> Result<(), Self::Error> {
+        Err(std::io::Error::other("nobody signed in"))
+    }
+}
+
+async fn get(router: &Router, uri: &str, cookie: Option<&str>) -> http::Response<Body> {
+    let mut request = Request::builder().uri(uri);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    router
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+/// Begin a login; returns the `state` sent to the provider and the pre-auth cookie.
+async fn begin_login(setup: &Setup, uri: &str) -> (String, String) {
+    let login = get(&setup.router, uri, None).await;
+    assert!(login.status().is_redirection(), "{}", login.status());
+    let location = login.headers()[header::LOCATION].to_str().unwrap();
+    setup.respond_to_login(location);
+    let state = location
+        .parse::<url::Url>()
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let cookie = extract_cookie_value(login.headers(), "oath_preauth").unwrap();
+    (state, format!("oath_preauth={cookie}"))
+}
+
+/// Anyone can request the login route, so it must not make the server store anything.
+#[tokio::test]
+async fn login_does_not_use_the_session_store() {
+    let setup = setup_router_with("sub", "a@example.com", NoSessions, Default::default());
+    let login = get(&setup.router, "/auth/login", None).await;
+    assert!(login.status().is_redirection(), "{}", login.status());
+}
+
+/// The browser's `Max-Age` is only advice: the server must refuse an old login itself.
+#[tokio::test]
+async fn callback_refuses_an_expired_login() {
+    let config = OAuth2RouterConfig {
+        preauth_ttl: std::time::Duration::ZERO,
+        ..Default::default()
+    };
+    let setup = setup_router_with(
+        "sub",
+        "a@example.com",
+        InMemorySessionStore::default(),
+        config,
+    );
+    let (state, cookie) = begin_login(&setup, "/auth/login").await;
+    let callback = get(
+        &setup.router,
+        &format!("/auth/callback?code=c&state={state}"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(callback.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(setup.mock.count_for("/oauth/token"), 0);
+}
+
+/// Browsers drop a cookie over 4096 bytes, which would make the login fail. Each quote is
+/// two bytes in the cookie's JSON.
+#[tokio::test]
+async fn an_overlong_return_to_is_dropped_and_login_still_works() {
+    let setup = setup_router("sub", "a@example.com").await;
+    let long = "%22".repeat(2000);
+    let (state, cookie) = begin_login(&setup, &format!("/auth/login?return_to=%2F{long}")).await;
+    assert!(cookie.len() < 4096, "{}", cookie.len());
+    let callback = get(
+        &setup.router,
+        &format!("/auth/callback?code=c&state={state}"),
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(callback.headers()[header::LOCATION], "/");
 }
