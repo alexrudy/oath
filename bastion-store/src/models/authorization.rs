@@ -316,7 +316,7 @@ impl OAuthClient {
     }
 
     /// Create a new confidential client, hashing the provided secret.
-    pub fn new_confidential(
+    pub async fn new_confidential(
         client_id: String,
         domain: String,
         name: String,
@@ -324,7 +324,7 @@ impl OAuthClient {
     ) -> Result<Self, crate::error::Error> {
         let client = Self::new(client_id, domain, name);
         Ok(Self {
-            client_secret: Some(secret.hash()?),
+            client_secret: Some(secret.hash().await?),
             secret_set_at: Some(client.created_at),
             ..client
         })
@@ -345,12 +345,15 @@ impl OAuthClient {
     /// A client with `redirect_uris` is matched against them exactly, except that a loopback
     /// URI ignores the port (RFC 8252 §7.3). A URI with no host passes only if it is one of
     /// them. A client without them is matched by the host alone, as an administrator's are, so
-    /// a URI with no host is refused: there is no host to match.
+    /// a URI with no host is refused: there is no host to match. Such a client may be sent only
+    /// to http or https, since no other scheme was vetted for it.
     pub fn allows_redirect(&self, redirect_uri: &http::Uri) -> bool {
         if self.redirect_uris.is_empty() {
-            return redirect_uri
-                .host()
-                .is_some_and(|host| self.allows_host(host));
+            let web = matches!(redirect_uri.scheme_str(), Some("http" | "https"));
+            return web
+                && redirect_uri
+                    .host()
+                    .is_some_and(|host| self.allows_host(host));
         }
         self.redirect_uris
             .iter()
@@ -370,20 +373,20 @@ impl OAuthClient {
     /// Verify a presented plaintext secret against the stored hash.
     ///
     /// Returns `false` for public clients (which have no secret) and on mismatch.
-    pub fn verify_secret(&self, secret: &str) -> bool {
+    pub async fn verify_secret(&self, secret: &str) -> bool {
         match &self.client_secret {
-            Some(hash) => hash.verify_str(secret).is_ok(),
+            Some(hash) => hash.verify_str(secret).await.is_ok(),
             None => false,
         }
     }
 
     /// Whether `secret` shows that a request is from the client's own service: a
     /// confidential client's secret, or a public client's service secret.
-    pub fn verify_service(&self, secret: &str) -> bool {
-        self.client_secret
-            .as_ref()
-            .or(self.service_secret.as_ref())
-            .is_some_and(|hash| hash.verify_str(secret).is_ok())
+    pub async fn verify_service(&self, secret: &str) -> bool {
+        match self.client_secret.as_ref().or(self.service_secret.as_ref()) {
+            Some(hash) => hash.verify_str(secret).await.is_ok(),
+            None => false,
+        }
     }
 }
 
@@ -497,15 +500,15 @@ mod tests {
         assert!(client.may_use_device_flow());
     }
 
-    #[test]
-    fn test_public_client_has_no_secret() {
+    #[tokio::test]
+    async fn test_public_client_has_no_secret() {
         let client = OAuthClient::new("c".into(), "app.example.com".into(), "C".into());
         assert!(!client.is_confidential());
-        assert!(!client.verify_secret("anything"));
+        assert!(!client.verify_secret("anything").await);
     }
 
-    #[test]
-    fn test_confidential_client_secret() {
+    #[tokio::test]
+    async fn test_confidential_client_secret() {
         let secret = Password::generate();
         let presented = secret.as_ref().to_string();
         let client = OAuthClient::new_confidential(
@@ -514,11 +517,12 @@ mod tests {
             "C".into(),
             &secret,
         )
+        .await
         .unwrap();
 
         assert!(client.is_confidential());
-        assert!(client.verify_secret(&presented));
-        assert!(!client.verify_secret("wrong-secret"));
+        assert!(client.verify_secret(&presented).await);
+        assert!(!client.verify_secret("wrong-secret").await);
     }
 
     #[test]
@@ -535,5 +539,39 @@ mod tests {
         assert!(grant.nonce.is_none());
         assert!(grant.code_challenge.is_none());
         assert!(grant.code_challenge_method.is_none());
+    }
+
+    fn uri(s: &str) -> http::Uri {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_client_matched_by_host_is_sent_only_to_http_or_https() {
+        let client = OAuthClient::new("web".into(), "app.example.com".into(), "Web".into());
+
+        for allowed in [
+            "https://app.example.com/callback",
+            "http://app.example.com/callback",
+            "https://app.example.com",
+        ] {
+            assert!(client.allows_redirect(&uri(allowed)), "{allowed}");
+        }
+        for refused in [
+            "javascript://app.example.com/%0aalert(1)",
+            "custom://app.example.com/",
+            "com.example.app://app.example.com/callback",
+        ] {
+            assert!(!client.allows_redirect(&uri(refused)), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_client_with_redirect_uris_is_matched_exactly_whatever_the_scheme() {
+        let mut client = OAuthClient::new("app".into(), "app.example.com".into(), "App".into());
+        client.redirect_uris = vec!["com.example.app://callback/done".into()];
+
+        assert!(client.allows_redirect(&uri("com.example.app://callback/done")));
+        assert!(!client.allows_redirect(&uri("com.example.app://callback/other")));
+        assert!(!client.allows_redirect(&uri("https://app.example.com/callback")));
     }
 }

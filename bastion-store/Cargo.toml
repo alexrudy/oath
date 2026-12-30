@@ -32,7 +32,7 @@ toasty = { workspace = true, default-features = false, features = ["sqlite", "se
 toasty-cli = { workspace = true, optional = true }
 toasty-core.workspace = true
 toasty-driver-sqlite.workspace = true
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "rt", "sync"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation"] }

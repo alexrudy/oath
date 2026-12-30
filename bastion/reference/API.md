@@ -82,11 +82,11 @@ Discovery lists these endpoints, so clients should use discovery and not hard-co
 | `GET /.well-known/oauth-authorization-server` | Exists | none | RFC 8414 metadata, the same document |
 | `GET /.well-known/jwks.json` | Exists | none | The signing key as a JWK Set (RS256) |
 
-Advertised today: `code` response type; `authorization_code`, `refresh_token`, `client_credentials` and
-`urn:ietf:params:oauth:grant-type:device_code` grants, and the device authorization endpoint;
-`client_secret_basic`, `client_secret_post` and `none` token endpoint auth; PKCE `S256` and
-`plain`; scopes `openid` and `email`. **Proposed** additions: the token-exchange grant (already
-handled by the token endpoint, not yet advertised), and `bastion:account` in `scopes_supported`.
+Advertised today: `code` response type; `authorization_code`, `refresh_token`, `client_credentials`,
+`urn:ietf:params:oauth:grant-type:device_code` and `urn:ietf:params:oauth:grant-type:token-exchange`
+grants, and the device authorization endpoint; `client_secret_basic`, `client_secret_post` and `none`
+token endpoint auth; PKCE `S256` and `plain`; scopes `openid` and `email`. **Proposed** additions:
+`bastion:account` in `scopes_supported`.
 The admin scopes in [SCOPES.md](SCOPES.md) are never advertised.
 
 ### Authorization
@@ -175,7 +175,7 @@ Grants:
 | `grant_type` | Status | Result |
 |---|---|---|
 | `authorization_code` | Exists | Access token, refresh token, ID token. PKCE verified. A code works once: see [Replayed codes](#replayed-codes) |
-| `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope, never widen it |
+| `refresh_token` | Exists | New access and refresh token. The old pair is revoked, and presenting a spent refresh token again revokes everything issued from the same sign-in (RFC 9700 §4.14.2). A request may narrow the scope of its access token, never go beyond what was approved. The new refresh token keeps the whole scope, so a later request may ask for it again |
 | `urn:ietf:params:oauth:grant-type:token-exchange` | Exists | **Trusted publishing**: an external OIDC token is exchanged for a short-lived access token with no refresh token. See `bastion/reference/TRUSTED_PUBLISHING.md` |
 | `client_credentials` | Exists | For a confidential client with `service_scopes`. An access token for the client itself, or for a `resource`, and no refresh token |
 | `urn:ietf:params:oauth:grant-type:device_code` | Exists | Access token, refresh token, and an ID token if `openid` was granted (it has no `nonce`). See [Device authorization](#device-authorization). The grant is named by its URN alone |
@@ -223,7 +223,8 @@ and a token issued before that claim existed is read as if `client_id` were its 
 * **Where it can be asked.** `GET /authorize` (the code is given for that resource), the device
   authorization endpoint, and the token endpoint for the `authorization_code`, `refresh_token`,
   `client_credentials` and device code grants. A token request may repeat the resource its code,
-  device code or refresh token was given for, or name one if none was, and may not change it.
+  device code or refresh token was given for, or some of several, or name one if none was, and may
+  not go beyond that. Naming fewer narrows that access token alone: a later refresh may name the others.
   The list is checked again at the token endpoint, so a resource taken off it stops working at once.
 * **Refresh tokens stay the client's.** A refresh token's `aud` is the client, and it carries a
   `resource` claim so that its access tokens go to the same place. An ID token is always for the client.
@@ -270,7 +271,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 |---|---|---|---|
 | `GET /login`, `POST /login` | Exists | none, CSRF | Password or passkey sign-in. Sets the session cookie |
 | `GET /logout` | Exists | Session | Clears the cookie, then redirects |
-| `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset |
+| `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
 | `GET /set-password`, `POST /set-password` | Exists | Session | Set a password on the signed-in account |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
 | `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |

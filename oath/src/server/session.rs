@@ -1,12 +1,11 @@
-//! Session state for the `/auth/login` and `/auth/callback` handlers.
+//! Signed-in sessions.
 //!
-//! [`SessionData`] is the per-session payload — either the in-flight
-//! pre-auth state (state token + PKCE verifier) or the authenticated
-//! user's identity. [`SessionStore`] abstracts the backing store;
+//! [`SessionData`] is the per-session payload: the authenticated user's
+//! identity. [`SessionStore`] abstracts the backing store;
 //! [`InMemorySessionStore`] is the bundled default.
 
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -16,38 +15,19 @@ use rand::TryRng as _;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
 
-use crate::grant::PendingAuthorization;
-
 use super::registry::ProviderId;
 
-/// What kind of session this is.
+/// A signed-in session, which the `session` cookie points to.
 ///
-/// Both variants share the same `SessionId` namespace and live in the
-/// same [`SessionStore`]. Cookies determine which one is loaded:
-///   - the `preauth` cookie points to a [`SessionData::Pending`]
-///   - the `session` cookie points to a [`SessionData::Authenticated`]
-///
-/// Both variants record the [`ProviderId`] the flow ran against. When
-/// deserializing data persisted before providers were tracked, the
-/// provider defaults to [`ProviderId::default`].
+/// A login which is still at the provider is not a session: the browser carries it in the
+/// `preauth` cookie, and the store never sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionData {
-    /// In-flight authorization-code request awaiting the callback.
-    Pending {
-        /// Provider the authorization request was sent to. The callback
-        /// is only accepted on this provider's callback route.
-        #[serde(default)]
-        provider: ProviderId,
-        /// State + PKCE verifier persisted across the redirect.
-        pending: PendingAuthorization,
-        /// Optional URL to redirect the user back to after login.
-        #[serde(default)]
-        return_to: Option<String>,
-    },
     /// Authenticated session pointing to a stored user.
     Authenticated {
-        /// Provider that authenticated the user.
+        /// Provider that authenticated the user. Data persisted before providers were
+        /// tracked gets [`ProviderId::default`].
         #[serde(default)]
         provider: ProviderId,
         /// The persistent user identifier (typically the OIDC `sub`).
@@ -58,9 +38,8 @@ pub enum SessionData {
 impl SessionData {
     /// The provider this session belongs to.
     pub fn provider(&self) -> &ProviderId {
-        match self {
-            Self::Pending { provider, .. } | Self::Authenticated { provider, .. } => provider,
-        }
+        let Self::Authenticated { provider, .. } = self;
+        provider
     }
 }
 
@@ -113,6 +92,9 @@ pub trait SessionStore: Send + Sync + 'static {
     async fn delete(&self, id: &SessionId) -> Result<(), Self::Error>;
 }
 
+/// How often [`InMemorySessionStore`] looks for expired sessions.
+const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
 #[derive(Debug)]
 struct Entry {
     data: SessionData,
@@ -121,14 +103,15 @@ struct Entry {
 
 /// Default in-process [`SessionStore`] keyed by [`SessionId`].
 ///
-/// Backed by a [`DashMap`] for lock-free reads. Entries past their TTL
-/// are treated as absent on `get` and pruned lazily there.
+/// Entries past their TTL are treated as absent on `get`. `create` removes
+/// them, at most once a minute.
 ///
 /// For multi-instance deployments, swap in a Redis- or database-backed
 /// store implementing [`SessionStore`].
 #[derive(Debug, Clone)]
 pub struct InMemorySessionStore {
     sessions: Arc<DashMap<SessionId, Entry>>,
+    next_sweep: Arc<Mutex<jiff::Timestamp>>,
     ttl: Duration,
 }
 
@@ -143,8 +126,36 @@ impl InMemorySessionStore {
     pub fn new(ttl: Duration) -> Self {
         Self {
             sessions: Arc::new(DashMap::new()),
+            next_sweep: Arc::new(Mutex::new(jiff::Timestamp::now() + SWEEP_INTERVAL)),
             ttl,
         }
+    }
+
+    fn insert(&self, data: SessionData, now: jiff::Timestamp) -> SessionId {
+        if self.sweep_is_due(now) {
+            self.sessions.retain(|_, entry| entry.expires_at >= now);
+        }
+        let id = SessionId::generate();
+        let entry = Entry {
+            data,
+            expires_at: now + self.ttl,
+        };
+        self.sessions.insert(id.clone(), entry);
+        id
+    }
+
+    /// Whether it is time to remove expired sessions. Only one caller per interval gets
+    /// `true`.
+    fn sweep_is_due(&self, now: jiff::Timestamp) -> bool {
+        let mut next = self
+            .next_sweep
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let due = now >= *next;
+        if due {
+            *next = now + SWEEP_INTERVAL;
+        }
+        due
     }
 }
 
@@ -153,13 +164,7 @@ impl SessionStore for InMemorySessionStore {
     type Error = Infallible;
 
     async fn create(&self, data: SessionData) -> Result<SessionId, Self::Error> {
-        let id = SessionId::generate();
-        let entry = Entry {
-            data,
-            expires_at: jiff::Timestamp::now() + self.ttl,
-        };
-        self.sessions.insert(id.clone(), entry);
-        Ok(id)
+        Ok(self.insert(data, jiff::Timestamp::now()))
     }
 
     async fn get(&self, id: &SessionId) -> Result<Option<SessionData>, Self::Error> {
@@ -209,16 +214,12 @@ mod tests {
         };
         let id = store.create(data.clone()).await.unwrap();
         let loaded = store.get(&id).await.unwrap().unwrap();
-        match loaded {
-            SessionData::Authenticated {
-                provider: loaded_provider,
-                username,
-            } => {
-                assert_eq!(username, "alice");
-                assert_eq!(loaded_provider, provider);
-            }
-            _ => panic!("expected authenticated session"),
-        }
+        let SessionData::Authenticated {
+            provider: loaded_provider,
+            username,
+        } = loaded;
+        assert_eq!(username, "alice");
+        assert_eq!(loaded_provider, provider);
         store.delete(&id).await.unwrap();
         assert!(store.get(&id).await.unwrap().is_none());
     }
@@ -236,6 +237,23 @@ mod tests {
         // Any subsequent get sees a stale entry and returns None.
         tokio::time::sleep(Duration::from_millis(5)).await;
         assert!(store.get(&id).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn in_memory_forgets_expired_sessions_nobody_asks_for() {
+        let store = InMemorySessionStore::new(Duration::from_secs(90));
+        let alice = || SessionData::Authenticated {
+            provider: ProviderId::default(),
+            username: "alice".into(),
+        };
+        let start = jiff::Timestamp::now();
+        store.insert(alice(), start);
+        let current = store.insert(alice(), start + Duration::from_secs(61));
+        assert_eq!(store.sessions.len(), 2, "neither has expired");
+
+        store.insert(alice(), start + Duration::from_secs(125));
+        assert_eq!(store.sessions.len(), 2, "the first has expired");
+        assert!(store.sessions.contains_key(&current));
     }
 
     #[test]

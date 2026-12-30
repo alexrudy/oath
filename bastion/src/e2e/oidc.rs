@@ -664,3 +664,45 @@ async fn a_code_does_not_pass_to_a_new_account_with_the_same_email() {
         resp.text()
     );
 }
+
+/// A token request whose form cannot be read is malformed, so it is a bad request, not
+/// a failed login. The answer does not repeat what was sent, which may include a secret.
+#[tokio::test]
+async fn a_token_request_which_cannot_be_read_is_a_bad_request() {
+    let app = TestApp::spawn().await;
+
+    // The form has no `grant_type`.
+    let no_grant = app
+        .server
+        .post("/api/oauth/token")
+        .form(&serde_json::json!({ "client_secret": "hunter2", "scope": "openid" }))
+        .await;
+    assert_eq!(
+        no_grant.status_code(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        no_grant.text()
+    );
+    let body: Value = no_grant.json();
+    assert_eq!(body["error"], "invalid_request");
+    assert!(
+        !no_grant.text().contains("hunter2"),
+        "the answer repeats the request: {}",
+        no_grant.text()
+    );
+
+    // The body is not a form at all.
+    let not_a_form = app
+        .server
+        .post("/api/oauth/token")
+        .text("grant_type=client_credentials")
+        .await;
+    assert_eq!(
+        not_a_form.status_code(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        not_a_form.text()
+    );
+    let body: Value = not_a_form.json();
+    assert_eq!(body["error"], "invalid_request");
+}

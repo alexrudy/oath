@@ -365,13 +365,10 @@ async fn each_provider_has_its_own_login_and_callback() {
     // Signed cookie values are `<signature><value>`; the session id is the
     // trailing 43 base64url chars.
     let session_id = SessionId::from_string(&session[session.len() - 43..]);
-    match setup.sessions.get(&session_id).await.unwrap().unwrap() {
-        SessionData::Authenticated { provider, username } => {
-            assert_eq!(provider, id("okta"));
-            assert_eq!(username, "o-456");
-        }
-        other => panic!("expected authenticated session, got {other:?}"),
-    }
+    let SessionData::Authenticated { provider, username } =
+        setup.sessions.get(&session_id).await.unwrap().unwrap();
+    assert_eq!(provider, id("okta"));
+    assert_eq!(username, "o-456");
 }
 
 #[tokio::test]
@@ -664,16 +661,20 @@ async fn callback_on_wrong_provider_route_is_rejected() {
     assert_eq!(setup.mock.count_for("/okta/token"), 0);
     assert_eq!(setup.mock.count_for("/google/token"), 0);
 
-    // The pre-auth session is single-use, so the legitimate callback
-    // can't be replayed afterwards either.
+    // No code was sent anywhere, so the login can still finish where it began.
+    setup.mock.enqueue_json(
+        "/google/token",
+        StatusCode::OK,
+        &token_response("google", "g-1"),
+    );
     let resp = get(
         &setup.router,
         &format!("/auth/google/callback?code=c&state={state}"),
         Some(&preauth),
     )
     .await;
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(setup.mock.count_for("/google/token"), 0);
+    assert!(resp.status().is_redirection(), "{}", resp.status());
+    assert_eq!(setup.mock.count_for("/google/token"), 1);
 }
 
 #[tokio::test]

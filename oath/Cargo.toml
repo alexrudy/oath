@@ -15,6 +15,7 @@ server = [
     "dep:axum",
     "dep:camino",
     "dep:cookie",
+    "jiff/serde",
     "dep:dashmap",
     "dep:hyproxy",
     "dep:oath-redirect",

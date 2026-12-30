@@ -7,7 +7,7 @@ use axum::extract::{Extension, Query};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Redirect};
-use cookie::{Cookie, CookieJar, Key, SameSite};
+use cookie::{CookieJar, Key};
 use oath_redirect::extract::ExtractRedirect;
 use oath_types::token::OAuthErrorCode;
 use serde::Deserialize;
@@ -17,9 +17,10 @@ use crate::server::identity::IdTokenSet;
 use crate::token::CLOCK_DRIFT_OFFSET;
 
 use super::config::OAuth2RouterConfig;
-use super::cookies::read_signed_cookie;
+use super::cookies::{build_cookie, read_signed_cookie};
 use super::error::ServerError;
 use super::identity::{Identity, IdentityResolver};
+use super::preauth::PendingLogin;
 use super::registry::Provider;
 use super::session::{SessionData, SessionId, SessionStore};
 use super::users::UserStore;
@@ -116,30 +117,14 @@ where
 
     let (url, pending) = auth_uri.begin()?;
 
-    // Accept either a Base64 token or a plain path; the session stores the
-    // validated plain path.
+    // Accept either a Base64 token or a plain path; the pending login
+    // holds the validated plain path.
     let return_to = params
         .return_to
         .and_then(|value| oath_redirect::parse_return_to(&value))
         .and_then(|value| state.config.sanitize_return_to(&value));
-    let session_id = state
-        .sessions
-        .create(SessionData::Pending {
-            provider: provider.id().clone(),
-            pending,
-            return_to,
-        })
-        .await
-        .map_err(ServerError::session_store)?;
-
-    let cookie = build_signed_cookie(
-        &state.cookie_key,
-        &state.config.cookies.preauth,
-        session_id.as_str(),
-        state.config.preauth_ttl,
-        state.config.secure_cookies,
-        state.config.same_site,
-    );
+    let cookie = PendingLogin::new(provider.id().clone(), pending, return_to, &state.config)
+        .into_cookie(&state.cookie_key, &state.config);
 
     tracing::debug!(
         provider = %provider.id(),
@@ -181,33 +166,12 @@ where
         .state
         .ok_or(ServerError::MissingCallbackParam("state"))?;
 
-    let preauth_id = read_signed_cookie(&headers, &state.cookie_key, &state.config.cookies.preauth)
-        .ok_or(ServerError::PreauthCookieMissing)?;
-    let preauth_id = SessionId::from_string(preauth_id);
-
-    let preauth = state
-        .sessions
-        .get(&preauth_id)
-        .await
-        .map_err(ServerError::session_store)?
-        .ok_or(ServerError::PreauthMissing)?;
-
-    let (pending_provider, pending, return_to) = match preauth {
-        SessionData::Pending {
-            provider,
-            pending,
-            return_to,
-        } => (provider, pending, return_to),
-        SessionData::Authenticated { .. } => return Err(ServerError::PreauthMissing),
-    };
-
-    // The pre-auth session is single-use; drop it before we do
-    // anything that could fail.
-    state
-        .sessions
-        .delete(&preauth_id)
-        .await
-        .map_err(ServerError::session_store)?;
+    let PendingLogin {
+        provider: pending_provider,
+        pending,
+        return_to,
+        ..
+    } = PendingLogin::from_request(&headers, &state.cookie_key, &state.config)?;
 
     // Only exchange the code with the provider the flow was started
     // against, and only when it arrives on that provider's callback
@@ -270,25 +234,16 @@ where
         &state.config.cookies.session,
         session_id.as_str(),
         state.config.session_ttl,
-        state.config.secure_cookies,
-        state.config.same_site,
+        &state.config,
     );
-    let preauth_clear = build_clear_cookie(
-        &state.config.cookies.preauth,
-        state.config.secure_cookies,
-        state.config.same_site,
-    );
+    let preauth_clear = build_clear_cookie(&state.config.cookies.preauth, &state.config);
 
     let mut response_headers = HeaderMap::new();
     response_headers.append(SET_COOKIE, preauth_clear);
     response_headers.append(SET_COOKIE, session_cookie);
 
-    // Re-validate on the way out. `parse_return_to` also accepts the encoded
-    // form, for sessions created before the plain path was stored.
-    let dest = return_to
-        .as_deref()
-        .and_then(oath_redirect::parse_return_to)
-        .unwrap_or_else(|| state.config.login_landing.clone());
+    // `login` validated `return_to`, and only this router can write the cookie it came from.
+    let dest = return_to.unwrap_or_else(|| state.config.login_landing.clone());
     Ok((response_headers, Redirect::to(&dest)).into_response())
 }
 
@@ -312,11 +267,7 @@ where
             .map_err(ServerError::session_store)?;
     }
 
-    let session_clear = build_clear_cookie(
-        &state.config.cookies.session,
-        state.config.secure_cookies,
-        state.config.same_site,
-    );
+    let session_clear = build_clear_cookie(&state.config.cookies.session, &state.config);
 
     let mut response_headers = HeaderMap::new();
     response_headers.append(SET_COOKIE, session_clear);
@@ -329,17 +280,11 @@ fn build_signed_cookie(
     name: &str,
     value: &str,
     ttl: Duration,
-    secure: bool,
-    same_site: SameSite,
+    config: &OAuth2RouterConfig,
 ) -> HeaderValue {
-    let mut cookie = Cookie::new(name.to_owned(), value.to_owned());
-    cookie.set_http_only(true);
-    cookie.set_secure(secure);
-    cookie.set_same_site(same_site);
-    cookie.set_path("/");
-    cookie.set_max_age(cookie::time::Duration::seconds(ttl.as_secs() as i64));
     let mut jar = CookieJar::new();
-    jar.signed_mut(key).add(cookie);
+    jar.signed_mut(key)
+        .add(build_cookie(name, value.to_owned(), ttl, config));
     let rendered = jar
         .get(name)
         .expect("cookie just inserted into the jar")
@@ -347,13 +292,8 @@ fn build_signed_cookie(
     HeaderValue::from_str(&rendered).expect("signed cookie is a valid header value")
 }
 
-fn build_clear_cookie(name: &str, secure: bool, same_site: SameSite) -> HeaderValue {
-    let mut cookie = Cookie::new(name.to_owned(), "".to_owned());
-    cookie.set_http_only(true);
-    cookie.set_secure(secure);
-    cookie.set_same_site(same_site);
-    cookie.set_path("/");
-    cookie.set_max_age(cookie::time::Duration::seconds(0));
+fn build_clear_cookie(name: &str, config: &OAuth2RouterConfig) -> HeaderValue {
+    let cookie = build_cookie(name, String::new(), Duration::ZERO, config);
     HeaderValue::from_str(&cookie.to_string()).expect("clear cookie is a valid header value")
 }
 
@@ -378,8 +318,7 @@ mod tests {
             "name",
             "value",
             Duration::from_secs(60),
-            false,
-            SameSite::Lax,
+            &OAuth2RouterConfig::default(),
         );
         let mut headers = HeaderMap::new();
         headers.append(http::header::COOKIE, header);

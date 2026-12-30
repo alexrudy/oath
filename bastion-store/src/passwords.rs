@@ -1,4 +1,9 @@
-use std::{fmt, sync::LazyLock};
+use std::{
+    fmt,
+    future::Future,
+    num::NonZeroUsize,
+    sync::{Arc, LazyLock},
+};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
 pub use bastion_api::{Passcode, Password};
@@ -6,6 +11,7 @@ use rand::RngExt as _;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
 /// Why a password or code was not accepted.
 #[derive(Debug)]
@@ -24,6 +30,44 @@ impl fmt::Debug for PasswordHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PasswordHash(****)")
     }
+}
+
+/// How many hashes and verifications may run at once, one per core.
+static HASH_PERMITS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    Arc::new(Semaphore::new(cores))
+});
+
+/// Run `work` on the blocking pool, once a permit from `permits` is free.
+///
+/// The permit moves into the closure, so it is held until the work finishes even
+/// if the caller stops waiting. A panic is returned as an error.
+async fn run_limited<T, F>(permits: &Arc<Semaphore>, work: F) -> Result<T, String>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let permit = permits
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        // Held until `work` returns, not until the caller stops waiting.
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Run `work` on the blocking pool, limited by [`HASH_PERMITS`].
+async fn run_blocking<T, F>(work: F) -> Result<T, String>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    run_limited(&HASH_PERMITS, work).await
 }
 
 /// Set up password hashing now, rather than when a password is first hashed or
@@ -54,6 +98,7 @@ static ARGON2: LazyLock<Argon2<'static>> = LazyLock::new(|| {
 });
 
 impl PasswordHash {
+    /// Hash `password`. Runs on the blocking pool: call it only through [`HashSecret`].
     fn new(password: &[u8]) -> Result<Self, crate::error::Error> {
         let password_hash = ARGON2
             .hash_password(password)
@@ -80,31 +125,42 @@ impl PasswordHash {
         &self.0
     }
 
-    /// Check a one-time code against this hash.
-    pub fn verify_code(&self, code: &Passcode) -> Result<(), PasswordError> {
+    /// Check `secret` against this hash. Runs on the blocking pool: call it only
+    /// through the async methods.
+    fn check(&self, secret: &[u8]) -> Result<(), PasswordError> {
         let parsed_hash = argon2::PasswordHash::new(&self.0)
             .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
 
         ARGON2
-            .verify_password(code.as_bytes(), &parsed_hash)
+            .verify_password(secret, &parsed_hash)
             .map_err(|_| PasswordError::Invalid)?;
         Ok(())
+    }
+
+    /// Check a one-time code against this hash.
+    pub async fn verify_code(&self, code: &Passcode) -> Result<(), PasswordError> {
+        let hash = self.clone();
+        let code = code.clone();
+        run_blocking(move || hash.check(code.as_bytes()))
+            .await
+            .unwrap_or_else(|e| Err(PasswordError::Internal(e)))
     }
 
     /// Check a password against this hash.
-    pub fn verify(&self, password: &Password) -> Result<(), PasswordError> {
-        self.verify_str(password.as_ref())
+    pub async fn verify(&self, password: &Password) -> Result<(), PasswordError> {
+        self.verify_owned(password.clone()).await
     }
 
     /// Verify a plaintext secret against this hash.
-    pub fn verify_str(&self, password: &str) -> Result<(), PasswordError> {
-        let parsed_hash = argon2::PasswordHash::new(&self.0)
-            .map_err(|e| PasswordError::Internal(format!("Invalid password hash: {}", e)))?;
+    pub async fn verify_str(&self, password: &str) -> Result<(), PasswordError> {
+        self.verify_owned(Password::from(password.to_owned())).await
+    }
 
-        ARGON2
-            .verify_password(password.as_bytes(), &parsed_hash)
-            .map_err(|_| PasswordError::Invalid)?;
-        Ok(())
+    async fn verify_owned(&self, password: Password) -> Result<(), PasswordError> {
+        let hash = self.clone();
+        run_blocking(move || hash.check(password.as_ref().as_bytes()))
+            .await
+            .unwrap_or_else(|e| Err(PasswordError::Internal(e)))
     }
 }
 
@@ -117,19 +173,25 @@ impl From<String> for PasswordHash {
 
 /// What the server does with a secret which a person types.
 pub trait HashSecret {
-    /// Hash it, for storage.
-    fn hash(&self) -> Result<PasswordHash, crate::error::Error>;
+    /// Hash it, for storage. The hashing runs on the blocking pool.
+    fn hash(&self) -> impl Future<Output = Result<PasswordHash, crate::error::Error>> + Send;
 }
 
 impl HashSecret for Password {
-    fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
-        PasswordHash::new(self.as_ref().as_bytes())
+    async fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
+        let password = self.clone();
+        run_blocking(move || PasswordHash::new(password.as_ref().as_bytes()))
+            .await
+            .map_err(crate::error::Error::internal)?
     }
 }
 
 impl HashSecret for Passcode {
-    fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
-        PasswordHash::new(self.as_bytes())
+    async fn hash(&self) -> Result<PasswordHash, crate::error::Error> {
+        let code = self.clone();
+        run_blocking(move || PasswordHash::new(code.as_bytes()))
+            .await
+            .map_err(crate::error::Error::internal)?
     }
 }
 
@@ -165,17 +227,79 @@ impl GenerateSecret for Passcode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
-    #[test]
-    fn phc_string_round_trips() {
-        let hash = Password::from("correct horse".to_string()).hash().unwrap();
+    #[tokio::test(flavor = "current_thread")]
+    async fn hashing_lets_the_runtime_run_other_tasks() {
+        let (ticked, waiting) = std::sync::mpsc::channel::<()>();
+        // The work finishes only after another task on this runtime has run.
+        let work = tokio::spawn(run_blocking(move || {
+            waiting.recv_timeout(Duration::from_secs(5)).is_ok()
+        }));
+        tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            let _ = ticked.send(());
+        });
+
+        assert!(
+            work.await.unwrap().unwrap(),
+            "the other task never ran while the work was waiting"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn no_more_work_runs_than_permits() {
+        const PERMITS: usize = 2;
+        let permits = Arc::new(Semaphore::new(PERMITS));
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let (permits, running, peak) = (permits.clone(), running.clone(), peak.clone());
+                tokio::spawn(async move {
+                    run_limited(&permits, move || {
+                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(20));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                    })
+                    .await
+                })
+            })
+            .collect();
+
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        let peak = peak.load(Ordering::SeqCst);
+        assert!(
+            peak <= PERMITS,
+            "{peak} ran at once, with {PERMITS} permits"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_hash_is_an_error() {
+        let permits = Arc::new(Semaphore::new(1));
+        let result = run_limited(&permits, || -> bool { panic!("boom") }).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn phc_string_round_trips() {
+        let hash = Password::from("correct horse".to_string())
+            .hash()
+            .await
+            .unwrap();
 
         assert!(hash.as_phc().starts_with("$argon2"));
 
         let restored = PasswordHash::from_phc(hash.as_phc().to_string()).unwrap();
-        assert!(restored.verify_str("correct horse").is_ok());
+        assert!(restored.verify_str("correct horse").await.is_ok());
         assert!(matches!(
-            restored.verify_str("wrong"),
+            restored.verify_str("wrong").await,
             Err(PasswordError::Invalid)
         ));
     }

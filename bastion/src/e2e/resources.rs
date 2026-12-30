@@ -642,7 +642,7 @@ async fn a_token_request_may_ask_for_fewer_resources_than_the_code_was_given_for
 }
 
 #[tokio::test]
-async fn a_refresh_keeps_several_resources_and_may_narrow_them() {
+async fn a_refresh_may_ask_for_fewer_resources_and_later_for_all_of_them() {
     let (app, secret) = app_with_two_resources().await;
     let code = code_for(&app, &[API, OTHER]).await;
     let first = tokens(redeem(&app, &secret, &code, &[]).await).await;
@@ -651,7 +651,7 @@ async fn a_refresh_keeps_several_resources_and_may_narrow_them() {
         tokens(refresh(&app, &secret, first["refresh_token"].as_str().unwrap(), &[]).await).await;
     assert_eq!(audience_of(&second), json!([API, OTHER]));
 
-    // Narrowing for one token narrows the ones which follow it.
+    // Asking for fewer narrows that access token.
     let third = tokens(
         refresh(
             &app,
@@ -664,9 +664,48 @@ async fn a_refresh_keeps_several_resources_and_may_narrow_them() {
     .await;
     assert_eq!(audience_of(&third), OTHER);
 
-    // And what was dropped does not come back.
+    // The refresh token still stands for everything: the other one can be asked for, and
+    // naming none asks for them all.
     let refresh_token = third["refresh_token"].as_str().unwrap();
+    let fourth = tokens(refresh(&app, &secret, refresh_token, &[API]).await).await;
+    assert_eq!(audience_of(&fourth), API);
+    let refresh_token = fourth["refresh_token"].as_str().unwrap();
+    let fifth = tokens(refresh(&app, &secret, refresh_token, &[]).await).await;
+    assert_eq!(audience_of(&fifth), json!([API, OTHER]));
+}
+
+#[tokio::test]
+async fn a_code_redeemed_for_fewer_resources_can_be_refreshed_for_the_others() {
+    let (app, secret) = app_with_two_resources().await;
+    let code = code_for(&app, &[API, OTHER]).await;
+    let first = tokens(redeem(&app, &secret, &code, &[API]).await).await;
+    assert_eq!(audience_of(&first), API);
+
+    let refresh_token = first["refresh_token"].as_str().unwrap();
+    let second = tokens(refresh(&app, &secret, refresh_token, &[OTHER]).await).await;
+    assert_eq!(audience_of(&second), OTHER);
+}
+
+#[tokio::test]
+async fn a_refresh_is_for_no_more_than_the_code_was_given_for() {
+    let (app, secret) = app_with_two_resources().await;
+
+    // The client may ask for both, but the person approved one.
+    let code = code_for(&app, &[API]).await;
+    let first = tokens(redeem(&app, &secret, &code, &[]).await).await;
+    let refresh_token = first["refresh_token"].as_str().unwrap();
     assert_invalid_target(&refresh(&app, &secret, refresh_token, &[API, OTHER]).await);
+
+    // A code given for none, from before the client had resources, takes the one it is
+    // redeemed for.
+    app.allow_resources("web-app", &[]).await;
+    let code = code_for(&app, &[]).await;
+    app.allow_resources("web-app", &[API, OTHER]).await;
+    let first = tokens(redeem(&app, &secret, &code, &[API]).await).await;
+    let refresh_token = first["refresh_token"].as_str().unwrap();
+    assert_invalid_target(&refresh(&app, &secret, refresh_token, &[OTHER]).await);
+    let second = tokens(refresh(&app, &secret, refresh_token, &[]).await).await;
+    assert_eq!(audience_of(&second), API);
 }
 
 #[tokio::test]

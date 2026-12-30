@@ -122,7 +122,10 @@ async fn password_hash_is_stored_as_a_bare_phc_string() {
     let database = migrated().await;
     let mut db = database.handle();
 
-    let hash = Password::from("correct horse".to_string()).hash().unwrap();
+    let hash = Password::from("correct horse".to_string())
+        .hash()
+        .await
+        .unwrap();
     let id = Uuid::now_v7();
 
     toasty::create!(AccountRow {
@@ -142,8 +145,8 @@ async fn password_hash_is_stored_as_a_bare_phc_string() {
     assert_eq!(stored, hash.as_phc());
 
     let restored = PasswordHash::from_phc(stored).unwrap();
-    assert!(restored.verify_str("correct horse").is_ok());
-    assert!(restored.verify_str("wrong").is_err());
+    assert!(restored.verify_str("correct horse").await.is_ok());
+    assert!(restored.verify_str("wrong").await.is_err());
 
     // The column itself holds the PHC string, with no JSON quoting around it.
     let rows = toasty::sql::query("SELECT password FROM accounts")
@@ -183,7 +186,7 @@ async fn accounts_and_clients_without_secrets_store_null() {
     .await
     .unwrap();
 
-    let hash = Password::generate().hash().unwrap();
+    let hash = Password::generate().hash().await.unwrap();
     toasty::create!(OAuthClientRow {
         client_id: "confidential-app",
         domain: "app.example.com",
@@ -463,7 +466,10 @@ async fn registration_link_mode_round_trips() {
     let database = migrated().await;
     let mut db = database.handle();
 
-    let hash = Password::from("temporary".to_string()).hash().unwrap();
+    let hash = Password::from("temporary".to_string())
+        .hash()
+        .await
+        .unwrap();
     let mode = RegistrationMode::NewAccount {
         account: AccountId::generate(),
         email: "alice@example.com".to_string(),

@@ -1016,7 +1016,7 @@ mod tests {
     // ------------------------------------------------------------------------
 
     const SCOPE: &str = "bastion:admin:accounts";
-    const PASSWORD: &str = "pw-12345678";
+    const PASSWORD: &str = "pw-123456789";
     const ROOT: &str = "root@example.com";
 
     struct Fixture {
@@ -1606,7 +1606,7 @@ mod tests {
         fx.complete(&link, &account.email, "a-new-password").await;
         let stored = fx.stored(account.id).await.expect("stored");
         let new = Password::from("a-new-password".to_string());
-        assert!(stored.verify_password(&new).is_ok());
+        assert!(stored.verify_password(&new).await.is_ok());
     }
 
     #[tokio::test]

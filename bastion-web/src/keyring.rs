@@ -92,7 +92,8 @@ fn current_index(len: usize) -> usize {
     len.saturating_sub(2)
 }
 
-/// The signing keys of a running server, which a rotation replaces without a restart.
+/// The signing keys of a running server. A rotation, or a new key set made by
+/// `bastion keys generate --force`, replaces them at the next hourly check, without a restart.
 #[derive(Debug)]
 pub struct KeyRing {
     keys: RwLock<Arc<Keys>>,
@@ -107,7 +108,8 @@ impl KeyRing {
         }))
     }
 
-    /// Read the keys again, for a rotation which happened in the database.
+    /// Read the keys from the database again, replacing the keys in use. If the database
+    /// has no signing keys, this is an error and the keys in use are kept.
     pub async fn refresh(&self, database: &Database) -> Result<()> {
         let keys = Keys::parse(&database.keys().signing_keys().await?)?;
         *self.keys.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(keys);
@@ -198,12 +200,25 @@ pub async fn generate_keys(database: &Database, bits: usize) -> Result<()> {
 
 /// Rotate the signing keys if the newest key is older than the rotation interval.
 ///
-/// The keys are re-read into `ring` when they change. Returns whether a key was added.
+/// The keys in `ring` are re-read from the database on every call, so keys replaced
+/// there by another process (`bastion keys generate --force`) are picked up even when
+/// no rotation is due, and when rotation is off. If the database has no signing keys,
+/// there is nothing to rotate and nothing to read: the error from [`KeyRing::refresh`]
+/// is returned, and `ring` keeps the keys it has.
+///
+/// Returns whether a key was added.
 pub async fn rotate_if_due(
     database: &Database,
     ring: &KeyRing,
     config: &KeysConfig,
 ) -> Result<bool> {
+    let rotated = add_key_if_due(database, config).await?;
+    ring.refresh(database).await?;
+    Ok(rotated)
+}
+
+/// Add a new key if the newest one is due for rotation. Returns whether a key was added.
+async fn add_key_if_due(database: &Database, config: &KeysConfig) -> Result<bool> {
     let interval = config.rotation_interval;
     if interval.is_zero() {
         return Ok(false);
@@ -214,7 +229,7 @@ pub async fn rotate_if_due(
     let entries = database.keys().signing_keys().await?;
     let due = entries
         .last()
-        .is_none_or(|newest| newest.created_at + interval_millis(interval) <= time::now());
+        .is_some_and(|newest| newest.created_at + interval_millis(interval) <= time::now());
     if !due {
         return Ok(false);
     }
@@ -227,7 +242,6 @@ pub async fn rotate_if_due(
     if rotated {
         tracing::info!("Rotated the signing keys");
     }
-    ring.refresh(database).await?;
     Ok(rotated)
 }
 
@@ -245,7 +259,7 @@ impl Drop for RotationTask {
     }
 }
 
-/// Check for a due rotation now, and then every hour.
+/// Check for a due rotation and re-read the keys, now and then every hour.
 pub fn spawn_rotation(ring: Arc<KeyRing>, database: Database, config: KeysConfig) -> RotationTask {
     RotationTask(tokio::spawn(async move {
         loop {
@@ -391,5 +405,72 @@ mod tests {
         let after = key_ids(&db).await;
         assert_eq!(after.len(), KEY_COUNT);
         assert!(after.iter().all(|id| !before.contains(id)));
+    }
+
+    /// Replace the keys in the database, as `bastion keys generate --force` does.
+    async fn replace_keys_behind_the_ring(db: &Database, ring: &KeyRing) -> Vec<uuid::Uuid> {
+        let before = key_ids(db).await;
+        generate_keys(db, 1024).await.unwrap();
+        let after = key_ids(db).await;
+        assert!(after.iter().all(|id| !before.contains(id)));
+        for id in &before {
+            assert!(ring.find(&id.to_string()).is_some());
+        }
+        after
+    }
+
+    fn assert_ring_has_only(ring: &KeyRing, ids: &[uuid::Uuid]) {
+        let verifying: Vec<_> = ring
+            .verifying()
+            .into_iter()
+            .filter_map(|k| k.id.clone())
+            .collect();
+        assert_eq!(verifying.len(), ids.len());
+        for id in ids {
+            assert!(verifying.contains(&id.to_string()));
+        }
+        assert_eq!(ring.signing().id, Some(ids[1].to_string()));
+    }
+
+    #[tokio::test]
+    async fn replaced_keys_reach_the_ring_when_nothing_is_due() {
+        let db = database().await;
+        let config = config(Duration::from_secs(3600));
+        ensure_keys(&config, &db).await.unwrap();
+        let ring = KeyRing::load(&db).await.unwrap();
+
+        let after = replace_keys_behind_the_ring(&db, &ring).await;
+        assert!(!rotate_if_due(&db, &ring, &config).await.unwrap());
+
+        assert_ring_has_only(&ring, &after);
+    }
+
+    #[tokio::test]
+    async fn replaced_keys_reach_the_ring_when_rotation_is_off() {
+        let db = database().await;
+        let config = config(Duration::ZERO);
+        ensure_keys(&config, &db).await.unwrap();
+        let ring = KeyRing::load(&db).await.unwrap();
+
+        let after = replace_keys_behind_the_ring(&db, &ring).await;
+        assert!(!rotate_if_due(&db, &ring, &config).await.unwrap());
+
+        assert_ring_has_only(&ring, &after);
+    }
+
+    #[tokio::test]
+    async fn an_empty_database_leaves_the_keys_in_use() {
+        let db = database().await;
+        let config = config(Duration::from_secs(3600));
+        ensure_keys(&config, &db).await.unwrap();
+        let ring = KeyRing::load(&db).await.unwrap();
+        let signing = ring.signing().id.clone();
+        let verifying = ring.verifying().len();
+
+        db.keys().replace_signing_keys(&[]).await.unwrap();
+        assert!(rotate_if_due(&db, &ring, &config).await.is_err());
+
+        assert_eq!(ring.signing().id, signing);
+        assert_eq!(ring.verifying().len(), verifying);
     }
 }

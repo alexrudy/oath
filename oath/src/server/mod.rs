@@ -2,7 +2,7 @@
 //!
 //! This module is gated behind the `server` cargo feature. It bundles
 //! together the protocol primitives from the rest of the crate with
-//! pluggable session and user stores, signed cookies, and these
+//! pluggable session and user stores, signed and encrypted cookies, and these
 //! routes:
 //!
 //! - `GET  {prefix}/{provider}/login` — generates state + PKCE
@@ -60,9 +60,11 @@
 //!
 //! 1. **RFC 9207 `iss` parameter**, per the provider's
 //!    [`IssParameter`] policy (checked even on error responses).
-//! 2. **Pre-auth session**: the signed pre-auth cookie must name a
-//!    pending login. It's single-use, deleted before anything else can
-//!    fail.
+//! 2. **Pending login**: the encrypted pre-auth cookie must hold a login
+//!    begun within [`OAuth2RouterConfig::preauth_ttl`]. The server keeps
+//!    no record of it, so requests to the login route store nothing. A
+//!    successful callback clears the cookie, but the provider is what
+//!    makes a login single-use: it accepts each code once.
 //! 3. **Provider**: the callback must arrive on the route of the provider
 //!    the login was started with (IdP mix-up defense).
 //! 4. **State**, then the PKCE code exchange.
@@ -100,6 +102,7 @@ mod deferred;
 mod error;
 mod handlers;
 mod identity;
+mod preauth;
 mod registry;
 mod session;
 

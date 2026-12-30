@@ -60,6 +60,15 @@ struct IdTokenClaims {
     token_type: TokenKind,
 }
 
+/// What a token gives access to.
+#[derive(Debug, Clone, Default)]
+pub struct Access {
+    /// The scopes.
+    pub scope: Option<ScopeSet>,
+    /// The resource servers (RFC 8707), or none for the client itself.
+    pub resources: Vec<String>,
+}
+
 /// A signed pair, with the claims by which to record it.
 struct SignedPair {
     tokens: TokenSet,
@@ -136,7 +145,11 @@ impl TokenManager {
         client_id: String,
         scope: Option<ScopeSet>,
     ) -> Result<TokenSet> {
-        let pair = self.sign_pair(sub, client_id, scope, Vec::new())?;
+        let access = Access {
+            scope,
+            resources: Vec::new(),
+        };
+        let pair = self.sign_pair(sub, client_id, access.clone(), access)?;
         db.tokens().record(&pair.claims()).await?;
         Ok(pair.tokens)
     }
@@ -144,18 +157,19 @@ impl TokenManager {
     /// Issue a token pair for a client to act for `account`, or `None` if the
     /// account does not (or does no longer) authorize the client.
     ///
-    /// The access token is for `resources` (RFC 8707) if there are any, and for the client
-    /// if not. The caller has checked that the client may have it.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope, resources = ?resources))]
+    /// The access token is for the `resources` of `access` (RFC 8707) if there are any, and
+    /// for the client if not. The refresh token stands for all of `granted`, of which `access`
+    /// may be a part. The caller has checked that the client may have both.
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, access = ?access, granted = ?granted))]
     pub async fn generate_authorized_token_pair(
         &self,
         db: &Database,
         account: AccountId,
         client_id: String,
-        scope: Option<ScopeSet>,
-        resources: Vec<String>,
+        access: Access,
+        granted: Access,
     ) -> Result<Option<TokenSet>> {
-        let pair = self.sign_pair(account.to_string(), client_id.clone(), scope, resources)?;
+        let pair = self.sign_pair(account.to_string(), client_id.clone(), access, granted)?;
         let authorized = db
             .tokens()
             .record_authorized(account, &client_id, &pair.claims())
@@ -165,20 +179,24 @@ impl TokenManager {
 
     /// Exchange the refresh token `spent` for a new pair in the same grant.
     ///
+    /// The new access token is for `access`. The new refresh token is for `granted`, which is
+    /// what `spent` stood for (RFC 6749 section 6), so asking for less access once does not
+    /// give up the rest.
+    ///
     /// The caller has verified the signature and claims of `spent`, and that the
     /// client presenting it may. A spent token which is presented again ends the
     /// whole grant, and is refused with `invalid_grant`.
-    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, scope = ?scope, resources = ?resources))]
+    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, access = ?access, granted = ?granted))]
     pub async fn rotate_token_pair(
         &self,
         db: &Database,
         spent: TokenId,
         sub: String,
         client_id: String,
-        scope: Option<ScopeSet>,
-        resources: Vec<String>,
+        access: Access,
+        granted: Access,
     ) -> Result<TokenSet> {
-        let pair = self.sign_pair(sub, client_id, scope, resources)?;
+        let pair = self.sign_pair(sub, client_id, access, granted)?;
         match db.tokens().rotate(spent, &pair.claims()).await? {
             Rotation::Rotated => return Ok(pair.tokens),
             Rotation::Reused => {
@@ -205,25 +223,26 @@ impl TokenManager {
         Ok(token)
     }
 
-    /// Sign an access and refresh token pair, which is yet to be recorded.
+    /// Sign an access token for `access` and a refresh token for `granted`, which are yet to
+    /// be recorded.
     fn sign_pair(
         &self,
         sub: String,
         client_id: String,
-        scope: Option<ScopeSet>,
-        resources: Vec<String>,
+        access: Access,
+        granted: Access,
     ) -> Result<SignedPair> {
         tracing::info!(sub = %sub, client_id = %client_id, "Generating token pair");
 
         // Create access token claims. Only the access token is for the resources: the
         // refresh token is for Bastion's client, and remembers where its access tokens go.
-        let access_claims =
-            OAuthClaims::access_token(sub.clone(), client_id.clone(), scope.clone())
-                .for_resources(resources.clone());
+        let access_claims = OAuthClaims::access_token(sub.clone(), client_id.clone(), access.scope)
+            .for_resources(access.resources);
 
         // Create refresh token claims
-        let refresh_claims = OAuthClaims::refresh_token(sub, client_id, scope, access_claims.jti)
-            .remembering_resources(resources);
+        let refresh_claims =
+            OAuthClaims::refresh_token(sub, client_id, granted.scope, access_claims.jti)
+                .remembering_resources(granted.resources);
 
         // Sign tokens
         let now = self.clock.now();
@@ -519,6 +538,26 @@ mod tests {
 
         assert!(!pair.access_token.revealed().is_empty());
         assert!(!pair.refresh_token.clone().unwrap().revealed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refresh_token_lasts_as_long_as_configured() {
+        let (config, database) = setup_test_keys().await;
+        let manager = TokenManager::new(&config, &database).await.unwrap();
+
+        let pair = manager
+            .generate_token_pair(&database, "user-123".into(), "my-app".into(), None)
+            .await
+            .unwrap();
+        let claims: TokenClaims<OAuthClaims> = manager
+            .decode_token(pair.refresh_token.unwrap().revealed())
+            .unwrap();
+
+        assert_eq!(config.refresh_token_ttl, Duration::from_hours(24 * 14));
+        assert_eq!(
+            claims.exp.duration_since(claims.iat).unsigned_abs(),
+            config.refresh_token_ttl
+        );
     }
 
     #[tokio::test]

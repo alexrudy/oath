@@ -234,7 +234,7 @@ impl ResetPasskey {
         // Generate random password
         let passcode = Passcode::generate();
 
-        let passcode_hash = passcode.hash()?;
+        let passcode_hash = passcode.hash().await?;
 
         // Create registration link
         let link = RegistrationLink::reset_passkey(
@@ -287,9 +287,13 @@ impl ResetPassword {
         };
 
         // Create registration link
+        let code_hash = match &code {
+            Some(code) => Some(code.hash().await?),
+            None => None,
+        };
         let link = RegistrationLink::reset_password(
             account.id,
-            code.as_ref().map(|c| c.hash()).transpose()?,
+            code_hash,
             Duration::from_mins(self.ttl_minutes),
             db.clock().now(),
         );

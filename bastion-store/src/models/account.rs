@@ -96,15 +96,15 @@ impl Account {
     }
 
     /// Set the password for this account. Apply a plain-text password. The hash will be computed and recorded.
-    pub fn set_password(&mut self, password: &Password) -> Result<(), crate::error::Error> {
-        self.password = Some(password.hash()?);
+    pub async fn set_password(&mut self, password: &Password) -> Result<(), crate::error::Error> {
+        self.password = Some(password.hash().await?);
         Ok(())
     }
 
     /// Verify that the password is correct.
-    pub fn verify_password(&self, password: &Password) -> Result<(), PasswordError> {
+    pub async fn verify_password(&self, password: &Password) -> Result<(), PasswordError> {
         match &self.password {
-            Some(hash) => hash.verify(password),
+            Some(hash) => hash.verify(password).await,
             None => Err(PasswordError::Invalid),
         }
     }

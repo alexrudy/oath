@@ -252,7 +252,8 @@ Before a session is created, the callback verifies, in order:
 1. the RFC 9207 `iss` parameter, per the provider's `IssParameter`
    policy: `Auto` (checked when present, required when discovery
    advertises support), `Required`, or `Ignored` to opt out;
-2. the single-use pre-auth session from the signed cookie;
+2. the pending login from the encrypted pre-auth cookie, and that it
+   has not expired (`OAuth2RouterConfig::preauth_ttl`);
 3. that the callback arrived on the route of the provider the login
    started with (IdP mix-up defense);
 4. the CSRF state, then the PKCE code exchange;

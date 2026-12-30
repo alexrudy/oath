@@ -565,6 +565,7 @@ mod tests {
         let mut account = Account::new("test@example.com".to_string());
         account
             .set_password(&crate::passwords::Password::from("hunter2".to_string()))
+            .await
             .unwrap();
         manager.save_account(&db, &account).await.unwrap();
 
