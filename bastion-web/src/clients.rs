@@ -3,6 +3,9 @@
 //!
 //! Lookups are cached, so a change made through the registry applies at once.
 
+use std::fmt;
+
+use crate::log_fields;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,6 +54,22 @@ pub struct ClientScopes {
     pub redirect_uris: Vec<String>,
 }
 
+/// The form for logs: `service="..." capabilities="..." resources="..." redirect_uris="..."`,
+/// leaving out what is empty.
+impl fmt::Display for ClientScopes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        log_fields::write(
+            f,
+            &[
+                ("service", self.service.to_string()),
+                ("capabilities", self.capabilities.to_string()),
+                ("resources", self.resources.join(" ")),
+                ("redirect_uris", self.redirect_uris.join(" ")),
+            ],
+        )
+    }
+}
+
 /// A registered client that has authenticated with its secret.
 ///
 /// This is a client acting as itself (a resource server asking about a token it
@@ -96,7 +115,11 @@ impl ClientRegistry {
     pub async fn client(&self, client_id: &str) -> Result<OAuthClient> {
         let client = self.client_any(client_id).await?;
         if client.is_disabled() {
-            tracing::debug!(client_id, reason = ?client.disabled_reason, "Client is disabled");
+            tracing::debug!(
+                client_id,
+                reason = client.disabled_reason.as_deref(),
+                "Client is disabled"
+            );
             return Err(OAuthError::builder(OAuthErrorCode::InvalidClient)
                 .client_id(client_id)
                 .context("client is disabled")
@@ -357,7 +380,7 @@ impl ClientRegistry {
     /// Register a client unless it is already registered. An existing client is
     /// never changed.
     #[cfg(test)]
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = ?scopes))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = %scopes))]
     pub async fn upsert_client(
         &self,
         client_id: &str,
@@ -471,7 +494,7 @@ impl ClientRegistry {
 
     /// Register a client with `scopes`: the service scopes it may get with the client
     /// credentials grant, and its capabilities, such as the device flow.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = ?scopes))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, confidential, scopes = %scopes))]
     pub async fn register_service_client(
         &self,
         client_id: &str,

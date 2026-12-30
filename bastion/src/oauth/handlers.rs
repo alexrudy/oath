@@ -171,7 +171,11 @@ async fn token_response(
             Error::invalid_request("Client credentials not found".to_string())
         })?
         .inspect(|creds| {
-            tracing::trace!("Client credentials extracted: {creds:?}");
+            tracing::trace!(
+                client_id = %creds.client_id,
+                has_secret = creds.client_secret.is_some(),
+                "Client credentials extracted"
+            );
         })
         .or_else(|| grant_request.client_credentials().cloned());
 

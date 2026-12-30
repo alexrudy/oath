@@ -19,6 +19,16 @@ pub enum Administered {
     LastAdmin,
 }
 
+impl std::fmt::Display for Administered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Administered::Done => "done",
+            Administered::NotFound => "not_found",
+            Administered::LastAdmin => "last_admin",
+        })
+    }
+}
+
 /// Accounts and their passkeys.
 ///
 /// Accounts are identified by their id. The email is unique, and is how a person

@@ -1,6 +1,7 @@
 //! Token generation and validation using JWT
 use crate::models::{AccountId, TokenId};
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use crate::db::repos::Rotation;
 use crate::error::{OAuthError, Result};
 use crate::keyring::KeyRing;
 use crate::lifetime::MAX_TOKEN_LIFETIME;
+use crate::log_fields;
 
 use oath_types::ScopeSet;
 use oath_types::token::{
@@ -67,6 +69,26 @@ pub struct Access {
     pub scope: Option<ScopeSet>,
     /// The resource servers (RFC 8707), or none for the client itself.
     pub resources: Vec<String>,
+}
+
+/// The form for logs: `scope="openid email" resources="https://api.example.com"`, leaving
+/// out what is empty.
+impl fmt::Display for Access {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scope = self.scope.as_ref().map(ScopeSet::to_string);
+        log_fields::write(
+            f,
+            &[
+                ("scope", scope.unwrap_or_default()),
+                ("resources", self.resources.join(" ")),
+            ],
+        )
+    }
+}
+
+fn join_ids(ids: &[TokenId]) -> String {
+    let ids: Vec<String> = ids.iter().map(TokenId::to_string).collect();
+    ids.join(" ")
 }
 
 /// A signed pair, with the claims by which to record it.
@@ -137,7 +159,7 @@ impl TokenManager {
     }
 
     /// Issue an access and refresh token pair, as a new grant.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = ?scope))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, scope = scope.as_ref().map(tracing::field::display)))]
     pub async fn generate_token_pair(
         &self,
         db: &Database,
@@ -160,7 +182,7 @@ impl TokenManager {
     /// The access token is for the `resources` of `access` (RFC 8707) if there are any, and
     /// for the client if not. The refresh token stands for all of `granted`, of which `access`
     /// may be a part. The caller has checked that the client may have both.
-    #[tracing::instrument(skip_all, fields(client_id = %client_id, access = ?access, granted = ?granted))]
+    #[tracing::instrument(skip_all, fields(client_id = %client_id, access = %access, granted = %granted))]
     pub async fn generate_authorized_token_pair(
         &self,
         db: &Database,
@@ -186,7 +208,7 @@ impl TokenManager {
     /// The caller has verified the signature and claims of `spent`, and that the
     /// client presenting it may. A spent token which is presented again ends the
     /// whole grant, and is refused with `invalid_grant`.
-    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, access = ?access, granted = ?granted))]
+    #[tracing::instrument(skip_all, fields(spent = %spent, client_id = %client_id, access = %access, granted = %granted))]
     pub async fn rotate_token_pair(
         &self,
         db: &Database,
@@ -265,7 +287,7 @@ impl TokenManager {
     }
 
     /// Generate a signed OpenID Connect ID token.
-    #[tracing::instrument(skip_all, fields(client_id = ?claims.aud))]
+    #[tracing::instrument(skip_all, fields(client_id = %claims.aud))]
     pub fn generate_id_token(&self, claims: IdentityClaims) -> Result<String> {
         let claims = IdTokenClaims {
             identity: claims,
@@ -445,11 +467,11 @@ impl TokenManager {
     }
 
     /// Revoke several tokens by their JTI
-    #[tracing::instrument(skip_all, fields(jtis = ?jtis))]
+    #[tracing::instrument(skip_all, fields(jtis = %join_ids(jtis)))]
     pub async fn revoke_tokens(&self, db: &Database, jtis: &[TokenId]) -> Result<()> {
-        tracing::debug!(?jtis, "Revoking tokens");
+        tracing::debug!(jtis = %join_ids(jtis), "Revoking tokens");
         db.tokens().revoke(jtis).await?;
-        tracing::info!(?jtis, "Tokens revoked successfully");
+        tracing::info!(jtis = %join_ids(jtis), "Tokens revoked successfully");
         Ok(())
     }
 

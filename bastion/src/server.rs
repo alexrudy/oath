@@ -384,9 +384,9 @@ pub async fn render_errors(
     // Only server faults are errors. A caller sending a bad request is expected
     // traffic, and the specific rejections log their own reasons where they occur.
     if status.is_server_error() {
-        tracing::error!(error = %error, ?status, is_api, is_htmx, "request error");
+        tracing::error!(error = %error, %status, is_api, is_htmx, "request error");
     } else {
-        tracing::debug!(error = %error, ?status, is_api, is_htmx, "request rejected");
+        tracing::debug!(error = %error, %status, is_api, is_htmx, "request rejected");
     }
 
     // API clients always want the machine-readable body.
