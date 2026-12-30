@@ -26,8 +26,7 @@
 //! ```
 
 use std::fmt;
-use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use http::{HeaderValue, Method, Request, Response, Uri};
 use http_body_util::BodyExt as _;
@@ -35,11 +34,11 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
+use oath_jwks::{KeyCache, Keys};
 use oath_types::discovery::{MissingRequiredUri, ProviderUri, ProviderUriBuilder};
 use oath_types::token::{OAuthErrorCode, OAuthErrorResponse, TokenInformation};
 use secret::Secret;
 use thiserror::Error;
-use tokio::sync::Mutex;
 use tower::ServiceExt as _;
 
 use crate::TokenResponse;
@@ -72,9 +71,6 @@ pub enum BuilderError {
     MissingRequiredUri(#[from] MissingRequiredUri),
 }
 
-/// The shortest time between two attempts to fetch an endpoint's keys again.
-const KEY_COOLDOWN: Duration = Duration::from_secs(30);
-
 struct Inner {
     client_id: String,
     client_secret: Option<Secret>,
@@ -84,29 +80,11 @@ struct Inner {
     iss_parameter_supported: bool,
     validate_nonce: bool,
     auth_style: ClientAuthStyle,
-    /// The public keys tokens are verified with. A successful refetch replaces them. This
-    /// lock is never held across an await.
-    keys: RwLock<Option<Arc<JwkSet<PublicWebKey>>>>,
+    /// The public keys tokens are verified with.
+    keys: KeyCache,
     /// Where to fetch `keys` again from. Without it, `keys` are never replaced.
     jwks_uri: Option<Uri>,
-    key_cooldown: Duration,
-    /// When the last attempt to fetch `keys` again started, successful or not. Held for the
-    /// whole fetch, so a burst of tokens with unknown keys makes one request.
-    last_key_fetch: Mutex<Option<Instant>>,
     transport: SharedClientService<Body, Body>,
-}
-
-impl Inner {
-    fn current_keys(&self) -> Option<Arc<JwkSet<PublicWebKey>>> {
-        self.keys
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn replace_keys(&self, keys: JwkSet<PublicWebKey>) {
-        *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(keys));
-    }
 }
 
 impl fmt::Debug for Inner {
@@ -119,7 +97,7 @@ impl fmt::Debug for Inner {
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
             .field("auth_style", &self.auth_style)
-            .field("keys", &self.current_keys())
+            .field("keys", &self.keys.current())
             .field("endpoints", &self.endpoints)
             .finish_non_exhaustive()
     }
@@ -199,48 +177,24 @@ impl TokenEndpoint {
     /// The set of public JWK keys used to verify tokens, as it is now. A refetch replaces the
     /// set, so a handle taken here keeps the keys it was taken with.
     pub fn keys(&self) -> Option<Arc<JwkSet<PublicWebKey>>> {
-        self.inner.current_keys()
+        self.inner.keys.current()
     }
 
     /// Fetch the keys again, because a token was signed with a key that `stale`, the set the
     /// token was checked against, does not hold.
     ///
-    /// Returns whether the token is worth checking again: either this call replaced the keys,
-    /// or one that ran before it did. Attempts are rate-limited to one per cooldown, and a
-    /// fetch that fails or returns an empty set keeps the keys already held.
-    pub(crate) async fn refresh_keys(&self, stale: &Arc<JwkSet<PublicWebKey>>) -> bool {
+    /// Returns whether the token is worth checking again, which is when the keys have been
+    /// replaced since `stale` was taken. See [`KeyCache::newer_than`].
+    pub(crate) async fn refresh_keys(&self, stale: &Keys) -> bool {
         let Some(jwks_uri) = self.inner.jwks_uri.as_ref() else {
             return false;
         };
-
-        let mut last_fetch = self.inner.last_key_fetch.lock().await;
-        if self
-            .keys()
-            .is_some_and(|current| !Arc::ptr_eq(&current, stale))
-        {
-            return true;
-        }
-        if let Some(at) = *last_fetch
-            && at.elapsed() < self.inner.key_cooldown
-        {
-            return false;
-        }
-
-        *last_fetch = Some(Instant::now());
-        match crate::discovery::fetch_jwks(jwks_uri.clone()).await {
-            Ok(keys) if keys.is_empty() => {
-                tracing::warn!(uri = %jwks_uri, "provider's key set is empty; keeping the keys already held");
-                false
-            }
-            Ok(keys) => {
-                self.inner.replace_keys(keys);
-                true
-            }
-            Err(error) => {
-                tracing::warn!(uri = %jwks_uri, %error, "could not fetch the provider's keys again; keeping the keys already held");
-                false
-            }
-        }
+        let fetch = async || {
+            crate::discovery::fetch_jwks(jwks_uri.clone())
+                .await
+                .map(Arc::new)
+        };
+        self.inner.keys.newer_than(stale, fetch).await.is_some()
     }
 
     /// Whether the provider requires nonce validation.
@@ -449,7 +403,6 @@ pub struct TokenEndpointBuilder {
     auth_style: ClientAuthStyle,
     keys: Option<JwkSet<PublicWebKey>>,
     jwks_uri: Option<Uri>,
-    key_cooldown: Option<Duration>,
     transport: Option<SharedClientService<Body, Body>>,
 }
 
@@ -513,13 +466,6 @@ impl TokenEndpointBuilder {
     /// which fetches the keys from the same place at startup.
     pub(crate) fn jwks_uri(mut self, uri: Uri) -> Self {
         self.jwks_uri = Some(uri);
-        self
-    }
-
-    /// Use another shortest time between attempts to fetch the keys again.
-    #[cfg(test)]
-    pub(crate) fn key_cooldown(mut self, cooldown: Duration) -> Self {
-        self.key_cooldown = Some(cooldown);
         self
     }
 
@@ -609,6 +555,15 @@ impl TokenEndpointBuilder {
 
         let transport = self.transport.unwrap_or_else(default_transport);
 
+        let mut keys = KeyCache::new(
+            self.jwks_uri
+                .as_ref()
+                .map_or_else(|| client_id.clone(), Uri::to_string),
+        );
+        if let Some(given) = self.keys {
+            keys = keys.with_keys(given);
+        }
+
         Ok(TokenEndpoint {
             inner: Arc::new(Inner {
                 client_id,
@@ -619,10 +574,8 @@ impl TokenEndpointBuilder {
                 iss_parameter_supported: self.iss_parameter_supported,
                 validate_nonce: self.validate_nonce,
                 auth_style: self.auth_style,
-                keys: RwLock::new(self.keys.map(Arc::new)),
+                keys,
                 jwks_uri: self.jwks_uri,
-                key_cooldown: self.key_cooldown.unwrap_or(KEY_COOLDOWN),
-                last_key_fetch: Mutex::new(None),
                 transport,
             }),
         })
@@ -793,30 +746,5 @@ mod tests {
             }
             other => panic!("expected BadResponse, got {other:?}"),
         }
-    }
-
-    #[tokio::test]
-    async fn refetching_keys_waits_out_the_cooldown() {
-        let jwks_uri = oath_testing::jwt::serve_jwks().await.parse().unwrap();
-        let endpoint = TokenEndpoint::builder()
-            .client_id("the-client")
-            .token_uri(token_uri())
-            .keys(JwkSet::default())
-            .jwks_uri(jwks_uri)
-            .key_cooldown(Duration::from_secs(3600))
-            .build()
-            .unwrap();
-
-        let held = endpoint.keys().unwrap();
-        assert!(
-            endpoint.refresh_keys(&held).await,
-            "the first attempt fetches the keys"
-        );
-
-        let held = endpoint.keys().unwrap();
-        assert!(
-            !endpoint.refresh_keys(&held).await,
-            "an attempt within the cooldown does not fetch"
-        );
     }
 }
