@@ -14,6 +14,7 @@ client = [
     "dep:http-body",
     "dep:http-body-util",
     "dep:hyperdriver",
+    "dep:moka",
     "dep:percent-encoding",
     "dep:serde_json",
     "dep:tokio",
@@ -31,6 +32,7 @@ http-body-util = { workspace = true, optional = true }
 # crate choose a TLS backend for a transport it does not have.
 hyperdriver = { workspace = true, default-features = false, optional = true }
 jiff = { workspace = true, features = ["serde", "alloc"] }
+moka = { workspace = true, optional = true }
 oath-grants.workspace = true
 oath-types.workspace = true
 percent-encoding = { workspace = true, optional = true }

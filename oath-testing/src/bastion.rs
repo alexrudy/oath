@@ -1,5 +1,7 @@
 //! A stand-in for Bastion which knows one account's roles.
 
+use std::sync::{Arc, Mutex};
+
 use axum::extract::Path;
 use axum::response::IntoResponse as _;
 use axum::routing::get;
@@ -20,7 +22,12 @@ pub const CLIENT_SECRET: &str = "hunter2";
 ///
 /// It has a discovery document and a JWKS, so that apps can start, but nobody can sign in with it.
 pub async fn bastion(account: impl ToString, role: &str) -> String {
-    let (account, role) = (account.to_string(), role.to_owned());
+    bastion_with_role(account, Arc::new(Mutex::new(role.to_owned()))).await
+}
+
+/// As [`bastion`], but `account` has whichever role is in `role` when Bastion is asked.
+pub async fn bastion_with_role(account: impl ToString, role: Arc<Mutex<String>>) -> String {
+    let account = account.to_string();
     let answer = async move |headers: HeaderMap, Path((client, asked)): Path<(String, String)>| {
         // `gateway:hunter2`
         let expected = "Basic Z2F0ZXdheTpodW50ZXIy";
@@ -32,7 +39,11 @@ pub async fn bastion(account: impl ToString, role: &str) -> String {
             return StatusCode::UNAUTHORIZED.into_response();
         }
         let active = asked == account;
-        let roles = if active { vec![role] } else { Vec::new() };
+        let roles = if active {
+            vec![role.lock().unwrap().clone()]
+        } else {
+            Vec::new()
+        };
         Json(serde_json::json!({ "active": active, "grants": [], "roles": roles })).into_response()
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

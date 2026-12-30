@@ -66,6 +66,7 @@ ogateway adds `[server]`:
 [server]
 bind_addr = "127.0.0.1:3030"   # default 127.0.0.1:0 (a random port)
 verify_route = "/proxy/verify" # default "/verify"
+role_cache = "60s"             # default: ask Bastion every time (see Roles)
 
 # Where every provider's redirect URI origin comes from.
 [server.origin]
@@ -113,10 +114,15 @@ This needs [Bastion](../bastion) as the provider, set up with an `issuer` and a
 signs in with (`client_id`). List them in the client's grants schema, then give
 them to accounts on Bastion's account pages.
 
-ogateway asks Bastion on every request and remembers nothing, so removing a role
-or disabling an account takes effect at once. It also means that nobody gets in
+By default ogateway asks Bastion on every request, so removing a role or
+disabling an account takes effect at once. It also means that nobody gets in
 while Bastion is down. Without a role in the path, Bastion isn't asked, and a
 disabled account keeps its access until its session ends.
+
+One page can make many requests. Set `role_cache` to keep Bastion's answer about
+each person for that long. A minute covers a page load. Removing a role or
+disabling an account can then take that long to have effect. Giving someone a
+role still works at once, because ogateway asks again before it refuses anyone.
 
 All hosts behind one ogateway share its client, and so its list of roles. To
 keep them apart, run an ogateway for each client.

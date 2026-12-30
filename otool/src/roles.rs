@@ -1,10 +1,13 @@
 //! Asks Bastion which roles people have, for apps which let in only some of the people who
 //! can sign in.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::response::{IntoResponse, Response};
-use bastion_api::{AccountId, client::PeopleClient};
+use bastion_api::{
+    AccountAccess, AccountId,
+    client::{self, PeopleClient},
+};
 use http::StatusCode;
 use oath::{provider::ProviderEndpoints, server::ProviderId};
 use thiserror::Error;
@@ -20,6 +23,8 @@ pub struct Roles {
     /// By the provider a person signed in with, since an account id only means something to
     /// the Bastion which issued it.
     bastions: Arc<HashMap<ProviderId, PeopleClient<hyperdriver::Client>>>,
+    /// Whether Bastion's answers are kept, so that one may be out of date.
+    caching: bool,
 }
 
 /// Some providers can't be asked about roles.
@@ -71,12 +76,33 @@ impl Roles {
         }
         let roles = Self {
             bastions: Arc::new(bastions),
+            caching: false,
         };
         (roles, uncheckable)
     }
 
-    /// Whether `user` has `role` now. Nothing is remembered between questions, so removing a
-    /// role or disabling an account takes effect on the next request.
+    /// Keep Bastion's answer about each person for `max_age`, so that a burst of requests asks
+    /// once.
+    ///
+    /// Removing a role or disabling an account can then take up to `max_age` to have effect.
+    /// Giving someone a role still has effect on their next request.
+    pub fn caching(self, max_age: Duration) -> Self {
+        let bastions = self
+            .bastions
+            .iter()
+            .map(|(id, people)| (id.clone(), people.clone().caching(max_age)))
+            .collect();
+        Self {
+            bastions: Arc::new(bastions),
+            caching: true,
+        }
+    }
+
+    /// Whether `user` has `role`.
+    ///
+    /// Bastion is asked each time, so removing a role or disabling an account takes effect on
+    /// the next request. If answers are [kept](Self::caching), only a kept answer which has the
+    /// role is used without asking: nobody is refused because of an old one.
     pub async fn check(&self, user: &AppUser, role: &str) -> Result<(), Denied> {
         let Some(people) = self.bastions.get(&user.provider) else {
             tracing::error!(
@@ -91,7 +117,7 @@ impl Roles {
             tracing::warn!(%user, role, "refused: not a Bastion account");
             return Err(Denied::Refused);
         };
-        match people.account_access(account).await {
+        match self.access(people, account, role).await {
             Ok(access) if access.has_role(role) => Ok(()),
             Ok(access) => {
                 tracing::info!(%user, role, active = access.active, "refused: missing the role");
@@ -103,6 +129,20 @@ impl Roles {
                 Err(Denied::Unknown)
             }
         }
+    }
+
+    /// What `account` may do, asked again if a kept answer may be why it lacks `role`.
+    async fn access(
+        &self,
+        people: &PeopleClient<hyperdriver::Client>,
+        account: AccountId,
+        role: &str,
+    ) -> Result<AccountAccess, client::Error> {
+        let access = people.account_access(account).await?;
+        if self.caching && !access.has_role(role) {
+            return people.refresh_account_access(account).await;
+        }
+        Ok(access)
     }
 }
 
@@ -153,7 +193,9 @@ impl IntoResponse for Denied {
 
 #[cfg(test)]
 mod tests {
-    use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion};
+    use std::sync::Mutex;
+
+    use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion, bastion_with_role};
 
     use super::*;
 
@@ -197,6 +239,26 @@ mod tests {
                 "{user} {role}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_kept_answer_lets_people_in_but_never_refuses_them() {
+        oath_tls::install_default_provider();
+        let account = AccountId::generate();
+        let role = Arc::new(Mutex::new("reader".to_owned()));
+        let issuer = bastion_with_role(account, role.clone()).await;
+        let direct = Roles::new(&at(&issuer, Some(CLIENT_SECRET)));
+        let caching = direct.clone().caching(Duration::from_secs(3600));
+        let user = user(account);
+
+        assert_eq!(caching.check(&user, "reader").await, Ok(()));
+        "admin".clone_into(&mut role.lock().unwrap());
+        assert_eq!(caching.check(&user, "reader").await, Ok(()), "kept");
+        assert_eq!(direct.check(&user, "reader").await, Err(Denied::Refused));
+
+        // The kept answer lacks the new role, so Bastion is asked again.
+        assert_eq!(caching.check(&user, "admin").await, Ok(()));
+        assert_eq!(caching.check(&user, "reader").await, Err(Denied::Refused));
     }
 
     #[tokio::test]

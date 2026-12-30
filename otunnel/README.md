@@ -54,6 +54,7 @@ bind_addr = "127.0.0.1:3030"   # default 127.0.0.1:0 (a random port)
 ```toml
 [proxy]
 required_role = "reader"       # default: let in anyone who is signed in
+role_cache = "60s"             # default: ask Bastion every time (see Roles)
 ```
 
 An unknown key in `[proxy]` stops otunnel from starting, so that a misspelled
@@ -77,10 +78,15 @@ Every provider then needs an `issuer` and a `client_secret`, or otunnel doesn't
 start. It can't tell whether an issuer is really a Bastion: people who sign in
 with another provider are refused.
 
-otunnel asks Bastion on every request and remembers nothing, so removing a role
-or disabling an account takes effect on the next request. It also means that
-nobody gets in while Bastion is down. A connection which is already open, such
-as a WebSocket, is not checked again and stays open.
+By default otunnel asks Bastion on every request, so removing a role or disabling
+an account takes effect on the next request. It also means that nobody gets in
+while Bastion is down. A connection which is already open, such as a WebSocket,
+is not checked again and stays open.
+
+One page can make many requests. Set `role_cache` to keep Bastion's answer about
+each person for that long. A minute covers a page load. Removing a role or
+disabling an account can then take that long to have effect. Giving someone a
+role still works at once, because otunnel asks again before it refuses anyone.
 
 ## Limitations
 

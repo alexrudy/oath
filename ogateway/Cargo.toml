@@ -30,6 +30,7 @@ config.workspace = true
 eyre.workspace = true
 http.workspace = true
 hyperdriver.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 oath = { workspace = true, features = ["server"] }
 oath-redirect.workspace = true
 oath-tls.workspace = true

@@ -73,6 +73,9 @@ bind_addr = "127.0.0.1:3030"
 # `issuer` and a `client_secret`. Default: anyone who can sign in.
 # [proxy]
 # required_role = "reader"
+# Keep Bastion's answer about each person this long. Removing a role can then
+# take as long to have effect. Default: ask on every request.
+# role_cache = "60s"
 
 [sessions]
 key = "czQckxOIiK4pUqc2z1XsaG+YLSWg+cv7p3PueCMkx3ByjchuoGbh5G+E/NS0IlNeSKUAnNljfaHsJ9fcvpCFhQ=="

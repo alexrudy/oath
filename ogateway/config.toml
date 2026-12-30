@@ -73,6 +73,9 @@ bind_addr = "127.0.0.1:3030"
 # The proxy asks here whether a request is signed in, or at
 # "/proxy/verify/<role>" whether its account also has a role in Bastion.
 verify_route = "/proxy/verify"
+# Keep Bastion's answer about each person's roles this long. Removing a role can
+# then take as long to have effect. Default: ask on every request.
+# role_cache = "60s"
 
 # Optional: one origin source for every provider, replacing each
 # provider's `external_origin`. Each provider's redirect URI becomes

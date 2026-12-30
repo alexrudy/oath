@@ -526,7 +526,7 @@ A publisher may also carry `grants`, checked against its client's grants schema,
 
 ### What people may do
 
-Bastion keeps what each account may do in each client: grants, and the roles it has, checked against the client's grants schema (which lists the roles a record may hold). A service asks about the account behind a person's token and nothing is cached. See [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md).
+Bastion keeps what each account may do in each client: grants, and the roles it has, checked against the client's grants schema (which lists the roles a record may hold). A service asks about the account behind a person's token. Bastion answers from its database each time, and the service may keep the answer for a short time, about a minute. See [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md).
 
 | Route | Status | Access | |
 |---|---|---|---|

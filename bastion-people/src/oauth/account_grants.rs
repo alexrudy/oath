@@ -2,8 +2,8 @@
 //! record for each client.
 //!
 //! A person's token says who they are. The service asks here what that account may do, and
-//! Bastion answers from its database on every question, so a change takes effect at once. See
-//! `reference/PEOPLE_GRANTS.md`.
+//! Bastion answers from its database on every question, so a change is in the next answer. A
+//! service may keep an answer for a short time. See `reference/PEOPLE_GRANTS.md`.
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -284,8 +284,9 @@ pub async fn own_grants(State(state): State<PeopleState>, user: SelfService) -> 
 /// A service's question about the account behind a person's token. Only the client itself may
 /// ask, and only about its own record: a confidential client with its secret, and a public one
 /// with its service secret. A disabled or unknown account
-/// is not active, and the service treats it as nobody. Nothing is cached: the answer is read
-/// from the database for each question.
+/// is not active, and the service treats it as nobody. The answer is read from the
+/// database for each question. The service may keep it for a short time, about a minute, and a
+/// change takes that long to reach it.
 #[utoipa::path(
     get,
     path = "/clients/{client}/accounts/{id}/grants",

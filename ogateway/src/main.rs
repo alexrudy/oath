@@ -63,7 +63,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
-    let roles = Roles::new(&config.providers);
+    let mut roles = Roles::new(&config.providers);
+    if let Some(max_age) = config.server.role_cache {
+        roles = roles.caching(max_age);
+    }
     let state = AppState::new(config.oath, config.providers, config.sessions).await?;
 
     tracing::info!("Proxy verification at {}", config.server.verify_route);

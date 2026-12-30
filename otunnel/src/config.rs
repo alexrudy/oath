@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use config::ConfigError;
 use hyperdriver::client::conn::transport::tcp::TcpTransportConfig;
@@ -45,6 +45,11 @@ pub struct ProxyConfig {
     /// The role in Bastion which an account needs to reach the upstream. Without one, anyone
     /// who is signed in may.
     pub required_role: Option<String>,
+
+    /// How long to keep Bastion's answer about a person's roles, such as `60s`. Without it,
+    /// Bastion is asked on every request.
+    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::optional")]
+    pub role_cache: Option<Duration>,
 
     /// Whether to allow HTTP upgrade requests (e.g. for WebSocket).
     #[serde(default)]
@@ -127,6 +132,8 @@ mod tests {
         let config = load("OTUNNEL_PROXY__REQUIRED_ROLE").unwrap();
         assert_eq!(config.proxy.required_role.as_deref(), Some("reader"));
 
+        assert_eq!(config.proxy.role_cache, None);
+
         let error = load("OTUNNEL_PROXY__REQUIRE_ROLE").unwrap_err();
         assert!(error.to_string().contains("require_role"), "{error}");
     }
@@ -156,6 +163,7 @@ mod tests {
                 "https://accounts.google.com",
             ),
             ("OTUNNEL_SERVER__BIND_ADDR", "127.0.0.1:3030"),
+            ("OTUNNEL_PROXY__ROLE_CACHE", "60s"),
             ("OTUNNEL_SESSIONS__KEY", SESSION_KEY),
         ];
         let config: Config = config::Config::builder()
@@ -176,6 +184,7 @@ mod tests {
         let google = &config.providers.providers[&"google".parse().unwrap()];
         assert!(google.skip_issuer_validation);
         assert_eq!(config.server.bind_addr.to_string(), "127.0.0.1:3030");
+        assert_eq!(config.proxy.role_cache, Some(Duration::from_secs(60)));
         assert!(config.providers.validate().is_ok());
     }
 }

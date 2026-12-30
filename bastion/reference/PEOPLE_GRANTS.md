@@ -73,13 +73,30 @@ confidential client authenticates with its secret, and a public one with its ser
 below). The answer says whether the account is active, and gives its grants
 and roles. A disabled account is inactive, and the service treats it as nobody.
 
-Neither side keeps a cache. Bastion answers from its SQLite database, which is fast enough that
-the answer needs no memory in front of it, and the service asks on each request which needs one
-(it may reuse the answer within that one request). A withdrawn grant therefore stops working at
-once, and disabling an account in Bastion reaches every service on its next request. The price is
-that Bastion is a hard dependency: if it cannot be reached, the service refuses people until it
-can, and there is no stale answer to fall back on. Any in-memory cache of accounts or grants in the
-service, such as bintainer's account cache, is removed.
+Bastion keeps no cache. It answers from its SQLite database, which is fast enough that the answer
+needs no memory in front of it.
+
+A service may keep an answer for a short time, and by default does not. The cost of asking is the
+round trip, not Bastion's work: one page can make ten API calls, each of which needs the answer.
+`PeopleClient::caching` keeps each account's answer for as long as the service chooses. About a
+minute covers a page load. Calls which arrive together share one question.
+
+What the service chooses is how long a change may take to reach it:
+
+- Without a cache, a withdrawn grant or a disabled account stops working on the next request. With
+  one, it can keep working for up to that time.
+- Access newly given can take as long to appear, unless the service asks again before it refuses
+  someone. `PeopleClient::refresh_account_access` asks Bastion now and replaces the kept answer.
+- An answer is never used past its time, even if Bastion can't be reached. Bastion is still a hard
+  dependency: once the answers it gave run out, the service refuses people until it is back.
+- Errors are not kept, so the service recovers as soon as Bastion does.
+- Where an old answer won't do, such as before something which can't be undone, the service
+  refreshes it first.
+
+ogateway and otunnel keep answers if `role_cache` is set, and ask again before refusing anyone.
+
+This replaces any longer-lived cache of accounts or grants in the service, such as bintainer's
+account cache.
 
 This asks about an *account*, not a *token*, on purpose. Bastion's introspection answers only about
 tokens issued for the client which asks, and a person's token for the command line is issued to the

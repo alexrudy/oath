@@ -1,17 +1,22 @@
 //! `bastion_api`'s client, against the server's own router, so that the two cannot disagree.
 
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
 use bastion_api::client::{Client, Error, ErrorBody, PeopleClient, PutClient, TokenSource};
 use bastion_api::{
-    AccountAccess, AccountGrants, AccountId, CreateAccountRequest, Password, PutClientRequest,
-    RegistrationRequest,
+    AccountAccess, AccountGrants, AccountId, AccountStatus, CreateAccountRequest, Password,
+    PutClientRequest, RegistrationRequest,
 };
 use http::StatusCode;
+use hyperdriver::Body;
 use oath_types::token::OAuthErrorCode;
 use oath_types::{Scope, ScopeSet};
 use secret::Secret;
+use tower::ServiceExt as _;
 
 use crate::bootstrap;
 use crate::testing::TestApp;
@@ -295,6 +300,134 @@ async fn a_service_asks_what_an_account_may_do() {
         .await
         .expect("ask about nobody");
     assert_eq!(unknown, AccountAccess::inactive());
+}
+
+/// A service in front of the app's router which counts the requests sent through it.
+fn counted(
+    app: &TestApp,
+) -> (
+    Arc<AtomicUsize>,
+    impl tower::Service<
+        http::Request<Body>,
+        Response = http::Response<axum::body::Body>,
+        Error = Infallible,
+    > + Clone,
+) {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (router, count) = (app.router.clone(), asked.clone());
+    let service = tower::service_fn(move |request: http::Request<Body>| {
+        count.fetch_add(1, Ordering::SeqCst);
+        router.clone().oneshot(request.map(axum::body::Body::new))
+    });
+    (asked, service)
+}
+
+async fn disable(app: &TestApp, account: AccountId) {
+    app.state
+        .db
+        .accounts()
+        .administer(account, |account| account.status = AccountStatus::Disabled)
+        .await
+        .expect("disable the account");
+}
+
+#[tokio::test]
+async fn a_caching_service_asks_once_about_each_account() {
+    let app = TestApp::spawn().await;
+    let secret = app
+        .register_client("web-app", "app.example.com", "Web App", true)
+        .await
+        .expect("a secret");
+    let account = app.seed_account(EMAIL, PASSWORD, false).await.id;
+    let (asked, service) = counted(&app);
+    let base = "http://localhost/".parse().expect("base URL");
+    let direct = PeopleClient::new(service, base, "web-app", Secret::from(secret));
+    let people = direct.clone().caching(Duration::from_hours(1));
+    let clone = people.clone();
+
+    let (first, second) = tokio::join!(
+        people.account_access(account),
+        clone.account_access(account)
+    );
+    assert!(first.expect("ask").active);
+    assert!(second.expect("ask").active);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    disable(&app, account).await;
+    assert!(people.account_access(account).await.expect("kept").active);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    // Another account has its own answer, and the client without a cache still asks.
+    let other = people.account_access(AccountId::generate()).await;
+    assert_eq!(other.expect("ask"), AccountAccess::inactive());
+    assert!(!direct.account_access(account).await.expect("ask").active);
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_refresh_asks_again_and_replaces_the_kept_answer() {
+    let app = TestApp::spawn().await;
+    let secret = app
+        .register_client("web-app", "app.example.com", "Web App", true)
+        .await
+        .expect("a secret");
+    let account = app.seed_account(EMAIL, PASSWORD, false).await.id;
+    let (asked, service) = counted(&app);
+    let base = "http://localhost/".parse().expect("base URL");
+    let people = PeopleClient::new(service, base, "web-app", Secret::from(secret))
+        .caching(Duration::from_hours(1));
+    assert!(people.account_access(account).await.expect("ask").active);
+    disable(&app, account).await;
+
+    let refreshed = people.refresh_account_access(account).await.expect("ask");
+    assert!(!refreshed.active);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+    assert!(!people.account_access(account).await.expect("kept").active);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_kept_answer_runs_out() {
+    let app = TestApp::spawn().await;
+    let secret = app
+        .register_client("web-app", "app.example.com", "Web App", true)
+        .await
+        .expect("a secret");
+    let account = app.seed_account(EMAIL, PASSWORD, false).await.id;
+    let max_age = Duration::from_millis(20);
+    let people = people(&app, "web-app", &secret).caching(max_age);
+
+    assert!(people.account_access(account).await.expect("ask").active);
+    disable(&app, account).await;
+    tokio::time::sleep(max_age * 2).await;
+
+    assert!(!people.account_access(account).await.expect("ask").active);
+}
+
+#[tokio::test]
+async fn a_caching_service_shares_an_error_but_does_not_keep_it() {
+    let app = TestApp::spawn().await;
+    app.register_client("web-app", "app.example.com", "Web App", true)
+        .await;
+    let (asked, service) = counted(&app);
+    let base = "http://localhost/".parse().expect("base URL");
+    let people = PeopleClient::new(service, base, "web-app", Secret::from("wrong".to_owned()))
+        .caching(Duration::from_hours(1));
+    let account = AccountId::generate();
+
+    let (first, second) = tokio::join!(
+        people.account_access(account),
+        people.account_access(account)
+    );
+    for result in [first, second] {
+        let error = result.expect_err("refused");
+        assert_eq!(error.status(), Some(StatusCode::UNAUTHORIZED));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    people.account_access(account).await.expect_err("refused");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
