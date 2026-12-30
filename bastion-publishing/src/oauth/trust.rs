@@ -1709,9 +1709,10 @@ mod tests {
         );
         assert_eq!(claims["scope"], "publish read");
         assert!(claims.get("email").is_none(), "a workload has no email");
-        for claim in ["exp", "iat", "nbf", "jti"] {
+        for claim in ["exp", "iat", "jti"] {
             assert!(claims.get(claim).is_some(), "missing {claim}");
         }
+        assert!(claims.get("nbf").is_none(), "it is good from the start");
         assert_eq!(
             claims["sub"],
             format!("workload:github:{}", fx.publisher.id)
