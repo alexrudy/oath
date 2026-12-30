@@ -125,6 +125,20 @@ impl KeySet {
             .expect("render")
     }
 
+    /// Signs the given claims like [`sign`](Self::sign), with `typ` as the header's type, or
+    /// with no type at all if `typ` is `None`.
+    pub fn sign_with_type<P: Serialize>(&self, claims: P, typ: Option<&str>) -> String {
+        let mut token = Token::compact((), claims);
+        *token.header_mut().key_id() = Some(self.kid.to_string());
+        *token.header_mut().r#type() = typ.map(str::to_owned);
+
+        token
+            .sign::<_, SignatureBytes>(&*self.key)
+            .expect("sign")
+            .rendered()
+            .expect("render")
+    }
+
     /// The private key of this JWT's signing key, encoded as a PEM string.
     pub fn to_pem(&self) -> String {
         match (*self.key).clone() {

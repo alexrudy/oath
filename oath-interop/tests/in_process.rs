@@ -809,7 +809,9 @@ fn mint(
     let manager = &idp.app.state.token_manager;
     let mut claims = manager.prepare_claims(TokenKind::IdToken, claims);
     edit(&mut claims);
-    manager.sign_claims(claims).expect("sign")
+    manager
+        .sign_claims(TokenKind::IdToken, claims)
+        .expect("sign")
 }
 
 /// `token` with its payload edited and its signature left as it was.

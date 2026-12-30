@@ -283,6 +283,53 @@ async fn the_resource_server_accepts_its_token_and_no_other() {
 }
 
 #[tokio::test]
+async fn a_resource_server_takes_only_the_access_token() {
+    let (app, secret) = app().await;
+    app.allow_resources("web-app", &[]).await;
+    let jwks: JwkSet<PublicWebKey> = app.server.get("/.well-known/jwks.json").await.json();
+    let verifier = |requiring: bool| {
+        let issuer = Issuer::new("bastion", "http://localhost").audience("web-app");
+        let issuer = if requiring {
+            issuer.requiring_access_token_type()
+        } else {
+            issuer
+        };
+        JwtVerifier::new([issuer], Arc::new(Keys(Arc::new(jwks.clone())))).unwrap()
+    };
+
+    let code = authorization_code(&app, "web-app", REDIRECT).await;
+    let body = tokens(exchange(&app, "web-app", &secret, REDIRECT, &code).await).await;
+    let access = body["access_token"].as_str().unwrap();
+    let id_token = body["id_token"].as_str().unwrap();
+    let refresh = body["refresh_token"].as_str().unwrap();
+
+    for requiring in [false, true] {
+        let verifier = verifier(requiring);
+        assert!(
+            verifier.verify(access).await.is_ok(),
+            "access token, requiring {requiring}"
+        );
+        assert!(
+            verifier.verify(id_token).await.is_err(),
+            "ID token, requiring {requiring}"
+        );
+        assert!(
+            verifier.verify(refresh).await.is_err(),
+            "refresh token, requiring {requiring}"
+        );
+    }
+
+    // The userinfo answer is about the person, and carries no token type.
+    let response = app
+        .server
+        .get("/api/oauth/userinfo")
+        .authorization_bearer(access)
+        .await;
+    assert_eq!(response.status_code(), StatusCode::OK);
+    assert!(response.json::<Value>().get("token_type").is_none());
+}
+
+#[tokio::test]
 async fn an_authorization_request_for_a_resource_the_client_may_not_have_is_refused() {
     let (app, _) = app().await;
 

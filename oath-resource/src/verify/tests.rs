@@ -140,6 +140,40 @@ async fn a_refresh_token_is_not_an_access_token() {
 }
 
 #[tokio::test]
+async fn an_issuer_can_require_the_access_token_type() {
+    let source = Mock::new();
+    let default = verifier(source.clone());
+    let requiring = JwtVerifier::new([issuer().requiring_access_token_type()], source).unwrap();
+    let signed = |typ: Option<&str>| KEY.sign_with_type(claims(), typ);
+
+    // By default, the header's type is not checked.
+    for typ in [Some("JWT"), None] {
+        assert!(default.verify(&signed(typ)).await.is_ok(), "{typ:?}");
+    }
+    for typ in [
+        "at+jwt",
+        "application/at+jwt",
+        "AT+JWT",
+        "Application/At+JWT",
+    ] {
+        assert!(default.verify(&signed(Some(typ))).await.is_ok(), "{typ}");
+    }
+
+    // Required, only an access token's type will do.
+    for typ in [Some("JWT"), None] {
+        assert!(invalid(requiring.verify(&signed(typ)).await), "{typ:?}");
+    }
+    for typ in [
+        "at+jwt",
+        "application/at+jwt",
+        "AT+JWT",
+        "Application/At+JWT",
+    ] {
+        assert!(requiring.verify(&signed(Some(typ))).await.is_ok(), "{typ}");
+    }
+}
+
+#[tokio::test]
 async fn a_token_also_good_elsewhere_can_be_refused() {
     let verifier = JwtVerifier::new([issuer().refusing("other")], Mock::new()).unwrap();
 
