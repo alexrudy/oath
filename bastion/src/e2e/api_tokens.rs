@@ -432,12 +432,11 @@ async fn setting_your_own_password_keeps_your_tokens() {
     let manager = &fx.app.state.registration_manager;
     let db = &fx.app.state.db;
 
-    let link = manager.set_password(db, fx.admin.id).await.unwrap();
     manager
-        .finish_password_registration(
+        .change_password(
             db,
-            link.token,
-            None,
+            fx.admin.id,
+            fx.admin.password.as_ref(),
             &Password::from("a new password".to_string()),
         )
         .await

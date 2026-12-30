@@ -20,7 +20,7 @@ use super::{
     hx_toggle_account_status, hx_toggle_account_status_detail, hx_toggle_admin_status,
     hx_toggle_admin_status_detail, login_page, logout_page, management, new_passkey, post_login,
     register_page, register_post, registration_link_page, reset_passkey_page, reset_password_page,
-    set_password_page,
+    set_password_page, set_password_post,
 };
 
 /// Create the authentication API router
@@ -92,7 +92,10 @@ pub fn create_auth_web_router() -> Router<AppState> {
         .route("/accounts", get(accounts_page))
         .route("/audit", get(super::audit::audit_page))
         .route("/new-passkey", get(new_passkey))
-        .route("/set-password", get(set_password_page).post(register_post))
+        .route(
+            "/set-password",
+            get(set_password_page).post(set_password_post),
+        )
         .route("/forgot", post(forgot_post));
 
     let htmx = Router::new()

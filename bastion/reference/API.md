@@ -272,7 +272,7 @@ while its record is there and not revoked. ID tokens are not recorded.
 | `GET /login`, `POST /login` | Exists | none, CSRF | Password or passkey sign-in. Sets the session cookie |
 | `GET /logout` | Exists | Session | Clears the cookie, then redirects |
 | `GET /register/{token}`, `POST /register/{token}` | Exists | The link token, CSRF | Complete a registration link: new account, passkey reset, password reset. A new password of fewer than 12 characters is refused with `400`, and the link can be used again |
-| `GET /set-password`, `POST /set-password` | Exists | Session | Set a password on the signed-in account |
+| `GET /set-password`, `POST /set-password` | Exists | Session, CSRF | Set or change the password of the signed-in account. An account which has a password must give its current one: a wrong or missing one is refused with `401` and counts towards the password limit below, and while the limit holds the form is refused with `429`, even for the right one. A new password of fewer than 12 characters, or one which does not match its confirmation, is refused with `400`. Success redirects to `/account/@me` and keeps the session and passkeys |
 | `GET /new-passkey` | Exists | Session | Starts adding a passkey |
 | `POST /forgot` | Exists | none, CSRF | Requests a credential reset link by mail |
 

@@ -34,7 +34,7 @@ use crate::server::AppState;
 use crate::views::account::{AccountView, AccountsView, RegistrationLinkView};
 use crate::views::api_tokens::ApiTokensSection;
 use crate::views::general::ErrorView;
-use crate::views::sign_in::{ForgotView, LoginView, RegisterView};
+use crate::views::sign_in::{ForgotView, LoginView, RegisterView, SetPasswordView};
 use crate::views::tailscale::TailscaleSection;
 
 #[derive(Debug, Deserialize)]
@@ -330,22 +330,21 @@ pub async fn register_page(
             user: None,
         },
 
-        RegistrationMode::ResetPassword { .. } | RegistrationMode::SetPassword { .. } => {
-            RegisterView {
-                create: false,
-                mode: "password",
-                needs_password: false,
-                min_password_length: Password::MIN_LENGTH,
-                email: existing_email.as_deref().unwrap_or_default(),
-                token,
-                error: query.error.as_deref().map(Cow::Borrowed),
-                return_to: query.return_to.as_deref(),
-                csrf: csrf.generate(),
-                user: None,
-            }
-        }
+        RegistrationMode::ResetPassword { .. } => RegisterView {
+            create: false,
+            mode: "password",
+            needs_password: false,
+            min_password_length: Password::MIN_LENGTH,
+            email: existing_email.as_deref().unwrap_or_default(),
+            token,
+            error: query.error.as_deref().map(Cow::Borrowed),
+            return_to: query.return_to.as_deref(),
+            csrf: csrf.generate(),
+            user: None,
+        },
 
-        RegistrationMode::AddPasskey { .. } => {
+        // Set-password links are refused: a password is set from the signed-in page.
+        RegistrationMode::AddPasskey { .. } | RegistrationMode::SetPassword { .. } => {
             tracing::warn!(
                 "Rejecting registration link for existing account via new account link path"
             );
@@ -867,28 +866,180 @@ pub async fn reset_password_page(
     })
 }
 
+/// The form for setting or changing the password of the signed-in account.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct SetPasswordForm {
+    /// The current password. Left out by an account which has none.
+    pub old_password: Option<Password>,
+    pub password: Password,
+    pub password_confirm: Password,
+    pub csrf: String,
+}
+
+/// Page for setting or changing the password of the signed-in account
 pub async fn set_password_page(
     State(state): State<AppState>,
     user: StandardUser,
     csrf: CsrfToken,
 ) -> Result<Html<String>> {
-    let link = state
-        .registration_manager
-        .set_password(&state.db, user.id)
+    let account = state
+        .account_manager
+        .load_account(&state.db, user.id)
         .await?;
 
-    state.templates.view(&RegisterView {
-        create: false,
-        needs_password: false,
+    state.templates.view(&SetPasswordView {
+        has_password: account.password.is_some(),
         min_password_length: Password::MIN_LENGTH,
-        mode: "password",
         email: user.email.as_str(),
-        token: link.token,
         error: None,
-        return_to: None,
         csrf: csrf.generate(),
-        user: Some(&user),
+        user: Some(&user.user),
     })
+}
+
+/// Set or change the password of the signed-in account.
+///
+/// An account which has a password must give it, and it is checked before the new one is
+/// set. Each check counts towards the sign-in limit, as a sign-in does. The refusals for the
+/// new password come first, so that a mistake there costs no check.
+pub async fn set_password_post(
+    State(state): State<AppState>,
+    mut jar: PrivateCookieJar<Key>,
+    csrf: CsrfToken,
+    user: StandardUser,
+    Form(form): Form<SetPasswordForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+
+    let account = state
+        .account_manager
+        .load_account(&state.db, user.id)
+        .await?;
+    let has_password = account.password.is_some();
+
+    match state
+        .registration_manager
+        .check_new_password(&form.password)
+    {
+        Ok(()) => {}
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::PasswordTooShort => {
+            return set_password_error(
+                &state,
+                &user,
+                has_password,
+                StatusCode::BAD_REQUEST,
+                "The password is too short",
+                csrf.generate(),
+            );
+        }
+        Err(e) => return Err(e),
+    }
+
+    if !form.password.matches(&form.password_confirm) {
+        return set_password_error(
+            &state,
+            &user,
+            has_password,
+            StatusCode::BAD_REQUEST,
+            "Passwords do not match",
+            csrf.generate(),
+        );
+    }
+
+    // The hash that the current password is checked against, to be checked again when the
+    // change is written.
+    let verified = account.password.clone();
+    if let Some(hash) = &account.password {
+        let now = state.db.clock().now();
+        let guesser = Guesser::identify(&jar, &account, now);
+        let Some(guess) = state.password_guesses.guess(guesser) else {
+            tracing::warn!(
+                account_id = %account.id,
+                known_browser = matches!(guesser, Guesser::Known(_)),
+                "Too many wrong passwords"
+            );
+            return set_password_error(
+                &state,
+                &user,
+                has_password,
+                StatusCode::TOO_MANY_REQUESTS,
+                TOO_MANY_PASSWORDS,
+                csrf.generate(),
+            );
+        };
+
+        let checked = match &form.old_password {
+            Some(current) => hash.verify(current).await,
+            None => Err(PasswordError::Invalid),
+        };
+        match checked {
+            Ok(()) => guess.forgive(),
+            Err(PasswordError::Internal(msg)) => {
+                guess.forgive();
+                return Err(Error::internal(msg));
+            }
+            Err(PasswordError::Invalid) => {
+                return set_password_error(
+                    &state,
+                    &user,
+                    has_password,
+                    StatusCode::UNAUTHORIZED,
+                    "Incorrect Password",
+                    csrf.generate(),
+                );
+            }
+        }
+    }
+
+    let account = match state
+        .registration_manager
+        .change_password(&state.db, user.id, verified.as_ref(), &form.password)
+        .await
+    {
+        Ok(account) => account,
+        Err(Error::Auth(e)) if e.kind() == AuthErrorKind::InvalidCredentials => {
+            return set_password_error(
+                &state,
+                &user,
+                has_password,
+                StatusCode::CONFLICT,
+                "The password changed while this form was open. Try again.",
+                csrf.generate(),
+            );
+        }
+        Err(e) => return Err(e),
+    };
+
+    // The known-browser cookie is bound to the password, so a new one replaces the old. The
+    // session is left as it is.
+    let (now, secure) = (state.db.clock().now(), state.access.secure_cookies);
+    if let Some(password) = &account.password {
+        jar = jar.add(known_browser::cookie(account.id, password, now, secure));
+    }
+
+    Ok((jar, Redirect::to("/account/@me")).into_response())
+}
+
+/// Re-render the set-password form with an inline error. The fresh `csrf` token is required
+/// so the next submission passes CSRF verification.
+fn set_password_error(
+    state: &AppState,
+    user: &StandardUser,
+    has_password: bool,
+    status: StatusCode,
+    error: &'static str,
+    csrf: String,
+) -> Result<Response> {
+    let html = state.templates.view(&SetPasswordView {
+        has_password,
+        min_password_length: Password::MIN_LENGTH,
+        email: user.email.as_str(),
+        error: Some(error.into()),
+        csrf,
+        user: Some(&user.user),
+    })?;
+    Ok((status, html).into_response())
 }
 
 pub async fn forgot_post(
