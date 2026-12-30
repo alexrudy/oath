@@ -66,6 +66,11 @@ token_uri = "http://localhost:3000/api/oauth/token"
 # Where to bind the HTTP listener. Default: "127.0.0.1:3000".
 bind_addr = "127.0.0.1:3030"
 
+# Let in only accounts with this role in Bastion. Every provider then needs an
+# `issuer` and a `client_secret`. Default: anyone who can sign in.
+# [proxy]
+# required_role = "reader"
+
 [sessions]
 key = "czQckxOIiK4pUqc2z1XsaG+YLSWg+cv7p3PueCMkx3ByjchuoGbh5G+E/NS0IlNeSKUAnNljfaHsJ9fcvpCFhQ=="
 

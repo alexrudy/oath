@@ -25,7 +25,6 @@ tls-aws-lc = [
 
 [dependencies]
 axum.workspace = true
-bastion-api = { workspace = true, features = ["client"] }
 clap.workspace = true
 config.workspace = true
 eyre.workspace = true
@@ -34,7 +33,7 @@ hyperdriver.workspace = true
 oath = { workspace = true, features = ["server"] }
 oath-redirect.workspace = true
 oath-tls.workspace = true
-otool.workspace = true
+otool = { workspace = true, features = ["bastion"] }
 serde.workspace = true
 systemd-connector.workspace = true
 tokio.workspace = true
@@ -46,7 +45,9 @@ web-server.workspace = true
 vergen-gitcl.workspace = true
 
 [dev-dependencies]
+bastion-api.workspace = true
 cookie = { workspace = true, features = ["signed"] }
+oath-testing.workspace = true
 serde_json.workspace = true
 
 [lints]

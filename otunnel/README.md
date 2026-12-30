@@ -19,6 +19,9 @@ Built on [`otool`](../otool) and [`oath::server`](../oath).
 - **Unauthenticated requests** are redirected to
   `/auth/login?return_to=<original path and query>`, so users come back
   where they started after signing in.
+- **If a role is required** (see [Roles](#roles)), someone who is signed in
+  without it gets `403 Forbidden`, and `503 Service Unavailable` if that
+  can't be checked.
 
 ## Running
 
@@ -48,14 +51,41 @@ otunnel adds:
 bind_addr = "127.0.0.1:3030"   # default 127.0.0.1:0 (a random port)
 ```
 
+```toml
+[proxy]
+required_role = "reader"       # default: let in anyone who is signed in
+```
+
+An unknown key in `[proxy]` stops otunnel from starting, so that a misspelled
+`required_role` can't leave the upstream open.
+
 Redirect URIs come from each provider's `external_origin`, which should
 be otunnel's public origin: register `<origin>/auth/callback` for
 `[provider]` and `<origin>/auth/<id>/callback` for each
 `[providers.<id>]`.
 
+## Roles
+
+By default everyone who can sign in may reach the upstream. To let in only some
+of them, set `required_role`. This needs [Bastion](../bastion) as the provider.
+
+The roles are the ones an account has in the client otunnel signs in with
+(`client_id`). List them in the client's grants schema, then give them to
+accounts on Bastion's account pages.
+
+Every provider then needs an `issuer` and a `client_secret`, or otunnel doesn't
+start. It can't tell whether an issuer is really a Bastion: people who sign in
+with another provider are refused.
+
+otunnel asks Bastion on every request and remembers nothing, so removing a role
+or disabling an account takes effect on the next request. It also means that
+nobody gets in while Bastion is down. A connection which is already open, such
+as a WebSocket, is not checked again and stays open.
+
 ## Limitations
 
 - Sessions are in memory: restarting otunnel signs everyone out.
-- The user's identity isn't passed to the upstream, and any signed-in
-  user from any configured provider is let through.
+- The user's identity isn't passed to the upstream.
+- There is one role for the whole upstream, not one for each path. Only Bastion
+  can be asked about roles.
 - The upstream is reached over plain HTTP only.

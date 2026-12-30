@@ -38,9 +38,14 @@ impl Config {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+// An unknown key is an error, so that a misspelled `required_role` can't let everyone in.
+#[serde(default, deny_unknown_fields)]
 #[derive(Default)]
 pub struct ProxyConfig {
+    /// The role in Bastion which an account needs to reach the upstream. Without one, anyone
+    /// who is signed in may.
+    pub required_role: Option<String>,
+
     /// Whether to allow HTTP upgrade requests (e.g. for WebSocket).
     #[serde(default)]
     pub allow_upgrades: bool,
@@ -104,6 +109,26 @@ mod tests {
             assert!(!debug.contains(secret), "{secret} leaked: {debug}");
         }
         assert!(debug.contains("otunnel"), "non-secret fields still shown");
+    }
+
+    /// Ignoring it would let in everyone who can sign in.
+    #[test]
+    fn a_misspelled_required_role_is_an_error() {
+        let load = |key: &str| {
+            let vars = [(key.to_owned(), "reader".to_owned())]
+                .into_iter()
+                .collect();
+            config::Config::builder()
+                .add_source(otool::config::env_source("OTUNNEL").source(Some(vars)))
+                .build()
+                .unwrap()
+                .try_deserialize::<Config>()
+        };
+        let config = load("OTUNNEL_PROXY__REQUIRED_ROLE").unwrap();
+        assert_eq!(config.proxy.required_role.as_deref(), Some("reader"));
+
+        let error = load("OTUNNEL_PROXY__REQUIRE_ROLE").unwrap_err();
+        assert!(error.to_string().contains("require_role"), "{error}");
     }
 
     #[test]

@@ -28,15 +28,26 @@ use otool::{build_router, router_with_chooser};
 use tower_http::request_id::SetRequestIdLayer;
 
 use crate::config::Config;
-use crate::proxy::{AuthenticateProxyLayer, ProxyRequestId};
+use crate::proxy::{AuthenticateProxyLayer, ProxyRequestId, RequiredRole, RequiredRoleError};
 use crate::state::AppState;
 
+/// Why the router could not be built.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    #[error(transparent)]
+    RequiredRole(#[from] RequiredRoleError),
+    #[error(transparent)]
+    Providers(#[from] otool::BuildError),
+}
+
 /// Build the complete otunnel router.
-pub async fn build(
-    state: &AppState,
-    config: &Config,
-    upstream: Uri,
-) -> Result<Router, otool::BuildError> {
+pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<Router, BuildError> {
+    let role = RequiredRole::from_config(config)?;
+    match &role {
+        Some(role) => tracing::info!(role = role.name(), "only accounts with this role get in"),
+        None => tracing::info!("anyone who can sign in gets in: proxy.required_role is not set"),
+    }
+
     let parts = upstream.into_parts();
 
     let service = tower::ServiceBuilder::new()
@@ -49,7 +60,7 @@ pub async fn build(
                 )
             },
         ))
-        .layer(AuthenticateProxyLayer::new(state.clone()))
+        .layer(AuthenticateProxyLayer::new(state.clone(), role))
         .layer(ProxyUriLayer::new(
             parts.scheme.unwrap_or(http::uri::Scheme::HTTP),
             parts.authority,

@@ -6,113 +6,34 @@
 //! The role is in the path because Caddy's `forward_auth` passes the visitor's own query
 //! string along, so a `role` parameter could be theirs and not the proxy's.
 
-use std::{collections::HashMap, sync::Arc};
-
 use axum::{
     Router,
     extract::Path,
     response::{IntoResponse, Response},
     routing::get,
 };
-use bastion_api::{AccountId, client::PeopleClient};
 use http::StatusCode;
-use oath::{provider::ProviderEndpoints, server::ProviderId};
-use otool::{auth::OptionalCurrentUser, config::ProvidersConfig, state::AppState, user::AppUser};
-
-/// Asks Bastion which roles people have.
-#[derive(Debug, Clone)]
-pub struct Roles {
-    /// By the provider a person signed in with, since an account id only means something to
-    /// the Bastion which issued it.
-    bastions: Arc<HashMap<ProviderId, PeopleClient<hyperdriver::Client>>>,
-}
-
-impl Roles {
-    /// Ask each provider about the people who signed in with it, as the client they signed in
-    /// to. Providers without an `issuer` or a client secret can't be asked.
-    pub fn new(config: &ProvidersConfig) -> Self {
-        let service = hyperdriver::Client::new_tcp_http();
-        let root = ProviderId::default();
-        let bastions = config
-            .provider
-            .iter()
-            .map(|provider| (&root, provider))
-            .chain(&config.providers)
-            .filter_map(|(id, provider)| {
-                let ProviderEndpoints::Discover { issuer } = &provider.endpoints else {
-                    return None;
-                };
-                let people = PeopleClient::new(
-                    service.clone(),
-                    issuer.clone(),
-                    provider.client_id.clone(),
-                    provider.client_secret.clone()?,
-                );
-                Some((id.clone(), people))
-            })
-            .collect();
-        Self {
-            bastions: Arc::new(bastions),
-        }
-    }
-
-    /// Whether `user` has `role` now. Nothing is remembered between questions, so removing a
-    /// role or disabling an account takes effect on the next request.
-    async fn check(&self, user: &AppUser, role: &str) -> Verdict {
-        let Some(people) = self.bastions.get(&user.provider) else {
-            tracing::error!(
-                provider = %user.provider,
-                role,
-                "can't check roles: the provider needs an issuer and a client secret"
-            );
-            return Verdict::Unknown;
-        };
-        // Bastion's subjects are account ids, so anything else is nobody it knows.
-        let Ok(account) = user.username.parse::<AccountId>() else {
-            tracing::warn!(%user, role, "refused: not a Bastion account");
-            return Verdict::Refused;
-        };
-        match people.account_access(account).await {
-            Ok(access) if access.has_role(role) => Verdict::Allowed,
-            Ok(access) => {
-                tracing::info!(%user, role, active = access.active, "refused: missing the role");
-                Verdict::Refused
-            }
-            Err(error) => {
-                let error = &error as &dyn std::error::Error;
-                tracing::error!(error, %user, role, "can't check roles: Bastion did not answer");
-                Verdict::Unknown
-            }
-        }
-    }
-}
+use otool::{
+    auth::OptionalCurrentUser,
+    roles::{Denied, Roles},
+    state::AppState,
+};
 
 /// The answer to the proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Allowed,
     SignedOut,
-    Refused,
-    /// Bastion could not say, so the request may not go through.
-    Unknown,
+    /// The proxy shows visitors this one as it is.
+    Denied(Denied),
 }
 
 impl IntoResponse for Verdict {
     fn into_response(self) -> Response {
-        // The proxy shows visitors the last two as they are.
         match self {
             Self::Allowed => StatusCode::NO_CONTENT.into_response(),
             Self::SignedOut => StatusCode::UNAUTHORIZED.into_response(),
-            Self::Refused => (
-                StatusCode::FORBIDDEN,
-                "You are signed in, but your account does not have access to this site.\n",
-            )
-                .into_response(),
-            Self::Unknown => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Your access to this site could not be checked. Try again shortly.\n",
-            )
-                .into_response(),
+            Self::Denied(denied) => denied.into_response(),
         }
     }
 }
@@ -124,7 +45,10 @@ pub fn routes(route: &str, roles: Roles) -> Router<AppState> {
         &with_role,
         get(
             async move |Path(role): Path<String>, OptionalCurrentUser(user)| match user {
-                Some(user) => roles.check(&user, &role).await,
+                Some(user) => roles
+                    .check(&user, &role)
+                    .await
+                    .map_or_else(Verdict::Denied, |()| Verdict::Allowed),
                 None => Verdict::SignedOut,
             },
         ),
@@ -143,45 +67,16 @@ async fn signed_in(OptionalCurrentUser(user): OptionalCurrentUser) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use axum::{Json, body::Body};
-    use bastion_api::AccountAccess;
+    use axum::body::Body;
+    use bastion_api::AccountId;
     use cookie::{Cookie, CookieJar};
-    use http::{HeaderMap, Request, header};
-    use oath::server::{SessionData, SessionStore as _};
+    use http::{Request, header};
+    use oath::server::{ProviderId, SessionData, SessionStore as _};
+    use oath_testing::bastion::bastion;
+    use otool::config::ProvidersConfig;
     use tower::ServiceExt as _;
 
     use super::*;
-
-    /// A Bastion where `account` has the role `reader` in the client `gateway`, and everyone
-    /// else is inactive. Returns its issuer.
-    async fn bastion(account: AccountId) -> String {
-        let answer =
-            async move |headers: HeaderMap, Path((client, asked)): Path<(String, AccountId)>| {
-                // `gateway:hunter2`
-                let expected = "Basic Z2F0ZXdheTpodW50ZXIy";
-                if client != "gateway" || headers[header::AUTHORIZATION] != expected {
-                    return StatusCode::UNAUTHORIZED.into_response();
-                }
-                let access = if asked == account {
-                    AccountAccess {
-                        active: true,
-                        grants: Vec::new(),
-                        roles: vec!["reader".into()],
-                    }
-                } else {
-                    AccountAccess::inactive()
-                };
-                Json(access).into_response()
-            };
-        let router = Router::new().route(
-            "/api/clients/{client}/accounts/{account}/grants",
-            get(answer),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let issuer = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        issuer
-    }
 
     fn providers(issuer: &str, secret: Option<&str>) -> ProvidersConfig {
         let provider = serde_json::json!({
@@ -246,7 +141,7 @@ mod tests {
     #[tokio::test]
     async fn a_role_is_checked_with_bastion() {
         let account = AccountId::generate();
-        let config = providers(&bastion(account).await, Some("hunter2"));
+        let config = providers(&bastion(account, "reader").await, Some("hunter2"));
         let (account, other) = (account.to_string(), AccountId::generate().to_string());
 
         for (username, path, expected) in [
@@ -273,7 +168,7 @@ mod tests {
     #[tokio::test]
     async fn no_answer_is_not_allowed() {
         let account = AccountId::generate();
-        let issuer = bastion(account).await;
+        let issuer = bastion(account, "reader").await;
         for config in [
             providers("http://127.0.0.1:1", Some("hunter2")),
             providers(&issuer, Some("wrong")),

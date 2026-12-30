@@ -1,0 +1,54 @@
+//! A stand-in for Bastion which knows one account's roles.
+
+use axum::extract::Path;
+use axum::response::IntoResponse as _;
+use axum::routing::get;
+use axum::{Json, Router};
+use http::{HeaderMap, StatusCode, header};
+use tokio::net::TcpListener;
+
+/// The client which may ask about accounts.
+pub const CLIENT_ID: &str = "gateway";
+
+/// The secret of [`CLIENT_ID`].
+pub const CLIENT_SECRET: &str = "hunter2";
+
+/// A Bastion where `account` has `role` in the client [`CLIENT_ID`], and everyone else is
+/// inactive. Returns its issuer.
+///
+/// It has a discovery document, so that apps can start, but nobody can sign in with it.
+pub async fn bastion(account: impl ToString, role: &str) -> String {
+    let (account, role) = (account.to_string(), role.to_owned());
+    let answer = async move |headers: HeaderMap, Path((client, asked)): Path<(String, String)>| {
+        // `gateway:hunter2`
+        let expected = "Basic Z2F0ZXdheTpodW50ZXIy";
+        if client != CLIENT_ID
+            || headers
+                .get(header::AUTHORIZATION)
+                .is_none_or(|sent| sent != expected)
+        {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let active = asked == account;
+        let roles = if active { vec![role] } else { Vec::new() };
+        Json(serde_json::json!({ "active": active, "grants": [], "roles": roles })).into_response()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let metadata = Json(serde_json::json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{issuer}/api/oauth/token"),
+    }));
+    let router = Router::new()
+        .route(
+            "/api/clients/{client}/accounts/{account}/grants",
+            get(answer),
+        )
+        .route(
+            "/.well-known/openid-configuration",
+            get(async move || metadata),
+        );
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    issuer
+}

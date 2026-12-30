@@ -12,7 +12,7 @@ use std::{
 use clap::Parser;
 use eyre::Context as _;
 use oath_redirect::config::OriginExtractor;
-use otool::{build_router, router_with_chooser, state::AppState};
+use otool::{build_router, roles::Roles, router_with_chooser, state::AppState};
 use systemd_connector::sockets;
 
 use self::config::Config;
@@ -63,7 +63,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
-    let roles = verify::Roles::new(&config.providers);
+    let roles = Roles::new(&config.providers);
     let state = AppState::new(config.oath, config.providers, config.sessions).await?;
 
     tracing::info!("Proxy verification at {}", config.server.verify_route);

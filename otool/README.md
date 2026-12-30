@@ -16,6 +16,7 @@ signed-in user.
 | `build_router`                         | Resolve every provider (OIDC discovery) into an `OAuth2Router`       |
 | `router_with_chooser`                  | `OAuth2Router` → `axum::Router`, plus a chooser at `{prefix}/login` |
 | `auth::CurrentUser` / `OptionalCurrentUser` | Extractors for the signed-in `AppUser`                          |
+| `roles::Roles`                         | With the `bastion` feature: asks Bastion which roles a user has      |
 | `user::AppUser`                        | `provider`, `username` (the OIDC `sub`), and `display_name`; displays as `Alice (provider:sub)` |
 | `user::InMemoryUserStore`              | Remembers each signed-in user's display name                         |
 
