@@ -1,4 +1,4 @@
-//! Fetching the signing keys of external OIDC issuers.
+//! Fetching and caching the signing keys of external OIDC issuers.
 //!
 //! An issuer publishes its keys at a JWKS URI, which its OIDC discovery document
 //! (`{iss}/.well-known/openid-configuration`) names. Discovery is preferred to
@@ -16,6 +16,10 @@ use jaws::key::{JwkSet, PublicWebKey};
 use jiff::Timestamp;
 use serde::Deserialize;
 use tower::ServiceExt;
+
+mod cache;
+
+pub use cache::{KeyCache, Keys, Unavailable};
 
 /// The longest a fetch may take, connecting and reading included.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -281,7 +285,7 @@ fn parse_uri(uri: &str) -> Result<Uri, Error> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::SocketAddr;
 
     use axum::{Json, Router, http::StatusCode, routing::get};
@@ -301,7 +305,7 @@ mod tests {
     }
 
     /// A key set as GitHub serves it, with a certificate chain on the key.
-    fn github_jwks() -> Value {
+    pub(crate) fn github_jwks() -> Value {
         json!({"keys": [{
             "kty": "RSA", "alg": "RS256", "use": "sig",
             "kid": "cc413527-173f-5a05-976e-9c52b1d7b431",

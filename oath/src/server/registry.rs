@@ -363,7 +363,11 @@ impl Provider {
     }
 
     /// Validates an ID token against this provider's configuration.
-    pub fn validate_id_token(
+    ///
+    /// If the token is signed with a key the provider's keys don't include, they are fetched
+    /// again first, at most once per cooldown. See
+    /// [`IdClaimValidator::validate_with_refresh`].
+    pub async fn validate_id_token(
         &self,
         token: &str,
         nonce: Option<&Nonce>,
@@ -377,7 +381,7 @@ impl Provider {
             validator = validator.ignore_issuer();
         };
 
-        validator.validate(token)
+        validator.validate_with_refresh(token).await
     }
 }
 

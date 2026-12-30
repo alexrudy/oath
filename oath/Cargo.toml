@@ -62,9 +62,10 @@ bytes.workspace = true
 hyperdriver = { workspace = true, features = ["tls-ring"] }
 oath-testing.workspace = true
 storage.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
 url.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 
 [[test]]
 name = "server_login"

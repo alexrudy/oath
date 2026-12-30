@@ -199,6 +199,33 @@ impl<'e, 'n> IdClaimValidator<'e, 'n> {
         )?;
         Ok(claims)
     }
+
+    /// Validates the token like [`validate`](Self::validate). If the token is signed with a key
+    /// the endpoint does not hold, or names none, the endpoint's keys are fetched again first,
+    /// subject to its rate limit. The token is then validated from the start with the keys that
+    /// are held after that. If the keys are not replaced, the first error is returned.
+    pub async fn validate_with_refresh(
+        self,
+        token: &str,
+    ) -> Result<TokenClaims<IdentityClaims>, OIDCTokenError> {
+        let stale = self.endpoint.keys();
+        let result = self.clone().validate(token);
+
+        let Err(OIDCTokenError::VerificationError {
+            source: JWKSetVerifyErrorKind::MissingKey(_) | JWKSetVerifyErrorKind::NoKeyIdentified,
+        }) = &result
+        else {
+            return result;
+        };
+        let Some(stale) = stale else {
+            return result;
+        };
+        if !self.endpoint.refresh_keys(&stale).await {
+            return result;
+        }
+
+        self.validate(token)
+    }
 }
 
 /// Validates an ID token against the given endpoint and nonce.

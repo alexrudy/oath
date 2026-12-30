@@ -34,6 +34,7 @@ use hyperdriver::Body;
 use hyperdriver::client::SharedClientService;
 use hyperdriver::service::SharedService;
 use jaws::key::{JwkSet, PublicWebKey};
+use oath_jwks::{KeyCache, Keys};
 use oath_types::discovery::{MissingRequiredUri, ProviderUri, ProviderUriBuilder};
 use oath_types::token::{OAuthErrorCode, OAuthErrorResponse, TokenInformation};
 use secret::Secret;
@@ -79,7 +80,10 @@ struct Inner {
     iss_parameter_supported: bool,
     validate_nonce: bool,
     auth_style: ClientAuthStyle,
-    keys: Option<JwkSet<PublicWebKey>>,
+    /// The public keys tokens are verified with.
+    keys: KeyCache,
+    /// Where to fetch `keys` again from. Without it, `keys` are never replaced.
+    jwks_uri: Option<Uri>,
     transport: SharedClientService<Body, Body>,
 }
 
@@ -93,7 +97,7 @@ impl fmt::Debug for Inner {
             .field("iss_parameter_supported", &self.iss_parameter_supported)
             .field("validate_nonce", &self.validate_nonce)
             .field("auth_style", &self.auth_style)
-            .field("keys", &self.keys)
+            .field("keys", &self.keys.current())
             .field("endpoints", &self.endpoints)
             .finish_non_exhaustive()
     }
@@ -170,9 +174,27 @@ impl TokenEndpoint {
         self.inner.auth_style
     }
 
-    /// The set of public JWK keys used to verify tokens.
-    pub fn keys(&self) -> Option<&JwkSet<PublicWebKey>> {
-        self.inner.keys.as_ref()
+    /// The set of public JWK keys used to verify tokens, as it is now. A refetch replaces the
+    /// set, so a handle taken here keeps the keys it was taken with.
+    pub fn keys(&self) -> Option<Arc<JwkSet<PublicWebKey>>> {
+        self.inner.keys.current()
+    }
+
+    /// Fetch the keys again, because a token was signed with a key that `stale`, the set the
+    /// token was checked against, does not hold.
+    ///
+    /// Returns whether the token is worth checking again, which is when the keys have been
+    /// replaced since `stale` was taken. See [`KeyCache::newer_than`].
+    pub(crate) async fn refresh_keys(&self, stale: &Keys) -> bool {
+        let Some(jwks_uri) = self.inner.jwks_uri.as_ref() else {
+            return false;
+        };
+        let fetch = async || {
+            crate::discovery::fetch_jwks(jwks_uri.clone())
+                .await
+                .map(Arc::new)
+        };
+        self.inner.keys.newer_than(stale, fetch).await.is_some()
     }
 
     /// Whether the provider requires nonce validation.
@@ -380,6 +402,7 @@ pub struct TokenEndpointBuilder {
     validate_nonce: bool,
     auth_style: ClientAuthStyle,
     keys: Option<JwkSet<PublicWebKey>>,
+    jwks_uri: Option<Uri>,
     transport: Option<SharedClientService<Body, Body>>,
 }
 
@@ -431,9 +454,18 @@ impl TokenEndpointBuilder {
     }
 
     /// Optional: the set of public JWK keys used to verify tokens.
-    /// When not provided, ID tokens will not be supported.
+    /// When not provided, ID tokens will not be supported. A set given here is never fetched
+    /// again unless a `jwks_uri` is also set.
     pub fn keys(mut self, keys: JwkSet<PublicWebKey>) -> Self {
         self.keys = Some(keys);
+        self
+    }
+
+    /// Where to fetch the keys again from, when a token is signed with a key they don't hold.
+    /// Set by [`OAuthProviderConfig::provider`](crate::provider::OAuthProviderConfig::provider),
+    /// which fetches the keys from the same place at startup.
+    pub(crate) fn jwks_uri(mut self, uri: Uri) -> Self {
+        self.jwks_uri = Some(uri);
         self
     }
 
@@ -523,6 +555,15 @@ impl TokenEndpointBuilder {
 
         let transport = self.transport.unwrap_or_else(default_transport);
 
+        let mut keys = KeyCache::new(
+            self.jwks_uri
+                .as_ref()
+                .map_or_else(|| client_id.clone(), Uri::to_string),
+        );
+        if let Some(given) = self.keys {
+            keys = keys.with_keys(given);
+        }
+
         Ok(TokenEndpoint {
             inner: Arc::new(Inner {
                 client_id,
@@ -533,7 +574,8 @@ impl TokenEndpointBuilder {
                 iss_parameter_supported: self.iss_parameter_supported,
                 validate_nonce: self.validate_nonce,
                 auth_style: self.auth_style,
-                keys: self.keys,
+                keys,
+                jwks_uri: self.jwks_uri,
                 transport,
             }),
         })
