@@ -270,3 +270,58 @@ jobs:
           package: ${{ matrix.binary }}
           binaries: |
             dist/${{ matrix.binary }}
+
+  # Rustdoc for docs.alexrudy.tech. It needs nightly, so nothing else waits on it.
+  docs-build:
+    name: Build docs
+    needs: [check, test]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+      RUSTDOCFLAGS: "-Zunstable-options --enable-index-page"
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+      - name: Install rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+      - name: Cache builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: docs
+      # -Zrustdoc-map links dependencies from crates.io to docs.rs. The test crates are
+      # left out.
+      - name: Build docs
+        run: cargo doc --workspace --exclude oath-interop --exclude oath-e2e --no-deps --all-features --document-private-items -Zrustdoc-map
+      - name: Package docs
+        run: tar -czf docs.tar.gz -C target/doc .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs
+          path: docs.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Separate from the build, so that no build script can ask for a publishing token.
+  docs-publish:
+    name: Publish docs
+    needs: docs-build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs
+      # `v1` of this action has no `package` input.
+      - uses: alexrudy/bintainer-publisher@main
+        with:
+          bintainer-url: https://bin.alexrudy.net
+          bastion-url: https://bastion.alexrudy.net
+          client-id: prd.bintainer
+          platform: x86_64-unknown-linux-gnu
+          package: docs
+          binaries: |
+            docs.tar.gz
