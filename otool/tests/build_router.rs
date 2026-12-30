@@ -4,21 +4,36 @@
 use axum::Router;
 use http::StatusCode;
 use oath_testing::http::Fixture;
+use oath_testing::jwt::serve_jwks;
 use otool::config::{OAuth2RouterConfig, OAuthProviderConfig, ProvidersConfig, SessionsConfig};
 use otool::state::AppState;
 use otool::{build_router, router_with_chooser};
 
-fn provider(name: &str) -> OAuthProviderConfig {
+/// A provider with explicit endpoints, and `jwks_uri` if it has one.
+fn explicit(name: &str, jwks_uri: Option<String>) -> OAuthProviderConfig {
+    let mut endpoints = serde_json::json!({
+        "auth_uri": format!("https://{name}.example.com/authorize"),
+        "token_uri": format!("https://{name}.example.com/token"),
+    });
+    if let Some(jwks_uri) = jwks_uri {
+        endpoints["jwks_uri"] = jwks_uri.into();
+    }
     serde_json::from_value(serde_json::json!({
         "provider_name": name,
         "client_id": format!("{name}-client"),
         "external_origin": "https://gw.example.com",
-        "endpoints": {
-            "auth_uri": format!("https://{name}.example.com/authorize"),
-            "token_uri": format!("https://{name}.example.com/token"),
-        },
+        "endpoints": endpoints,
     }))
     .unwrap()
+}
+
+async fn provider(name: &str) -> OAuthProviderConfig {
+    explicit(name, Some(serve_jwks().await))
+}
+
+/// Explicit endpoints with no `jwks_uri`: there are no keys to check ID tokens with.
+fn keyless(name: &str) -> OAuthProviderConfig {
+    explicit(name, None)
 }
 
 fn redirect_uri(location: &str) -> String {
@@ -37,20 +52,20 @@ async fn app(providers: ProvidersConfig) -> Router {
     router_with_chooser(build_router(&state).await.unwrap())
 }
 
-fn multi() -> ProvidersConfig {
+async fn multi() -> ProvidersConfig {
     let mut providers = ProvidersConfig::default();
     providers
         .providers
-        .insert("google".parse().unwrap(), provider("google"));
+        .insert("google".parse().unwrap(), provider("google").await);
     providers
         .providers
-        .insert("okta".parse().unwrap(), provider("okta"));
+        .insert("okta".parse().unwrap(), provider("okta").await);
     providers
 }
 
 #[tokio::test]
 async fn multiple_providers_without_default_get_a_chooser() {
-    let router = Fixture(app(multi()).await);
+    let router = Fixture(app(multi().await).await);
 
     // The destination moves from the URL into a cookie.
     let resp = router.get("/auth/login?return_to=L2FwcA").await.unwrap();
@@ -94,7 +109,7 @@ async fn multiple_providers_without_default_get_a_chooser() {
 
 #[tokio::test]
 async fn default_provider_serves_login() {
-    let mut providers = multi();
+    let mut providers = multi().await;
     providers.default_provider = Some("google".parse().unwrap());
     let router = Fixture(app(providers).await);
 
@@ -109,8 +124,8 @@ async fn default_provider_serves_login() {
 
 #[tokio::test]
 async fn legacy_provider_keeps_root_callback() {
-    let mut providers = multi();
-    providers.provider = Some(provider("bastion"));
+    let mut providers = multi().await;
+    providers.provider = Some(provider("bastion").await);
     let router = Fixture(app(providers).await);
 
     let resp = router.get("/auth/login").await.unwrap();
@@ -148,7 +163,7 @@ async fn unavailable_default_provider_falls_back() {
         .insert("down".parse().unwrap(), unreachable("down"));
     providers
         .providers
-        .insert("okta".parse().unwrap(), provider("okta"));
+        .insert("okta".parse().unwrap(), provider("okta").await);
     providers.default_provider = Some("down".parse().unwrap());
     let router = Fixture(app(providers).await);
 
@@ -170,7 +185,7 @@ async fn unavailable_default_provider_falls_back() {
 
 #[tokio::test]
 async fn unavailable_root_provider_leaves_the_others() {
-    let mut providers = multi();
+    let mut providers = multi().await;
     providers.provider = Some(unreachable("bastion"));
     let router = Fixture(app(providers).await);
 
@@ -225,4 +240,86 @@ async fn invalid_config_is_an_error() {
     .await
     .unwrap();
     assert!(build_router(&state).await.is_err());
+}
+
+#[tokio::test]
+async fn explicit_endpoints_without_a_jwks_uri_are_no_provider() {
+    let mut providers = ProvidersConfig::default();
+    providers
+        .providers
+        .insert("keyless".parse().unwrap(), keyless("keyless"));
+    let state = AppState::new(
+        OAuth2RouterConfig::default(),
+        providers,
+        SessionsConfig::default(),
+    )
+    .await
+    .unwrap();
+
+    let err = build_router(&state).await.unwrap_err();
+    assert!(matches!(err, otool::BuildError::NoProviders(ref f) if f.len() == 1));
+    assert!(err.to_string().contains("jwks_uri"), "{err}");
+}
+
+#[tokio::test]
+async fn a_provider_without_keys_is_skipped_and_the_others_work() {
+    let mut providers = ProvidersConfig::default();
+    providers
+        .providers
+        .insert("keyless".parse().unwrap(), keyless("keyless"));
+    providers
+        .providers
+        .insert("okta".parse().unwrap(), provider("okta").await);
+    let router = Fixture(app(providers).await);
+
+    let resp = router.get("/auth/keyless/login").await.unwrap();
+    assert_eq!(resp.status, StatusCode::NOT_FOUND);
+
+    let resp = router.get("/auth/okta/login").await.unwrap();
+    assert!(resp.status.is_redirection());
+    assert!(
+        resp.location()
+            .unwrap()
+            .starts_with("https://okta.example.com/authorize?")
+    );
+}
+
+#[tokio::test]
+async fn discovery_without_a_jwks_uri_is_refused() {
+    // A discovery document which names the endpoints, but no keys.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let metadata = serde_json::json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{issuer}/token"),
+    });
+    let discovery = Router::new().route(
+        "/.well-known/openid-configuration",
+        axum::routing::get(async move || axum::Json(metadata)),
+    );
+    tokio::spawn(async move { axum::serve(listener, discovery).await.unwrap() });
+
+    let mut providers = ProvidersConfig::default();
+    providers.providers.insert(
+        "discovered".parse().unwrap(),
+        serde_json::from_value(serde_json::json!({
+            "provider_name": "Discovered",
+            "client_id": "discovered-client",
+            "external_origin": "https://gw.example.com",
+            "endpoints": { "issuer": issuer },
+        }))
+        .unwrap(),
+    );
+    let state = AppState::new(
+        OAuth2RouterConfig::default(),
+        providers,
+        SessionsConfig::default(),
+    )
+    .await
+    .unwrap();
+
+    let err = build_router(&state).await.unwrap_err();
+    assert!(matches!(err, otool::BuildError::NoProviders(ref f) if f.len() == 1));
+    assert!(err.to_string().contains("jwks_uri"), "{err}");
 }

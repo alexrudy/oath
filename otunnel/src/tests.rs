@@ -21,7 +21,8 @@ use crate::state::AppState;
 const SESSION_KEY: &str =
     "TEhlfrAGb3U1RoQ2zL8xaFOnHJ/Eg4Uf8ASXCUNi50tYW2nXG2Ud3cR+L7XQSwPkgn4Or1nYtwccNSYFwZubfQ";
 
-fn config() -> Config {
+async fn config() -> Config {
+    let jwks_uri = oath_testing::jwt::serve_jwks().await;
     config::Config::builder()
         .add_source(config::File::from_str(
             &format!(
@@ -36,6 +37,7 @@ fn config() -> Config {
             [provider.endpoints]
             auth_uri = "https://idp.example.com/authorize"
             token_uri = "https://idp.example.com/token"
+            jwks_uri = "{jwks_uri}"
 
             [sessions]
             key = "{SESSION_KEY}"
@@ -50,7 +52,7 @@ fn config() -> Config {
 }
 
 async fn otunnel(upstream: Uri) -> (Fixture<Router>, AppState) {
-    otunnel_with(config(), upstream).await
+    otunnel_with(config().await, upstream).await
 }
 
 async fn otunnel_with(config: Config, upstream: Uri) -> (Fixture<Router>, AppState) {
@@ -316,8 +318,8 @@ async fn connection_upgrades_with_other_connection_options() {
 }
 
 /// Requires `role` of accounts in the Bastion at `issuer`.
-fn config_requiring(role: &str, issuer: &str) -> Config {
-    let mut config = config();
+async fn config_requiring(role: &str, issuer: &str) -> Config {
+    let mut config = config().await;
     config.proxy.required_role = Some(role.to_owned());
     let provider = config.providers.provider.as_mut().unwrap();
     provider.client_id = CLIENT_ID.into();
@@ -341,7 +343,7 @@ async fn a_required_role_is_checked_with_bastion() {
         ("admin", &account, StatusCode::FORBIDDEN),
         ("reader", &other, StatusCode::FORBIDDEN),
     ] {
-        let config = config_requiring(role, &issuer);
+        let config = config_requiring(role, &issuer).await;
         let (router, state) = otunnel_with(config, authority.clone()).await;
         let cookie = session_cookie_for(&state, username).await;
         let before = upstream.requests().len();
@@ -367,7 +369,7 @@ async fn nobody_gets_in_when_the_role_cannot_be_checked() {
     oath_tls::install_default_provider();
     let (authority, upstream) = upstream().await;
     let account = uuid::Uuid::now_v7().to_string();
-    let mut config = config_requiring("reader", &bastion(&account, "reader").await);
+    let mut config = config_requiring("reader", &bastion(&account, "reader").await).await;
     // Bastion refuses to answer a client with the wrong secret.
     config.providers.provider.as_mut().unwrap().client_secret = Some("wrong".to_owned().into());
     let (router, state) = otunnel_with(config, authority).await;
@@ -387,10 +389,10 @@ async fn nobody_gets_in_when_the_role_cannot_be_checked() {
 async fn a_role_which_cannot_be_enforced_stops_startup() {
     oath_tls::install_default_provider();
     // The provider has neither an issuer nor a secret.
-    let mut uncheckable = config();
+    let mut uncheckable = config().await;
     uncheckable.proxy.required_role = Some("reader".into());
     // What an environment variable set to nothing gives.
-    let empty = config_requiring("", "https://bastion.example.com");
+    let empty = config_requiring("", "https://bastion.example.com").await;
 
     for (config, expected) in [(uncheckable, "issuer"), (empty, "empty")] {
         let state = AppState::new(config.clone()).await.unwrap();

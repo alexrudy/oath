@@ -49,8 +49,10 @@ The discovery fetch happens once, at startup. Providers are set up
 concurrently with a 10-second limit each; one that fails is logged and
 left off the sign-in page, and ott only refuses to start if every
 provider fails. If a provider doesn't publish a discovery document, set
-`…__ENDPOINTS__AUTH_URI` and `…__ENDPOINTS__TOKEN_URI` instead of
-`…__ENDPOINTS__ISSUER`.
+`…__ENDPOINTS__AUTH_URI`, `…__ENDPOINTS__TOKEN_URI` and
+`…__ENDPOINTS__JWKS_URI` instead of `…__ENDPOINTS__ISSUER`. ott checks ID
+tokens with the keys at the `jwks_uri`, so a provider without one is left
+out, as one that fails is.
 
 ## Quick start (Okta)
 

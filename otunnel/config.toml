@@ -25,12 +25,15 @@ provider_name = "Bastion"
 external_origin = "http://127.0.0.1:3030"
 
 [provider.endpoints]
-# Provider endpoints: set EITHER `issuer` (discovery — recommended for
-# OIDC providers; ott fetches <issuer>/.well-known/openid-configuration
-# at startup) OR both `auth_uri` and `token_uri` explicitly.
-# issuer = "https://accounts.google.com"
-auth_uri  = "http://localhost:3000/authorize"
-token_uri = "http://localhost:3000/api/oauth/token"
+# Provider endpoints: set `issuer` (discovery — recommended for OIDC
+# providers; the app fetches <issuer>/.well-known/openid-configuration at
+# startup, and that document must publish a `jwks_uri`). Or set explicit
+# endpoints, which need `auth_uri`, `token_uri` and `jwks_uri`. The keys at
+# `jwks_uri` check ID tokens, so a provider without them is skipped at startup.
+# auth_uri  = "http://localhost:3000/authorize"
+# token_uri = "http://localhost:3000/api/oauth/token"
+# jwks_uri  = "http://localhost:3000/.well-known/jwks.json"
+issuer = "http://localhost:3000"
 
 # Additional providers. `[provider]` above is mounted at /auth/login and
 # /auth/callback; each `[providers.<id>]` at /auth/<id>/login and

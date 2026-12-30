@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use axum::routing::get;
+use axum::{Json, Router};
 use jaws::crypto::{
     pkcs8::{DecodePrivateKey as _, EncodePrivateKey, LineEnding},
     rsa::{self, Generate, PrivateKey},
@@ -11,6 +13,7 @@ use jaws::crypto::{
 use jaws::key::{Identified, JwkSet, PublicWebKey, SigningWebKey};
 use jaws::{SignatureBytes, Token};
 use serde::Serialize;
+use tokio::net::TcpListener;
 use uuid::Uuid;
 
 /// A lazy-loaded set of RSA keys for JWT testing.
@@ -145,6 +148,17 @@ impl KeySet {
         );
         Self::new(key, kid)
     }
+}
+
+/// Serves the shared test key set's JWKS, as a provider's `jwks_uri` does, and returns the
+/// URL it is at.
+pub async fn serve_jwks() -> String {
+    let jwks = Json(KeySet::keys().jwks());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/jwks.json", listener.local_addr().unwrap());
+    let router = Router::new().route("/jwks.json", get(async move || jwks));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
 }
 
 /// Decode a JWT's payload segment (the middle part) into JSON, without verifying the
