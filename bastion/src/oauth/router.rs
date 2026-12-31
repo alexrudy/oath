@@ -52,6 +52,8 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
             api::clients::delete_service_secret
         ))
         .routes(routes!(api::registrar::get_registrar))
+        .routes(routes!(api::registrar::list_registrars))
+        .routes(routes!(api::registrar::get_registrar_details))
         // RFC 7591 registration, which discovery names. Gated by `oauth.registration`.
         .routes(routes!(super::register::register_oauth_client))
         // The administrator's alias of `POST /clients`, which discovery no longer names,

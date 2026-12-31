@@ -11,7 +11,7 @@ use oath_types::token::OAuthErrorResponse;
 use oath_types::{Scope, ScopeSet};
 use serde::Deserialize;
 
-use super::access::{AccountsAdmin, Caller, CurrentApiToken, RecentAdmin};
+use super::access::{AccountsAdmin, AccountsReader, Caller, CurrentApiToken, RecentAdmin};
 use super::api_tokens::{self, NewApiToken};
 use super::middleware::{AdminUser, AuthenticatedUser};
 use crate::csrf::CsrfToken;
@@ -92,7 +92,7 @@ pub async fn create_api_token(
     get,
     path = "/api-tokens",
     tag = "api tokens",
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"]), ("local_token" = ["bastion:admin:accounts:read"]), ("api_token" = ["bastion:admin:accounts:read"])),
     responses(
         (status = 200, description = "The tokens", body = Vec<ApiTokenInfo>),
         crate::openapi::AccessErrors,
@@ -100,7 +100,7 @@ pub async fn create_api_token(
 )]
 pub async fn list_api_tokens(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    _: AccountsReader,
 ) -> Result<Json<Vec<ApiTokenInfo>>> {
     Ok(Json(state.db.api_tokens().list().await?))
 }
@@ -196,6 +196,8 @@ pub struct CreateApiTokenForm {
     name: String,
     ttl: Option<String>,
     /// Checkboxes: present when ticked.
+    clients_read: Option<String>,
+    accounts_read: Option<String>,
     clients: Option<String>,
     accounts: Option<String>,
     csrf: String,
@@ -225,6 +227,8 @@ pub async fn create_api_token_page(
     }
 
     let scope: ScopeSet = [
+        (form.clients_read, Scope::BASTION_CLIENTS_READ),
+        (form.accounts_read, Scope::BASTION_ACCOUNTS_READ),
         (form.clients, Scope::BASTION_CLIENTS),
         (form.accounts, Scope::BASTION_ACCOUNTS),
     ]

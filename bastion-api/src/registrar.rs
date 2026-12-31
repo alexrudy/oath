@@ -1,8 +1,10 @@
-//! A registrar describing itself: `GET /api/registrar`.
+//! Registrars: one describing itself (`GET /api/registrar`), and all of them as an administrator
+//! sees them (`GET /api/registrars`).
 
 use jiff::Timestamp;
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// What a registrar may give a client: the most any client of its own may have.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,4 +69,78 @@ pub struct RegistrarInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
     pub credential_expires_at: Option<Timestamp>,
+}
+
+/// A registrar, as an administrator sees it. Never a credential's secret.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct RegistrarDetails {
+    /// Names the registrar.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = Uuid))]
+    pub id: Uuid,
+
+    /// The name an administrator gave it.
+    pub name: String,
+
+    /// The namespaces it may act in, or `["*"]` for any.
+    pub namespaces: Vec<String>,
+
+    /// What it may do: `register` and whatever else it was given (`rotate_secret`,
+    /// `publishers`, `delete`).
+    pub operations: Vec<String>,
+
+    /// What it may give a client.
+    pub ceiling: CeilingInfo,
+
+    /// When it was created.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
+    pub created_at: Timestamp,
+
+    /// When it ends or ended. Absent if it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub expires_at: Option<Timestamp>,
+
+    /// When it was revoked, if it has been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub revoked_at: Option<Timestamp>,
+
+    /// Its credentials, oldest first, with those which no longer work.
+    pub credentials: Vec<RegistrarCredentialInfo>,
+
+    /// The ids of the clients in its namespaces, whoever made them: those which revoking it
+    /// disables.
+    pub clients: Vec<String>,
+}
+
+/// One credential of a registrar. Never its secret.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct RegistrarCredentialInfo {
+    /// Names the credential.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = Uuid))]
+    pub id: Uuid,
+
+    /// The name which tells it apart from the registrar's others.
+    pub name: String,
+
+    /// When it was issued.
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
+    pub created_at: Timestamp,
+
+    /// When it ends or ended. Absent if it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub expires_at: Option<Timestamp>,
+
+    /// When it was last used, to within a minute. Absent if it never was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub last_used_at: Option<Timestamp>,
+
+    /// When it was revoked, if it has been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, format = DateTime))]
+    pub revoked_at: Option<Timestamp>,
 }

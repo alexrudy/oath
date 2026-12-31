@@ -11,7 +11,7 @@ use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
 use super::policy::{ceiling_changeable, within_ceiling};
-use crate::auth::registrar::{ClientAccess, PublisherAccess};
+use crate::auth::registrar::{ClientAccess, PublisherRead};
 use crate::config::TrustedPublishingConfig;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
@@ -48,7 +48,7 @@ pub fn check_publisher_ceiling(
     path = "/clients/{id}/publisher-ceiling",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The ceiling", body = PublisherCeiling),
         (status = 404, description = "No such client, or it has no ceiling", body = OAuthErrorResponse),
@@ -57,7 +57,7 @@ pub fn check_publisher_ceiling(
 )]
 pub async fn get_publisher_ceiling(
     State(state): State<PublishingState>,
-    access: PublisherAccess,
+    access: PublisherRead,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {

@@ -13,7 +13,7 @@ use bastion_api::{AccountAccess, AccountGrants, AccountGrantsRecord};
 use http::StatusCode;
 use oath_types::token::OAuthErrorResponse;
 
-use crate::auth::access::{AccountsAdmin, Caller, SelfService};
+use crate::auth::access::{AccountsAdmin, AccountsReader, Caller, SelfService};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response, json_body, path_params};
@@ -213,7 +213,7 @@ pub async fn delete_account_grants(
     path = "/accounts/{id}/grants",
     tag = "account grants",
     params(("id" = uuid::Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"]), ("local_token" = ["bastion:admin:accounts:read"]), ("api_token" = ["bastion:admin:accounts:read"])),
     responses(
         (status = 200, description = "The records", body = Vec<AccountGrantsRecord>),
         (status = 404, description = "No such account", body = OAuthErrorResponse),
@@ -222,7 +222,7 @@ pub async fn delete_account_grants(
 )]
 pub async fn list_account_grants(
     State(state): State<PeopleState>,
-    _: AccountsAdmin,
+    _: AccountsReader,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
     let account = path_params(path)?;
@@ -241,7 +241,7 @@ pub async fn list_account_grants(
     path = "/clients/{client}/grants",
     tag = "account grants",
     params(("client" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"]), ("local_token" = ["bastion:admin:accounts:read"]), ("api_token" = ["bastion:admin:accounts:read"])),
     responses(
         (status = 200, description = "The records", body = Vec<AccountGrantsRecord>),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -250,7 +250,7 @@ pub async fn list_account_grants(
 )]
 pub async fn list_client_grants(
     State(state): State<PeopleState>,
-    _: AccountsAdmin,
+    _: AccountsReader,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response> {
     let client_id = path_params(path)?;

@@ -2315,3 +2315,67 @@ mod declaration {
         assert!(file.exists());
     }
 }
+
+#[tokio::test]
+async fn an_administrator_reads_what_a_registrar_is() {
+    let fx = Fixture::new().await;
+    let (status, _) = fx
+        .call(
+            Method::POST,
+            "/api/clients",
+            Some(json!({ "client_id": "bintainer.web", "name": "web", "domains": [DOMAIN] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (reader, _) = crate::bootstrap::mint(
+        &fx.app.state.token_manager,
+        &fx.app.state.db,
+        &"bastion:admin:clients:read".parse().unwrap(),
+        std::time::Duration::from_mins(5),
+    )
+    .await
+    .unwrap();
+    let reader = reader.revealed();
+    let id = fx.registrar.id;
+
+    let (status, headers, listed) = send_raw(
+        &fx.app,
+        Method::GET,
+        "/api/registrars",
+        Some(reader),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{headers:?} {listed}");
+    let registrar = &listed[0];
+    assert_eq!(registrar["id"], id.to_string());
+    assert_eq!(registrar["name"], "host-a");
+    assert_eq!(registrar["namespaces"], json!(["bintainer"]));
+    assert_eq!(
+        registrar["operations"],
+        json!(["register", "rotate_secret", "publishers", "delete"])
+    );
+    assert_eq!(registrar["ceiling"]["service_scopes"], "read");
+    assert_eq!(
+        registrar["ceiling"]["redirect_hosts"],
+        json!([DOMAIN, "*.example.org"])
+    );
+    assert_eq!(registrar["clients"], json!(["bintainer.web"]));
+    assert_eq!(registrar["credentials"][0]["name"], "initial");
+    assert!(registrar["credentials"][0]["last_used_at"].is_string());
+    // Neither the credential nor its hash.
+    assert!(!listed.to_string().contains(&fx.token));
+    assert!(registrar["credentials"][0].get("hash").is_none());
+
+    let one = format!("/api/registrars/{id}");
+    let (status, found) = send(&fx.app, Method::GET, &one, Some(reader), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&found, registrar);
+
+    // A registrar learns only of itself.
+    for path in ["/api/registrars", &one] {
+        let (status, _) = fx.call(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}

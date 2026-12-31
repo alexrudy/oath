@@ -52,6 +52,14 @@
         </div>
         <div class="mb-2">
             <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="api-token-clients-read" name="clients_read" value="on" />
+                <label class="form-check-label" for="api-token-clients-read">Read OAuth clients and registrars (<code>bastion:admin:clients:read</code>)</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="api-token-accounts-read" name="accounts_read" value="on" />
+                <label class="form-check-label" for="api-token-accounts-read">Read accounts (<code>bastion:admin:accounts:read</code>)</label>
+            </div>
+            <div class="form-check">
                 <input class="form-check-input" type="checkbox" id="api-token-clients" name="clients" value="on" />
                 <label class="form-check-label" for="api-token-clients">Manage OAuth clients (<code>bastion:admin:clients</code>)</label>
             </div>
