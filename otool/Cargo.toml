@@ -34,6 +34,7 @@ oath-redirect = { workspace = true }
 oath-types = { workspace = true }
 olite = { workspace = true, optional = true }
 ovalkey = { workspace = true, optional = true }
+percent-encoding.workspace = true
 secret.workspace = true
 serde.workspace = true
 telemetry = { workspace = true }

@@ -22,6 +22,8 @@
 //!
 //! - `roles::Roles`, with the `bastion` feature: asks Bastion which roles the
 //!   signed-in user has.
+//! - [`identity::IdentityHeaders`]: the headers which tell an app who is
+//!   signed in.
 //! - [`telemetry::init`]: the shared tracing setup.
 //!
 //! By default sessions and users live in memory and are lost on restart;
@@ -43,6 +45,7 @@ pub mod auth;
 pub mod chooser;
 pub mod config;
 pub mod cookies;
+pub mod identity;
 #[cfg(feature = "bastion")]
 pub mod roles;
 pub mod state;

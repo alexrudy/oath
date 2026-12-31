@@ -76,6 +76,12 @@ verify_route = "/proxy/verify"
 # Keep Bastion's answer about each person's roles this long. Removing a role can
 # then take as long to have effect. Default: ask on every request.
 # role_cache = "60s"
+# Say who is signed in, in these headers of the answer, for the proxy to pass on to
+# the app: their `sub`, their provider's ID, and their display name (percent-encoded
+# UTF-8). See "Identity" in the README for what the proxy has to do. Default: none.
+# identity_header = "X-User"
+# provider_header = "X-User-Provider"
+# name_header = "X-User-Name"
 
 # Optional: one origin source for every provider, replacing each
 # provider's `external_origin`. Each provider's redirect URI becomes

@@ -42,8 +42,21 @@ localhost:8080 {
 			}
 		}
 
+		# The app trusts the X-User headers, so drop the visitor's own. `Connection`
+		# could name the real ones to have them removed, so keep only what a
+		# WebSocket needs. Refuse to switch to another version of HTTP, over which
+		# the visitor could send requests that nothing checks.
+		request_header -X-User*
+		request_header -X_User*
+		@http-upgrade header_regexp Upgrade (?i)(h2|http|tls)
+		request_header @http-upgrade -Upgrade
+		request_header -Connection
+		@upgrade header Upgrade *
+		request_header @upgrade Connection Upgrade
+
 		forward_auth unix//run/gateway/gateway.sock {
 			uri /proxy/verify/{args[0]}
+			copy_headers X-User X-User-Provider X-User-Name
 			transport http {
 				versions 1.1
 			}

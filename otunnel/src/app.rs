@@ -24,11 +24,11 @@ use hyproxy::{
     upgrade::ProxyUpgradeLayer,
     uri::ProxyUriLayer,
 };
+use otool::identity::{IdentityHeaderNames, IdentityHeaders, IdentityHeadersError};
 use otool::{build_router, router_with_chooser};
 use tower_http::request_id::SetRequestIdLayer;
 
 use crate::config::Config;
-use crate::identity::{IdentityHeaders, IdentityHeadersError};
 use crate::proxy::{AuthenticateProxyLayer, ProxyRequestId, RequiredRole, RequiredRoleError};
 use crate::state::AppState;
 
@@ -45,7 +45,15 @@ pub enum BuildError {
 
 /// Build the complete otunnel router.
 pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<Router, BuildError> {
-    let identity = IdentityHeaders::from_config(config)?;
+    let identity = IdentityHeaders::new(
+        IdentityHeaderNames {
+            section: "proxy",
+            identity: config.proxy.identity_header.as_deref(),
+            provider: config.proxy.provider_header.as_deref(),
+            name: config.proxy.name_header.as_deref(),
+        },
+        &config.providers,
+    )?;
     let role = RequiredRole::from_config(config)?;
     match &role {
         Some(role) => tracing::info!(role = role.name(), "only accounts with this role get in"),
