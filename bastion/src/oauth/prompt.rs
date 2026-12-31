@@ -5,6 +5,9 @@
 //! and come back to the same request. A cookie remembers when the request was made, so that
 //! coming back is enough only after signing in, and so that nobody is asked twice.
 //!
+//! Bastion's own pages which need a recent sign-in use the same cookie (see
+//! `crate::server::render_errors`).
+//!
 //! Any way of signing in counts. One with Tailscale takes a click on the login page, but any
 //! process on the approved machine could do the same (see `reference/TAILSCALE.md`).
 //!

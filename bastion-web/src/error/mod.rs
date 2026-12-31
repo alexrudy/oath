@@ -73,7 +73,7 @@ impl Error {
             Error::Common(CommonError::Unauthorized) => "Unauthorized".into(),
             Error::Common(CommonError::Forbidden) => "Forbidden".into(),
             Error::Common(CommonError::ReauthenticationRequired) => {
-                "Sign out and sign in again to do this".into()
+                "You must sign in again to do this".into()
             }
             Error::Common(CommonError::InvalidRequest(_)) => "Invalid Request".into(),
             Error::Common(CommonError::Csrf(_)) => "Invalid Request".into(),

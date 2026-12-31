@@ -43,7 +43,8 @@ Rules:
 - An endpoint that takes a bearer token never needs a CSRF token. Cookie-authenticated endpoints
   that change state need one, or a JSON `Content-Type`, which a cross-site form cannot send.
 - Everything under `/api` answers errors with JSON (below). Other paths answer with HTML, or a
-  redirect to `/login?return_to=...` when unauthenticated.
+  redirect to `/login?return_to=...` when unauthenticated, or when the page needs a more recent
+  sign-in than the person's.
 
 ### Errors
 

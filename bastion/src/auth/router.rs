@@ -81,7 +81,8 @@ pub fn create_auth_web_router() -> Router<AppState> {
         .route("/account/{account}", get(account_page))
         .route(
             "/account/{account}/api-tokens",
-            post(api_token_handlers::create_api_token_page),
+            get(api_token_handlers::new_api_token_page)
+                .post(api_token_handlers::create_api_token_page),
         )
         .route(
             "/account/{account}/api-tokens/{id}/revoke",

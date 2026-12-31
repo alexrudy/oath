@@ -5,6 +5,7 @@ use axum::extract::{FromRef, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum_extra::extract::PrivateCookieJar;
 use axum_extra::extract::cookie::Key;
 use oath_redirect::encode_return_to;
 use std::ops::Deref;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio_util::task::TaskTracker;
 
-use crate::error::Error;
+use crate::error::{CommonError, Error};
 use crate::oauth::trust::TrustedPublisherManager;
 use crate::views::general::{ErrorView, NotFoundView};
 
@@ -41,6 +42,7 @@ use crate::mail::MailManager;
 use crate::models::AccountId;
 use crate::oauth::gate::RegistrationPolicy;
 use crate::oauth::people::PeopleState;
+use crate::oauth::prompt::request_sign_in;
 use crate::oauth::publishers::PublisherRegistry;
 use crate::oauth::publishing::PublishingState;
 use crate::oauth::{
@@ -356,10 +358,12 @@ pub(crate) fn login_location(uri: &http::Uri) -> String {
 /// * Unauthenticated (`401`) navigation → redirect to `/login` carrying a
 ///   `return_to`; for HTMX requests an `HX-Redirect` header is used instead so
 ///   the browser performs a full-page navigation.
+/// * A person who must sign in again ([`CommonError::ReauthenticationRequired`]) → the same
+///   redirect, with a cookie which makes the login page ask them although they are signed in.
 /// * Other HTMX requests → a small inline alert fragment, status preserved.
 /// * Everything else → the full `error.html` page, status preserved.
 ///
-/// Authenticated-but-forbidden failures use `403` (see `Error::forbidden`) and
+/// Other authenticated-but-forbidden failures use `403` (see `Error::forbidden`) and
 /// therefore fall through to the error page rather than bouncing to login.
 pub async fn render_errors(
     State(state): State<AppState>,
@@ -368,7 +372,7 @@ pub async fn render_errors(
 ) -> Response {
     let is_api = is_api(&request);
     let is_htmx = request.headers().contains_key(HX_REQUEST);
-    let login = login_location(request.uri());
+    let uri = request.uri().clone();
     let bearer = presented_bearer(&request);
 
     let mut response = next.run(request).await;
@@ -402,10 +406,19 @@ pub async fn render_errors(
         return response;
     }
 
-    // Unauthenticated navigation: send them to log in, then back where they were.
-    if status == StatusCode::UNAUTHORIZED {
+    // Unauthenticated navigation, or one which needs a newer sign-in: send them to log in,
+    // then back where they were.
+    let sign_in_again = matches!(error, Error::Common(CommonError::ReauthenticationRequired));
+    if status == StatusCode::UNAUTHORIZED || sign_in_again {
+        let login = login_location(&uri);
+        let mut jar = PrivateCookieJar::new(state.cookie_key.clone());
+        if sign_in_again {
+            let target = uri.path_and_query().map_or("", |target| target.as_str());
+            let now = state.db.clock().now();
+            jar = request_sign_in(jar, target, now, state.access.secure_cookies);
+        }
         if is_htmx {
-            let mut response = StatusCode::NO_CONTENT.into_response();
+            let mut response = (jar, StatusCode::NO_CONTENT).into_response();
             if let Ok(value) = HeaderValue::from_str(&login) {
                 response
                     .headers_mut()
@@ -413,7 +426,7 @@ pub async fn render_errors(
             }
             return response;
         }
-        return Redirect::to(&login).into_response();
+        return (jar, Redirect::to(&login)).into_response();
     }
 
     // HTMX swaps responses into a fragment target, so a full page would be wrong.

@@ -21,7 +21,7 @@ pub struct LoginView<'a> {
     pub csrf: String,
     /// Whether to offer signing in with Tailscale.
     pub tailscale: bool,
-    /// The person is signed in, and an app asked for them to do so again.
+    /// The person is signed in, and must do so again for an app or a page of Bastion's.
     pub again: bool,
 }
 
