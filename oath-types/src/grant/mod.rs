@@ -311,6 +311,12 @@ impl From<DeviceCodeRequest> for GrantRequest {
     }
 }
 
+impl From<TokenExchangeGrantRequest> for GrantRequest {
+    fn from(r: TokenExchangeGrantRequest) -> Self {
+        Self::TokenExchange(r)
+    }
+}
+
 /// OAuth2 authorization request parameters
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizationRequest {
@@ -452,6 +458,7 @@ fn append_query(uri: &str, params: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::token::TokenKind;
 
     fn device_request(grant_type: &str) -> TokenRequest {
         TokenRequest {
@@ -522,6 +529,61 @@ mod tests {
                 ("device_code", "dev-abc".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn a_token_exchange_request_sends_only_what_is_set() {
+        let request = TokenExchangeGrantRequest {
+            resource: None,
+            audience: None,
+            scope: None,
+            subject_token: "subject".into(),
+            subject_token_type: TokenKind::Generic,
+        };
+        let fields = GrantRequest::from(request).build_fields(None);
+        assert_eq!(
+            fields,
+            [
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:token-exchange".to_owned()
+                ),
+                ("subject_token", "subject".to_owned()),
+                (
+                    "subject_token_type",
+                    "urn:ietf:params:oauth:token-type:jwt".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_token_exchange_request_is_read_back_from_its_own_form() {
+        let request = TokenExchangeGrantRequest {
+            resource: Some("client".into()),
+            audience: Some("audience".into()),
+            scope: Some("read".parse().unwrap()),
+            subject_token: "subject".into(),
+            subject_token_type: TokenKind::IdToken,
+        };
+        let fields = GrantRequest::from(request).build_fields(None);
+        let form: serde_json::Map<String, serde_json::Value> = fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.into()))
+            .collect();
+
+        let GrantRequest::TokenExchange(read) = serde_json::from_value::<TokenRequest>(form.into())
+            .unwrap()
+            .validate()
+            .unwrap()
+        else {
+            panic!("not a token exchange grant");
+        };
+        assert_eq!(read.resource.as_deref(), Some("client"));
+        assert_eq!(read.audience.as_deref(), Some("audience"));
+        assert_eq!(read.scope, Some("read".parse().unwrap()));
+        assert_eq!(read.subject_token.revealed(), "subject");
+        assert_eq!(read.subject_token_type, TokenKind::IdToken);
     }
 
     #[test]

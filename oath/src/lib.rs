@@ -7,8 +7,8 @@
 //!
 //! # Grants
 //!
-//! All four grant types defined by RFC 6749 / RFC 8628 that consumers
-//! actually need are supported:
+//! The grant types defined by RFC 6749, RFC 8628 and RFC 8693 that
+//! consumers actually need are supported:
 //!
 //! | Grant                                       | Builder type                       | Use when                                  |
 //! |---------------------------------------------|------------------------------------|-------------------------------------------|
@@ -16,6 +16,7 @@
 //! | Authorization Code + PKCE (RFC 6749, 7636)  | [`AuthorizationCodeRequest`]       | User-delegated, with a browser redirect   |
 //! | Refresh Token (RFC 6749 §6)                 | [`RefreshRequest`]                 | Long-lived sessions, rotates tokens       |
 //! | Device Authorization (RFC 8628)             | [`DeviceCodeRequest`]              | CLIs and headless clients                 |
+//! | Token Exchange (RFC 8693)                   | [`TokenExchangeGrantRequest`]      | Trading another issuer's token            |
 //!
 //! # Layers
 //!
@@ -148,7 +149,7 @@ pub use crate::error::Error;
 pub use crate::grant::{
     AuthorizationCodeRequest, AuthorizationUrl, CallbackError, ClientCredentialsRequest,
     DeviceAuthorizationResponse, DeviceCodeRequest, GrantRequest, PendingAuthorization,
-    RefreshRequest,
+    RefreshRequest, TokenExchangeGrantRequest,
 };
 pub use crate::state::StateToken;
 pub use crate::token::AccessTokenAuth;

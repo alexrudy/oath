@@ -3,7 +3,7 @@ use secret::Secret;
 
 use super::IntoFields;
 
-/// Token Exchange grant request (RFC 8693 §4).
+/// Token Exchange grant request (RFC 8693 §2.1).
 #[derive(Debug, Clone)]
 pub struct TokenExchangeGrantRequest {
     /// Resource for the token exchange grant request.
@@ -24,9 +24,15 @@ pub struct TokenExchangeGrantRequest {
 
 impl IntoFields for TokenExchangeGrantRequest {
     fn into_fields(self) -> Vec<(&'static str, String)> {
-        let mut fields = Vec::with_capacity(5);
+        let mut fields = Vec::with_capacity(6);
 
-        fields.push(("resource", self.resource.unwrap_or_default()));
+        fields.push((
+            "grant_type",
+            "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
+        ));
+        if let Some(resource) = self.resource {
+            fields.push(("resource", resource));
+        }
         if let Some(audience) = self.audience {
             fields.push(("audience", audience));
         }

@@ -12,6 +12,7 @@
 //! - [`DeviceCodeRequest`] — feed the `device_code` returned by
 //!   [`crate::endpoint::TokenEndpoint::start_device_flow`] to
 //!   [`crate::endpoint::TokenEndpoint::poll_device_token`].
+//! - [`TokenExchangeGrantRequest`] — trade a token from another issuer for an access token.
 
 mod authorization_url;
 mod pending;
@@ -22,6 +23,7 @@ pub use oath_types::grant::AuthorizationCodeRequest;
 pub use oath_types::grant::ClientCredentialsRequest;
 pub use oath_types::grant::GrantRequest;
 pub use oath_types::grant::RefreshRequest;
+pub use oath_types::grant::TokenExchangeGrantRequest;
 pub use oath_types::grant::{DeviceAuthorizationResponse, DeviceCodeRequest};
 
 #[cfg(test)]
