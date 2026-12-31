@@ -40,7 +40,6 @@ impl Config {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 // An unknown key is an error, so that a misspelled `required_role` can't let everyone in.
 #[serde(default, deny_unknown_fields)]
-#[derive(Default)]
 pub struct ProxyConfig {
     /// The role in Bastion which an account needs to reach the upstream. Without one, anyone
     /// who is signed in may.
@@ -51,8 +50,9 @@ pub struct ProxyConfig {
     #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::optional")]
     pub role_cache: Option<Duration>,
 
-    /// Whether to allow HTTP upgrade requests (e.g. for WebSocket).
-    #[serde(default)]
+    /// Whether HTTP upgrades, such as WebSockets, are passed through to the upstream. When
+    /// false, an upgrade request is forwarded without its `Upgrade` header, so the upstream
+    /// can't switch protocols. Default: true.
     pub allow_upgrades: bool,
 
     /// The header which tells the upstream who is signed in, by the `sub` from their provider.
@@ -74,6 +74,21 @@ pub struct ProxyConfig {
 
     #[serde(default)]
     pub x_forwarded_for: bool,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            required_role: None,
+            role_cache: None,
+            allow_upgrades: true,
+            identity_header: None,
+            provider_header: None,
+            name_header: None,
+            forwarded_header: false,
+            x_forwarded_for: false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +157,39 @@ mod tests {
 
         let error = load("OTUNNEL_PROXY__REQUIRE_ROLE").unwrap_err();
         assert!(error.to_string().contains("require_role"), "{error}");
+    }
+
+    /// WebSockets work unless they are turned off.
+    #[test]
+    fn upgrades_are_allowed_by_default() {
+        let from_file = |toml: &str| -> Config {
+            config::Config::builder()
+                .add_source(config::File::from_str(toml, config::FileFormat::Toml))
+                .build()
+                .unwrap()
+                .try_deserialize()
+                .unwrap()
+        };
+        assert!(from_file("").proxy.allow_upgrades);
+        assert!(
+            from_file("[proxy]\nrole_cache = \"60s\"")
+                .proxy
+                .allow_upgrades
+        );
+
+        let vars = [(
+            "OTUNNEL_PROXY__ALLOW_UPGRADES".to_owned(),
+            "false".to_owned(),
+        )]
+        .into_iter()
+        .collect();
+        let config: Config = config::Config::builder()
+            .add_source(otool::config::env_source("OTUNNEL").source(Some(vars)))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+        assert!(!config.proxy.allow_upgrades);
     }
 
     #[test]

@@ -15,7 +15,8 @@ Built on [`otool`](../otool) and [`oath::server`](../oath).
   forwarded to the upstream over HTTP/1.1, with:
   - hop-by-hop headers stripped and a `Via: otunnel` header added;
   - an `x-proxy-request-id` header (a fresh UUID);
-  - connection upgrades (e.g. WebSockets) passed through;
+  - connection upgrades (e.g. WebSockets) passed through, unless `allow_upgrades = false`
+    (the request is then forwarded without its upgrade);
   - headers saying who is signed in, if configured (see [Identity](#identity)).
 - **Unauthenticated requests** are redirected to
   `/auth/login?return_to=<original path and query>`, so users come back
@@ -59,6 +60,7 @@ role_cache = "60s"             # default: ask Bastion every time (see Roles)
 identity_header = "X-User"     # default: don't tell the upstream (see Identity)
 provider_header = "X-User-Provider"
 name_header = "X-User-Name"
+allow_upgrades = true          # default: pass upgrades such as WebSockets through
 ```
 
 An unknown key in `[proxy]` stops otunnel from starting, so that a misspelled
