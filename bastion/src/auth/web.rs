@@ -81,8 +81,8 @@ fn stored_return_to(jar: &PrivateCookieJar<Key>) -> Option<String> {
     cookie_return_to(jar.get(RETURN_TO_COOKIE).as_ref())
 }
 
-/// When an app's request for a new sign-in sent the person here, if one did: `return_to` leads
-/// back to that request.
+/// When a request which needs a new sign-in sent the person here, if one did: `return_to` leads
+/// back to that request. It is an app's, or for a page of Bastion's own.
 fn sign_in_asked_at(
     state: &AppState,
     jar: &PrivateCookieJar<Key>,
@@ -92,8 +92,8 @@ fn sign_in_asked_at(
     sign_in_requested(jar, &target, state.db.clock().now())
 }
 
-/// Whether a signed-in person has nothing to do on the login page: no app asked for a new
-/// sign-in, or this is one.
+/// Whether a signed-in person has nothing to do on the login page: nothing asked for a
+/// new sign-in, or this is one.
 fn signed_in_since(user: &AuthenticatedUser, asked_at: Option<Timestamp>) -> bool {
     asked_at.is_none_or(|asked_at| user.authenticated_at() >= asked_at)
 }

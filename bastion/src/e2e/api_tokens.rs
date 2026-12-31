@@ -660,7 +660,8 @@ async fn the_account_page_creates_and_revokes_tokens() {
         .get("/account/@me")
         .add_cookie(stale.clone())
         .await;
-    assert!(page.text().contains("sign out and sign in again"));
+    assert!(page.text().contains("href=\"/account/@me/api-tokens\""));
+    assert!(!page.text().contains("Create API token"));
     assert!(page.text().contains("ui"));
     let refused = fx
         .server
@@ -672,7 +673,10 @@ async fn the_account_page_creates_and_revokes_tokens() {
             ("csrf", &fx.app.csrf_for(&stale)),
         ])
         .await;
-    assert_status(&refused, StatusCode::FORBIDDEN);
+    assert_status(&refused, StatusCode::SEE_OTHER);
+    let location = refused.header(header::LOCATION);
+    assert!(location.to_str().unwrap().starts_with("/login?return_to="));
+    assert_eq!(fx.app.state.db.api_tokens().list().await.unwrap().len(), 1);
 
     // Another administrator manages neither from this account's page.
     let theirs = fx.session(fx.other.id, SignedDuration::ZERO);
@@ -854,4 +858,54 @@ async fn the_account_page_creates_a_read_token() {
         tokens[0].scope.to_string(),
         "bastion:admin:clients:read bastion:admin:accounts:read"
     );
+}
+
+#[tokio::test]
+async fn an_old_sign_in_is_made_again_before_creating_a_token() {
+    let mut fx = Fixture::new().await;
+    fx.server.save_cookies();
+    let stale = fx.session(fx.admin.id, SignedDuration::from_mins(11));
+    fx.server.add_cookie(stale);
+    let location = |response: &TestResponse| {
+        assert_status(response, StatusCode::SEE_OTHER);
+        let location = response.header(header::LOCATION);
+        location.to_str().expect("ascii").to_owned()
+    };
+
+    let sent = fx.server.get("/account/@me/api-tokens").await;
+    let login = location(&sent);
+    assert!(login.starts_with("/login?return_to="), "{login}");
+
+    // The login page asks, although they are signed in, and as often as they load it.
+    assert_eq!(location(&fx.server.get(&login).await), "/login");
+    for _ in 0..2 {
+        let page = fx.server.get("/login").await;
+        assert_status(&page, StatusCode::OK);
+        assert!(page.text().contains("Sign in again"));
+    }
+    // Going back without signing in does not get past it.
+    let again = fx.server.get("/account/@me/api-tokens").await;
+    assert_eq!(location(&again), login);
+
+    let page = fx.server.get("/login").await.text();
+    let csrf = page
+        .split_once("name=\"csrf\" value=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .expect("a CSRF token")
+        .0;
+    let signed_in = fx
+        .server
+        .post("/login")
+        .form(&[
+            ("email", ADMIN),
+            ("password", PASSWORD),
+            ("via", "password"),
+            ("csrf", csrf),
+        ])
+        .await;
+    assert_eq!(location(&signed_in), "/account/@me/api-tokens");
+    let form = location(&fx.server.get("/account/@me/api-tokens").await);
+    assert_eq!(form, format!("/account/{}#api-tokens", fx.admin.id));
+    let page = fx.server.get("/account/@me").await;
+    assert!(page.text().contains("Create API token"));
 }

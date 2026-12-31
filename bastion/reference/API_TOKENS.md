@@ -100,7 +100,9 @@ Only a person can create a token: from the web UI, or with the CLI on the server
 of any kind can, so a leaked token cannot renew itself. The token is shown once.
 
 A session may create a token only for its own account, and only if the person signed in within
-the last 10 minutes. This depends on the session change below.
+the last 10 minutes. This depends on the session change below. The web UI sends anyone else to the
+login page, which makes them sign in again although they are signed in, and then back to the form.
+The API answers `403`.
 
 ```sh
 bastion api-token create --account admin@example.com --name deploy \

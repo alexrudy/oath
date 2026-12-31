@@ -212,6 +212,20 @@ fn own_account(user: &AuthenticatedUser, segment: &str) -> Result<AccountId> {
     Ok(account)
 }
 
+/// Go to the form which creates a token, signing in again first if the last sign-in is not
+/// recent. Someone sent to sign in when they submit the form comes back here too.
+pub async fn new_api_token_page(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Path(account): Path<String>,
+) -> Result<Redirect> {
+    let account = own_account(&admin.user, &account)?;
+    if !admin.user.signed_in_recently(state.db.clock().now()) {
+        return Err(Error::reauthentication_required());
+    }
+    Ok(Redirect::to(&format!("/account/{account}#api-tokens")))
+}
+
 /// Create a token from the account page, and show it once.
 pub async fn create_api_token_page(
     State(state): State<AppState>,
