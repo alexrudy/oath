@@ -26,6 +26,30 @@ sequenceDiagram
 
 If CI tooling wants a simpler call, use a dedicated `POST /api/trusted-publishing/token` instead of the grant type. PyPI and crates.io do it that way. The tradeoff is standards compliance against ease of use for the tools that call it.
 
+### Which publisher
+
+The publisher is the one, of those of the client named by `resource`, whose claims the job's token
+satisfies. If it satisfies several, the request's `scope` chooses between them: exactly one must
+allow every scope asked for. So a job may read with one publisher and publish with another:
+
+| Publisher | Claims | Scope |
+|---|---|---|
+| Read | `repository` | `crates:read` |
+| Publish | `repository`, `environment` | `crates:publish` |
+
+A job in the environment asks for `crates:read` or `crates:publish`, and gets that publisher's grants
+alone. Any other job of the repository can only have the first.
+
+- The scope is not what protects publishing, since the caller chooses it. The claims are: every
+  publisher it can choose is one its token already satisfies.
+- No `scope`, or one which several of the matching publishers allow, is `invalid_grant`, and is
+  logged as an error. So the publishers must not share a scope a job asks for: the publish one above
+  must not also have `crates:read`.
+- A scope none of the matching publishers allows is `invalid_scope`. Two publishers are never
+  combined.
+- A job's token is good for one exchange, with any publisher of the client that it matches. A job which
+  needs both asks its platform for two tokens.
+
 ## Called by whoever consumes the minted token
 
 | Endpoint | Purpose | Status |

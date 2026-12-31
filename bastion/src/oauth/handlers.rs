@@ -65,7 +65,8 @@ use serde::{Deserialize, Serialize};
 ///   `slow_down` and must wait 5 seconds longer from then on. A person who refuses
 ///   makes it `access_denied`, and a code which ran out of time `expired_token`.
 /// * token exchange: `subject_token`, `subject_token_type` and `resource` (the
-///   client the token is for), and optionally `audience` and `scope`.
+///   client the token is for), and optionally `audience` and `scope`. If the subject token
+///   matches several of the client's publishers, `scope` is needed to choose one.
 ///
 /// Any grant but token exchange may also carry `resource` (RFC 8707), once for each resource
 /// server the access token is for. They become its `aud`, and each must be on the client's
@@ -850,7 +851,8 @@ async fn handle_refresh_token_grant(
 ///
 /// `resource` names the client the token is for, which is its audience. The
 /// trusted publisher that vouches for the caller is the one of that client whose
-/// claims the subject token satisfies. The optional `audience` only asserts the same
+/// claims the subject token satisfies. If it satisfies those of several, `scope` chooses
+/// the one which allows what it asks for. The optional `audience` only asserts the same
 /// thing as `resource` (see
 /// [`crate::oauth::trust::TrustedPublisherManager::mint_publisher_token`]).
 ///

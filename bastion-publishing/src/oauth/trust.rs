@@ -415,8 +415,10 @@ impl TrustedPublisherManager {
     /// Exchange an OIDC token for a Bastion token for the client `client_id`.
     ///
     /// The token must be vouched for by an issuer one of the client's publishers
-    /// trusts, and satisfy the claims of exactly one of them. The minted token is
-    /// for the client (it is its audience) and carries that publisher's scopes, or a
+    /// trusts, and satisfy the claims of one of them. If it satisfies those of several,
+    /// `scope` chooses between them: exactly one must allow everything it asks for. The
+    /// token is good for one exchange, whichever publisher that is with. The minted token
+    /// is for the client (it is its audience) and carries that publisher's scopes, or a
     /// subset the caller asks for. `audience` is the request's optional `audience`
     /// parameter. It selects nothing: if given, it must name the client, which is
     /// what the token is for anyway.
@@ -529,7 +531,7 @@ impl TrustedPublisherManager {
             .validate_parameters(parameters)
             .map_err(|error| deny("issuer claims", &error))?;
 
-        // Whose is it? The one publisher whose claims it satisfies.
+        // Whose is it? A publisher whose claims it satisfies.
         let mut matching = Vec::new();
         let mut misses = Vec::new();
         for publisher in publishers.iter().filter(|p| p.issuer == issuer) {
@@ -541,53 +543,64 @@ impl TrustedPublisherManager {
                 Err(error) => misses.push(format!("{}: {error}", publisher.id)),
             }
         }
-        let publisher = match matching.as_slice() {
-            [publisher] => *publisher,
-            [] => {
-                return Err(deny(
-                    "publisher claims",
-                    &format_args!("no publisher matches: {}", misses.join("; ")),
-                ));
-            }
-            several => {
-                let ids: Vec<String> = several.iter().map(|p| p.id.to_string()).collect();
-                tracing::error!(
-                    client = %client_id,
-                    publishers = %ids.join(", "),
-                    "Several trusted publishers match one token; they should be told apart"
-                );
-                return Err(deny(
-                    "publisher claims",
-                    &format_args!("{} publishers match: {}", several.len(), ids.join(", ")),
-                ));
-            }
-        };
-        let deny = |stage: &'static str, detail: &dyn fmt::Display| {
-            reject_exchange(client_id, Some(publisher), stage, detail)
-        };
+        if matching.is_empty() {
+            return Err(deny(
+                "publisher claims",
+                &format_args!("no publisher matches: {}", misses.join("; ")),
+            ));
+        }
 
-        if let Some(mut record) = db.trusted_tokens().find(publisher.id, jti).await? {
-            // Token is already trusted, but check if it's expired and update if necessary
-            // so that it can't be used again.
+        // A token is good for one exchange, not one with each publisher it matches: otherwise
+        // one spent on a harmless scope could be replayed for another publisher's.
+        for &publisher in &matching {
+            let Some(mut record) = db.trusted_tokens().find(publisher.id, jti).await? else {
+                continue;
+            };
+            // Keep the record for longer if necessary, so that the token can't be used again.
             if record.expires_at < (now + publisher.lifetime) {
                 record.expires_at = now + publisher.lifetime;
                 db.trusted_tokens().store(record).await?;
             }
 
-            return Err(deny("replay", &format_args!("jti {jti} was already used")));
+            return Err(reject_exchange(
+                client_id,
+                Some(publisher),
+                "replay",
+                &format_args!("jti {jti} was already used"),
+            ));
         }
+
+        let publisher = select_publisher(client_id, &matching, scope)?;
+        let deny = |stage: &'static str, detail: &dyn fmt::Display| {
+            reject_exchange(client_id, Some(publisher), stage, detail)
+        };
 
         let oidc = oidc_token_info(&token)
             .ok_or_else(|| deny("payload", &"token lacks a usable jti, exp or sub"))?;
         let record = TrustedToken::new(publisher, oidc, request, now);
         record_use(db, publisher, &record).await?;
 
+        // The unique index only covers one publisher, so another exchange of this token may have
+        // been recorded with a different one since the check above. Each looks after it has
+        // written its own record, so at least one of them sees the other and is refused.
+        for other in matching.iter().filter(|p| p.id != publisher.id) {
+            if db.trusted_tokens().find(other.id, jti).await?.is_some() {
+                return Err(deny(
+                    "replay",
+                    &format_args!(
+                        "jti {jti} was used concurrently with publisher {}",
+                        other.id
+                    ),
+                ));
+            }
+        }
+
         let scope = match scope {
             Some(requested) if publisher.scopes.permits_scope_set(requested) => requested.clone(),
             Some(requested) => {
                 return Err(reject_scope(
                     client_id,
-                    publisher,
+                    Some(publisher),
                     &format_args!(
                         "requested '{requested}' exceeds permitted '{}'",
                         publisher.scopes
@@ -602,7 +615,7 @@ impl TrustedPublisherManager {
         if let Some(reserved) = scope.reserved() {
             return Err(reject_scope(
                 client_id,
-                publisher,
+                Some(publisher),
                 &format_args!("'{reserved}' is reserved"),
             ));
         }
@@ -659,6 +672,63 @@ impl TrustedPublisherManager {
     pub async fn list_publishers(&self, client_id: &str) -> Result<Vec<TrustedPublisher>> {
         let publishers = self.db.trusted_publishers().for_client(client_id).await?;
         Ok(publishers)
+    }
+}
+
+/// The publisher to mint for, of those whose claims a token satisfies.
+///
+/// If there are several, it is the one whose scopes allow everything `requested`. The caller
+/// chooses what to request, but that gives it nothing it was not trusted with, as its token
+/// satisfies the claims of every publisher here. Choosing without a request, or between two
+/// which both allow it, would be a guess at which grants to give, so it is refused.
+fn select_publisher<'p>(
+    client_id: &str,
+    matching: &[&'p TrustedPublisher],
+    requested: Option<&ScopeSet>,
+) -> Result<&'p TrustedPublisher> {
+    if let [publisher] = matching {
+        return Ok(publisher);
+    }
+
+    let ids = |publishers: &[&TrustedPublisher]| {
+        let ids: Vec<String> = publishers.iter().map(|p| p.id.to_string()).collect();
+        ids.join(", ")
+    };
+
+    let candidates = match requested {
+        Some(requested) => matching
+            .iter()
+            .copied()
+            .filter(|p| p.scopes.permits_scope_set(requested))
+            .collect(),
+        None => matching.to_vec(),
+    };
+
+    match candidates.as_slice() {
+        [publisher] => Ok(publisher),
+        [] => Err(reject_scope(
+            client_id,
+            None,
+            &format_args!(
+                "no one publisher of those that match permits '{}': {}",
+                requested.map(ToString::to_string).unwrap_or_default(),
+                ids(matching)
+            ),
+        )),
+        several => {
+            tracing::error!(
+                client = %client_id,
+                publishers = %ids(several),
+                "Several trusted publishers match one token; they should be told apart by \
+                 their claims, or by the scope the job requests"
+            );
+            Err(reject_exchange(
+                client_id,
+                None,
+                "publisher claims",
+                &format_args!("{} publishers match: {}", several.len(), ids(several)),
+            ))
+        }
     }
 }
 
@@ -729,11 +799,15 @@ fn unverified_issuer(token: &str) -> Option<String> {
         .map(|claimed| claimed.iss)
 }
 
-/// Refuse a token exchange because it asks for scopes the publisher does not
-/// allow: `invalid_scope`, logged like any other refusal. Only call this once the
-/// subject token has been fully validated.
-fn reject_scope(client_id: &str, publisher: &TrustedPublisher, detail: &dyn fmt::Display) -> Error {
-    log_rejection(client_id, Some(publisher), "scope", detail);
+/// Refuse a token exchange because it asks for scopes the publisher, or every publisher the
+/// token matches, does not allow: `invalid_scope`, logged like any other refusal. Only call
+/// this once the subject token has been fully validated.
+fn reject_scope(
+    client_id: &str,
+    publisher: Option<&TrustedPublisher>,
+    detail: &dyn fmt::Display,
+) -> Error {
+    log_rejection(client_id, publisher, "scope", detail);
     Error::OAuth(OAuthError::new(OAuthErrorCode::InvalidScope))
 }
 
@@ -1923,6 +1997,119 @@ mod tests {
         );
     }
 
+    /// One job may both read and publish, with a publisher for each: the scope it asks for says
+    /// which it means, and it gets that publisher's grants and no other's.
+    #[tokio::test]
+    async fn the_requested_scope_chooses_between_publishers() {
+        let fx = Fixture::new().await;
+        let mut ids = Vec::new();
+        for action in ["read", "publish"] {
+            let mut publisher = publisher("crates");
+            publisher.scopes = format!("crates:{action}").parse().unwrap();
+            publisher.grants = serde_json::from_value(json!([
+                {"type": "repository", "identifier": "me/repo", "actions": [action]}
+            ]))
+            .unwrap();
+            fx.db.trusted_publishers().store(&publisher).await.unwrap();
+            ids.push((action, publisher.id));
+        }
+
+        for (action, id) in ids {
+            let scope: ScopeSet = format!("crates:{action}").parse().unwrap();
+            let minted = fx
+                .mint_for("crates", &fx.token(action), Some(&scope))
+                .await
+                .unwrap();
+            assert_eq!(scope_of(minted.revealed()), format!("crates:{action}"));
+
+            let payload = minted.revealed().split('.').nth(1).unwrap();
+            let payload = URL_SAFE_NO_PAD.decode(payload).unwrap();
+            let claims: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+            assert_eq!(
+                claims["authorization_details"],
+                json!([{"type": "repository", "identifier": "me/repo", "actions": [action]}]),
+            );
+            assert_eq!(
+                fx.db.trusted_tokens().list(id).await.unwrap().len(),
+                1,
+                "the token is recorded against the publisher it chose: {action}"
+            );
+        }
+    }
+
+    /// Two publishers are never combined, and a scope they share does not tell them apart.
+    #[tokio::test]
+    async fn a_scope_which_does_not_choose_one_publisher_is_refused() {
+        let fx = Fixture::new().await;
+        for scopes in ["read shared", "publish shared"] {
+            fx.also_trust("crates", "me/repo", scopes.parse().unwrap())
+                .await;
+        }
+
+        for (requested, code) in [
+            (None, OAuthErrorCode::InvalidGrant),
+            (Some("shared"), OAuthErrorCode::InvalidGrant),
+            (Some("read publish"), OAuthErrorCode::InvalidScope),
+            (Some("admin"), OAuthErrorCode::InvalidScope),
+        ] {
+            let token = fx.token(&format!("asks-{requested:?}"));
+            let scope: Option<ScopeSet> = requested.map(|s| s.parse().unwrap());
+            let error = fx
+                .mint_for("crates", &token, scope.as_ref())
+                .await
+                .unwrap_err();
+            assert_eq!(error.oauth_error_code(), code, "{requested:?}");
+        }
+    }
+
+    /// The scope chooses among the publishers a token matches, and never adds one.
+    #[tokio::test]
+    async fn a_scope_does_not_choose_a_publisher_whose_claims_are_not_met() {
+        let fx = Fixture::new().await;
+        fx.also_trust("crates", "me/repo", "read".parse().unwrap())
+            .await;
+        let mut release = publisher("crates");
+        release
+            .claims
+            .insert("environment".into(), "release".into());
+        release.scopes = "publish".parse().unwrap();
+        fx.db.trusted_publishers().store(&release).await.unwrap();
+        let publish: ScopeSet = "publish".parse().unwrap();
+
+        let error = fx
+            .mint_for("crates", &fx.token("build"), Some(&publish))
+            .await
+            .unwrap_err();
+        assert_eq!(error.oauth_error_code(), OAuthErrorCode::InvalidScope);
+
+        let mut claims = fx.issuer.claims(&fx.audience, "release");
+        claims["environment"] = "release".into();
+        fx.mint_for("crates", &fx.issuer.sign(claims), Some(&publish))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_token_spent_with_one_publisher_is_spent_with_all() {
+        let fx = Fixture::new().await;
+        for scopes in ["read", "publish"] {
+            fx.also_trust("crates", "me/repo", scopes.parse().unwrap())
+                .await;
+        }
+        let token = fx.token("spent");
+
+        fx.mint_for("crates", &token, Some(&"read".parse().unwrap()))
+            .await
+            .unwrap();
+        for again in ["publish", "read"] {
+            let error = fx
+                .mint_for("crates", &token, Some(&again.parse().unwrap()))
+                .await
+                .unwrap_err();
+            assert_bare_invalid_grant(&error);
+        }
+    }
+
     /// A client's publishers are for it alone.
     #[tokio::test]
     async fn a_publisher_cannot_mint_for_another_client() {
@@ -2084,5 +2271,40 @@ mod tests {
             }
         }
         assert_eq!(minted, 1);
+    }
+
+    /// The unique index does not cover this race, as each exchange is with another publisher. Both
+    /// may be refused, but never may both succeed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn racing_exchanges_with_different_publishers_do_not_both_succeed() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::connect(&crate::db::DatabaseConfig {
+            path: directory.path().join("bastion.db"),
+        })
+        .await
+        .unwrap();
+        let fx = Arc::new(Fixture::with_database(db).await);
+        for scopes in ["read", "publish"] {
+            fx.also_trust("crates", "me/repo", scopes.parse().unwrap())
+                .await;
+        }
+
+        for round in 0..20 {
+            let token = fx.token(&format!("race-{round}"));
+            let tasks = ["read", "publish"].map(|scope| {
+                let (fx, token) = (fx.clone(), token.clone());
+                let scope: ScopeSet = scope.parse().unwrap();
+                tokio::spawn(async move { fx.mint_for("crates", &token, Some(&scope)).await })
+            });
+
+            let mut minted = 0;
+            for task in tasks {
+                match task.await.unwrap() {
+                    Ok(_) => minted += 1,
+                    Err(error) => assert_bare_invalid_grant(&error),
+                }
+            }
+            assert!(minted <= 1, "round {round} minted {minted}");
+        }
     }
 }
