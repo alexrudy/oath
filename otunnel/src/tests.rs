@@ -9,10 +9,11 @@ use axum::body::Body;
 use cookie::Cookie;
 use http::{Request, StatusCode, Uri, header};
 use oath::provider::ProviderEndpoints;
-use oath::server::{ProviderId, SessionData, SessionStore as _};
+use oath::server::{ProviderId, SessionData, SessionStore as _, UserStore as _};
 use oath_testing::bastion::{CLIENT_ID, CLIENT_SECRET, bastion, bastion_with_role};
 use oath_testing::http::Fixture;
 use oath_testing::upstream::upstream;
+use otool::user::UserProfile;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -316,6 +317,106 @@ async fn connection_upgrades_are_proxied() {
 #[tokio::test]
 async fn connection_upgrades_with_other_connection_options() {
     upgrade_round_trip("keep-alive, upgrade").await;
+}
+
+/// Sends the identity in `X-User`, `X-User-Provider` and `X-User-Name`.
+async fn config_with_identity() -> Config {
+    let mut config = config().await;
+    config.proxy.identity_header = Some("X-User".into());
+    config.proxy.provider_header = Some("X-User-Provider".into());
+    config.proxy.name_header = Some("X-User-Name".into());
+    config
+}
+
+#[tokio::test]
+async fn the_upstream_is_told_who_is_signed_in() {
+    let (authority, upstream) = upstream().await;
+    let (router, state) = otunnel_with(config_with_identity().await, authority).await;
+    let cookie = session_cookie(&state).await;
+    let send = async || {
+        let request = Request::get("/app")
+            .header(header::COOKIE, cookie.clone())
+            // Neither forging the headers nor asking for their removal works.
+            .header(header::CONNECTION, "x-user, x-user-provider, x-user-name")
+            .header("x-user", "mallory")
+            .header("x-user", "mallory again")
+            .header("x_user", "mallory")
+            .header("x-user-provider", "other")
+            .header("x-user-name", "Mallory");
+        let resp = router
+            .send(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status, StatusCode::OK);
+        upstream.requests().pop().unwrap().headers
+    };
+    let values = |headers: &http::HeaderMap, name: &str| -> Vec<String> {
+        let values = headers.get_all(name).iter();
+        values.map(|v| v.to_str().unwrap().to_owned()).collect()
+    };
+
+    // The client's name isn't used when there is none to replace it.
+    let headers = send().await;
+    assert_eq!(values(&headers, "x-user"), ["alice"]);
+    assert_eq!(values(&headers, "x-user-provider"), ["default"]);
+    assert!(!headers.contains_key("x_user"));
+    assert!(!headers.contains_key("x-user-name"));
+
+    let profile = UserProfile {
+        display_name: Some("Zoë Smith".into()),
+    };
+    let users = &state.inner.users_store;
+    users
+        .put(&ProviderId::default(), "alice", &profile)
+        .await
+        .unwrap();
+    assert_eq!(values(&send().await, "x-user-name"), ["Zo%C3%AB Smith"]);
+}
+
+#[tokio::test]
+async fn upgrade_requests_carry_the_identity() {
+    let (authority, upstream) = upstream().await;
+    let (router, state) = otunnel_with(config_with_identity().await, authority).await;
+    let cookie = session_cookie(&state).await;
+
+    for (protocol, kept) in [("websocket", true), ("h2c", false)] {
+        let request = Request::get("/socket")
+            .header(header::COOKIE, cookie.clone())
+            .header(header::CONNECTION, "upgrade, x-user")
+            .header(header::UPGRADE, protocol)
+            .header("x-user", "mallory");
+        router
+            .send(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        let headers = upstream.requests().pop().unwrap().headers;
+        let sent: Vec<_> = headers.get_all("x-user").iter().collect();
+        assert_eq!(sent, ["alice"], "{protocol}");
+        assert_eq!(headers.contains_key(header::UPGRADE), kept, "{protocol}");
+    }
+}
+
+#[tokio::test]
+async fn unusable_identity_headers_stop_startup() {
+    for (identity, name, expected) in [
+        ("not a name", "X-Name", "identity_header is not a valid"),
+        // What an environment variable set to nothing gives.
+        ("X-User", "", "name_header is not a valid"),
+        ("X-User", "x-user", "same header"),
+        ("X-User", "X_User", "same header"),
+        ("Content-Length", "X-Name", "identity_header can't be"),
+    ] {
+        let mut config = config().await;
+        config.proxy.identity_header = Some(identity.into());
+        config.proxy.name_header = Some(name.into());
+        let state = AppState::new(config.clone()).await.unwrap();
+        let upstream = Uri::from_static("http://127.0.0.1:1");
+        let error = crate::app::build(&state, &config, upstream)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }
 
 /// Requires `role` of accounts in the Bastion at `issuer`.

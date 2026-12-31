@@ -76,6 +76,12 @@ bind_addr = "127.0.0.1:3030"
 # Keep Bastion's answer about each person this long. Removing a role can then
 # take as long to have effect. Default: ask on every request.
 # role_cache = "60s"
+# Tell the upstream who is signed in: their `sub`, their provider's ID, and their
+# display name (percent-encoded UTF-8). Only trust these headers if the upstream
+# can't be reached except through otunnel. Default: none are sent.
+# identity_header = "X-User"
+# provider_header = "X-User-Provider"
+# name_header = "X-User-Name"
 
 [sessions]
 key = "czQckxOIiK4pUqc2z1XsaG+YLSWg+cv7p3PueCMkx3ByjchuoGbh5G+E/NS0IlNeSKUAnNljfaHsJ9fcvpCFhQ=="

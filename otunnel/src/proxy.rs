@@ -3,7 +3,7 @@ use std::{fmt, pin::Pin, task::Context};
 use axum::body::Body;
 use axum::extract::FromRequestParts;
 use axum::response::{IntoResponse, Redirect};
-use http::{Request, Response};
+use http::{Request, Response, StatusCode};
 use hyper::body::Incoming;
 use otool::auth::OptionalCurrentUser;
 use otool::roles::{Denied, Roles, UncheckableProviders};
@@ -12,6 +12,7 @@ use tower_http::request_id::{MakeRequestId, RequestId};
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::identity::IdentityHeaders;
 use crate::state::AppState;
 
 /// The role which an account needs to reach the upstream.
@@ -60,12 +61,18 @@ impl RequiredRole {
 pub struct AuthenticateProxyLayer {
     state: AppState,
     role: Option<RequiredRole>,
+    identity: IdentityHeaders,
 }
 
 impl AuthenticateProxyLayer {
-    /// Let in who is signed in and, if `role` is given, has it.
-    pub fn new(state: AppState, role: Option<RequiredRole>) -> Self {
-        Self { state, role }
+    /// Let in who is signed in and, if `role` is given, has it. The upstream is told who they
+    /// are in the `identity` headers.
+    pub fn new(state: AppState, role: Option<RequiredRole>, identity: IdentityHeaders) -> Self {
+        Self {
+            state,
+            role,
+            identity,
+        }
     }
 }
 
@@ -76,6 +83,7 @@ impl<S> tower::Layer<S> for AuthenticateProxyLayer {
         AuthenticateProxyService {
             state: self.state.clone(),
             role: self.role.clone(),
+            identity: self.identity.clone(),
             service,
         }
     }
@@ -85,6 +93,7 @@ impl<S> tower::Layer<S> for AuthenticateProxyLayer {
 pub struct AuthenticateProxyService<S> {
     state: AppState,
     role: Option<RequiredRole>,
+    identity: IdentityHeaders,
     service: S,
 }
 
@@ -106,6 +115,7 @@ where
     fn call(&mut self, req: Request<Body>) -> Self::Future {
         let state = self.state.clone();
         let role = self.role.clone();
+        let identity = self.identity.clone();
         let connections = self.service.clone();
         let mut connections = std::mem::replace(&mut self.service, connections);
 
@@ -121,6 +131,11 @@ where
                     && let Err(denied) = role.check(&user).await
                 {
                     return Ok(denied.into_response());
+                }
+
+                if let Err(error) = identity.apply(&mut parts.headers, &user) {
+                    tracing::error!(provider = %user.provider, %error, "request not forwarded");
+                    return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
                 }
 
                 //TODO: Do we need to do host translation here?

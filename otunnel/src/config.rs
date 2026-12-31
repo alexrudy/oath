@@ -55,13 +55,19 @@ pub struct ProxyConfig {
     #[serde(default)]
     pub allow_upgrades: bool,
 
-    /// The name of the header to send upstream for identity verification.
+    /// The header which tells the upstream who is signed in, by the `sub` from their provider.
     #[serde(default)]
     pub identity_header: Option<String>,
-    /// The name of the header to send upstream for provider.
 
+    /// The header which tells the upstream the ID of the provider the person signed in with. A
+    /// `sub` is only unique within one provider.
     #[serde(default)]
     pub provider_header: Option<String>,
+
+    /// The header which tells the upstream the person's display name, as percent-encoded UTF-8.
+    /// It is not sent for someone whose name isn't known.
+    #[serde(default)]
+    pub name_header: Option<String>,
 
     #[serde(default)]
     pub forwarded_header: bool,
