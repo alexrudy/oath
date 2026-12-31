@@ -53,6 +53,11 @@ pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<R
     }
 
     let parts = upstream.into_parts();
+    let connection_headers = if config.proxy.allow_upgrades {
+        ConnectionHeaders::PreserveUpgrade
+    } else {
+        ConnectionHeaders::Strip
+    };
 
     let service = tower::ServiceBuilder::new()
         .layer(axum::error_handling::HandleErrorLayer::new(
@@ -66,9 +71,9 @@ pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<R
         ))
         // Outside every layer which adds headers, so only client-sent ones are
         // stripped: `Connection` can name any header, including the identity
-        // ones. Connection-scoped headers go too, except what an upgrade
-        // (e.g. WebSockets) needs.
-        .layer(StripHopByHopLayer::new().connection_headers(ConnectionHeaders::PreserveUpgrade))
+        // ones. Connection-scoped headers go too. With `allow_upgrades`, those
+        // an upgrade (e.g. WebSockets) needs are kept.
+        .layer(StripHopByHopLayer::new().connection_headers(connection_headers))
         .layer(AuthenticateProxyLayer::new(state.clone(), role, identity))
         .layer(ProxyUriLayer::new(
             parts.scheme.unwrap_or(http::uri::Scheme::HTTP),

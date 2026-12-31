@@ -82,6 +82,9 @@ bind_addr = "127.0.0.1:3030"
 # identity_header = "X-User"
 # provider_header = "X-User-Provider"
 # name_header = "X-User-Name"
+# Pass HTTP upgrades, such as WebSockets, through to the upstream. Set it to false
+# to stop the upstream switching protocols. Default: true.
+# allow_upgrades = true
 
 [sessions]
 key = "czQckxOIiK4pUqc2z1XsaG+YLSWg+cv7p3PueCMkx3ByjchuoGbh5G+E/NS0IlNeSKUAnNljfaHsJ9fcvpCFhQ=="

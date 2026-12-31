@@ -398,6 +398,39 @@ async fn upgrade_requests_carry_the_identity() {
 }
 
 #[tokio::test]
+async fn upgrades_are_forwarded_only_when_allowed() {
+    let (authority, recorder) = upstream().await;
+    let mut config = config().await;
+    config.proxy.allow_upgrades = false;
+    let (router, state) = otunnel_with(config, authority).await;
+    let cookie = session_cookie(&state).await;
+    let request = Request::get("/socket")
+        .header(header::COOKIE, cookie)
+        .header(header::CONNECTION, "upgrade")
+        .header(header::UPGRADE, "websocket");
+    router
+        .send(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let headers = recorder.requests().pop().unwrap().headers;
+    assert!(!headers.contains_key(header::UPGRADE), "{headers:?}");
+
+    let (authority, recorder) = upstream().await;
+    let (router, state) = otunnel(authority).await;
+    let cookie = session_cookie(&state).await;
+    let request = Request::get("/socket")
+        .header(header::COOKIE, cookie)
+        .header(header::CONNECTION, "upgrade")
+        .header(header::UPGRADE, "websocket");
+    router
+        .send(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let headers = recorder.requests().pop().unwrap().headers;
+    assert!(headers.contains_key(header::UPGRADE), "{headers:?}");
+}
+
+#[tokio::test]
 async fn unusable_identity_headers_stop_startup() {
     for (identity, name, expected) in [
         ("not a name", "X-Name", "identity_header is not a valid"),
