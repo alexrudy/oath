@@ -6,13 +6,14 @@ use axum::response::{IntoResponse, Redirect};
 use http::{Request, Response, StatusCode};
 use hyper::body::Incoming;
 use otool::auth::OptionalCurrentUser;
+use otool::identity::IdentityHeaders;
 use otool::roles::{Denied, Roles, UncheckableProviders};
 use otool::user::AppUser;
 use tower_http::request_id::{MakeRequestId, RequestId};
 use uuid::Uuid;
 
 use crate::config::Config;
-use crate::identity::IdentityHeaders;
+use crate::identity;
 use crate::state::AppState;
 
 /// The role which an account needs to reach the upstream.
@@ -133,7 +134,7 @@ where
                     return Ok(denied.into_response());
                 }
 
-                if let Err(error) = identity.apply(&mut parts.headers, &user) {
+                if let Err(error) = identity::apply(&identity, &mut parts.headers, &user) {
                     tracing::error!(provider = %user.provider, %error, "request not forwarded");
                     return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
                 }

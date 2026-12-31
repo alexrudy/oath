@@ -37,7 +37,6 @@ jiff = { workspace = true, features = ["serde"] }
 oath = { workspace = true, features = ["server"] }
 oath-tls.workspace = true
 otool = { workspace = true, features = ["bastion"] }
-percent-encoding.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

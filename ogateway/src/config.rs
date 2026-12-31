@@ -59,6 +59,17 @@ pub struct ServerConfig {
     /// Bastion is asked on every request which needs a role.
     #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::optional")]
     pub role_cache: Option<Duration>,
+
+    /// The header of the answer which says who is signed in, by the `sub` from their provider.
+    pub identity_header: Option<String>,
+
+    /// The header of the answer which holds the ID of the provider the person signed in with. A
+    /// `sub` is only unique within one provider.
+    pub provider_header: Option<String>,
+
+    /// The header of the answer which holds the person's display name, as percent-encoded UTF-8.
+    /// It is not sent for someone whose name isn't known.
+    pub name_header: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -69,6 +80,9 @@ impl Default for ServerConfig {
             trusted_header: None,
             verify_route: "/verify".into(),
             role_cache: None,
+            identity_header: None,
+            provider_header: None,
+            name_header: None,
         }
     }
 }

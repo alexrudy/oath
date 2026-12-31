@@ -12,7 +12,13 @@ use std::{
 use clap::Parser;
 use eyre::Context as _;
 use oath_redirect::config::OriginExtractor;
-use otool::{build_router, roles::Roles, router_with_chooser, state::AppState};
+use otool::{
+    build_router,
+    identity::{IdentityHeaderNames, IdentityHeaders},
+    roles::Roles,
+    router_with_chooser,
+    state::AppState,
+};
 use systemd_connector::sockets;
 
 use self::config::Config;
@@ -63,6 +69,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
+    let identity = IdentityHeaders::new(
+        IdentityHeaderNames {
+            section: "server",
+            identity: config.server.identity_header.as_deref(),
+            provider: config.server.provider_header.as_deref(),
+            name: config.server.name_header.as_deref(),
+        },
+        &config.providers,
+    )?;
     let mut roles = Roles::new(&config.providers);
     if let Some(max_age) = config.server.role_cache {
         roles = roles.caching(max_age);
@@ -78,7 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         router_with_chooser(oauth_router)
     };
     let router = router
-        .merge(verify::routes(&config.server.verify_route, roles))
+        .merge(verify::routes(&config.server.verify_route, roles, identity))
         .with_state(state);
     let router = web_server::StandardLayers::new().apply(router);
     let shutdown = web_server::shutdown_on_signal().context("listening for shutdown")?;

@@ -67,6 +67,9 @@ ogateway adds `[server]`:
 bind_addr = "127.0.0.1:3030"   # default 127.0.0.1:0 (a random port)
 verify_route = "/proxy/verify" # default "/verify"
 role_cache = "60s"             # default: ask Bastion every time (see Roles)
+identity_header = "X-User"     # default: don't say who it is (see Identity)
+provider_header = "X-User-Provider"
+name_header = "X-User-Name"
 
 # Where every provider's redirect URI origin comes from.
 [server.origin]
@@ -130,6 +133,42 @@ keep them apart, run an ogateway for each client.
 Send only `401` to the login page. Someone who gets a `403` is already signed
 in, so they would be sent round in a loop.
 
+## Identity
+
+ogateway can say who is signed in, for the proxy to pass on to the app. Each header
+is only added to the `204` answer if you name it in `[server]`:
+
+| Setting | What the header holds |
+|---|---|
+| `identity_header` | The person's `sub`, exactly as their provider gave it |
+| `provider_header` | The provider's ID: `default` for `[provider]`, `<id>` for `[providers.<id>]` |
+| `name_header` | Their display name, for showing to people |
+
+A `sub` is only unique within one provider. With several providers, set
+`provider_header` too, and identify people by both.
+
+The display name is UTF-8, with `%`, `+`, control characters and everything outside
+ASCII percent-encoded: `Zoë Smith` is sent as `Zo%C3%AB Smith`. Decode it with
+something like JavaScript's `decodeURIComponent`. The header is left out if the name
+isn't known. People can often change their own name, so don't use it to identify them.
+
+ogateway doesn't start if a name is invalid, is used twice, or belongs to a header
+which HTTP itself uses. A `sub` which can't be sent in a header unchanged gets
+`500 Internal Server Error`. OpenID Connect only allows ASCII, so this should be rare.
+
+**An app that trusts these headers must only be reachable through the proxy, and the
+proxy must not let visitors tamper with them.** ogateway never sees the request that
+reaches the app, so the proxy has to:
+
+- remove the visitor's own copies, even when ogateway leaves a header out;
+- ignore headers which the visitor's `Connection` header names. A proxy removes
+  those as it forwards the request, so `Connection: X-User` would hide who is
+  signed in;
+- refuse upgrades to another version of HTTP, such as `h2c`, if the app accepts them.
+  The visitor could send any headers over the upgraded connection.
+
+The Caddy setup below does all three.
+
 ## Proxy setup
 
 ### Caddy
@@ -144,14 +183,28 @@ app.example.com {
     }
 
     handle {
-        forward_auth unix//run/gateway/gateway.sock {
-            uri /proxy/verify/reader   # or /proxy/verify for anyone signed in
-            @signed-out status 401
-            handle_response @signed-out {
-                redir * {scheme}://{host}/auth/login?return_to={%uri}
+        # `route` keeps this order. Caddy would otherwise run `forward_auth` first, and
+        # `request_header` would remove the headers it has just added.
+        route {
+            # Only needed with identity headers (see Identity).
+            request_header -X-User*
+            request_header -X_User*
+            @http-upgrade header_regexp Upgrade (?i)(h2|http|tls)
+            request_header @http-upgrade -Upgrade
+            request_header -Connection
+            @upgrade header Upgrade *
+            request_header @upgrade Connection Upgrade
+
+            forward_auth unix//run/gateway/gateway.sock {
+                uri /proxy/verify/reader   # or /proxy/verify for anyone signed in
+                copy_headers X-User X-User-Provider X-User-Name
+                @signed-out status 401
+                handle_response @signed-out {
+                    redir * {scheme}://{host}/auth/login?return_to={%uri}
+                }
             }
+            reverse_proxy localhost:8000   # the protected app
         }
-        reverse_proxy localhost:8000   # the protected app
     }
 }
 ```
@@ -192,6 +245,11 @@ location @login {
 }
 ```
 
+To pass on the identity, add
+`auth_request_set $user $upstream_http_x_user;` and
+`proxy_set_header X-User $user;` to `location /`, and the same for the other
+headers. That replaces the visitor's copy.
+
 nginx has no built-in way to URL-encode the original URI, so this
 example doesn't pass `return_to`; users land on the login landing page
 (`[oath] login_landing`, default `/`).
@@ -199,7 +257,7 @@ example doesn't pass `return_to`; users land on the login landing page
 ## Limitations
 
 - Sessions are in memory: restarting ogateway signs everyone out.
-- The verify endpoint doesn't pass the user's identity to the upstream
-  (e.g. as a header).
+- The identity headers aren't signed, so the app has to trust its network, and
+  the proxy to remove a visitor's own copies.
 - Only Bastion can be asked about roles. With other providers, everyone who
   can sign in may access a host.
