@@ -1,7 +1,7 @@
 //! JSON API handlers for passkey ceremonies, password registration and account
 //! administration
 
-use crate::auth::access::{AccountsAdmin, Caller};
+use crate::auth::access::{AccountsAdmin, AccountsReader, Caller};
 use crate::auth::middleware::{AuthenticatedUser, cookie};
 use crate::auth::registration::load_link;
 use crate::db::repos::Administered;
@@ -527,13 +527,13 @@ pub async fn create_account_registration(
     get,
     path = "/accounts",
     tag = "accounts",
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"]), ("local_token" = ["bastion:admin:accounts:read"]), ("api_token" = ["bastion:admin:accounts:read"])),
     responses(
         (status = 200, description = "Every account", body = Vec<AccountInfo>),
         crate::openapi::AccessErrors,
     ),
 )]
-pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> Result<Response> {
+pub async fn list_accounts(State(state): State<AppState>, _: AccountsReader) -> Result<Response> {
     let accounts = state
         .account_manager
         .list_accounts(&state.db)
@@ -550,7 +550,7 @@ pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> R
     path = "/accounts/{id}",
     tag = "accounts",
     params(("id" = Uuid, Path, description = "Account id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:accounts"]), ("api_token" = ["bastion:admin:accounts"]), ("local_token" = ["bastion:admin:accounts:read"]), ("api_token" = ["bastion:admin:accounts:read"])),
     responses(
         (status = 200, description = "The account", body = AccountInfo),
         (status = 400, description = "Not an account id", body = OAuthErrorResponse),
@@ -560,7 +560,7 @@ pub async fn list_accounts(State(state): State<AppState>, _: AccountsAdmin) -> R
 )]
 pub async fn get_account(
     State(state): State<AppState>,
-    _: AccountsAdmin,
+    _: AccountsReader,
     path: Result<Path<AccountId>, PathRejection>,
 ) -> Result<Response> {
     let id = path_params(path)?;

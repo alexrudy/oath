@@ -15,7 +15,7 @@ use secret::Secret;
 
 use super::common::{answered, client_not_found, visible_client};
 use super::publishers::publisher_detail;
-use crate::auth::registrar::ClientAccess;
+use crate::auth::registrar::{ClientAccess, ClientRead};
 use crate::clients::{ClientScopes, UpsertClient, check_service_secret_allowed};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body};
@@ -28,13 +28,13 @@ use crate::server::AppState;
     get,
     path = "/clients",
     tag = "clients",
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"])),
     responses(
         (status = 200, description = "Every client", body = Vec<ClientInfo>),
         crate::openapi::AccessErrors,
     ),
 )]
-pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -> Result<Response> {
+pub async fn list_clients(State(state): State<AppState>, access: ClientRead) -> Result<Response> {
     if let Err(response) = access.require(Operation::Register) {
         return Ok(response);
     }
@@ -57,7 +57,7 @@ pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -
     path = "/clients/{id}",
     tag = "clients",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"])),
     responses(
         (status = 200, description = "The client", body = ClientDetails),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -66,7 +66,7 @@ pub async fn list_clients(State(state): State<AppState>, access: ClientAccess) -
 )]
 pub async fn get_client_details(
     State(state): State<AppState>,
-    access: ClientAccess,
+    access: ClientRead,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Register) {

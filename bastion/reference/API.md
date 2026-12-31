@@ -383,6 +383,10 @@ Callers: an **administrator session**, or a **local** bearer token or **API toke
 ([SCOPES.md](SCOPES.md)) holding the scope in the table. A user bearer token, whatever its scope,
 is never accepted: the admin scopes cannot be granted to one.
 
+A scope ending `:read` reaches only the `GET` routes which name it. Where a row covers `GET` and
+other methods, only the `GET` takes the read scope. Everything else is `403` to it, and so is a
+dry run of a change.
+
 An API token may not create or take over an administrator: `POST /api/accounts` with
 `admin: true`, `.../promote`, and `.../reset` of an administrator are `403` for it.
 
@@ -394,8 +398,10 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 | `POST /api/client/register` | Exists | `bastion:admin:clients` | Body: `{ "client_id", "name", "domains", "confidential"? }`. `domains` is a list of the hosts redirect URIs may have (a single `"domain": "host"` is still accepted). `201` with `{ "client_id", "client_secret"? }`. The secret is shown once. Not the RFC 7591 endpoint, and no longer advertised. Ids starting `bastion:` are refused. **Proposed**: `409` when the id is taken (today `400`) |
 | `POST /api/clients` | Exists | `bastion:admin:clients` | The same, under a plural collection. `/api/client/register` stays as an alias |
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
-| `GET /api/clients` | Exists | `bastion:admin:clients` | List: id, name, `created_at`, and `namespace`, `created_by_registrar` and `disabled_at` where they apply. A registrar prunes only the clients with `created_by_registrar` |
-| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), `service_secret_set_at` (when a public client's service secret was made, absent if it has none), and its trusted publishers. Never a secret |
+| `GET /api/clients` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | List: id, name, `created_at`, and `namespace`, `created_by_registrar` and `disabled_at` where they apply. A registrar prunes only the clients with `created_by_registrar` |
+| `GET /api/clients/{id}` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), `service_secret_set_at` (when a public client's service secret was made, absent if it has none), and its trusted publishers. Never a secret |
+| `GET /api/registrars` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Every registrar, by name, with revoked and expired ones: `id`, `name`, `namespaces`, `operations`, `ceiling`, `created_at`, `expires_at`, `revoked_at`, its `credentials` (never a secret) and `clients`, the ids in its namespaces. A registrar's own credential is refused |
+| `GET /api/registrars/{id}` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | One of them |
 | `GET /api/registrar` | Exists | a registrar's credential | What the calling registrar is: `name`, `namespaces` (`["*"]` for any), `operations`, `ceiling`, `expires_at` of the registrar and `credential_expires_at` of the credential in use. `403` for any other caller |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
 | `POST /api/clients/{id}/secret` | Exists | `bastion:admin:clients` | Rotates the secret of a confidential client. Returns the new one once |
@@ -504,12 +510,12 @@ Specified in `bastion/reference/TRUSTED_PUBLISHING.md`. Each publisher belongs t
 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
-| `GET`, `POST /api/clients/{id}/trusted-publishers` | Exists | `bastion:admin:clients` | List, create. A `POST` of an issuer and claims which the client already has is `409`, with the existing `publisher_id` in the answer, so repeated or concurrent registrations make one publisher |
-| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` | Inspect, change, remove. A `PUT` which would give the publisher the issuer and claims of another of the client's is `409`, with that one's `publisher_id` in the answer. Removing one revokes the tokens minted through it. The scopes a publisher may mint may not include reserved scopes |
-| `GET /api/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database. Today the only rejections recorded are those for scope |
-| `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` | The same history, for a publisher of that client |
-| `GET`, `PUT /api/clients/{id}/grants-schema` | Exists | `bastion:admin:clients`, or a registrar with `publishers` on its own clients | The kinds of thing and actions the client's publishers may be granted. A `PUT` is refused if a publisher holds a grant the new schema does not allow. A registrar may replace only a schema that none set or that a registrar set, and may set publisher grants only under one of those. A `GET` says who set it in the `Bastion-Schema-Owner` header: `administrator` or `registrar` |
-| `GET`, `PUT`, `DELETE /api/clients/{id}/publisher-ceiling` | Exists | `bastion:admin:clients`, or a registrar with `publishers` on its own clients | The limits the client's publishers are expected to stay within: the issuers, claims whose values must begin with a prefix, the longest lifetime and the scopes (see [CLIENT_PUBLISHERS.md](CLIENT_PUBLISHERS.md)). A `PUT` needs an issuer the server trusts, at least one claim pinned to a prefix, and no reserved scope; a registrar's scopes are bounded by its own service scopes, and it may replace or remove only a ceiling that none or a registrar set. Both `PUT` and `DELETE` take `dry_run`. It limits nobody, including publisher managers. Publishers above it are flagged `over_ceiling` in the publisher and client details, and keep working |
+| `GET`, `POST /api/clients/{id}/trusted-publishers` | Exists | `bastion:admin:clients` (`GET`: or `bastion:admin:clients:read`) | List, create. A `POST` of an issuer and claims which the client already has is `409`, with the existing `publisher_id` in the answer, so repeated or concurrent registrations make one publisher |
+| `GET`, `PUT`, `DELETE /api/clients/{id}/trusted-publishers/{pid}` | Exists | `bastion:admin:clients` (`GET`: or `bastion:admin:clients:read`) | Inspect, change, remove. A `PUT` which would give the publisher the issuer and claims of another of the client's is `409`, with that one's `publisher_id` in the answer. Removing one revokes the tokens minted through it. The scopes a publisher may mint may not include reserved scopes |
+| `GET /api/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Exchange history, including rejections. Replays are not recorded, so that resending a token cannot fill the database. Today the only rejections recorded are those for scope |
+| `GET /api/clients/{id}/trusted-publishers/{pid}/activity` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | The same history, for a publisher of that client |
+| `GET`, `PUT /api/clients/{id}/grants-schema` | Exists | `bastion:admin:clients` (`GET`: or `bastion:admin:clients:read`), or a registrar with `publishers` on its own clients | The kinds of thing and actions the client's publishers may be granted. A `PUT` is refused if a publisher holds a grant the new schema does not allow. A registrar may replace only a schema that none set or that a registrar set, and may set publisher grants only under one of those. A `GET` says who set it in the `Bastion-Schema-Owner` header: `administrator` or `registrar` |
+| `GET`, `PUT`, `DELETE /api/clients/{id}/publisher-ceiling` | Exists | `bastion:admin:clients` (`GET`: or `bastion:admin:clients:read`), or a registrar with `publishers` on its own clients | The limits the client's publishers are expected to stay within: the issuers, claims whose values must begin with a prefix, the longest lifetime and the scopes (see [CLIENT_PUBLISHERS.md](CLIENT_PUBLISHERS.md)). A `PUT` needs an issuer the server trusts, at least one claim pinned to a prefix, and no reserved scope; a registrar's scopes are bounded by its own service scopes, and it may replace or remove only a ceiling that none or a registrar set. Both `PUT` and `DELETE` take `dry_run`. It limits nobody, including publisher managers. Publishers above it are flagged `over_ceiling` in the publisher and client details, and keep working |
 
 A **publisher manager** may also call the trusted publisher routes of one client: with a person's
 token holding `bastion:client:publishers`, issued to that client, for an account with the
@@ -525,8 +531,8 @@ Bastion keeps what each account may do in each client: grants, and the roles it 
 | Route | Status | Access | |
 |---|---|---|---|
 | `PUT`, `DELETE /api/accounts/{id}/grants/{client}` | Exists | `bastion:admin:accounts` | Set or delete the record. A change is audited with what it was before and after |
-| `GET /api/accounts/{id}/grants` | Exists | `bastion:admin:accounts` | Every client's record for the account |
-| `GET /api/clients/{client}/grants` | Exists | `bastion:admin:accounts` | Every account's record for the client |
+| `GET /api/accounts/{id}/grants` | Exists | `bastion:admin:accounts` or `bastion:admin:accounts:read` | Every client's record for the account |
+| `GET /api/clients/{client}/grants` | Exists | `bastion:admin:accounts` or `bastion:admin:accounts:read` | Every account's record for the client |
 | `GET /api/account/grants` | Exists | the account, `bastion:account` | The signed-in account's own, read-only |
 | `GET /api/clients/{client}/accounts/{id}/grants` | Exists | the client itself: its secret, or a public client's service secret | `{active, grants, roles}`. A disabled or unknown account is not active |
 
@@ -537,8 +543,8 @@ Bastion keeps what each account may do in each client: grants, and the roles it 
 | Method and path | Status | Scope | Notes |
 |---|---|---|---|
 | `POST /api/accounts` | Exists | `bastion:admin:accounts` | Body: `{ "email", "admin"?, "notify"? }`. Creates a **registration link**; the account exists once the link is completed. `201` with `{ "account", "email", "token", "url", "code"? }`. `code` is present for an administrator's link, and otherwise only when `allow_insecure` is off. Sends the mail unless `notify` is false. `409` if an account has the email |
-| `GET /api/accounts` | Exists | `bastion:admin:accounts` | List |
-| `GET /api/accounts/{id}` | Exists | `bastion:admin:accounts` | Inspect |
+| `GET /api/accounts` | Exists | `bastion:admin:accounts` or `bastion:admin:accounts:read` | List |
+| `GET /api/accounts/{id}` | Exists | `bastion:admin:accounts` or `bastion:admin:accounts:read` | Inspect |
 | `POST /api/accounts/{id}/enable`, `.../disable` | Exists | `bastion:admin:accounts` | Status. `204`. A disabled account's sessions and tokens stop working, until it is enabled again |
 | `POST /api/accounts/{id}/promote`, `.../demote` | Exists | `bastion:admin:accounts` | Administrator flag. `204` |
 | `POST /api/accounts/{id}/reset` | Exists | `bastion:admin:accounts` | Body: `{ "credential": "passkey" or "password", "notify"? }`. `201` with a reset link, shaped as above. Sends the mail unless `notify` is false. `400` for a password when password accounts are disabled |
@@ -557,7 +563,7 @@ Specified in [API_TOKENS.md](API_TOKENS.md). Off unless `api_tokens.enabled`.
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
 | `POST /api/api-tokens` | Exists | Administrator **session**, signed in within 10 minutes. No bearer token | Body: `{ "name", "scope", "ttl"? }`, for the session's own account. `201` with `{ "id", "token", "scope", "expires_at" }`. The token is sent once |
-| `GET /api/api-tokens` | Exists | `bastion:admin:accounts` | Every token on record: `id`, `account`, `name`, `scope`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` |
+| `GET /api/api-tokens` | Exists | `bastion:admin:accounts` or `bastion:admin:accounts:read` | Every token on record: `id`, `account`, `name`, `scope`, `created_at`, `expires_at`, `last_used_at`, `revoked_at` |
 | `DELETE /api/api-tokens/{id}` | Exists | `bastion:admin:accounts` | Revoke. `204` |
 | `DELETE /api/api-tokens/current` | Exists | Any API token | A token revokes itself, whatever its scope. `204` |
 

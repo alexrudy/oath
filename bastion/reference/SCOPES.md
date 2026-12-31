@@ -63,17 +63,23 @@ OAuth flow.
 |---|---|
 | `bastion:admin:clients` | Register, list, inspect, delete and rotate the secrets of OAuth clients; manage their trusted publishers (including reading exchange history) |
 | `bastion:admin:accounts` | Create accounts and registration links; list, inspect, enable, disable, promote, demote, reset and delete accounts |
+| `bastion:admin:clients:read` | Read what `bastion:admin:clients` manages, and registrars. Change nothing |
+| `bastion:admin:accounts:read` | Read what `bastion:admin:accounts` manages, and the record of API tokens. Change nothing |
 | `bastion:admin:keys` | Rotate the signing and cookie keys. **Reserved for later**: there is no API for it yet, and it is not minted until there is |
 
 The local access token holds the scopes named in `local_access.scopes`. By default these are
 `bastion:admin:clients` and `bastion:admin:accounts`.
 
-An [API token](API_TOKENS.md) holds one or both of the same two, chosen when an administrator
-creates it. There is no default.
+An [API token](API_TOKENS.md) holds one or more of those two and their `:read` halves, chosen when
+an administrator creates it. There is no default.
 
 Two scopes (and not one `bastion:admin`) so that a script can be given less than everything. For
-example, a deploy step that registers clients needs no power over accounts. Finer `read` and
-`write` splits (`bastion:admin:clients:read`) are possible later, and are not needed yet.
+example, a deploy step that registers clients needs no power over accounts.
+
+Each has a read-only half, for a script or an agent which only answers questions. A route which
+changes something never accepts one, and a route which only reads accepts either. No response holds
+a secret, but they do hold people's email addresses, and the addresses which trusted publishers'
+requests came from.
 
 ### Client capabilities
 
@@ -135,4 +141,6 @@ publisher's configured scopes.
 | `bastion:client:publishers` | Self-service | Proposed | Yes | No |
 | `bastion:admin:clients` | Administrative | Proposed | **No** | No |
 | `bastion:admin:accounts` | Administrative | Proposed | **No** | No |
+| `bastion:admin:clients:read` | Administrative | Exists | **No** | No |
+| `bastion:admin:accounts:read` | Administrative | Exists | **No** | No |
 | `bastion:admin:keys` | Administrative | Reserved for later | **No** | No |

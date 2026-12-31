@@ -23,7 +23,9 @@ use secret::Secret;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::access::{Account, Caller, ClientPublishers, ClientsAdmin, Via, mark_checked};
+use super::access::{
+    Account, Admin, AdminScope, Caller, ClientPublishers, Clients, ReadsClients, Via, mark_checked,
+};
 use super::middleware::bearer_token;
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
@@ -223,11 +225,11 @@ pub enum ClientScope {
 }
 
 /// A caller of the client routes, and what it may reach. Take this instead of
-/// [`ClientsAdmin`] where a registrar may also call.
+/// [`ClientsAdmin`](super::access::ClientsAdmin) where a registrar may also call.
 ///
-/// An administrator passes as it does for [`ClientsAdmin`]. A bearer with the registrar prefix
-/// is a registrar, which must say its namespace in `Bastion-Namespace` and may only reach
-/// the clients of it, within its ceiling and operations.
+/// An administrator passes as it does for [`ClientsAdmin`](super::access::ClientsAdmin). A
+/// bearer with the registrar prefix is a registrar, which must say its namespace in
+/// `Bastion-Namespace` and may only reach the clients of it, within its ceiling and operations.
 #[derive(Debug)]
 pub struct ClientAccess {
     caller: Caller,
@@ -416,11 +418,23 @@ where
         parts: &mut Parts,
         state: &St,
     ) -> std::result::Result<Self, Self::Rejection> {
+        Self::extract::<Clients, St>(parts, state).await
+    }
+}
+
+impl ClientAccess {
+    /// The caller, where an administrator's token needs the scope `S`.
+    async fn extract<S, St>(parts: &mut Parts, state: &St) -> std::result::Result<Self, Response>
+    where
+        S: AdminScope,
+        AccessState: FromRef<St>,
+        St: Send + Sync,
+    {
         let access = AccessState::from_ref(state);
         let dry_run = dry_run_requested(parts.uri.query())?;
         let bearer = bearer_token(&parts.headers).map_err(|e| e.into_response())?;
         let Some(token) = bearer.filter(|token| token.starts_with(PREFIX)) else {
-            let admin = ClientsAdmin::from_request_parts(parts, state)
+            let admin = Admin::<S>::from_request_parts(parts, state)
                 .await
                 .map_err(|e| e.into_response())?;
             return Ok(Self {
@@ -523,10 +537,22 @@ where
         parts: &mut Parts,
         state: &St,
     ) -> std::result::Result<Self, Self::Rejection> {
+        Self::extract::<Clients, St>(parts, state).await
+    }
+}
+
+impl PublisherAccess {
+    /// The caller, where an administrator's token needs the scope `S`.
+    async fn extract<S, St>(parts: &mut Parts, state: &St) -> std::result::Result<Self, Response>
+    where
+        S: AdminScope,
+        AccessState: FromRef<St>,
+        St: Send + Sync,
+    {
         let access = AccessState::from_ref(state);
         let dry_run = dry_run_requested(parts.uri.query())?;
         // Whoever the client routes accept is accepted here, and a refusal is theirs.
-        let refused = match ClientAccess::from_request_parts(parts, state).await {
+        let refused = match ClientAccess::extract::<S, St>(parts, state).await {
             Ok(access) => return Ok(Self(access)),
             Err(refused) => refused,
         };
@@ -608,6 +634,70 @@ where
             credential: None,
             dry_run,
         }))
+    }
+}
+
+/// A caller of a client route which only reads: whoever [`ClientAccess`] accepts, and an
+/// administrator's token which may read clients and not change them.
+///
+/// A route which changes something must take [`ClientAccess`].
+#[derive(Debug)]
+pub struct ClientRead(ClientAccess);
+
+impl Deref for ClientRead {
+    type Target = ClientAccess;
+
+    fn deref(&self) -> &ClientAccess {
+        &self.0
+    }
+}
+
+impl<St> FromRequestParts<St> for ClientRead
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &St,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        ClientAccess::extract::<ReadsClients, St>(parts, state)
+            .await
+            .map(Self)
+    }
+}
+
+/// A caller of a publisher route which only reads: whoever [`PublisherAccess`] accepts, and an
+/// administrator's token which may read clients and not change them.
+///
+/// A route which changes something must take [`PublisherAccess`].
+#[derive(Debug)]
+pub struct PublisherRead(PublisherAccess);
+
+impl Deref for PublisherRead {
+    type Target = PublisherAccess;
+
+    fn deref(&self) -> &PublisherAccess {
+        &self.0
+    }
+}
+
+impl<St> FromRequestParts<St> for PublisherRead
+where
+    AccessState: FromRef<St>,
+    St: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &St,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        PublisherAccess::extract::<ReadsClients, St>(parts, state)
+            .await
+            .map(Self)
     }
 }
 

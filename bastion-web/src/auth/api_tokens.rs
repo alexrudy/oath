@@ -35,8 +35,13 @@ const MIN_TTL: Duration = Duration::from_secs(60);
 const MAX_NAME: usize = 100;
 
 /// The scopes an API token may hold.
-pub fn grantable() -> [Scope; 2] {
-    [Scope::BASTION_CLIENTS, Scope::BASTION_ACCOUNTS]
+pub fn grantable() -> [Scope; 4] {
+    [
+        Scope::BASTION_CLIENTS,
+        Scope::BASTION_ACCOUNTS,
+        Scope::BASTION_CLIENTS_READ,
+        Scope::BASTION_ACCOUNTS_READ,
+    ]
 }
 
 /// What a new token is to be.

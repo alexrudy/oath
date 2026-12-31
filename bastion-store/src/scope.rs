@@ -52,6 +52,16 @@ pub trait BastionScope {
     /// OAuth flow grants it.
     const BASTION_ACCOUNTS: Scope;
 
+    /// `bastion:admin:clients:read`: read what [`BASTION_CLIENTS`](BastionScope::BASTION_CLIENTS)
+    /// manages, and registrars, and change nothing. **Administrative and
+    /// [reserved](BastionScope::is_reserved)**.
+    const BASTION_CLIENTS_READ: Scope;
+
+    /// `bastion:admin:accounts:read`: read what
+    /// [`BASTION_ACCOUNTS`](BastionScope::BASTION_ACCOUNTS) manages, and change nothing.
+    /// **Administrative and [reserved](BastionScope::is_reserved)**.
+    const BASTION_ACCOUNTS_READ: Scope;
+
     /// `bastion:admin:device`: a **capability of a client**, not of a token. An administrator
     /// gives it to a client to let that client issue device codes (RFC 8628). It is
     /// [reserved](BastionScope::is_reserved), so no authorization request, consent or token
@@ -80,6 +90,8 @@ impl BastionScope for Scope {
     const BASTION_CLIENT_PUBLISHERS: Scope = Scope::from_static("bastion:client:publishers");
     const BASTION_CLIENTS: Scope = Scope::from_static("bastion:admin:clients");
     const BASTION_ACCOUNTS: Scope = Scope::from_static("bastion:admin:accounts");
+    const BASTION_CLIENTS_READ: Scope = Scope::from_static("bastion:admin:clients:read");
+    const BASTION_ACCOUNTS_READ: Scope = Scope::from_static("bastion:admin:accounts:read");
     const BASTION_DEVICE: Scope = Scope::from_static("bastion:admin:device");
 
     fn is_reserved(&self) -> bool {
@@ -121,6 +133,8 @@ mod tests {
             Scope::BASTION_CLIENT_PUBLISHERS,
             Scope::BASTION_CLIENTS,
             Scope::BASTION_ACCOUNTS,
+            Scope::BASTION_CLIENTS_READ,
+            Scope::BASTION_ACCOUNTS_READ,
             Scope::BASTION_DEVICE,
         ] {
             assert_eq!(Scope::new(scope.as_str().to_owned()).unwrap(), scope);
@@ -132,6 +146,8 @@ mod tests {
     fn the_administrative_scopes_are_reserved_and_the_rest_are_not() {
         assert!(Scope::BASTION_CLIENTS.is_reserved());
         assert!(Scope::BASTION_ACCOUNTS.is_reserved());
+        assert!(Scope::BASTION_CLIENTS_READ.is_reserved());
+        assert!(Scope::BASTION_ACCOUNTS_READ.is_reserved());
         assert!(Scope::BASTION_DEVICE.is_reserved());
         assert!(!Scope::BASTION_ACCOUNT.is_reserved(), "self-service");
         assert!(
@@ -145,7 +161,12 @@ mod tests {
 
     #[test]
     fn the_administrative_scopes_are_all_in_the_admin_namespace() {
-        for scope in [Scope::BASTION_CLIENTS, Scope::BASTION_ACCOUNTS] {
+        for scope in [
+            Scope::BASTION_CLIENTS,
+            Scope::BASTION_ACCOUNTS,
+            Scope::BASTION_CLIENTS_READ,
+            Scope::BASTION_ACCOUNTS_READ,
+        ] {
             assert!(scope.as_str().starts_with(ADMIN_NAMESPACE), "{scope}");
         }
         assert!(!Scope::BASTION_ACCOUNT.as_str().starts_with(ADMIN_NAMESPACE));

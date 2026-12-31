@@ -10,7 +10,7 @@ use oath_grants::{Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
-use crate::auth::registrar::ClientAccess;
+use crate::auth::registrar::{ClientAccess, ClientRead};
 use crate::error::{Error, Result};
 use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body};
@@ -32,7 +32,7 @@ pub const SCHEMA_OWNER_HEADER: &str = "Bastion-Schema-Owner";
     path = "/clients/{id}/grants-schema",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"])),
     responses(
         (status = 200, description = "The schema", body = Schema, headers(("Bastion-Schema-Owner" = String, description = "`administrator` or `registrar`"))),
         (status = 404, description = "No such client, or it has no schema", body = OAuthErrorResponse),
@@ -41,7 +41,7 @@ pub const SCHEMA_OWNER_HEADER: &str = "Bastion-Schema-Owner";
 )]
 pub async fn get_grants_schema(
     State(state): State<PublishingState>,
-    access: ClientAccess,
+    access: ClientRead,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {

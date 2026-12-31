@@ -16,7 +16,7 @@ use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
 use super::policy::{grants_unchanged_for_registrar, within_ceiling};
-use crate::auth::registrar::PublisherAccess;
+use crate::auth::registrar::{PublisherAccess, PublisherRead};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
@@ -84,7 +84,7 @@ fn publisher_not_found() -> Response {
     path = "/clients/{id}/trusted-publishers",
     tag = "trusted publishers",
     params(("id" = String, Path, description = "Client id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The publishers", body = Vec<PublisherDetail>),
         (status = 404, description = "No such client", body = OAuthErrorResponse),
@@ -93,7 +93,7 @@ fn publisher_not_found() -> Response {
 )]
 pub async fn list_publishers(
     State(state): State<PublishingState>,
-    access: PublisherAccess,
+    access: PublisherRead,
     Path(client_id): Path<String>,
 ) -> Result<Response> {
     if let Err(response) = access.require(Operation::Publishers) {
@@ -234,7 +234,7 @@ pub async fn create_publisher(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The publisher", body = PublisherDetail),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -244,7 +244,7 @@ pub async fn create_publisher(
 )]
 pub async fn get_publisher(
     State(state): State<PublishingState>,
-    access: PublisherAccess,
+    access: PublisherRead,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -427,7 +427,7 @@ pub async fn delete_publisher(
     path = "/clients/{client_id}/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("client_id" = String, Path, description = "Client id"), ("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -437,7 +437,7 @@ pub async fn delete_publisher(
 )]
 pub async fn publisher_activity(
     State(state): State<PublishingState>,
-    access: PublisherAccess,
+    access: PublisherRead,
     path: Result<Path<(String, PublisherId)>, PathRejection>,
 ) -> Result<Response> {
     let (client_id, publisher_id) = path_params(path)?;
@@ -476,7 +476,7 @@ pub async fn publisher_activity(
     path = "/trusted-publishers/{publisher_id}/activity",
     tag = "trusted publishers",
     params(("publisher_id" = Uuid, Path, description = "Trusted publisher id")),
-    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("access_token" = ["bastion:client:publishers"])),
+    security(("session" = []), ("local_token" = ["bastion:admin:clients"]), ("api_token" = ["bastion:admin:clients"]), ("local_token" = ["bastion:admin:clients:read"]), ("api_token" = ["bastion:admin:clients:read"]), ("access_token" = ["bastion:client:publishers"])),
     responses(
         (status = 200, description = "The recorded exchanges", body = Vec<TrustedTokenInfo>),
         (status = 400, description = "The request is not valid", body = OAuthErrorResponse),
@@ -486,7 +486,7 @@ pub async fn publisher_activity(
 )]
 pub async fn get_publisher_activity(
     State(state): State<PublishingState>,
-    access: PublisherAccess,
+    access: PublisherRead,
     path: Result<Path<PublisherId>, PathRejection>,
 ) -> Result<Response> {
     let publisher_id = path_params(path)?;

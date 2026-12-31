@@ -227,6 +227,8 @@ mod tests {
         "GET /api/clients/{id}/trusted-publishers",
         "GET /api/oauth/userinfo",
         "GET /api/registrar",
+        "GET /api/registrars",
+        "GET /api/registrars/{id}",
         "GET /api/trusted-publishers/{publisher_id}/activity",
         "GET /api/trusted-publishing/audience",
         "GET /health",

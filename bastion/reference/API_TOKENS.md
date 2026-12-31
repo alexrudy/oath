@@ -56,9 +56,10 @@ Failing 1 or 2 is the same `401 invalid_token`. Failing 3 is `403 insufficient_s
 
 ### Scopes
 
-A token holds one or both of `bastion:admin:clients` and `bastion:admin:accounts`, chosen at
-creation. There is no default. This widens the rule in [SCOPES.md](SCOPES.md): reserved scopes may
-be held by the local token **or an API token**. No OAuth flow can grant them, as before.
+A token holds one or more of `bastion:admin:clients`, `bastion:admin:accounts` and their read-only
+halves, `bastion:admin:clients:read` and `bastion:admin:accounts:read`, chosen at creation. There is no default. This widens the rule in
+[SCOPES.md](SCOPES.md): reserved scopes may be held by the local token **or an API token**. No OAuth
+flow can grant them, as before.
 
 ### Limits on `bastion:admin:accounts`
 
@@ -104,6 +105,11 @@ the last 10 minutes. This depends on the session change below.
 ```sh
 bastion api-token create --account admin@example.com --name deploy \
   --scope bastion:admin:clients --ttl 30d [--output FILE]
+
+# Only answers questions, such as for an agent
+bastion api-token create --account admin@example.com --name agents \
+  --scope bastion:admin:clients:read --scope bastion:admin:accounts:read
+
 bastion api-token list [--account EMAIL]
 bastion api-token revoke ID
 ```
@@ -113,7 +119,7 @@ bastion api-token revoke ID
 | Method and path | Auth | Notes |
 |---|---|---|
 | `POST /api/api-tokens` | Administrator session, recent sign-in | Body: `{ "name", "scope", "ttl"? }`. `201` with `{ "id", "token", "scope", "expires_at" }` |
-| `GET /api/api-tokens` | `Admin<Accounts>` | All tokens: id, account, name, scope, created, expires, last used, revoked. Never the token or its hash |
+| `GET /api/api-tokens` | `Admin<Accounts>`, or the read scope | All tokens: id, account, name, scope, created, expires, last used, revoked. Never the token or its hash |
 | `DELETE /api/api-tokens/{id}` | `Admin<Accounts>` | Revoke. `204` |
 | `DELETE /api/api-tokens/current` | Any API token | A token revokes itself, whatever its scope. `204` |
 

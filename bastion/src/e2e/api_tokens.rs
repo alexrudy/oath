@@ -19,6 +19,8 @@ const OTHER: &str = "other@example.com";
 const PASSWORD: &str = "pw-12345678";
 const CLIENTS: &str = "bastion:admin:clients";
 const ACCOUNTS: &str = "bastion:admin:accounts";
+const CLIENTS_READ: &str = "bastion:admin:clients:read";
+const ACCOUNTS_READ: &str = "bastion:admin:accounts:read";
 const BOTH: &str = "bastion:admin:clients bastion:admin:accounts";
 
 struct Fixture {
@@ -713,4 +715,143 @@ async fn the_account_page_creates_and_revokes_tokens() {
         .await;
     assert_status(&revoked, StatusCode::SEE_OTHER);
     assert!(fx.revoked(info.id).await);
+}
+
+/// Every operation an API token may call, from the OpenAPI document, with the scopes it says
+/// will do: so that a route added later is held to this too.
+async fn token_operations(fx: &Fixture) -> Vec<(Method, String, Vec<String>)> {
+    let spec: Value = fx.server.get("/api/openapi.json").await.json();
+    let mut found = Vec::new();
+    for (path, item) in spec["paths"].as_object().expect("paths") {
+        for (method, operation) in item.as_object().expect("a path item") {
+            let scopes: Vec<String> = operation["security"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|requirement| requirement["api_token"].as_array())
+                .flatten()
+                .map(|scope| scope.as_str().expect("a scope").to_owned())
+                .collect();
+            // `DELETE /api/api-tokens/current` names no scope: any token may revoke itself.
+            if !scopes.is_empty() {
+                let method = method.to_uppercase().parse().expect("a method");
+                found.push((method, path.clone(), scopes));
+            }
+        }
+    }
+    found
+}
+
+/// A path of the document, with ids which name nothing.
+fn concrete(path: &str) -> String {
+    let id = TokenId::new(uuid::Uuid::nil()).to_string();
+    path.replace("{id}", &id)
+        .replace("{publisher_id}", &id)
+        .replace("{client_id}", "app")
+        .replace("{client}", "app")
+}
+
+#[tokio::test]
+async fn a_read_token_reads_and_changes_nothing() {
+    let fx = Fixture::with(|config| {
+        config.docs.require_login = false;
+        // Or the registration endpoint is a `404` to everyone.
+        config.oauth.registration.token = true;
+    })
+    .await;
+    let operations = token_operations(&fx).await;
+
+    for scope in [CLIENTS_READ, ACCOUNTS_READ] {
+        let token = fx.token(scope).await;
+        let (mut allowed, mut refused) = (0, 0);
+        for (method, path, scopes) in &operations {
+            let reads = scopes.iter().any(|accepted| accepted == scope);
+            assert!(
+                !reads || *method == Method::GET,
+                "{method} {path} is documented as open to {scope}"
+            );
+            let body = (*method != Method::GET).then(|| json!({}));
+            let response = fx.send(&token, method.clone(), &concrete(path), body).await;
+            if reads {
+                // Most name something which is not there.
+                assert!(
+                    matches!(
+                        response.status_code(),
+                        StatusCode::OK | StatusCode::NOT_FOUND
+                    ),
+                    "{method} {path}: {} {}",
+                    response.status_code(),
+                    response.text()
+                );
+                allowed += 1;
+            } else {
+                assert_eq!(
+                    response.status_code(),
+                    StatusCode::FORBIDDEN,
+                    "{method} {path} with {scope}: {}",
+                    response.text()
+                );
+                refused += 1;
+            }
+        }
+        assert!(allowed >= 5, "{scope} reads {allowed}");
+        assert!(refused >= 20, "{scope} is refused {refused}");
+    }
+}
+
+/// An administrator's `GET` that no read scope reaches is one someone forgot.
+#[tokio::test]
+async fn every_administrative_read_is_open_to_a_read_scope() {
+    let fx = Fixture::with(|config| config.docs.require_login = false).await;
+
+    for (method, path, scopes) in token_operations(&fx).await {
+        if method == Method::GET {
+            assert!(
+                scopes.iter().any(|scope| scope.ends_with(":read")),
+                "{path} accepts only {scopes:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dry_run_is_not_a_read() {
+    let fx = Fixture::new().await;
+    let token = fx.token(CLIENTS_READ).await;
+
+    let response = fx
+        .send(
+            &token,
+            Method::PUT,
+            "/api/clients/app?dry_run=true",
+            Some(json!({ "name": "app", "domains": ["app.example.com"] })),
+        )
+        .await;
+
+    assert_status(&response, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_account_page_creates_a_read_token() {
+    let fx = Fixture::new().await;
+    let session = fx.session(fx.admin.id, SignedDuration::ZERO);
+    let csrf = fx.app.csrf_for(&session);
+    let response = fx
+        .server
+        .post(&format!("/account/{}/api-tokens", fx.admin.id))
+        .add_cookie(session)
+        .form(&[
+            ("name", "agents"),
+            ("clients_read", "on"),
+            ("accounts_read", "on"),
+            ("csrf", &csrf),
+        ])
+        .await;
+    assert_status(&response, StatusCode::OK);
+
+    let tokens = fx.app.state.db.api_tokens().list().await.expect("list");
+    assert_eq!(
+        tokens[0].scope.to_string(),
+        "bastion:admin:clients:read bastion:admin:accounts:read"
+    );
 }

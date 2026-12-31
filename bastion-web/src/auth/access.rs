@@ -164,6 +164,12 @@ scopes! {
     Clients => Scope::BASTION_CLIENTS, AdminScope, Administrative;
     /// `bastion:admin:accounts`: accounts and their registration links.
     Accounts => Scope::BASTION_ACCOUNTS, AdminScope, Administrative;
+    /// `bastion:admin:clients:read`: reading what [`Clients`] manages. A route which only reads
+    /// takes [`ClientsReader`], since this marker alone would refuse a holder of [`Clients`].
+    ClientsRead => Scope::BASTION_CLIENTS_READ, AdminScope, Administrative;
+    /// `bastion:admin:accounts:read`: reading what [`Accounts`] manages. A route which only
+    /// reads takes [`AccountsReader`].
+    AccountsRead => Scope::BASTION_ACCOUNTS_READ, AdminScope, Administrative;
 }
 
 /// Every one of a tuple of requirements: `All<(Clients, Accounts)>`. A type-level combinator.
@@ -226,6 +232,16 @@ pub type ClientsAdmin = Admin<Clients>;
 
 /// Accounts and registration links.
 pub type AccountsAdmin = Admin<Accounts>;
+
+/// Either scope which lets a token read clients.
+pub type ReadsClients = Any<(Clients, ClientsRead)>;
+
+/// Whoever may read clients, trusted publishers and registrars. Only for a route which changes
+/// nothing.
+pub type ClientsReader = Admin<ReadsClients>;
+
+/// Whoever may read accounts. Only for a route which changes nothing.
+pub type AccountsReader = Admin<Any<(Accounts, AccountsRead)>>;
 
 /// A person, or a token acting for them, managing their own account.
 pub type SelfService = Account<AccountSelf>;
