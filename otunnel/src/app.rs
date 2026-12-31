@@ -28,6 +28,7 @@ use otool::{build_router, router_with_chooser};
 use tower_http::request_id::SetRequestIdLayer;
 
 use crate::config::Config;
+use crate::identity::{IdentityHeaders, IdentityHeadersError};
 use crate::proxy::{AuthenticateProxyLayer, ProxyRequestId, RequiredRole, RequiredRoleError};
 use crate::state::AppState;
 
@@ -37,11 +38,14 @@ pub enum BuildError {
     #[error(transparent)]
     RequiredRole(#[from] RequiredRoleError),
     #[error(transparent)]
+    IdentityHeaders(#[from] IdentityHeadersError),
+    #[error(transparent)]
     Providers(#[from] otool::BuildError),
 }
 
 /// Build the complete otunnel router.
 pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<Router, BuildError> {
+    let identity = IdentityHeaders::from_config(config)?;
     let role = RequiredRole::from_config(config)?;
     match &role {
         Some(role) => tracing::info!(role = role.name(), "only accounts with this role get in"),
@@ -60,15 +64,16 @@ pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<R
                 )
             },
         ))
-        .layer(AuthenticateProxyLayer::new(state.clone(), role))
+        // Outside every layer which adds headers, so only client-sent ones are
+        // stripped: `Connection` can name any header, including the identity
+        // ones. Connection-scoped headers go too, except what an upgrade
+        // (e.g. WebSockets) needs.
+        .layer(StripHopByHopLayer::new().connection_headers(ConnectionHeaders::PreserveUpgrade))
+        .layer(AuthenticateProxyLayer::new(state.clone(), role, identity))
         .layer(ProxyUriLayer::new(
             parts.scheme.unwrap_or(http::uri::Scheme::HTTP),
             parts.authority,
         ))
-        // Outside `SetViaHeaderLayer`, so only client-sent headers are
-        // stripped. Connection-scoped headers go too, except what an
-        // upgrade (e.g. WebSockets) needs.
-        .layer(StripHopByHopLayer::new().connection_headers(ConnectionHeaders::PreserveUpgrade))
         .layer(SetViaHeaderLayer::new(
             ViaAddress::named("otunnel").expect("valid Via name"),
         ))

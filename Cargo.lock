@@ -3532,6 +3532,7 @@ dependencies = [
  "oath-testing",
  "oath-tls",
  "otool",
+ "percent-encoding",
  "serde",
  "thiserror 2.0.21",
  "tokio",

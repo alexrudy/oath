@@ -9,6 +9,7 @@ use self::{config::Config, state::AppState};
 
 mod app;
 mod config;
+mod identity;
 mod proxy;
 mod state;
 

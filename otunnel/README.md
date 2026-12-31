@@ -15,7 +15,8 @@ Built on [`otool`](../otool) and [`oath::server`](../oath).
   forwarded to the upstream over HTTP/1.1, with:
   - hop-by-hop headers stripped and a `Via: otunnel` header added;
   - an `x-proxy-request-id` header (a fresh UUID);
-  - connection upgrades (e.g. WebSockets) passed through.
+  - connection upgrades (e.g. WebSockets) passed through;
+  - headers saying who is signed in, if configured (see [Identity](#identity)).
 - **Unauthenticated requests** are redirected to
   `/auth/login?return_to=<original path and query>`, so users come back
   where they started after signing in.
@@ -55,6 +56,9 @@ bind_addr = "127.0.0.1:3030"   # default 127.0.0.1:0 (a random port)
 [proxy]
 required_role = "reader"       # default: let in anyone who is signed in
 role_cache = "60s"             # default: ask Bastion every time (see Roles)
+identity_header = "X-User"     # default: don't tell the upstream (see Identity)
+provider_header = "X-User-Provider"
+name_header = "X-User-Name"
 ```
 
 An unknown key in `[proxy]` stops otunnel from starting, so that a misspelled
@@ -88,10 +92,45 @@ each person for that long. A minute covers a page load. Removing a role or
 disabling an account can then take that long to have effect. Giving someone a
 role still works at once, because otunnel asks again before it refuses anyone.
 
+## Identity
+
+otunnel can tell the upstream who is making each request. Each header is only sent
+if you name it in `[proxy]`:
+
+| Setting | What the header holds |
+|---|---|
+| `identity_header` | The person's `sub`, exactly as their provider gave it |
+| `provider_header` | The provider's ID: `default` for `[provider]`, `<id>` for `[providers.<id>]` |
+| `name_header` | Their display name, for showing to people |
+
+A `sub` is only unique within one provider. With several providers, set
+`provider_header` too, and identify people by both.
+
+**The upstream must only be reachable through otunnel if it trusts these headers.**
+They aren't signed, so anyone who can connect to the upstream directly can claim to
+be anyone.
+
+The display name is UTF-8, with `%`, `+`, control characters and everything outside
+ASCII percent-encoded: `Zoë Smith` is sent as `Zo%C3%AB Smith`. Decode it with
+something like JavaScript's `decodeURIComponent`. It is the ID token's `name`, or else
+`preferred_username` or `email`. The header is left out if none is known. People can
+often change their own name, so don't use it to identify them.
+
+otunnel removes the client's own copies of the configured headers, including
+spellings such as `X_User` for `X-User`, which some servers treat as the same.
+It doesn't start if a name is invalid, is used twice, or belongs to a header which
+otunnel or HTTP itself uses.
+
+While any of these headers is configured, a request to upgrade to another version of
+HTTP, such as `h2c`, is forwarded without the upgrade. The client could otherwise send
+its own identity headers over the upgraded connection. A `sub` which can't be sent in a
+header unchanged gets `500 Internal Server Error`. OpenID Connect only allows ASCII, so
+this should be rare.
+
 ## Limitations
 
 - Sessions are in memory: restarting otunnel signs everyone out.
-- The user's identity isn't passed to the upstream.
+- The identity headers aren't signed, so the upstream has to trust its network.
 - There is one role for the whole upstream, not one for each path. Only Bastion
   can be asked about roles.
 - The upstream is reached over plain HTTP only.

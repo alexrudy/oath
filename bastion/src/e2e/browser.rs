@@ -25,6 +25,9 @@ use crate::testing::{Server, TestApp};
 
 const EMAIL: &str = "alice@example.com";
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the browser may take to start. The first start on a fresh CI runner can take
+/// more than 20 seconds, which is the default limit.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
 const PASSKEY_BUTTON: &str = "button[name=via][value=passkey]";
 const RECOVERY_BUTTON: &str = "button[formaction='/forgot']";
 
@@ -53,7 +56,9 @@ struct Tab {
 impl Tab {
     async fn open(autofill: Autofill) -> Self {
         let profile = tempfile::tempdir().expect("profile directory");
-        let mut config = BrowserConfig::builder().user_data_dir(profile.path());
+        let mut config = BrowserConfig::builder()
+            .user_data_dir(profile.path())
+            .launch_timeout(LAUNCH_TIMEOUT);
         // CI runners do not allow the unprivileged namespaces the sandbox needs.
         if std::env::var_os("CI").is_some() {
             config = config.no_sandbox();
