@@ -56,8 +56,12 @@ pub struct ClientReport {
     pub ceiling: Option<Action>,
     /// Its publishers: a description of each, and what happened to it.
     pub publishers: Vec<(String, Action)>,
+    /// The publishers which could not be made as declared: a description of each, and why.
+    pub publisher_errors: Vec<(String, Error)>,
     /// What other clients may do in it: each one named, and what happened to its grants.
     pub client_grants: Vec<(String, Action)>,
+    /// The clients whose grants in it could not be made as declared, and why.
+    pub client_grant_errors: Vec<(String, Error)>,
     /// The file a secret was written to: of a client which was made or whose secret was
     /// replaced, or the service secret of a public client.
     pub secret_file: Option<PathBuf>,
@@ -80,13 +84,23 @@ impl ClientReport {
             schema: None,
             ceiling: None,
             publishers: Vec::new(),
+            publisher_errors: Vec::new(),
             client_grants: Vec::new(),
+            client_grant_errors: Vec::new(),
             secret_file: None,
             rotated: false,
             service_secret_created: false,
             warnings: Vec::new(),
             error: None,
         }
+    }
+
+    /// Everything which went wrong with this client.
+    pub fn errors(&self) -> impl Iterator<Item = &Error> {
+        self.error
+            .iter()
+            .chain(self.publisher_errors.iter().map(|(_, error)| error))
+            .chain(self.client_grant_errors.iter().map(|(_, error)| error))
     }
 
     /// Whether anything was, or would be, changed.
@@ -114,7 +128,9 @@ pub struct Report {
 impl Report {
     /// Whether every client was made as declared.
     pub fn is_ok(&self) -> bool {
-        self.clients.iter().all(|client| client.error.is_none())
+        self.clients
+            .iter()
+            .all(|client| client.errors().next().is_none())
     }
 
     /// Whether anything was, or would be, changed.
@@ -163,6 +179,12 @@ impl fmt::Display for Report {
             for warning in &client.warnings {
                 writeln!(f, "  warning: {warning}")?;
             }
+            for (publisher, error) in &client.publisher_errors {
+                writeln!(f, "  publisher {publisher} failed: {}", with_causes(error))?;
+            }
+            for (subject, error) in &client.client_grant_errors {
+                writeln!(f, "  grants of {subject} failed: {}", with_causes(error))?;
+            }
             if let Some(error) = &client.error {
                 writeln!(f, "  failed: {}", with_causes(error))?;
             }
@@ -195,8 +217,8 @@ where
 {
     /// Make the clients in `declaration` as declared, in the namespace this client acts in.
     ///
-    /// Every client is tried, and what went wrong with one is in its report. Check
-    /// [`Report::is_ok`].
+    /// Every client is tried, and so is every publisher and client grant of a client which
+    /// could be made. What went wrong is in the client's report. Check [`Report::is_ok`].
     ///
     /// The secret of a client which is made is written to its `secret_file` as soon as it is
     /// known, since it is sent only once. A public client with a `service_secret_file` is given
@@ -256,10 +278,7 @@ where
                     .await
                 {
                     Ok(action) => report.client_grants.push((subject, action)),
-                    Err(error) => {
-                        report.error = Some(error);
-                        break;
-                    }
+                    Err(error) => report.client_grant_errors.push((subject, error)),
                 }
             }
         }
@@ -382,8 +401,10 @@ where
 
         let current: &[PublisherDetail] = details.map_or(&[], |d| &d.trusted_publishers);
         for publisher in &declared.publishers {
-            let action = self.apply_publisher(id, publisher, current).await?;
-            report.publishers.push((describe(publisher), action));
+            match self.apply_publisher(id, publisher, current).await {
+                Ok(action) => report.publishers.push((describe(publisher), action)),
+                Err(error) => report.publisher_errors.push((describe(publisher), error)),
+            }
         }
         Ok(())
     }

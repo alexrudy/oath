@@ -2120,6 +2120,37 @@ mod declaration {
     }
 
     #[tokio::test]
+    async fn a_publisher_which_is_refused_does_not_stop_the_others() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let mut declared = ci(&directory.path().join("ci-secret"));
+        let good = publisher("read", 300);
+        let mut unknown = good.clone();
+        unknown.issuer = "nobody".into();
+        declared.publishers = vec![unknown, good];
+
+        let report = client(&fx, false).apply(&declaration(vec![declared])).await;
+
+        assert!(!report.is_ok(), "{report}");
+        let client = &report.clients[0];
+        assert!(client.error.is_none(), "{report}");
+        assert_eq!(client.publisher_errors.len(), 1, "{report}");
+        assert!(
+            report.to_string().contains("publisher nobody ["),
+            "{report}"
+        );
+        assert_eq!(client.publishers.len(), 1, "{report}");
+        let (_, publishers) = fx
+            .call(
+                Method::GET,
+                "/api/clients/bintainer.ci/trusted-publishers",
+                None,
+            )
+            .await;
+        assert_eq!(publishers.as_array().map(Vec::len), Some(1));
+    }
+
+    #[tokio::test]
     async fn a_lost_secret_file_is_a_warning_and_not_a_new_secret() {
         let fx = Fixture::new().await;
         let directory = tempfile::tempdir().unwrap();
@@ -2274,6 +2305,35 @@ mod declaration {
 
         let report = client(&fx, false).apply(&declared).await;
         assert!(report.is_ok() && !report.changed(), "{report}");
+    }
+
+    #[tokio::test]
+    async fn a_client_grant_which_fails_does_not_stop_the_others() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let grant = |client: &str| ClientGrantsDeclaration {
+            client: client.into(),
+            grants: Vec::new(),
+        };
+        let mut target = web();
+        target.grants_schema =
+            Some(Schema::new().kind("repository", PatternKind::Repository, ["read"]));
+        target.client_grants = vec![grant(".nobody"), grant(".ci")];
+        let declared = declaration(vec![target, ci(&directory.path().join("ci-secret"))]);
+
+        let report = client(&fx, false).apply(&declared).await;
+
+        assert!(!report.is_ok(), "{report}");
+        assert_eq!(
+            report.clients[0].client_grants,
+            [("bintainer.ci".to_owned(), Action::Created)]
+        );
+        assert!(
+            report
+                .to_string()
+                .contains("grants of bintainer.nobody failed"),
+            "{report}"
+        );
     }
 
     #[tokio::test]
