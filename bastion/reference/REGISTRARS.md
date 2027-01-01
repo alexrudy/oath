@@ -169,8 +169,8 @@ resources = ["https://api.example.com"]
   working when the registrar is revoked or expires.
 - **`namespace`** is what the key may reach (below). As for a ceiling, it must be the directory's
   namespace or one inside it.
-- **`operations`** are those the key has besides `register`. Left out, it has no others. One the
-  registrar does not have is refused when it is used.
+- **`operations`** are those the key has besides `register`. Left out, it has no others. `delete` is
+  allowed if it is listed. One the registrar does not have is refused when it is used.
 - **`public_key`** is a P-256 key, as PEM. A file with any other kind is left out.
 
 Only a namespace whose ceilings come from files can have keys. Other registrars keep their bearer
@@ -195,6 +195,10 @@ for `prd.bintainer` and for `prd`. A bearer credential acting in `prd` gets only
 service's own resources and scopes can be in an entry for its own namespace. This matters: whatever
 is in the entry for `prd` is open to every key under it, and a service could give its client the
 resources or scopes of another. Keep in `prd` only what any service may have.
+
+This rule is for keys alone. A bearer credential reaches many clients in one namespace, so giving it
+the same rule would mean a ceiling for each client and not one for the request, for a credential which
+keys are to replace.
 
 ### How a service uses its key
 
@@ -306,14 +310,6 @@ Tests, besides the ordinary path: a key for `prd.app` never sees, lists, changes
 or `prd.application`, and cannot give its client a resource from the entry for `prd.other`. A JWT is
 refused if it has the wrong `aud`, `typ` or `alg`, a life which is too long, or a key of its own in the
 header. Removing an entry, or revoking the registrar, refuses a JWT which was signed before.
-
-### Open questions
-
-- **Should a bearer credential also get the entry for `prd.bintainer` on the client
-  `prd.bintainer`?** The rule would then be the same for every caller, and a file could be narrowed
-  before its service moves to a key. But a bearer credential reaches many clients in one namespace,
-  so the ceiling would have to be resolved for each client and not once for a request.
-- **Should a key be able to hold `delete`?** The plan allows it if the entry says so.
 
 ## Problem
 
