@@ -56,15 +56,20 @@ async fn sample(state: &AppState) -> Result<()> {
     measure::ceiling_file_errors(state.access.ceiling_files.problems().len());
 
     for item in expirations::upcoming(state, state.db.clock().now()).await? {
-        let (kind, registrar) = match item.source {
-            Source::ApiToken { .. } => ("api_token", String::new()),
-            Source::Credential { registrar_name, .. } => ("registrar_credential", registrar_name),
-            Source::Registrar => ("registrar", String::new()),
+        let none = String::new;
+        let (kind, client, registrar) = match item.source {
+            Source::ApiToken { .. } => ("api_token", none(), none()),
+            Source::ClientToken { client, .. } => ("client_token", client, none()),
+            Source::Credential { registrar_name, .. } => {
+                ("registrar_credential", none(), registrar_name)
+            }
+            Source::Registrar => ("registrar", none(), none()),
         };
         measure::expiration(
             kind,
             item.id.to_string(),
             item.name,
+            client,
             registrar,
             item.at.as_second(),
         );

@@ -5,6 +5,7 @@ use super::*;
 use crate::auth::api_tokens::{self, NewApiToken};
 use crate::e2e::support::TestApp;
 use crate::models::AccountId;
+use crate::oauth::client_tokens::{self, NewClientToken};
 use crate::testing::TestApp as Inner;
 
 const EMAIL: &str = "admin@example.com";
@@ -173,6 +174,45 @@ async fn samples_say_what_expires_and_when_but_not_whose_it_is() {
 
     let text = recorder.handle().render();
     assert!(!text.contains(EMAIL), "{text}");
+    assert!(!text.contains(&admin.id.to_string()), "{text}");
+}
+
+#[tokio::test]
+async fn samples_say_which_client_a_token_is_for() {
+    let recorder = recorder();
+    let _guard = ::metrics::set_default_local_recorder(&recorder);
+    let app = TestApp::from_builder(
+        Inner::builder().configure(|config| config.client_tokens.enabled = true),
+    )
+    .await;
+    let admin = app.seed_account(EMAIL, PASSWORD, true).await;
+    app.register_client("registry", "registry.example.com", "Registry", false)
+        .await;
+    let new = NewClientToken {
+        client: "registry".into(),
+        created_by: admin.id,
+        name: "nightly-mirror".into(),
+        scope: "read".parse().unwrap(),
+        grants: Vec::new(),
+        ttl: Some(DAY * 5),
+    };
+    client_tokens::issue(&app.state.config.client_tokens, &app.state.db, new)
+        .await
+        .unwrap();
+
+    sample(&app.state).await.unwrap();
+
+    let found = value(
+        &recorder,
+        "bastion_expiration_timestamp_seconds",
+        &[
+            "kind=\"client_token\"",
+            "name=\"nightly-mirror\"",
+            "client=\"registry\"",
+        ],
+    );
+    assert!(found.is_some(), "{}", recorder.handle().render());
+    let text = recorder.handle().render();
     assert!(!text.contains(&admin.id.to_string()), "{text}");
 }
 

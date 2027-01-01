@@ -1,9 +1,12 @@
 //! The page which lists what is going to expire, so that an administrator can replace it
 //! first.
 //!
-//! It lists what a person has to replace: API tokens, registrars and their credentials.
+//! It lists what a person has to replace: API tokens, client tokens, registrars and their
+//! credentials.
 //! Sessions, sign-in tokens and links are short-lived by design, and signing keys rotate by
 //! themselves.
+
+use std::collections::HashMap;
 
 use axum::extract::State;
 use axum::response::Html;
@@ -39,6 +42,13 @@ pub enum Source {
     ApiToken {
         /// The administrator.
         account: AccountId,
+    },
+    /// A token for one client.
+    ClientToken {
+        /// The id of the client.
+        client: String,
+        /// The client's name.
+        client_name: String,
     },
     /// A credential of a registrar.
     Credential {
@@ -78,6 +88,35 @@ pub async fn upcoming(state: &AppState, now: Timestamp) -> Result<Vec<Expiration
                     at: token.expires_at,
                     source: Source::ApiToken {
                         account: token.account,
+                    },
+                    id: token.id.uuid(),
+                    name: token.name,
+                    last_used_at: token.last_used_at,
+                });
+            }
+        }
+    }
+
+    if state.config.client_tokens.enabled {
+        // Nor do the tokens of a disabled client work.
+        let clients: HashMap<_, _> = state
+            .db
+            .clients()
+            .list()
+            .await?
+            .into_iter()
+            .filter(|client| client.disabled_at.is_none())
+            .map(|client| (client.client_id, client.name))
+            .collect();
+        for token in state.db.client_tokens().list().await? {
+            if token.works_at(now)
+                && let Some(client_name) = clients.get(&token.client)
+            {
+                found.push(Expiration {
+                    at: token.expires_at,
+                    source: Source::ClientToken {
+                        client_name: client_name.clone(),
+                        client: token.client,
                     },
                     id: token.id.uuid(),
                     name: token.name,
@@ -129,6 +168,15 @@ async fn row(state: &AppState, item: Expiration, now: Timestamp) -> ExpirationRo
             "API token",
             Some(state.account_label(*account).await),
             format!("/account/{account}#api-tokens"),
+        ),
+        // The page has no list of the tokens, but names the client they are made for.
+        Source::ClientToken {
+            client,
+            client_name,
+        } => (
+            "Client token",
+            Some(client_name.clone()),
+            format!("/clients/{client}/"),
         ),
         Source::Credential {
             registrar,

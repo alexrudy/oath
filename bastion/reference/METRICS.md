@@ -4,8 +4,8 @@ Metrics say how often, how slow and how soon, and are what to alert on. The log 
 happened to one request.
 
 `server.metrics_address` serves them for Prometheus at `/metrics`. It is off by default. There is
-no sign-in, so bind it to a private address: the metrics name API tokens and registrars, and show
-how much is going on. They never say who someone is.
+no sign-in, so bind it to a private address: the metrics name tokens, clients and registrars, and
+show how much is going on. They never say who someone is.
 
 ```toml
 [server]
@@ -32,7 +32,7 @@ to count.
 | `bastion_token_requests_total` | `grant`, `result` | Requests to the token endpoint. `result` is `ok` or the OAuth error code. `grant` is `unknown` if the request could not be read |
 | `bastion_exchange_refusals_total` | `stage` | Trusted publishers' exchanges refused, by the check which failed. The caller is only told `invalid_grant` or `invalid_scope` |
 | `bastion_issuer_key_fetches_total` | `issuer`, `outcome` = `ok` `failed` | Fetches of a trusted issuer's keys |
-| `bastion_expiration_timestamp_seconds` | `kind` = `api_token` `registrar` `registrar_credential`, `id`, `name`, `registrar` | When each thing on the `/expirations` page stops working. `registrar` is the one a credential belongs to |
+| `bastion_expiration_timestamp_seconds` | `kind` = `api_token` `client_token` `registrar` `registrar_credential`, `id`, `name`, `client`, `registrar` | When each thing on the `/expirations` page stops working. `client` is the id of the one a client token is for, and `registrar` the one a credential belongs to |
 | `bastion_signing_key_rotation_timestamp_seconds` | | When the signing keys are next due to rotate. Absent if rotation is off. Bastion checks hourly, so well in the past means that rotation fails |
 | `bastion_ceiling_file_errors` | | [Ceiling files](REGISTRARS.md#ceilings-from-files) and keys left out because of a mistake. `file_errors` in `GET /api/registrars` says what is wrong |
 
