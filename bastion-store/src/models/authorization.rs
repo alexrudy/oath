@@ -2,6 +2,7 @@
 
 use crate::models::AccountId;
 use crate::models::AuthorizationCode;
+use crate::models::redirect::host_matches;
 use crate::passwords::HashSecret as _;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -195,8 +196,8 @@ pub struct OAuthClient {
     /// Internal identifier for the client
     pub client_id: String,
 
-    /// Approved hostnames for oAuth redirects. Never empty: a redirect may go to any
-    /// one of them.
+    /// Approved hostnames for oAuth redirects, or `*.example.com` for any host below one.
+    /// Never empty: a redirect may go to any one of them.
     pub domains: Vec<String>,
 
     /// User-facing name for this client
@@ -368,11 +369,6 @@ impl OAuthClient {
         })
     }
 
-    /// Whether `host` is one of the hostnames this client may be redirected to.
-    pub fn allows_host(&self, host: &str) -> bool {
-        self.domains.iter().any(|domain| domain == host)
-    }
-
     /// Whether the client registered itself.
     pub fn is_dynamic(&self) -> bool {
         self.registered_via == RegisteredVia::Dynamic
@@ -384,14 +380,22 @@ impl OAuthClient {
     /// URI ignores the port (RFC 8252 §7.3). A URI with no host passes only if it is one of
     /// them. A client without them is matched by the host alone, as an administrator's are, so
     /// a URI with no host is refused: there is no host to match. Such a client may be sent only
-    /// to http or https, since no other scheme was vetted for it.
+    /// to http or https, since no other scheme was vetted for it. A wildcard domain counts only
+    /// for https, and only for a confidential client (see
+    /// [`check_redirect_domain`](super::redirect::check_redirect_domain)).
     pub fn allows_redirect(&self, redirect_uri: &http::Uri) -> bool {
         if self.redirect_uris.is_empty() {
-            let web = matches!(redirect_uri.scheme_str(), Some("http" | "https"));
-            return web
-                && redirect_uri
-                    .host()
-                    .is_some_and(|host| self.allows_host(host));
+            let wildcards = match redirect_uri.scheme_str() {
+                Some("https") => self.is_confidential(),
+                Some("http") => false,
+                _ => return false,
+            };
+            return redirect_uri.host().is_some_and(|host| {
+                self.domains
+                    .iter()
+                    .filter(|domain| wildcards || !domain.starts_with("*."))
+                    .any(|domain| host_matches(domain, host))
+            });
         }
         self.redirect_uris
             .iter()
@@ -601,6 +605,34 @@ mod tests {
         ] {
             assert!(!client.allows_redirect(&uri(refused)), "{refused}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_wildcard_domain_is_for_https_and_confidential_clients() {
+        let secret = Password::generate();
+        let mut client = OAuthClient::new_confidential(
+            "web".into(),
+            "*.example.com".into(),
+            "Web".into(),
+            &secret,
+        )
+        .await
+        .unwrap();
+        client.domains.push("plain.test".into());
+
+        assert!(client.allows_redirect(&uri("https://app.example.com/callback")));
+        assert!(client.allows_redirect(&uri("http://plain.test/callback")));
+        for refused in [
+            "http://app.example.com/callback",
+            "https://example.com/callback",
+            "https://app.example.com.evil.test/callback",
+            "https://app.example.com@evil.test/callback",
+        ] {
+            assert!(!client.allows_redirect(&uri(refused)), "{refused}");
+        }
+
+        client.client_secret = None;
+        assert!(!client.allows_redirect(&uri("https://app.example.com/callback")));
     }
 
     #[test]

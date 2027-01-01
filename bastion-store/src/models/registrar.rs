@@ -10,6 +10,7 @@ use oath_types::{Scope, ScopeSet};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::models::redirect::host_matches;
 use crate::scope::{BastionScope as _, BastionScopeSet as _};
 
 /// What names a registrar.
@@ -386,17 +387,12 @@ impl Ceiling {
         let host = domain
             .rsplit_once(':')
             .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
-            .map_or(domain, |(host, _)| host)
-            .to_ascii_lowercase();
-        self.redirect_hosts.iter().any(|allowed| {
-            let allowed = allowed.to_ascii_lowercase();
-            match allowed.strip_prefix("*.") {
-                Some(suffix) => host
-                    .strip_suffix(suffix)
-                    .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.')),
-                None => host == allowed,
-            }
-        })
+            .map_or(domain, |(host, _)| host);
+        // A wildcard domain passes as if `*` were a label: `*.apps.example.com` is covered by
+        // itself and by `*.example.com`, and by nothing narrower.
+        self.redirect_hosts
+            .iter()
+            .any(|allowed| host_matches(allowed, host))
     }
 }
 
@@ -629,6 +625,17 @@ mod tests {
                 redirect_uris: &[],
             });
             assert!(result.is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_ceiling_covers_a_wildcard_domain_no_wider_than_its_own() {
+        let ceiling = ceiling();
+        for within in ["*.apps.example.com", "*.x.apps.example.com"] {
+            assert!(ceiling.allows_host(within), "{within}");
+        }
+        for over in ["*.example.com", "*.app.example.com", "*.evil.com"] {
+            assert!(!ceiling.allows_host(over), "{over}");
         }
     }
 

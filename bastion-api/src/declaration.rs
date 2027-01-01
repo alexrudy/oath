@@ -56,7 +56,8 @@ pub struct ClientDeclaration {
     /// The name shown to people.
     pub name: String,
 
-    /// The hosts its redirect URIs may have.
+    /// The hosts its redirect URIs may have. For a confidential client, `*.example.com` is any
+    /// host below one, over https.
     pub domains: Vec<String>,
 
     /// Its exact redirect URIs. Left out, they are not touched: a new client has none, and
