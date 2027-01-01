@@ -71,7 +71,7 @@
                     <dd class="col-sm-9">
                         <p class="text-muted small mb-2">For <code>{{ file_namespaces }}</code> and the namespaces inside, a client may have what every entry for its namespace, and for those above it, allows together.</p>
                         {% for problem in file_errors %}
-                        <div class="alert alert-danger" role="alert">No client in this namespace can be made or changed: {{ problem }}</div>
+                        <div class="alert alert-danger" role="alert">Left out, so what it allows is not allowed: {{ problem }}</div>
                         {% endfor %}
                         {% for entry in file_ceilings %}
                         <div class="mb-2">

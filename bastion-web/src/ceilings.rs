@@ -4,6 +4,9 @@
 //! stored with the registrar: it is the union of the entries which the files of that
 //! namespace's directory hold for the client's namespace and for those it is inside. The files
 //! are read each time a ceiling is needed, so a change takes effect without a restart.
+//!
+//! Entries only ever add to a ceiling, so a file which cannot be used is left out: that takes
+//! away what it allowed and gives nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +29,15 @@ pub enum CeilingError {
         /// What is wrong with it.
         problem: String,
     },
+}
+
+/// The ceiling on the clients of a namespace, and what was left out of it.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    /// What the clients may have.
+    pub ceiling: Ceiling,
+    /// What is wrong with each file, or the directory, which was left out.
+    pub skipped: Vec<CeilingError>,
 }
 
 /// One ceiling a file holds.
@@ -94,23 +106,27 @@ impl CeilingFiles {
     }
 
     /// The ceiling on a client in `namespace`, for a registrar whose stored ceiling is
-    /// `stored`. A managed namespace which no file names is allowed nothing.
-    pub fn ceiling(&self, namespace: &str, stored: &Ceiling) -> Result<Ceiling, CeilingError> {
+    /// `stored`. A managed namespace which no usable file names is allowed nothing.
+    pub fn ceiling(&self, namespace: &str, stored: &Ceiling) -> Resolved {
         let Some((held, directory)) = self.directory(namespace) else {
-            return Ok(stored.clone());
+            return Resolved {
+                ceiling: stored.clone(),
+                skipped: Vec::new(),
+            };
         };
+        let (entries, skipped) = read(held, directory);
         let mut ceiling = Ceiling::default();
-        for entry in read(held, directory)? {
+        for entry in entries {
             if is_within(namespace, &entry.namespace) {
                 ceiling.merge(&entry.ceiling);
             }
         }
-        Ok(ceiling)
+        Resolved { ceiling, skipped }
     }
 
     /// The entries which bear on a namespace in `held`, those for a namespace inside one of
-    /// them or which one of them is inside, and what is wrong with the directories which
-    /// cannot be read.
+    /// them or which one of them is inside, and what is wrong with what was left out of their
+    /// directories.
     pub fn entries_for(&self, held: &Namespaces) -> (Vec<FileCeiling>, Vec<CeilingError>) {
         let overlaps = |namespace: &str| match held {
             Namespaces::Any => true,
@@ -121,55 +137,70 @@ impl CeilingFiles {
         let mut entries = Vec::new();
         let mut errors = Vec::new();
         for (namespace, directory) in self.0.iter().filter(|(name, _)| overlaps(name)) {
-            match read(namespace, directory) {
-                Ok(found) => entries.extend(found.into_iter().filter(|e| overlaps(&e.namespace))),
-                Err(error) => errors.push(error),
-            }
+            let (found, skipped) = read(namespace, directory);
+            entries.extend(found.into_iter().filter(|e| overlaps(&e.namespace)));
+            errors.extend(skipped);
         }
         (entries, errors)
     }
 
-    /// What is wrong with each directory which cannot be read.
+    /// What is wrong with each file or directory which is left out.
     pub fn problems(&self) -> Vec<CeilingError> {
         self.entries_for(&Namespaces::Any).1
     }
 }
 
-/// Every entry of the files in `directory`, in the order of their names. Each must be for
-/// `held` or a namespace inside it.
-fn read(held: &str, directory: &Path) -> Result<Vec<FileCeiling>, CeilingError> {
+/// Every entry of the usable files in `directory`, in the order of their names, and what is
+/// wrong with the rest. A file is usable if all of it parses and each entry is for `held` or a
+/// namespace inside it.
+fn read(held: &str, directory: &Path) -> (Vec<FileCeiling>, Vec<CeilingError>) {
     let failed = |path: &Path, problem: String| CeilingError::File {
         path: path.to_owned(),
         problem,
     };
-    let mut files = Vec::new();
-    for item in std::fs::read_dir(directory).map_err(|e| failed(directory, e.to_string()))? {
-        let path = item.map_err(|e| failed(directory, e.to_string()))?.path();
-        if path
-            .extension()
+    let listing = std::fs::read_dir(directory).and_then(|items| {
+        items
+            .map(|item| item.map(|item| item.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+    });
+    let mut files = match listing {
+        Ok(files) => files,
+        Err(error) => return (Vec::new(), vec![failed(directory, error.to_string())]),
+    };
+    files.retain(|path| {
+        path.extension()
             .is_some_and(|extension| extension == "toml")
-        {
-            files.push(path);
-        }
-    }
+    });
     files.sort();
 
     let mut entries = Vec::new();
+    let mut skipped = Vec::new();
     for path in files {
-        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e.to_string()))?;
-        for (namespace, ceiling) in parse(&text).map_err(|problem| failed(&path, problem))? {
-            if !is_within(&namespace, held) {
-                return Err(failed(
-                    &path,
-                    format!("namespace {namespace} is not in {held}, whose directory this is"),
-                ));
+        match read_file(held, &path) {
+            Ok(found) => {
+                entries.extend(found.into_iter().map(|(namespace, ceiling)| FileCeiling {
+                    namespace,
+                    file: path.clone(),
+                    ceiling,
+                }))
             }
-            entries.push(FileCeiling {
-                namespace,
-                file: path.clone(),
-                ceiling,
-            });
+            Err(problem) => skipped.push(failed(&path, problem)),
         }
+    }
+    (entries, skipped)
+}
+
+/// The entries of the file at `path`, in the directory of `held`.
+fn read_file(held: &str, path: &Path) -> Result<Vec<(String, Ceiling)>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let entries = parse(&text)?;
+    if let Some((namespace, _)) = entries
+        .iter()
+        .find(|(namespace, _)| !is_within(namespace, held))
+    {
+        return Err(format!(
+            "namespace {namespace} is not in {held}, whose directory this is"
+        ));
     }
     Ok(entries)
 }
@@ -270,13 +301,13 @@ mod tests {
             ("notes.txt", "not a ceiling"),
         ]);
 
-        let app = ceilings.ceiling("prd.app.worker", &stored()).unwrap();
+        let app = ceilings.ceiling("prd.app.worker", &stored()).ceiling;
         assert_eq!(app.resources, ["https://api.example.com"]);
         assert_eq!(app.redirect_hosts, ["*.example.com"]);
         assert_eq!(app.service_scopes.to_string(), "read write");
         assert!(app.confidential && app.public && !app.service_secret);
 
-        let other = ceilings.ceiling("prd.other", &stored()).unwrap();
+        let other = ceilings.ceiling("prd.other", &stored()).ceiling;
         assert!(other.resources.is_empty());
         assert!(other.confidential && !other.public);
     }
@@ -286,17 +317,17 @@ mod tests {
         let (_directory, ceilings) = managed(&[]);
 
         assert_eq!(
-            ceilings.ceiling("prd.app", &stored()).unwrap(),
+            ceilings.ceiling("prd.app", &stored()).ceiling,
             Ceiling::default()
         );
-        assert_eq!(ceilings.ceiling("prdx", &stored()).unwrap(), stored());
+        assert_eq!(ceilings.ceiling("prdx", &stored()).ceiling, stored());
         assert!(ceilings.manages_all(&"prd prd.app".parse().unwrap()));
         assert!(!ceilings.manages_all(&"prd other".parse().unwrap()));
         assert!(!ceilings.manages_all(&Namespaces::Any));
     }
 
     #[test]
-    fn a_wrong_file_refuses_every_managed_namespace() {
+    fn a_wrong_file_is_left_out_and_the_rest_are_used() {
         for wrong in [
             "not toml",
             "[prd]",
@@ -307,36 +338,34 @@ mod tests {
             "[[ceiling]]\nnamespace = \"prd\"\nresources = [\"api\"]",
             "[[ceiling]]\nnamespace = \"prd\"\nservice_scopes = \"bastion:admin:clients\"",
         ] {
-            let (_directory, ceilings) = managed(&[("wrong.toml", wrong)]);
-            let error = ceilings.ceiling("prd", &stored()).unwrap_err();
+            let (_directory, ceilings) = managed(&[
+                ("wrong.toml", wrong),
+                (
+                    "good.toml",
+                    "[[ceiling]]\nnamespace = \"prd\"\nconfidential = true",
+                ),
+            ]);
+            let resolved = ceilings.ceiling("prd", &stored());
+            let only_the_good = Ceiling {
+                confidential: true,
+                ..Default::default()
+            };
+            assert_eq!(resolved.ceiling, only_the_good, "{wrong}");
+            let [error] = &resolved.skipped[..] else {
+                panic!("{wrong}: {:?}", resolved.skipped);
+            };
             assert!(error.to_string().contains("wrong.toml"), "{wrong}: {error}");
-            assert_eq!(ceilings.ceiling("other", &stored()).unwrap(), stored());
+            assert_eq!(ceilings.ceiling("other", &stored()).ceiling, stored());
         }
     }
 
     #[test]
-    fn a_directory_which_is_missing_is_an_error() {
+    fn a_directory_which_is_missing_allows_nothing() {
         let (directory, ceilings) = managed(&[]);
         drop(directory);
-        assert!(ceilings.ceiling("prd", &stored()).is_err());
-    }
-
-    #[test]
-    fn a_wrong_directory_leaves_the_others_alone() {
-        let (prd, _) = managed(&[(
-            "host.toml",
-            "[[ceiling]]\nnamespace = \"prd\"\nconfidential = true",
-        )]);
-        let (stg, _) = managed(&[("wrong.toml", "not toml")]);
-        let ceilings =
-            CeilingFiles::new(&config(&[("prd", prd.path()), ("stg", stg.path())])).unwrap();
-
-        assert!(ceilings.ceiling("prd", &stored()).unwrap().confidential);
-        assert!(ceilings.ceiling("stg", &stored()).is_err());
-        let (entries, errors) = ceilings.entries_for(&Namespaces::Any);
-        assert_eq!((entries.len(), errors.len()), (1, 1));
-        let (_, errors) = ceilings.entries_for(&"prd.app".parse().unwrap());
-        assert!(errors.is_empty());
+        let resolved = ceilings.ceiling("prd", &stored());
+        assert_eq!(resolved.ceiling, Ceiling::default());
+        assert_eq!(resolved.skipped.len(), 1);
     }
 
     #[test]

@@ -14,18 +14,16 @@ use crate::models::OAuthClient;
 /// For a registrar, refuse publisher scopes beyond the ceiling's service scopes.
 #[allow(clippy::result_large_err)]
 pub(super) fn within_ceiling(access: &ClientAccess, scopes: &ScopeSet) -> Result<(), Response> {
-    let Some(ceiling) = access.ceiling()? else {
+    let Some(ceiling) = access.ceiling() else {
         return Ok(());
     };
     match scopes
         .iter()
         .find(|scope| !ceiling.service_scopes.has(scope))
     {
-        Some(scope) => Err(error_message(
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            format!("publisher scope {scope} is over this registrar's ceiling"),
-        )),
+        Some(scope) => Err(access.over_ceiling(format!(
+            "publisher scope {scope} is over this registrar's ceiling"
+        ))),
         None => Ok(()),
     }
 }

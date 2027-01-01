@@ -43,11 +43,8 @@ pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
             "only a registrar has this",
         ));
     };
-    let held = match access.ceiling() {
-        Ok(Some(held)) => ceiling(held),
-        Ok(None) => ceiling(&registrar.ceiling),
-        Err(refused) => return Ok(refused),
-    };
+    // Only a registrar gets this far, and it has a ceiling.
+    let held = ceiling(access.ceiling().unwrap_or(&registrar.ceiling));
     Ok(Json(RegistrarInfo {
         name: registrar.name.clone(),
         namespaces: namespaces(registrar),
@@ -86,25 +83,30 @@ fn ceiling(ceiling: &Ceiling) -> CeilingInfo {
     }
 }
 
-/// The file entries which bear on a namespace the registrar holds. A directory which cannot be
-/// read has none.
-fn file_ceilings(files: &CeilingFiles, registrar: &Registrar) -> Vec<FileCeilingInfo> {
+/// The file entries which bear on a namespace the registrar holds, and what is wrong with the
+/// files left out.
+fn file_ceilings(
+    files: &CeilingFiles,
+    registrar: &Registrar,
+) -> (Vec<FileCeilingInfo>, Vec<String>) {
     let (entries, errors) = files.entries_for(&registrar.namespaces);
-    for error in errors {
-        tracing::error!(%error, "Failed to read a registrar ceiling");
+    for error in &errors {
+        tracing::error!(%error, "Left a file out of a registrar ceiling");
     }
-    entries
+    let entries = entries
         .into_iter()
         .map(|entry| FileCeilingInfo {
             namespace: entry.namespace,
             file: entry.file.display().to_string(),
             ceiling: ceiling(&entry.ceiling),
         })
-        .collect()
+        .collect();
+    (entries, errors.iter().map(ToString::to_string).collect())
 }
 
 async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDetails> {
     let db = &state.db;
+    let (file_ceilings, file_errors) = file_ceilings(&state.access.ceiling_files, &registrar);
     let credentials = db.registrars().credentials(registrar.id).await?;
     let clients = db.registrars().clients_of(&registrar).await?;
     Ok(RegistrarDetails {
@@ -121,7 +123,8 @@ async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDeta
             .into_iter()
             .filter(|namespace| state.access.ceiling_files.manages(namespace))
             .collect(),
-        file_ceilings: file_ceilings(&state.access.ceiling_files, &registrar),
+        file_ceilings,
+        file_errors,
         name: registrar.name,
         created_at: registrar.created_at,
         expires_at: registrar.expires_at,

@@ -117,10 +117,13 @@ pub struct RegistrarDetails {
     pub file_namespaces: Vec<String>,
 
     /// The entries of those files which bear on its namespaces. A client's ceiling is the
-    /// union of those for its namespace and the ones above it. A directory which cannot be read
-    /// has no entries here, and no client in its namespace can be changed.
+    /// union of those for its namespace and the ones above it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_ceilings: Vec<FileCeilingInfo>,
+
+    /// What is wrong with each file, or directory, which is left out of those entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_errors: Vec<String>,
 
     /// When it was created.
     #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
