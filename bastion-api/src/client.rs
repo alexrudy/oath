@@ -199,6 +199,24 @@ pub enum Error {
         source: Arc<std::io::Error>,
     },
 
+    /// The record of when a secret file's secret was set could not be read or written.
+    #[error("reading or writing {}", path.display())]
+    SecretRecord {
+        /// The record's file.
+        path: PathBuf,
+        /// What went wrong.
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+
+    /// The client's secret has been set since this file was written, by someone else, so the
+    /// file no longer works.
+    #[error("the secret in {} has been replaced since it was written: delete the file and apply with --secrets replace-missing", path.display())]
+    StaleSecret {
+        /// The secret's file.
+        path: PathBuf,
+    },
+
     /// The request was not answered.
     #[error("sending the request")]
     Transport(#[source] SharedError),

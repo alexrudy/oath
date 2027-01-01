@@ -71,6 +71,11 @@ must agree if both are given.
 - **A public client may name `service_secret_file`.** A client with no service secret is given one,
   new or not, and it is written there as above. This needs `service_secret` in the registrar's
   ceiling. Left out, the client's service secret is not touched.
+- **A secret replaced elsewhere fails the client.** `apply` records when each secret was set in a
+  file beside it, such as `ci-secret.set-at`. If Bastion says it has been set since, by an
+  administrator or another host, the client fails and the file is left as it is. To get a new one,
+  delete the secret file and apply with `--secrets replace-missing`. A secret file with no record is
+  taken to be current, and is given one.
 - **`--secrets` replaces secrets.** `keep` is the default. `replace-missing` makes a new secret for an
   existing client whose file is gone, and writes it there. `rotate` makes a new secret for every
   secret file the declaration names and replaces the file: the old secret stops working at once, so

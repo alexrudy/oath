@@ -1805,7 +1805,7 @@ mod declaration {
     //! `Client::apply`, which `bastion apply` runs, against the router.
 
     use axum::Router;
-    use bastion_api::client::{Action, Client, Report, SecretPolicy, TokenSource};
+    use bastion_api::client::{Action, Client, Error, Report, SecretPolicy, TokenSource};
     use bastion_api::{
         ClaimBound, ClaimRule, ClientDeclaration, Declaration, PublisherCeiling,
         PublisherDeclaration,
@@ -2198,6 +2198,57 @@ mod declaration {
         let error = report.clients[0].error.as_ref().expect("refused");
         assert_eq!(error.status(), Some(StatusCode::FORBIDDEN), "{error}");
         assert_eq!(std::fs::read_to_string(&secret_file).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn a_secret_replaced_elsewhere_fails_the_client() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("service-secret");
+        let record = directory.path().join("service-secret.set-at");
+        let (fx, token, declared) = with_service_secrets(&file).await;
+        let apply = |policy: SecretPolicy, dry_run: bool| {
+            let client = as_registrar(&fx, &token).secrets(policy).dry_run(dry_run);
+            let declared = &declared;
+            async move { client.apply(declared).await }
+        };
+        assert!(apply(SecretPolicy::Keep, false).await.is_ok());
+        let first = std::fs::read_to_string(&file).unwrap();
+
+        // A file with no record is taken to be current. A dry run does not write one.
+        std::fs::remove_file(&record).unwrap();
+        assert!(apply(SecretPolicy::Keep, true).await.is_ok());
+        assert!(!record.exists());
+        assert!(apply(SecretPolicy::Keep, false).await.is_ok());
+        assert!(record.exists());
+
+        // Another host, say, replaces it: the file here is left alone, and no longer works.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let mut other = declared.clone();
+        other.clients[0].service_secret_file = Some(elsewhere.path().join("service-secret"));
+        let report = as_registrar(&fx, &token)
+            .secrets(SecretPolicy::ReplaceMissing)
+            .apply(&other)
+            .await;
+        assert!(report.is_ok() && report.clients[0].rotated, "{report}");
+
+        for (policy, dry_run) in [
+            (SecretPolicy::Keep, false),
+            (SecretPolicy::ReplaceMissing, false),
+            (SecretPolicy::ReplaceMissing, true),
+        ] {
+            let report = apply(policy, dry_run).await;
+            assert!(
+                matches!(report.clients[0].error, Some(Error::StaleSecret { .. })),
+                "{report}"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        }
+
+        // Deleting the file gets a new one, and a record to match.
+        std::fs::remove_file(&file).unwrap();
+        assert!(apply(SecretPolicy::ReplaceMissing, false).await.is_ok());
+        let report = apply(SecretPolicy::Keep, false).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
     }
 
     /// A public client which wants a service secret, and a registrar which may give one.
