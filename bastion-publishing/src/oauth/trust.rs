@@ -41,7 +41,7 @@ impl Drop for RefreshTask {
     }
 }
 
-/// A token minted for a trusted publisher.
+/// A token minted for a trusted publisher, or from a client token.
 #[derive(Debug, Clone)]
 pub struct MintedToken {
     /// The token

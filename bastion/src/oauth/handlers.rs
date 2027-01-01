@@ -9,7 +9,9 @@ use crate::models::{
 use crate::oauth::access::{
     AuthenticatedOAuthActor, AuthenticatedOAuthClient, ValidatedOAuthClient,
 };
+use crate::oauth::client_tokens;
 use crate::oauth::resource;
+use crate::oauth::trust::MintedToken;
 use crate::server::AppState;
 use axum::extract::RawForm;
 use axum::extract::rejection::RawFormRejection;
@@ -20,6 +22,7 @@ use axum::{
     extract::State,
     http::{HeaderMap, StatusCode, header},
 };
+use bastion_api::CLIENT_TOKEN_PREFIX;
 use bastion_web::oauth::token::Access;
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
@@ -847,9 +850,11 @@ async fn handle_refresh_token_grant(
     }))
 }
 
-/// Handle the RFC 8693 token-exchange grant (trusted publishing).
+/// Handle the RFC 8693 token-exchange grant. `subject_token_type` says what is exchanged: a JWT
+/// of an external issuer (trusted publishing), or as an access token, a client token (see
+/// [`client_tokens::exchange`]). Neither falls back to the other.
 ///
-/// `resource` names the client the token is for, which is its audience. The
+/// `resource` names the client the token is for, which is its audience. For a JWT, the
 /// trusted publisher that vouches for the caller is the one of that client whose
 /// claims the subject token satisfies. If it satisfies those of several, `scope` chooses
 /// the one which allows what it asks for. The optional `audience` only asserts the same
@@ -870,19 +875,47 @@ async fn handle_token_exchange_grant(
         return Err(Error::invalid_request("subject_token is required"));
     }
 
-    if !matches!(
-        exchange.subject_token_type,
-        TokenKind::Generic | TokenKind::IdToken
-    ) {
-        return Err(Error::invalid_request("subject_token_type must be JWT"));
-    }
+    // The only access token which can be exchanged is a client token, which shows by its prefix.
+    let is_client_token = match exchange.subject_token_type {
+        TokenKind::Generic | TokenKind::IdToken => false,
+        TokenKind::AccessToken
+            if exchange
+                .subject_token
+                .revealed()
+                .starts_with(CLIENT_TOKEN_PREFIX) =>
+        {
+            true
+        }
+        TokenKind::AccessToken | TokenKind::RefreshToken => {
+            return Err(Error::invalid_request(
+                "subject_token_type must be JWT, or access_token for a client token",
+            ));
+        }
+    };
 
-    // The resource is the client the token is for (RFC 8707). Which publisher
-    // vouches for the caller is found from the token itself.
+    // The resource is the client the token is for (RFC 8707).
     let Some(resource) = exchange.resource.as_deref() else {
         return Err(Error::invalid_request("resource is required"));
     };
 
+    if is_client_token {
+        let minted = client_tokens::exchange(
+            &state.config.client_tokens,
+            &state.db,
+            &state.clients,
+            &state.token_manager,
+            client_tokens::Exchange {
+                client_id: resource,
+                token: exchange.subject_token.revealed(),
+                audience: exchange.audience.as_deref(),
+                scope: exchange.scope.as_ref(),
+            },
+        )
+        .await?;
+        return Ok(Json(exchanged(minted)));
+    }
+
+    // Which publisher vouches for the caller is found from the token itself.
     let minted = state
         .trusted_publisher_manager
         .mint_publisher_token(
@@ -896,7 +929,12 @@ async fn handle_token_exchange_grant(
         )
         .await?;
 
-    Ok(Json(TokenResponse {
+    Ok(Json(exchanged(minted)))
+}
+
+/// The answer to an exchange.
+fn exchanged(minted: MintedToken) -> TokenResponse {
+    TokenResponse {
         access_token: minted.token,
         token_type: TokenType::Bearer,
         expires_in: Some(minted.lifetime.as_secs()),
@@ -904,7 +942,7 @@ async fn handle_token_exchange_grant(
         id_token: None,
         scope: Some(minted.scope),
         issued_token_type: Some(TokenKind::AccessToken),
-    }))
+    }
 }
 
 // ============================================================================

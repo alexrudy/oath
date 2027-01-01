@@ -4,6 +4,8 @@ use std::{collections::HashMap, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
+pub use bastion_web::config::ClientTokensConfig;
+
 use crate::models::TrustedIssuer;
 use crate::oauth::trust::ExpectedParameters;
 

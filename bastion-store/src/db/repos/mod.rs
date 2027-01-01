@@ -12,6 +12,7 @@ mod accounts;
 mod api_tokens;
 mod audit;
 mod authorizations;
+mod client_tokens;
 mod clients;
 mod device_grants;
 mod grants;
@@ -29,6 +30,7 @@ pub use accounts::{Accounts, Administered};
 pub use api_tokens::ApiTokens;
 pub use audit::Audit;
 pub use authorizations::Authorizations;
+pub use client_tokens::{ClientTokens, Creation};
 pub use clients::Clients;
 pub use device_grants::{Decided, Decision, DeviceGrants, Polled};
 pub use grants::Grants;
@@ -47,7 +49,8 @@ use super::Database;
 
 impl Database {
     /// Delete everything that has expired: ceremony sessions, authorization codes,
-    /// registration links and token records, and API tokens which expired long ago. Safe
+    /// registration links and token records, and API and client tokens which expired long
+    /// ago. Safe
     /// to run at any time.
     pub async fn purge_expired(&self) -> crate::error::Result<()> {
         self.sessions().delete_expired().await?;
@@ -57,6 +60,7 @@ impl Database {
         self.trusted_tokens().delete_expired().await?;
         self.tokens().delete_expired().await?;
         self.api_tokens().delete_expired().await?;
+        self.client_tokens().delete_expired().await?;
         self.audit().delete_expired().await?;
         Ok(())
     }
@@ -74,6 +78,11 @@ impl Database {
     /// Administrators' API tokens.
     pub fn api_tokens(&self) -> ApiTokens<'_> {
         ApiTokens::new(self)
+    }
+
+    /// Tokens for one client each, with scopes and grants of their own.
+    pub fn client_tokens(&self) -> ClientTokens<'_> {
+        ClientTokens::new(self)
     }
 
     /// The Tailscale identities that sign in to accounts.

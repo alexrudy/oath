@@ -1,22 +1,29 @@
-//! A service's questions about its callers: what may this account, or this client, do here?
+//! A service's questions about its callers: what may this account, this client, or
+//! the holder of this token do here?
 //!
-//! See `bastion/reference/PEOPLE_GRANTS.md`, and `GRANTS.md` for clients.
+//! See `bastion/reference/PEOPLE_GRANTS.md`, `GRANTS.md` for clients and `CLIENT_TOKENS.md`
+//! for tokens.
 
 use std::fmt;
 use std::time::Duration;
 
-use http::header::{ACCEPT, AUTHORIZATION, HeaderValue};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use http::{Request, Uri};
 use http_body_util::{BodyExt as _, Limited};
 use hyperdriver::Body;
+use jiff::Timestamp;
 use moka::future::Cache;
 use oath_types::grant::ClientCredentials;
 use percent_encoding::utf8_percent_encode;
 use secret::Secret;
+use sha2::{Digest as _, Sha256};
 use tower::ServiceExt as _;
 
 use super::{BoxError, Error, ErrorBody, SEGMENT, decode};
-use crate::{AccountAccess, AccountId, SubjectAccess};
+use crate::{
+    AccountAccess, AccountId, CLIENT_TOKEN_PREFIX, CheckClientTokenRequest, SubjectAccess,
+    TokenAccess,
+};
 
 /// The longest Bastion is given to answer.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -24,11 +31,12 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest answer accepted.
 const MAX_BODY: usize = 256 * 1024;
 
-/// The most accounts, and the most clients, whose answers are kept, if any are.
+/// The most accounts, the most clients and the most tokens whose answers are kept, if any are.
 const MAX_CACHED: u64 = 10_000;
 
-/// Asks Bastion what accounts, and other clients, may do in one client, authenticating as that client: with its
-/// secret if it is confidential, and with its service secret if it is public.
+/// Asks Bastion what accounts, other clients and client tokens may do in one client,
+/// authenticating as that client: with its secret if it is confidential, and with its service
+/// secret if it is public.
 ///
 /// Every question goes to Bastion, so a grant withdrawn there, or an account disabled there,
 /// stops working on the next one. A service which asks many times in quick succession, such as
@@ -67,6 +75,8 @@ pub struct PeopleClient<S> {
     answers: Option<Cache<AccountId, AccountAccess>>,
     /// Answers by client, if they are kept.
     client_answers: Option<Cache<String, SubjectAccess>>,
+    /// Answers by the SHA-256 of the token, if they are kept, so that no token is.
+    token_answers: Option<Cache<[u8; 32], TokenAccess>>,
 }
 
 /// Leaves out the answers, which say what people may do.
@@ -91,6 +101,7 @@ impl<S> PeopleClient<S> {
             secret,
             answers: None,
             client_answers: None,
+            token_answers: None,
         }
     }
 
@@ -115,6 +126,12 @@ impl<S> PeopleClient<S> {
                 .build(),
         );
         self.client_answers = Some(
+            Cache::builder()
+                .max_capacity(MAX_CACHED)
+                .time_to_live(max_age)
+                .build(),
+        );
+        self.token_answers = Some(
             Cache::builder()
                 .max_capacity(MAX_CACHED)
                 .time_to_live(max_age)
@@ -207,6 +224,61 @@ where
         self.get(&format!("clients/{subject}/grants")).await
     }
 
+    /// What the holder of `token` may do in this client, where `token` is a bearer value which
+    /// begins with [`CLIENT_TOKEN_PREFIX`].
+    ///
+    /// A token which is unknown, revoked, expired or for another client is not
+    /// [`active`](TokenAccess::active). Any other value is not active either, and is not sent to
+    /// Bastion: verify it as a JWT.
+    ///
+    /// The answer is kept as for [`account_access`](Self::account_access), but never past the
+    /// token's own expiry.
+    pub async fn token_access(&self, token: &Secret) -> Result<TokenAccess, Error> {
+        if !token.revealed().starts_with(CLIENT_TOKEN_PREFIX) {
+            return Ok(TokenAccess::inactive());
+        }
+        let access = match &self.token_answers {
+            Some(answers) => answers
+                .try_get_with(digest(token), self.ask_token(token))
+                .await
+                .map_err(|error| Error::clone(&error))?,
+            None => self.ask_token(token).await?,
+        };
+        let expired = access
+            .token
+            .as_ref()
+            .is_some_and(|token| token.expires_at <= Timestamp::now());
+        Ok(if expired {
+            TokenAccess::inactive()
+        } else {
+            access
+        })
+    }
+
+    /// What the holder of `token` may do in this client, asked of Bastion now, as
+    /// [`refresh_account_access`](Self::refresh_account_access) does for an account. Use this
+    /// before something which can't be undone, since the token may have just been revoked.
+    pub async fn refresh_token_access(&self, token: &Secret) -> Result<TokenAccess, Error> {
+        if !token.revealed().starts_with(CLIENT_TOKEN_PREFIX) {
+            return Ok(TokenAccess::inactive());
+        }
+        let access = self.ask_token(token).await?;
+        if let Some(answers) = &self.token_answers {
+            answers.insert(digest(token), access.clone()).await;
+        }
+        Ok(access)
+    }
+
+    async fn ask_token(&self, token: &Secret) -> Result<TokenAccess, Error> {
+        let question = CheckClientTokenRequest {
+            token: token.clone(),
+        };
+        let body = serde_json::to_vec(&question).map_err(Error::request)?;
+        let request = Request::post(self.uri("tokens/check"))
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        self.send(request, body.into()).await
+    }
+
     /// Ask Bastion what `account` may do.
     async fn ask(&self, account: AccountId) -> Result<AccountAccess, Error> {
         self.get(&format!("accounts/{account}/grants")).await
@@ -214,15 +286,28 @@ where
 
     /// Get what is at `path` under this client in Bastion's API.
     async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        let uri = format!(
+        self.send(Request::get(self.uri(path)), Body::empty()).await
+    }
+
+    /// The address of what is at `path` under this client in Bastion's API.
+    fn uri(&self, path: &str) -> String {
+        format!(
             "{}/api/clients/{}/{path}",
             self.base.to_string().trim_end_matches('/'),
             utf8_percent_encode(&self.client_id, SEGMENT),
-        );
-        let request = Request::get(uri)
+        )
+    }
+
+    /// Send a request as this client, and read the answer.
+    async fn send<T: serde::de::DeserializeOwned>(
+        &self,
+        request: http::request::Builder,
+        body: Body,
+    ) -> Result<T, Error> {
+        let request = request
             .header(ACCEPT, HeaderValue::from_static("application/json"))
             .header(AUTHORIZATION, self.authorization())
-            .body(Body::empty())
+            .body(body)
             .map_err(Error::request)?;
 
         let exchange = async {
@@ -253,4 +338,9 @@ where
         }
         decode(status, &body)
     }
+}
+
+/// What a token's answer is kept under.
+fn digest(token: &Secret) -> [u8; 32] {
+    Sha256::digest(token.revealed().as_bytes()).into()
 }

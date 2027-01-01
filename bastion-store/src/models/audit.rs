@@ -57,6 +57,10 @@ pub enum AuditAction {
     ApiTokenCreate,
     /// An API token was revoked.
     ApiTokenRevoke,
+    /// A client token was created.
+    ClientTokenCreate,
+    /// A client token was revoked.
+    ClientTokenRevoke,
     /// A registrar was created.
     RegistrarCreate,
     /// A registrar was changed.
@@ -103,6 +107,8 @@ impl AuditAction {
             Self::ClientGrantsDelete => "client.grants_delete",
             Self::ApiTokenCreate => "api_token.create",
             Self::ApiTokenRevoke => "api_token.revoke",
+            Self::ClientTokenCreate => "client_token.create",
+            Self::ClientTokenRevoke => "client_token.revoke",
             Self::RegistrarCreate => "registrar.create",
             Self::RegistrarUpdate => "registrar.update",
             Self::RegistrarRevoke => "registrar.revoke",

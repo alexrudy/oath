@@ -130,6 +130,27 @@ impl Default for ApiTokensConfig {
     }
 }
 
+/// Tokens for one client each, with scopes and grants of their own: see `CLIENT_TOKENS.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientTokensConfig {
+    /// Whether client tokens can be created and used. Off by default.
+    pub enabled: bool,
+
+    /// The longest a token may be created to last.
+    #[serde(with = "humantime_serde")]
+    pub max_ttl: Duration,
+}
+
+impl Default for ClientTokensConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_ttl: Duration::from_hours(24 * 365),
+        }
+    }
+}
+
 /// The local access token: see `bastion`'s `bootstrap` module.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

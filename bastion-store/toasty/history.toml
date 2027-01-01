@@ -114,3 +114,8 @@ snapshot_name = "0021_snapshot.toml"
 id = 439664608271686048
 name = "0022_client_grants.sql"
 snapshot_name = "0022_snapshot.toml"
+
+[[migrations]]
+id = 7323202274500522502
+name = "0023_client_tokens.sql"
+snapshot_name = "0023_snapshot.toml"

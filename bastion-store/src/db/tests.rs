@@ -80,6 +80,7 @@ async fn migrated_schema_matches_every_entity() {
     AuthSessionRow::all().exec(&mut db).await.unwrap();
     RegistrationSessionRow::all().exec(&mut db).await.unwrap();
     TokenRow::all().exec(&mut db).await.unwrap();
+    ClientTokenRow::all().exec(&mut db).await.unwrap();
     SigningKeyRow::all().exec(&mut db).await.unwrap();
     MailOutboxRow::all().exec(&mut db).await.unwrap();
 }

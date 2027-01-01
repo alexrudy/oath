@@ -1,6 +1,6 @@
 # Client tokens
 
-**Status: Proposed.** Written 2027-01-01.
+**Status: Implemented**, except for the web pages: see [Not built](#not-built).
 
 A **client token** is a named, expiring, revocable bearer credential for one client. An
 administrator creates it, but it does not act for them: it has its own identity, scopes and grants
@@ -94,10 +94,11 @@ client's tokens. Bastion logs which it was.
 This is not `/api/oauth/introspect`. That endpoint is for OAuth client authentication, which a
 service secret never satisfies, and its answer has no grants.
 
-`PeopleClient` gets `token_access`, beside `account_access` and `client_access`. Its answers can be
-kept in the same way, with two differences: the key is the token's hash, so that the cache holds no
-credentials, and an answer is never used past the token's `expires_at`. Without a cache, a revoked
-token stops working on the next request. With one, it can work for up to `max_age` longer.
+A service asks with `PeopleClient::token_access`, beside `account_access` and `client_access`. It
+does not send Bastion anything without the prefix. Its answers can be kept in the same way, with two
+differences: the key is the token's hash, so that the cache holds no credentials, and an answer is
+never used past the token's `expires_at`. Without a cache, a revoked token stops working on the next
+request. With one, it can work for up to `max_age` longer.
 
 The costs are those of asking about a person. The service cannot check a client token while Bastion
 is down, and it sees the token itself, so a compromised service can replay the tokens it was sent.
@@ -123,7 +124,8 @@ client token expires if that is sooner, and has no refresh token. A client token
 many times, so the replay check for a publisher's OIDC token does not apply.
 
 `subject_token_type` chooses between the two kinds of exchange, and neither falls back to the other.
-Every refusal is the same `invalid_grant`.
+A `subject_token` of this type without the prefix is `invalid_request`. Asking for more than the
+token's scopes is `invalid_scope`, and every other refusal is the same `invalid_grant`.
 
 Revoking a client token also revokes the JWTs made from it. A service which only checks signatures
 does not see that, so there a revoked token can work for up to 15 minutes longer.
@@ -134,13 +136,16 @@ Every token expires. The default is 90 days, and the most is `client_tokens.max_
 year. That is longer than for an API token, since a client token reaches one service and cannot
 administer Bastion.
 
-An administrator revokes a token for good, or it revokes itself. Deleting the client deletes its
-tokens. While a client is disabled they do not work.
+An administrator revokes a token for good, or it revokes itself. Revoking is one transaction with
+revoking its JWTs, and a JWT is only recorded if its token still works at that moment, so an exchange
+which is under way cannot escape it. Deleting the client deletes its tokens. While a client is
+disabled they do not work.
 
 **Demoting, disabling or deleting the administrator does not revoke them.** This differs from API
 tokens, which act for the administrator. A client token is the script's, and a nightly job should
-not stop because the person who set it up left. But that person may have kept a copy. So these
-actions list the working tokens which the administrator created, and offer to revoke them.
+not stop because the person who set it up left. But that person may have kept a copy, so when
+someone leaves, look at what `bastion client-token list --account` shows for them and replace those
+tokens. It takes the id of an account which has been deleted.
 
 ## Endpoints
 
@@ -155,13 +160,13 @@ actions list the working tokens which the administrator created, and offer to re
 ```sh
 bastion client-token create --client bintainer --account admin@example.com \
   --name "nightly mirror" --scope read --grant 'me/*=read' --ttl 90d
-bastion client-token list [--client ID]
+bastion client-token list [--client ID] [--account EMAIL]
 bastion client-token revoke ID
 ```
 
-The client's page gets a section which lists its tokens, creates one and revokes one. Creating and
-revoking are audited. Uses are not, but `last_used_at` is kept to within a minute, for a check and
-for an exchange. A service which keeps answers makes it less exact.
+Creating and revoking through the API are audited. As for API tokens, the CLI does not write to the
+audit log. Uses are not audited, but `last_used_at` is kept to within a minute, for a check and for
+an exchange. A service which keeps answers makes it less exact.
 
 ## Storage
 
@@ -189,15 +194,10 @@ enabled = false   # off: none can be created, and existing ones are not active
 max_ttl = "365d"
 ```
 
-## Steps
+## Not built
 
-1. The table, creating, listing and revoking through the API and the CLI, and the check with
-   `PeopleClient::token_access`. Direct presentation works after this.
-2. The section on the client's page, and the list of an administrator's tokens when they are
-   demoted, disabled or deleted.
-3. The exchange.
-
-Each can ship alone.
+There are no web pages. A section on the client's page, and a list of an administrator's tokens where
+they are demoted, disabled or deleted, would suit both. The `/grants` overview shows publishers only.
 
 ## Not covered
 
@@ -207,12 +207,6 @@ Each can ship alone.
 - **Registrars and `bastion apply`.** A declaration would have to put the token somewhere.
 - **Other ways of sending it.** A service which takes credentials as a Basic password, as
   `docker login` sends them, can take the token from there and ask the same question.
-
-## Open question
-
-- **Should client tokens outlive their administrator's access?** This design says yes, and prompts.
-  The alternative is to revoke them in the same transaction, as API tokens are, which is safer and
-  will break scripts.
 
 See also [API_TOKENS.md](API_TOKENS.md), [GRANTS.md](GRANTS.md) and
 [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md).

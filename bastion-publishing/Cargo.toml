@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["full"] }
 tracing.workspace = true
 utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
 utoipa-axum.workspace = true
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 bastion-store = { workspace = true, features = ["testing"] }
@@ -46,7 +47,6 @@ oath-testing.workspace = true
 rand.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-uuid = { workspace = true, features = ["v7"] }
 
 [lints]
 workspace = true

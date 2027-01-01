@@ -89,6 +89,14 @@ impl Modify for SecuritySchemes {
             ),
         );
         components.add_security_scheme(
+            "client_token",
+            http(
+                HttpAuthScheme::Bearer,
+                "A client token (`bastion_client_...`), which is for a client's own service. \
+                 Bastion accepts one only to revoke itself. Needs `[client_tokens] enabled`.",
+            ),
+        );
+        components.add_security_scheme(
             "registrar",
             http(
                 HttpAuthScheme::Bearer,
@@ -200,11 +208,13 @@ mod tests {
         "DELETE /api/accounts/{id}/grants/{client}",
         "DELETE /api/api-tokens/current",
         "DELETE /api/api-tokens/{id}",
+        "DELETE /api/client-tokens/current",
         "DELETE /api/clients/{client_id}/trusted-publishers/{publisher_id}",
         "DELETE /api/clients/{id}",
         "DELETE /api/clients/{id}/client-grants/{subject}",
         "DELETE /api/clients/{id}/publisher-ceiling",
         "DELETE /api/clients/{id}/service-secret",
+        "DELETE /api/clients/{id}/tokens/{token}",
         "GET /.well-known/jwks.json",
         "GET /.well-known/oauth-authorization-server",
         "GET /.well-known/openid-configuration",
@@ -227,6 +237,7 @@ mod tests {
         "GET /api/clients/{id}/clients/{subject}/grants",
         "GET /api/clients/{id}/grants-schema",
         "GET /api/clients/{id}/publisher-ceiling",
+        "GET /api/clients/{id}/tokens",
         "GET /api/clients/{id}/trusted-publishers",
         "GET /api/oauth/userinfo",
         "GET /api/registrar",
@@ -252,6 +263,8 @@ mod tests {
         "POST /api/clients",
         "POST /api/clients/{id}/secret",
         "POST /api/clients/{id}/service-secret",
+        "POST /api/clients/{id}/tokens",
+        "POST /api/clients/{id}/tokens/check",
         "POST /api/clients/{id}/trusted-publishers",
         "POST /api/logout",
         "POST /api/oauth/device_authorization",
