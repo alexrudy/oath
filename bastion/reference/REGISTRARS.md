@@ -76,8 +76,9 @@ must agree if both are given.
   secret file the declaration names and replaces the file: the old secret stops working at once, so
   roll the service's restart in with it. Both need the registrar to hold `rotate_secret`. A dry run
   says which would be replaced, and replaces none.
-- **A client which fails does not stop the others.** What happened to each is printed, and the exit
-  status is 1 if any failed.
+- **A failure does not stop the rest.** A client which fails does not stop the others, and a
+  publisher which is refused does not stop the client's other publishers. What happened to each is
+  printed, and the exit status is 1 if anything failed.
 
 The same is `Client::apply` in `bastion-api`, for a service that would rather do it in its own code.
 
