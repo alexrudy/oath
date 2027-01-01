@@ -78,7 +78,7 @@ impl Fixture {
     }
 }
 
-async fn make(
+pub(super) async fn make(
     app: &TestApp,
     name: &str,
     namespaces: &str,
@@ -103,7 +103,7 @@ async fn make(
     (registrar, secret.revealed().to_owned())
 }
 
-async fn send(
+pub(super) async fn send(
     app: &TestApp,
     method: Method,
     path: &str,
@@ -157,7 +157,7 @@ fn client_body(id: &str) -> Value {
     json!({ "client_id": id, "name": "A client", "domains": [DOMAIN], "confidential": true })
 }
 
-async fn audit(app: &TestApp) -> Vec<(String, String, String)> {
+pub(super) async fn audit(app: &TestApp) -> Vec<(String, String, String)> {
     let (events, _) = app.state.db.audit().recent(100).await.unwrap();
     events
         .into_iter()

@@ -7,6 +7,7 @@ use axum::response::IntoResponse as _;
 use axum::response::Response;
 use bastion_api::{
     CeilingInfo, FileCeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo,
+    RegistrarKeyInfo,
 };
 use http::StatusCode;
 use oath_types::token::OAuthErrorResponse;
@@ -16,7 +17,7 @@ use crate::auth::registrar::ClientAccess;
 use crate::ceilings::CeilingFiles;
 use crate::error::Result;
 use crate::handlers::api::{error_response, path_params};
-use crate::models::{Ceiling, Namespaces, Registrar, RegistrarId};
+use crate::models::{Ceiling, Namespaces, Operations, Registrar, RegistrarId};
 use crate::server::AppState;
 
 /// Describe the registrar
@@ -48,7 +49,7 @@ pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
     Ok(Json(RegistrarInfo {
         name: registrar.name.clone(),
         namespaces: namespaces(registrar),
-        operations: operations(registrar),
+        operations: operations(&registrar.operations),
         ceiling: held,
         expires_at: registrar.expires_at,
         credential_expires_at: access.credential().and_then(|c| c.expires_at),
@@ -63,9 +64,8 @@ fn namespaces(registrar: &Registrar) -> Vec<String> {
     }
 }
 
-fn operations(registrar: &Registrar) -> Vec<String> {
-    registrar
-        .operations
+fn operations(operations: &Operations) -> Vec<String> {
+    operations
         .iter()
         .map(|operation| operation.to_string())
         .collect()
@@ -106,13 +106,25 @@ fn file_ceilings(
 
 async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDetails> {
     let db = &state.db;
-    let (file_ceilings, file_errors) = file_ceilings(&state.access.ceiling_files, &registrar);
+    let files = &state.access.ceiling_files;
+    let (file_ceilings, mut file_errors) = file_ceilings(files, &registrar);
+    let (keys, key_errors) = files.keys_of(&registrar.name);
+    file_errors.extend(key_errors.iter().map(ToString::to_string));
+    let keys = keys
+        .into_iter()
+        .map(|key| RegistrarKeyInfo {
+            thumbprint: key.key.thumbprint().to_owned(),
+            operations: operations(&key.operations),
+            namespace: key.namespace,
+            file: key.file.display().to_string(),
+        })
+        .collect();
     let credentials = db.registrars().credentials(registrar.id).await?;
     let clients = db.registrars().clients_of(&registrar).await?;
     Ok(RegistrarDetails {
         id: registrar.id.uuid(),
         namespaces: namespaces(&registrar),
-        operations: operations(&registrar),
+        operations: operations(&registrar.operations),
         ceiling: ceiling(&registrar.ceiling),
         namespace_ceilings: registrar
             .namespace_ceilings
@@ -121,9 +133,10 @@ async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDeta
             .collect(),
         file_namespaces: namespaces(&registrar)
             .into_iter()
-            .filter(|namespace| state.access.ceiling_files.manages(namespace))
+            .filter(|namespace| files.manages(namespace))
             .collect(),
         file_ceilings,
+        keys,
         file_errors,
         name: registrar.name,
         created_at: registrar.created_at,

@@ -402,6 +402,8 @@ pub enum Caller {
         name: String,
         /// The namespace the request declared.
         namespace: String,
+        /// The thumbprint of the registrar key which signed the request's token, if one did.
+        key: Option<String>,
     },
 }
 
@@ -418,7 +420,14 @@ impl fmt::Display for Caller {
                 registrar,
                 name,
                 namespace,
-            } => write!(f, "registrar:{registrar} ({name}) namespace:{namespace}"),
+                key,
+            } => {
+                write!(f, "registrar:{registrar} ({name}) namespace:{namespace}")?;
+                match key {
+                    Some(key) => write!(f, " key:{key}"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }

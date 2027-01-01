@@ -1,4 +1,4 @@
-//! Registrar ceilings read from files. See `reference/REGISTRARS.md`.
+//! Registrar ceilings and keys read from files. See `reference/REGISTRARS.md`.
 //!
 //! In a namespace the configuration names, the ceiling on a registrar's clients is not the one
 //! stored with the registrar: it is the union of the entries which the files of that
@@ -6,14 +6,18 @@
 //! are read each time a ceiling is needed, so a change takes effect without a restart.
 //!
 //! Entries only ever add to a ceiling, so a file which cannot be used is left out: that takes
-//! away what it allowed and gives nothing.
+//! away what it allowed and gives nothing. The keys in it stop working with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use bastion_api::registrar_key::RegistrarPublicKey;
+
 use crate::config::RegistrarConfig;
-use crate::models::{Ceiling, Namespaces, is_namespace, is_within};
+use crate::models::{
+    Ceiling, Namespaces, OAuthClient, Operation, Operations, Registrar, is_namespace, is_within,
+};
 
 /// What is wrong with the configuration or with one of the files.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -49,6 +53,54 @@ pub struct FileCeiling {
     pub file: PathBuf,
     /// What it allows.
     pub ceiling: Ceiling,
+}
+
+/// One registrar key a file holds: whoever has its private half may act as the registrar, for
+/// the clients of one namespace.
+#[derive(Debug, Clone)]
+pub struct FileKey {
+    /// The name of the registrar it acts as.
+    pub registrar: String,
+    /// The namespace it may act in, with everything inside it. It also reaches the client
+    /// which has this name as its id.
+    pub namespace: String,
+    /// What it may do, if the registrar may.
+    pub operations: Operations,
+    /// The file it is in.
+    pub file: PathBuf,
+    /// The key.
+    pub key: RegistrarPublicKey,
+}
+
+impl FileKey {
+    /// `registrar` as this key acts as it: in the key's namespace alone, and with the
+    /// operations which both have.
+    pub fn narrow(&self, registrar: Registrar) -> Registrar {
+        let operations = registrar
+            .operations
+            .iter()
+            .filter(|operation| self.operations.allows(*operation));
+        Registrar {
+            operations: Operations::new(operations.collect::<Vec<_>>()),
+            namespaces: Namespaces::Only([self.namespace.clone()].into()),
+            ..registrar
+        }
+    }
+
+    /// The namespace which the client named after this key's own is in, if it has one:
+    /// `prd` for a key for `prd.bintainer`.
+    pub fn outer(&self) -> Option<&str> {
+        self.namespace.rsplit_once('.').map(|(outer, _)| outer)
+    }
+}
+
+/// What the files of a directory hold.
+#[derive(Debug, Default)]
+struct Contents {
+    ceilings: Vec<FileCeiling>,
+    keys: Vec<FileKey>,
+    /// What is wrong with what was left out.
+    skipped: Vec<CeilingError>,
 }
 
 /// The ceilings held in files. The default manages no namespace.
@@ -114,9 +166,11 @@ impl CeilingFiles {
                 skipped: Vec::new(),
             };
         };
-        let (entries, skipped) = read(held, directory);
+        let Contents {
+            ceilings, skipped, ..
+        } = read(held, directory);
         let mut ceiling = Ceiling::default();
-        for entry in entries {
+        for entry in ceilings {
             if is_within(namespace, &entry.namespace) {
                 ceiling.merge(&entry.ceiling);
             }
@@ -137,23 +191,104 @@ impl CeilingFiles {
         let mut entries = Vec::new();
         let mut errors = Vec::new();
         for (namespace, directory) in self.0.iter().filter(|(name, _)| overlaps(name)) {
-            let (found, skipped) = read(namespace, directory);
-            entries.extend(found.into_iter().filter(|e| overlaps(&e.namespace)));
-            errors.extend(skipped);
+            let found = read(namespace, directory);
+            entries.extend(
+                found
+                    .ceilings
+                    .into_iter()
+                    .filter(|e| overlaps(&e.namespace)),
+            );
+            errors.extend(found.skipped);
         }
         (entries, errors)
     }
 
-    /// What is wrong with each file or directory which is left out.
+    /// Every usable key, and with each which two entries hold, what is wrong with it. Neither entry is
+    /// used then: otherwise the order of the files would say which applied.
+    fn keys(&self) -> (Vec<FileKey>, Vec<(FileKey, CeilingError)>) {
+        let mut keys: Vec<FileKey> = Vec::new();
+        for (namespace, directory) in self.0.iter() {
+            keys.extend(read(namespace, directory).keys);
+        }
+        let mut files: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for key in &keys {
+            files
+                .entry(key.key.thumbprint().to_owned())
+                .or_default()
+                .push(key.file.clone());
+        }
+        let mut errors = Vec::new();
+        keys.retain(|key| {
+            let held = &files[key.key.thumbprint()];
+            if held.len() == 1 {
+                return true;
+            }
+            let others: Vec<_> = held.iter().map(|file| file.display().to_string()).collect();
+            let error = CeilingError::File {
+                path: key.file.clone(),
+                problem: format!(
+                    "the key {} for {} is not used, because more than one entry has it: {}",
+                    key.key.thumbprint(),
+                    key.namespace,
+                    others.join(", ")
+                ),
+            };
+            errors.push((key.clone(), error));
+            false
+        });
+        (keys, errors)
+    }
+
+    /// The key with this thumbprint.
+    pub fn key(&self, thumbprint: &str) -> Option<FileKey> {
+        self.keys()
+            .0
+            .into_iter()
+            .find(|key| key.key.thumbprint() == thumbprint)
+    }
+
+    /// The keys which act as the registrar called `name`, and what is wrong with any of them
+    /// which are left out because two entries hold them.
+    pub fn keys_of(&self, name: &str) -> (Vec<FileKey>, Vec<CeilingError>) {
+        let (mut keys, errors) = self.keys();
+        keys.retain(|key| key.registrar == name);
+        let errors = errors
+            .into_iter()
+            .filter(|(key, _)| key.registrar == name)
+            .map(|(_, error)| error)
+            .collect();
+        (keys, errors)
+    }
+
+    /// The ceiling on `client`, with what one of `keys`, the registrar's own, may give it
+    /// besides: a key for the client's id takes the entries for that as a namespace.
+    pub fn client_ceiling(
+        &self,
+        client: &OAuthClient,
+        registrar: &Registrar,
+        keys: &[FileKey],
+    ) -> Ceiling {
+        let namespace = if keys.iter().any(|key| key.namespace == client.client_id) {
+            &client.client_id
+        } else {
+            &client.namespace
+        };
+        self.ceiling(namespace, &registrar.ceiling_for(namespace))
+            .ceiling
+    }
+
+    /// What is wrong with each file, directory or key which is left out.
     pub fn problems(&self) -> Vec<CeilingError> {
-        self.entries_for(&Namespaces::Any).1
+        let mut problems = self.entries_for(&Namespaces::Any).1;
+        problems.extend(self.keys().1.into_iter().map(|(_, error)| error));
+        problems
     }
 }
 
 /// Every entry of the usable files in `directory`, in the order of their names, and what is
 /// wrong with the rest. A file is usable if all of it parses and each entry is for `held` or a
 /// namespace inside it.
-fn read(held: &str, directory: &Path) -> (Vec<FileCeiling>, Vec<CeilingError>) {
+fn read(held: &str, directory: &Path) -> Contents {
     let failed = |path: &Path, problem: String| CeilingError::File {
         path: path.to_owned(),
         problem,
@@ -165,7 +300,12 @@ fn read(held: &str, directory: &Path) -> (Vec<FileCeiling>, Vec<CeilingError>) {
     });
     let mut files = match listing {
         Ok(files) => files,
-        Err(error) => return (Vec::new(), vec![failed(directory, error.to_string())]),
+        Err(error) => {
+            return Contents {
+                skipped: vec![failed(directory, error.to_string())],
+                ..Default::default()
+            };
+        }
     };
     files.retain(|path| {
         path.extension()
@@ -173,46 +313,49 @@ fn read(held: &str, directory: &Path) -> (Vec<FileCeiling>, Vec<CeilingError>) {
     });
     files.sort();
 
-    let mut entries = Vec::new();
-    let mut skipped = Vec::new();
+    let mut contents = Contents::default();
     for path in files {
         match read_file(held, &path) {
-            Ok(found) => {
-                entries.extend(found.into_iter().map(|(namespace, ceiling)| FileCeiling {
-                    namespace,
-                    file: path.clone(),
-                    ceiling,
-                }))
+            Ok((ceilings, keys)) => {
+                contents.ceilings.extend(ceilings);
+                contents.keys.extend(keys);
             }
-            Err(problem) => skipped.push(failed(&path, problem)),
+            Err(problem) => contents.skipped.push(failed(&path, problem)),
         }
     }
-    (entries, skipped)
+    contents
 }
 
 /// The entries of the file at `path`, in the directory of `held`.
-fn read_file(held: &str, path: &Path) -> Result<Vec<(String, Ceiling)>, String> {
+fn read_file(held: &str, path: &Path) -> Result<(Vec<FileCeiling>, Vec<FileKey>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let entries = parse(&text)?;
-    if let Some((namespace, _)) = entries
+    let (ceilings, keys) = parse(&text, path)?;
+    if let Some(namespace) = ceilings
         .iter()
-        .find(|(namespace, _)| !is_within(namespace, held))
+        .map(|entry| &entry.namespace)
+        .chain(keys.iter().map(|key| &key.namespace))
+        .find(|namespace| !is_within(namespace, held))
     {
         return Err(format!(
             "namespace {namespace} is not in {held}, whose directory this is"
         ));
     }
-    Ok(entries)
+    Ok((ceilings, keys))
 }
 
 /// The entries of one file: `[[ceiling]]` tables, each a `namespace` and the fields of a
-/// [`Ceiling`]. Anything else is refused, since a misspelled field would otherwise be a
+/// [`Ceiling`], and `[[key]]` tables, each a [`KeyEntry`]. Anything else is refused, since a misspelled field would otherwise be a
 /// ceiling which quietly lacks it.
-fn parse(text: &str) -> Result<Vec<(String, Ceiling)>, String> {
+fn parse(text: &str, path: &Path) -> Result<(Vec<FileCeiling>, Vec<FileKey>), String> {
     let mut document: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let entries = match document.remove("ceiling") {
         Some(toml::Value::Array(entries)) => entries,
         Some(_) => return Err("ceilings are written as [[ceiling]] tables".to_owned()),
+        None => Vec::new(),
+    };
+    let keys = match document.remove("key") {
+        Some(toml::Value::Array(entries)) => entries,
+        Some(_) => return Err("keys are written as [[key]] tables".to_owned()),
         None => Vec::new(),
     };
     if let Some(key) = document.keys().next() {
@@ -220,7 +363,7 @@ fn parse(text: &str) -> Result<Vec<(String, Ceiling)>, String> {
     }
     let known = serde_json::to_value(Ceiling::default()).map_err(|e| e.to_string())?;
 
-    entries
+    let ceilings = entries
         .into_iter()
         .map(|entry| {
             let toml::Value::Table(mut entry) = entry else {
@@ -241,9 +384,47 @@ fn parse(text: &str) -> Result<Vec<(String, Ceiling)>, String> {
             ceiling
                 .validate()
                 .map_err(|problem| format!("namespace {namespace}: {problem}"))?;
-            Ok((namespace, ceiling))
+            Ok(FileCeiling {
+                namespace,
+                file: path.to_owned(),
+                ceiling,
+            })
         })
-        .collect()
+        .collect::<Result<_, String>>()?;
+    let keys = keys
+        .into_iter()
+        .map(|entry| parse_key(entry, path))
+        .collect::<Result<_, String>>()?;
+    Ok((ceilings, keys))
+}
+
+/// A `[[key]]` table.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyEntry {
+    registrar: String,
+    namespace: String,
+    #[serde(default)]
+    operations: Vec<Operation>,
+    public_key: String,
+}
+
+fn parse_key(entry: toml::Value, path: &Path) -> Result<FileKey, String> {
+    let entry: KeyEntry = entry
+        .try_into()
+        .map_err(|e: toml::de::Error| format!("[[key]]: {e}"))?;
+    if !is_namespace(&entry.namespace) {
+        return Err(format!("{:?} is not a namespace", entry.namespace));
+    }
+    let key = RegistrarPublicKey::from_pem(&entry.public_key)
+        .map_err(|problem| format!("the key for {}: {problem}", entry.namespace))?;
+    Ok(FileKey {
+        registrar: entry.registrar,
+        namespace: entry.namespace,
+        operations: Operations::new(entry.operations),
+        file: path.to_owned(),
+        key,
+    })
 }
 
 #[cfg(test)]
@@ -267,6 +448,82 @@ mod tests {
         let ceilings =
             CeilingFiles::new(&config(&[("prd", directory.path())])).expect("a configuration");
         (directory, ceilings)
+    }
+
+    fn public_pem() -> String {
+        let (key, _) = bastion_api::registrar_key::RegistrarKey::generate().expect("a key");
+        key.public().to_pem().expect("PEM")
+    }
+
+    fn key_entry(namespace: &str, pem: &str) -> String {
+        format!(
+            "[[key]]\nregistrar = \"host\"\nnamespace = \"{namespace}\"\n\
+             public_key = '''\n{pem}'''\n"
+        )
+    }
+
+    #[test]
+    fn a_file_may_hold_keys_beside_ceilings() {
+        let text = key_entry("prd.app", &public_pem())
+            + "operations = [\"delete\"]\n[[ceiling]]\nnamespace = \"prd.app\"\npublic = true\n";
+        let (_directory, ceilings) = managed(&[("app.toml", &text)]);
+        assert!(ceilings.problems().is_empty(), "{:?}", ceilings.problems());
+        assert!(ceilings.ceiling("prd.app", &stored()).ceiling.public);
+
+        let (keys, _) = ceilings.keys_of("host");
+        let [key] = &keys[..] else {
+            panic!("{keys:?}");
+        };
+        assert_eq!(key.namespace, "prd.app");
+        assert_eq!(key.outer(), Some("prd"));
+        assert!(key.operations.allows(Operation::Register));
+        assert!(key.operations.allows(Operation::Delete));
+        assert!(!key.operations.allows(Operation::Publishers));
+        assert!(ceilings.key(key.key.thumbprint()).is_some());
+        assert!(ceilings.key("other").is_none());
+        assert!(ceilings.keys_of("another").0.is_empty());
+    }
+
+    #[test]
+    fn a_wrong_key_leaves_out_its_file() {
+        let pem = public_pem();
+        let good = key_entry("prd.app", &pem);
+        for wrong in [
+            key_entry("stg.app", &pem),
+            key_entry("Prd", &pem),
+            key_entry("prd.app", "nothing"),
+            format!("{good}operations = [\"everything\"]\n"),
+            format!("{good}scope = \"x\"\n"),
+            good.replace("registrar", "host"),
+            good.replace("[[key]]", "[key]"),
+        ] {
+            let (_directory, ceilings) = managed(&[(
+                "wrong.toml",
+                &format!("{wrong}[[ceiling]]\nnamespace = \"prd\"\npublic = true\n"),
+            )]);
+            assert!(ceilings.keys_of("host").0.is_empty(), "{wrong}");
+            assert!(
+                !ceilings.ceiling("prd", &stored()).ceiling.public,
+                "{wrong}"
+            );
+            assert_eq!(ceilings.problems().len(), 1, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_key_in_two_entries_is_used_for_neither() {
+        let pem = public_pem();
+        let (_directory, ceilings) = managed(&[
+            ("a.toml", &key_entry("prd.a", &pem)),
+            ("b.toml", &key_entry("prd.b", &pem)),
+            ("c.toml", &key_entry("prd.c", &public_pem())),
+        ]);
+        let (keys, errors) = ceilings.keys_of("host");
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].namespace, "prd.c");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[0].to_string().contains("b.toml"), "{}", errors[0]);
+        assert_eq!(ceilings.problems().len(), 2);
     }
 
     fn stored() -> Ceiling {

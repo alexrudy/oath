@@ -401,7 +401,7 @@ An API token may not create or take over an administrator: `POST /api/accounts` 
 | `PUT /api/clients/{id}` | Exists | `bastion:admin:clients` | **Idempotent upsert** so provisioning can be re-run. `201` plus the secret when created, `200` and no secret when it already matches. `409` if it exists with different `domains` (the order does not matter) or another type |
 | `GET /api/clients` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | List: id, name, `created_at`, and `namespace`, `created_by_registrar` and `disabled_at` where they apply. A registrar prunes only the clients with `created_by_registrar` |
 | `GET /api/clients/{id}` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Inspect: what the client is (`domains`, `confidential`, `service_scopes`, `resources`, `capabilities`, `namespace`, `created_by_registrar`), `disabled_at` and `disabled_reason` if it is disabled, `secret_set_at` (when a confidential client's secret was made or last rotated, which Bastion cannot say for a secret older than the record), `service_secret_set_at` (when a public client's service secret was made, absent if it has none), and its trusted publishers. Never a secret |
-| `GET /api/registrars` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Every registrar, by name, with revoked and expired ones: `id`, `name`, `namespaces`, `operations`, `ceiling`, `namespace_ceilings`, `file_namespaces`, `file_ceilings` and `file_errors` (where [ceilings come from files](REGISTRARS.md#ceilings-from-files)), `created_at`, `expires_at`, `revoked_at`, its `credentials` (never a secret) and `clients`, the ids in its namespaces. A registrar's own credential is refused |
+| `GET /api/registrars` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | Every registrar, by name, with revoked and expired ones: `id`, `name`, `namespaces`, `operations`, `ceiling`, `namespace_ceilings`, `file_namespaces`, `file_ceilings`, `keys` and `file_errors` (where [ceilings](REGISTRARS.md#ceilings-from-files) and [keys](REGISTRARS.md#keys-in-ceiling-files) come from files), `created_at`, `expires_at`, `revoked_at`, its `credentials` (never a secret) and `clients`, the ids in its namespaces. A registrar's own credential is refused |
 | `GET /api/registrars/{id}` | Exists | `bastion:admin:clients` or `bastion:admin:clients:read` | One of them |
 | `GET /api/registrar` | Exists | a registrar's credential | What the calling registrar is: `name`, `namespaces` (`["*"]` for any), `operations`, `ceiling` in the namespace the request names, `expires_at` of the registrar and `credential_expires_at` of the credential in use. `403` for any other caller |
 | `DELETE /api/clients/{id}` | Exists | `bastion:admin:clients` | Deletes the client, and revokes its authorizations and every token issued for it |
@@ -429,6 +429,13 @@ namespace:
 Authorization: Bearer bastion_reg_...
 Bastion-Namespace: bintainer
 ```
+
+In place of the credential, the bearer may be a JWT which a service signs with a *registrar key*,
+whose public half is in a ceiling file. `typ` is `bastion-registrar+jwt`, `alg` is `ES256`, `kid` is the
+key's RFC 7638 thumbprint, `aud` is Bastion's issuer, and `iat` and `exp` are at most 5 minutes apart. A
+key reaches the clients of its own namespace and those inside it. In the namespace above, it reaches
+only the client which has its namespace as its id. See
+[REGISTRARS.md](REGISTRARS.md#keys-in-ceiling-files).
 
 - A request with no `Bastion-Namespace` is `400`. One for a namespace the registrar was not given is
   `403`, and is audited. A namespace may have parts, as in `prd.bintainer`, and a registrar given

@@ -607,6 +607,43 @@ async fn the_pages_leave_out_a_ceiling_which_comes_from_files() {
 }
 
 #[tokio::test]
+async fn a_registrars_page_shows_its_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let (key, _) = bastion_api::registrar_key::RegistrarKey::generate().unwrap();
+    let text = format!(
+        "[[key]]\nregistrar = \"host-a\"\nnamespace = \"prd.app\"\npublic_key = \"\"\"\n{}\"\"\"\n\
+         [[ceiling]]\nnamespace = \"prd\"\nredirect_hosts = [\"{DOMAIN}\"]\n\
+         [[ceiling]]\nnamespace = \"prd.app\"\nconfidential = true\npublic = true\n",
+        key.public().to_pem().unwrap()
+    );
+    std::fs::write(directory.path().join("app.toml"), &text).unwrap();
+    let path = directory.path().to_owned();
+    let builder = crate::testing::TestApp::builder().configure(move |config| {
+        config.registrar.files.insert("prd".into(), path);
+    });
+    let app = TestApp::from_builder(builder).await;
+    admin(&app).await;
+    let (registrar, _) = make(&app, "host-a", "prd", &[], Ceiling::default()).await;
+    // The service's own entry allows it, which the one for `prd` does not.
+    make_client(&app, &registrar, "prd", "prd.app").await;
+
+    let page = async || {
+        app.server
+            .get(&format!("/registrars/{}", registrar.id))
+            .await
+            .text()
+    };
+    let html = page().await;
+    assert!(html.contains(key.public().thumbprint()), "{html}");
+    assert!(!html.contains("over the ceiling"), "{html}");
+
+    std::fs::write(directory.path().join("copy.toml"), &text).unwrap();
+    let html = page().await;
+    assert!(html.contains("more than one entry has it"), "{html}");
+    assert!(html.contains("over the ceiling"), "{html}");
+}
+
+#[tokio::test]
 async fn a_ceiling_for_a_namespace_adds_to_the_registrars_there_and_inside() {
     let app = TestApp::spawn().await;
     admin(&app).await;

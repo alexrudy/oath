@@ -6,7 +6,7 @@ use crate::db::entities::{AuthorizationRow, OAuthClientRow, RegistrarCredentialR
 use crate::db::repos::tokens;
 use crate::db::{Database, time};
 use crate::error::{Error, Result};
-use crate::models::{Ceiling, Operations, Registrar, RegistrarCredential, RegistrarId};
+use crate::models::{Ceiling, Operations, Registrar, RegistrarCredential, RegistrarId, is_within};
 
 /// How stale `last_used_at` may be, which bounds how often using a credential writes.
 const LAST_USED_PRECISION: std::time::Duration = std::time::Duration::from_secs(60);
@@ -251,21 +251,44 @@ impl<'a> Registrars<'a> {
             .await?;
 
         for client_id in &clients {
-            OAuthClientRow::update_by_client_id(client_id)
-                .disabled_at(Some(now))
-                .disabled_reason(Some(reason.to_owned()))
-                .exec(&mut tx)
-                .await?;
-            // So that enabling it later does not bring back a grant made while the
-            // credential was in doubt.
-            AuthorizationRow::filter_by_client_id(client_id)
-                .delete()
-                .exec(&mut tx)
-                .await?;
-            tokens::revoke_client(&mut tx, client_id).await?;
+            disable(&mut tx, client_id, now, reason).await?;
         }
         tx.commit().await?;
         Ok(Some(Revoked { already, clients }))
+    }
+
+    /// Disable the clients which a registrar key for `namespace` can reach, as
+    /// [`revoke`](Self::revoke) does a registrar's: those in it and the namespaces inside it,
+    /// and the one which has it as its id. Returns their ids. With `dry_run`, change nothing.
+    ///
+    /// A client an administrator made has no namespace, and is left alone.
+    pub async fn disable_clients(
+        &self,
+        namespace: &str,
+        reason: &str,
+        dry_run: bool,
+    ) -> Result<Vec<String>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let rows = OAuthClientRow::all().exec(&mut tx).await?;
+        let mut clients: Vec<String> = rows
+            .into_iter()
+            .filter(|row| {
+                !row.namespace.is_empty()
+                    && (row.client_id == namespace || is_within(&row.namespace, namespace))
+            })
+            .map(|row| row.client_id)
+            .collect();
+        clients.sort();
+        if dry_run {
+            return Ok(clients);
+        }
+        let now = time::to_db(self.database.clock().now());
+        for client_id in &clients {
+            disable(&mut tx, client_id, now, reason).await?;
+        }
+        tx.commit().await?;
+        Ok(clients)
     }
 
     /// Enable a disabled client. Returns whether there is such a client.
@@ -285,6 +308,26 @@ impl<'a> Registrars<'a> {
             .await?;
         Ok(true)
     }
+}
+
+/// Disable a client, and revoke its authorizations and tokens, so that enabling it later does
+/// not bring back a grant made while whoever could change it was in doubt.
+async fn disable(
+    db: &mut dyn toasty::Executor,
+    client_id: &str,
+    now: i64,
+    reason: &str,
+) -> Result<()> {
+    OAuthClientRow::update_by_client_id(client_id)
+        .disabled_at(Some(now))
+        .disabled_reason(Some(reason.to_owned()))
+        .exec(db)
+        .await?;
+    AuthorizationRow::filter_by_client_id(client_id)
+        .delete()
+        .exec(db)
+        .await?;
+    tokens::revoke_client(db, client_id).await
 }
 
 async fn clients_in_scope(

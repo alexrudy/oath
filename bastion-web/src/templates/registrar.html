@@ -141,6 +141,35 @@
             </div>
         </div>
 
+        {% if keys or key_errors %}
+        <div class="card shadow mb-4">
+            <div class="card-body">
+                <h3 class="h5">Keys</h3>
+                <p class="text-muted small">
+                    Whoever holds the private half of one may act as this registrar, for the clients of its namespace and
+                    the client named after it. Keys are kept in the ceiling files: remove one there to revoke it.
+                </p>
+                {% for problem in key_errors %}
+                <div class="alert alert-danger" role="alert">Left out: {{ problem }}</div>
+                {% endfor %}
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead><tr><th>Namespace</th><th>Operations</th><th>Key</th></tr></thead>
+                        <tbody>
+                            {% for key in keys %}
+                            <tr>
+                                <td><code>{{ key.namespace }}</code></td>
+                                <td>{{ key.operations }}</td>
+                                <td><small class="font-monospace">{{ key.thumbprint }}</small><br><span class="text-muted small">from <code>{{ key.file }}</code></span></td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="card shadow">
             <div class="card-body">
                 <h3 class="h5">Clients in its namespaces</h3>

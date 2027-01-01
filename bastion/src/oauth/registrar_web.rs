@@ -27,7 +27,7 @@ use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::clients::ClientSecretView;
 use crate::views::registrars::{
-    CeilingRow, CredentialRow, EditRegistrarView, FileCeilingRow, NamespaceCeilingView,
+    CeilingRow, CredentialRow, EditRegistrarView, FileCeilingRow, KeyRow, NamespaceCeilingView,
     RegisterRegistrarView, RegistrarClientRow, RegistrarFields, RegistrarSecretView,
     RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView, StoredCeilingRow,
 };
@@ -393,18 +393,14 @@ pub async fn registrar_page(
     let now = state.db.clock().now();
 
     let files = &state.access.ceiling_files;
+    let (keys, key_errors) = files.keys_of(&registrar.name);
     let mut clients = Vec::new();
     for client_id in state.db.registrars().clients_of(&registrar).await? {
         let Some(client) = state.db.clients().get(&client_id).await? else {
             continue;
         };
         clients.push(RegistrarClientRow {
-            over_ceiling: over_ceiling(
-                &files
-                    .ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace))
-                    .ceiling,
-                &client,
-            ),
+            over_ceiling: over_ceiling(&files.client_ceiling(&client, &registrar, &keys), &client),
             disabled: client.disabled_at.is_some(),
             disabled_reason: client.disabled_reason.clone(),
             confidential: client.is_confidential(),
@@ -459,6 +455,16 @@ pub async fn registrar_page(
         })
         .collect();
     let file_errors = errors.iter().map(ToString::to_string).collect();
+    let keys = keys
+        .into_iter()
+        .map(|key| KeyRow {
+            thumbprint: key.key.thumbprint().to_owned(),
+            namespace: key.namespace,
+            operations: key.operations.to_string(),
+            file: key.file.display().to_string(),
+        })
+        .collect();
+    let key_errors = key_errors.iter().map(ToString::to_string).collect();
     let html = state.templates.view(&RegistrarView {
         registrar: summary(&registrar, clients.len(), now),
         ceiling_service_scopes: list(&ceiling.service_scopes),
@@ -471,6 +477,8 @@ pub async fn registrar_page(
         namespace_ceilings,
         file_ceilings,
         file_errors,
+        keys,
+        key_errors,
         credentials,
         clients,
         csrf: csrf.generate(),

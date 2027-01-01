@@ -15,7 +15,7 @@ tls-aws-lc = ["hyperdriver/tls-aws-lc"]
 axum = { workspace = true, features = ["json", "original-uri", "tracing"] }
 axum-extra = { workspace = true, features = ["cookie-signed", "cookie-private", "cookie"] }
 base64.workspace = true
-bastion-api = { workspace = true, features = ["utoipa"] }
+bastion-api = { workspace = true, features = ["registrar-key", "utoipa"] }
 bastion-store.workspace = true
 camino = { workspace = true, features = ["serde1"] }
 data-encoding.workspace = true

@@ -87,6 +87,25 @@ pub struct FileCeilingInfo {
     pub ceiling: CeilingInfo,
 }
 
+/// A registrar key which a file of the server's holds: its public half lets whoever has the
+/// other act as the registrar.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct RegistrarKeyInfo {
+    /// The RFC 7638 thumbprint of the key, which names it in the audit log.
+    pub thumbprint: String,
+
+    /// The namespace it may act in, with everything inside it. It also reaches the client which
+    /// has this as its id.
+    pub namespace: String,
+
+    /// What it may do, if the registrar may: `register` and whatever else the file gives it.
+    pub operations: Vec<String>,
+
+    /// The file it is in, as the server knows it.
+    pub file: String,
+}
+
 /// A registrar, as an administrator sees it. Never a credential's secret.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -121,7 +140,11 @@ pub struct RegistrarDetails {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_ceilings: Vec<FileCeilingInfo>,
 
-    /// What is wrong with each file, or directory, which is left out of those entries.
+    /// The keys in those files which act as it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<RegistrarKeyInfo>,
+
+    /// What is wrong with each file, directory or key which is left out of those.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_errors: Vec<String>,
 
