@@ -137,6 +137,12 @@ require_login = true
 enabled = false
 max_ttl = "90d" # the longest a token may be created to last
 
+# Read the ceiling on registrars' clients from files, for the namespaces named here and those
+# inside them, instead of from the registrar. See reference/REGISTRARS.md.
+# [registrar_ceilings]
+# directory = "/etc/bastion/ceilings"
+# namespaces = ["prd"]
+
 # Let a person sign in from a machine on a tailnet, once they have approved it from their account
 # page. Anything running on an approved machine can sign in as them, with all of their account's
 # rights. See reference/TAILSCALE.md.

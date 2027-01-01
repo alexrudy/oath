@@ -9,6 +9,8 @@ use oath_types::{Scope, ScopeSet};
 use uuid::Uuid;
 
 use crate::auth::registrar::{self, NewRegistrar};
+use crate::ceilings::CeilingFiles;
+use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::models::{AuditAction, Ceiling, NewAuditEvent, Operation, Registrar};
@@ -100,8 +102,8 @@ pub struct CreateCommand {
     resources: Vec<String>,
 
     /// A host its clients' redirect domains may have: `host`, or `*.host` for any below it
-    /// (repeatable)
-    #[arg(long = "redirect-host", required = true)]
+    /// (repeatable). Needed unless every namespace takes its ceiling from files
+    #[arg(long = "redirect-host")]
     redirect_hosts: Vec<String>,
 
     /// It may make confidential clients
@@ -127,11 +129,13 @@ pub struct CreateCommand {
 
 impl RegistrarsCommand {
     /// Execute the registrars command
-    pub async fn execute(self, db: &Database) -> Result<()> {
+    pub async fn execute(self, config: &Config, db: &Database) -> Result<()> {
+        let files = CeilingFiles::new(&config.registrar_ceilings)
+            .map_err(|error| Error::config(error.to_string()))?;
         match self {
-            Self::Create(command) => command.execute(db).await,
+            Self::Create(command) => command.execute(db, &files).await,
             Self::List => list(db).await,
-            Self::Show { name } => show(db, &name).await,
+            Self::Show { name } => show(db, &files, &name).await,
             Self::Revoke {
                 name,
                 dry_run,
@@ -174,7 +178,7 @@ impl RegistrarsCommand {
 }
 
 impl CreateCommand {
-    async fn execute(self, db: &Database) -> Result<()> {
+    async fn execute(self, db: &Database, files: &CeilingFiles) -> Result<()> {
         let ceiling = Ceiling {
             service_scopes: self
                 .service_scopes
@@ -194,6 +198,7 @@ impl CreateCommand {
         };
         let (registrar, credential, secret) = registrar::create(
             db,
+            files,
             NewRegistrar {
                 name: self.name,
                 namespaces: self.namespaces.join(" "),
@@ -293,7 +298,7 @@ async fn list(db: &Database) -> Result<()> {
     Ok(())
 }
 
-async fn show(db: &Database, name: &str) -> Result<()> {
+async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
     let registrar = find(db, name).await?;
     let now = Timestamp::now();
     println!(
@@ -304,16 +309,20 @@ async fn show(db: &Database, name: &str) -> Result<()> {
     );
     println!("  namespaces: {}", registrar.namespaces);
     println!("  operations: {}", registrar.operations);
-    println!(
-        "  ceiling: service scopes [{}], capabilities [{}], resources [{}], redirect hosts [{}], confidential {}, public {}, service secrets {}",
-        registrar.ceiling.service_scopes,
-        registrar.ceiling.capabilities,
-        registrar.ceiling.resources.join(", "),
-        registrar.ceiling.redirect_hosts.join(", "),
-        registrar.ceiling.confidential,
-        registrar.ceiling.public,
-        registrar.ceiling.service_secret,
-    );
+    if !files.manages_all(&registrar.namespaces) {
+        println!("  ceiling: {}", describe(&registrar.ceiling));
+    }
+    let entries = files
+        .entries_for(&registrar.namespaces)
+        .map_err(|error| Error::config(error.to_string()))?;
+    for entry in entries {
+        println!(
+            "  ceiling for {} from {}: {}",
+            entry.namespace,
+            entry.file.display(),
+            describe(&entry.ceiling)
+        );
+    }
     println!("  credentials:");
     for credential in db.registrars().credentials(registrar.id).await? {
         let status = match (credential.revoked_at, credential.expires_at) {
@@ -341,7 +350,10 @@ async fn show(db: &Database, name: &str) -> Result<()> {
         if client.is_disabled() {
             notes.push("disabled".to_owned());
         }
-        if let Err(over) = registrar.ceiling.check(&crate::models::Grant {
+        let ceiling = files
+            .ceiling(&client.namespace, &registrar.ceiling)
+            .map_err(|error| Error::config(error.to_string()))?;
+        if let Err(over) = ceiling.check(&crate::models::Grant {
             confidential: client.is_confidential(),
             service_scopes: &client.service_scopes,
             capabilities: &client.capabilities,
@@ -359,6 +371,19 @@ async fn show(db: &Database, name: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn describe(ceiling: &Ceiling) -> String {
+    format!(
+        "service scopes [{}], capabilities [{}], resources [{}], redirect hosts [{}], confidential {}, public {}, service secrets {}",
+        ceiling.service_scopes,
+        ceiling.capabilities,
+        ceiling.resources.join(", "),
+        ceiling.redirect_hosts.join(", "),
+        ceiling.confidential,
+        ceiling.public,
+        ceiling.service_secret,
+    )
 }
 
 async fn revoke(db: &Database, name: &str, dry_run: bool, reason: &str) -> Result<()> {

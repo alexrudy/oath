@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::middleware::AdminUser;
 use crate::auth::registrar::{self, NewRegistrar};
+use crate::ceilings::CeilingFiles;
 use crate::csrf::CsrfToken;
 use crate::error::{Error, Result};
 use crate::models::{
@@ -26,8 +27,9 @@ use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::clients::ClientSecretView;
 use crate::views::registrars::{
-    CredentialRow, EditRegistrarView, RegisterRegistrarView, RegistrarClientRow, RegistrarFields,
-    RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView,
+    CredentialRow, EditRegistrarView, FileCeilingRow, RegisterRegistrarView, RegistrarClientRow,
+    RegistrarFields, RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView,
+    RevokeRegistrarView,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -127,6 +129,8 @@ fn render_form(
     let html = state.templates.view(&RegisterRegistrarView {
         error,
         fields,
+        file_namespaces: state.access.ceiling_files.namespaces(),
+        files_only: false,
         csrf: csrf.generate(),
         user,
         page: "registrars",
@@ -269,10 +273,13 @@ pub async fn new_registrar_form(
         Ok(new) => new,
         Err(error) => return render_form(&state, &user, &csrf, form.fields, Some(message(error))),
     };
-    let (registrar, credential, secret) = match registrar::create(&state.db, new).await {
-        Ok(made) => made,
-        Err(error) => return render_form(&state, &user, &csrf, form.fields, Some(message(error))),
-    };
+    let (registrar, credential, secret) =
+        match registrar::create(&state.db, &state.access.ceiling_files, new).await {
+            Ok(made) => made,
+            Err(error) => {
+                return render_form(&state, &user, &csrf, form.fields, Some(message(error)));
+            }
+        };
 
     tracing::info!(account_id = %user.id(), registrar = %registrar.name, "Created registrar");
     state
@@ -327,6 +334,43 @@ fn show_credential(
     Ok(html.into_response())
 }
 
+fn list(scopes: &ScopeSet) -> String {
+    scopes
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The kinds of client a ceiling allows, in words.
+fn kinds(ceiling: &Ceiling) -> String {
+    let kinds = match (ceiling.confidential, ceiling.public) {
+        (true, true) => "confidential and public",
+        (true, false) => "confidential",
+        (false, true) => "public",
+        (false, false) => "none",
+    };
+    if ceiling.service_secret {
+        format!("{kinds}, with service secrets")
+    } else {
+        kinds.to_owned()
+    }
+}
+
+/// Which of a registrar's namespaces take their ceilings from files. For one with `*`, which
+/// of all namespaces do.
+fn file_namespaces(files: &CeilingFiles, registrar: &Registrar) -> String {
+    match &registrar.namespaces {
+        Namespaces::Any => files.namespaces(),
+        Namespaces::Only(names) => names
+            .iter()
+            .filter(|name| files.manages(name))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 /// A registrar's page.
 pub async fn registrar_page(
     State(state): State<AppState>,
@@ -337,13 +381,18 @@ pub async fn registrar_page(
     let registrar = find(&state, &id).await?;
     let now = state.db.clock().now();
 
+    let files = &state.access.ceiling_files;
+    let mut file_error = None;
     let mut clients = Vec::new();
     for client_id in state.db.registrars().clients_of(&registrar).await? {
         let Some(client) = state.db.clients().get(&client_id).await? else {
             continue;
         };
         clients.push(RegistrarClientRow {
-            over_ceiling: over_ceiling(&registrar.ceiling, &client),
+            over_ceiling: match files.ceiling(&client.namespace, &registrar.ceiling) {
+                Ok(ceiling) => over_ceiling(&ceiling, &client),
+                Err(_) => None,
+            },
             disabled: client.disabled_at.is_some(),
             disabled_reason: client.disabled_reason.clone(),
             confidential: client.is_confidential(),
@@ -381,18 +430,24 @@ pub async fn registrar_page(
         .collect();
 
     let ceiling = &registrar.ceiling;
-    let list = |scopes: &ScopeSet| {
-        scopes
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let kinds = match (ceiling.confidential, ceiling.public) {
-        (true, true) => "confidential and public",
-        (true, false) => "confidential",
-        (false, true) => "public",
-        (false, false) => "none",
+    let file_ceilings = match files.entries_for(&registrar.namespaces) {
+        Ok(entries) => entries
+            .into_iter()
+            .map(|entry| FileCeilingRow {
+                redirect_hosts: entry.ceiling.redirect_hosts.join(" "),
+                kinds: kinds(&entry.ceiling),
+                service_scopes: list(&entry.ceiling.service_scopes),
+                capabilities: list(&entry.ceiling.capabilities),
+                resources: entry.ceiling.resources.join(" "),
+                namespace: entry.namespace,
+                file: entry.file.display().to_string(),
+            })
+            .collect(),
+        Err(error) => {
+            tracing::error!(%error, "Failed to read a registrar ceiling");
+            file_error = Some(error.to_string());
+            Vec::new()
+        }
     };
     let html = state.templates.view(&RegistrarView {
         registrar: summary(&registrar, clients.len(), now),
@@ -400,11 +455,11 @@ pub async fn registrar_page(
         ceiling_capabilities: list(&ceiling.capabilities),
         ceiling_resources: ceiling.resources.join(" "),
         ceiling_redirect_hosts: ceiling.redirect_hosts.join(" "),
-        ceiling_kinds: if ceiling.service_secret {
-            format!("{kinds}, with service secrets")
-        } else {
-            kinds.to_owned()
-        },
+        ceiling_kinds: kinds(ceiling),
+        files_only: files.manages_all(&registrar.namespaces),
+        file_namespaces: file_namespaces(files, &registrar),
+        file_ceilings,
+        file_error,
         credentials,
         clients,
         csrf: csrf.generate(),
@@ -460,6 +515,11 @@ fn render_edit(
         error,
         registrar: summary(registrar, 0, state.db.clock().now()),
         fields,
+        file_namespaces: file_namespaces(&state.access.ceiling_files, registrar),
+        files_only: state
+            .access
+            .ceiling_files
+            .manages_all(&registrar.namespaces),
         csrf: csrf.generate(),
         user,
         page: "registrar",
@@ -510,12 +570,21 @@ pub async fn edit_registrar_form(
             Some(message(error)),
         )
     };
-    let ceiling = match form.ceiling().and_then(|ceiling| {
-        registrar::check_ceiling(&ceiling)?;
-        Ok(ceiling)
-    }) {
-        Ok(ceiling) => ceiling,
-        Err(error) => return refused(error, form.fields),
+    // A form with no ceiling on it leaves the stored one as it is.
+    let ceiling = if state
+        .access
+        .ceiling_files
+        .manages_all(&registrar.namespaces)
+    {
+        registrar.ceiling.clone()
+    } else {
+        match form.ceiling().and_then(|ceiling| {
+            registrar::check_ceiling(&ceiling)?;
+            Ok(ceiling)
+        }) {
+            Ok(ceiling) => ceiling,
+            Err(error) => return refused(error, form.fields),
+        }
     };
     let operations = Operations::new(form.operations());
 
@@ -547,13 +616,6 @@ pub async fn edit_registrar_form(
 
 /// A ceiling in a line, for the audit log.
 fn describe(ceiling: &Ceiling) -> String {
-    let list = |scopes: &ScopeSet| {
-        scopes
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     format!(
         "[hosts: {}; confidential: {}; public: {}; service secrets: {}; service scopes: {}; capabilities: {}; resources: {}]",
         ceiling.redirect_hosts.join(" "),

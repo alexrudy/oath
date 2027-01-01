@@ -8,7 +8,8 @@ use crate::{
 };
 pub use bastion_publishing::config::TrustedPublishingConfig;
 pub use bastion_web::config::{
-    ApiTokensConfig, BootstrapConfig, ClientAddrConfig, KeysConfig, SiteConfig,
+    ApiTokensConfig, BootstrapConfig, ClientAddrConfig, KeysConfig, RegistrarCeilingsConfig,
+    SiteConfig,
 };
 use bastion_web::lifetime::MAX_TOKEN_LIFETIME;
 pub use bastion_web::oauth::token::TokenSettings;
@@ -60,6 +61,9 @@ pub struct Config {
 
     /// Signing in with Tailscale
     pub tailscale: TailscaleConfig,
+
+    /// Registrar ceilings read from files
+    pub registrar_ceilings: RegistrarCeilingsConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that

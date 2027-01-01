@@ -27,7 +27,7 @@ pub use keys::WebKeySet;
 pub use mail::Message;
 pub use registrar::{
     Ceiling, Grant, Namespaces, Operation, Operations, Owner, Registrar, RegistrarCredential,
-    RegistrarId, is_namespace,
+    RegistrarId, is_namespace, is_within,
 };
 pub use registration::RegistrationLink;
 pub use secrets::{AuthorizationCode, DeviceCode, RegistrationToken, SessionId, UserCode};

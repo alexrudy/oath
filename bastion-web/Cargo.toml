@@ -48,6 +48,7 @@ telemetry = { workspace = true, features = ["axum"] }
 thiserror.workspace = true
 time = "0.3.55"
 tokio = { workspace = true, features = ["full"] }
+toml.workspace = true
 tracing.workspace = true
 tracing-error.workspace = true
 utoipa = { workspace = true, features = ["axum_extras", "uuid"] }
@@ -60,7 +61,6 @@ zeroize.workspace = true
 bastion-store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-toml.workspace = true
 
 [lints]
 workspace = true

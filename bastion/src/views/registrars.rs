@@ -40,6 +40,10 @@ impl View for RegistrarsView<'_> {
 pub struct RegisterRegistrarView<'a> {
     pub error: Option<Cow<'a, str>>,
     pub fields: RegistrarFields,
+    /// The namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    /// Whether the form asks for no ceiling, because none would be used.
+    pub files_only: bool,
     pub csrf: String,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -55,6 +59,10 @@ pub struct EditRegistrarView<'a> {
     pub error: Option<Cow<'a, str>>,
     pub registrar: RegistrarSummary,
     pub fields: RegistrarFields,
+    /// The registrar's namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    /// Whether that is all of them, so that the form has no ceiling.
+    pub files_only: bool,
     pub csrf: String,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -128,6 +136,18 @@ pub struct RegistrarClientRow {
     pub over_ceiling: Option<String>,
 }
 
+/// A ceiling which a file holds, on a registrar's page.
+#[derive(Debug, Serialize)]
+pub struct FileCeilingRow {
+    pub namespace: String,
+    pub file: String,
+    pub redirect_hosts: String,
+    pub kinds: String,
+    pub service_scopes: String,
+    pub capabilities: String,
+    pub resources: String,
+}
+
 /// A registrar's page (`registrar.html`).
 #[derive(Debug, Serialize)]
 pub struct RegistrarView<'a> {
@@ -137,6 +157,14 @@ pub struct RegistrarView<'a> {
     pub ceiling_resources: String,
     pub ceiling_redirect_hosts: String,
     pub ceiling_kinds: String,
+    /// Whether every namespace takes its ceiling from files, so that the stored one above is
+    /// not used.
+    pub files_only: bool,
+    /// The registrar's namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    pub file_ceilings: Vec<FileCeilingRow>,
+    /// What is wrong with the files, if they cannot be read.
+    pub file_error: Option<String>,
     pub credentials: Vec<CredentialRow>,
     pub clients: Vec<RegistrarClientRow>,
     pub csrf: String,

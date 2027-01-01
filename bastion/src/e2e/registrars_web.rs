@@ -532,3 +532,76 @@ async fn the_ceiling_form_takes_resources() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn the_pages_leave_out_a_ceiling_which_comes_from_files() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("host.toml"),
+        "[[ceiling]]\nnamespace = \"bintainer\"\nredirect_hosts = [\"files.example.com\"]\n\
+         confidential = true\n",
+    )
+    .unwrap();
+    let path = directory.path().to_owned();
+    let builder = crate::testing::TestApp::builder().configure(move |config| {
+        config.registrar_ceilings.directory = Some(path);
+        config.registrar_ceilings.namespaces = vec!["bintainer".into()];
+    });
+    let app = TestApp::from_builder(builder).await;
+    admin(&app).await;
+
+    // A new one needs no ceiling.
+    let made = app
+        .server
+        .post("/registrars/new")
+        .form(&[
+            ("name", "host-a"),
+            ("namespace", "bintainer"),
+            ("credential_days", "30"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(made.status_code(), StatusCode::OK, "{}", made.text());
+    let held = app
+        .state
+        .db
+        .registrars()
+        .get_by_name("host-a")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let page = app.server.get(&format!("/registrars/{}", held.id)).await;
+    let html = page.text();
+    assert!(html.contains("files.example.com"), "{html}");
+    assert!(html.contains("host.toml"), "{html}");
+
+    let edit = app
+        .server
+        .get(&format!("/registrars/{}/edit", held.id))
+        .await;
+    assert!(!edit.text().contains("name=\"redirect_host\""));
+
+    // Saving the operations leaves the unused ceiling alone.
+    let saved = app
+        .server
+        .post(&format!("/registrars/{}/edit", held.id))
+        .form(&[("delete", "on"), ("csrf", &app.csrf())])
+        .await;
+    assert_eq!(
+        saved.status_code(),
+        StatusCode::SEE_OTHER,
+        "{}",
+        saved.text()
+    );
+    let after = app
+        .state
+        .db
+        .registrars()
+        .get(held.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after.operations.allows(Operation::Delete));
+    assert_eq!(after.ceiling, held.ceiling);
+}

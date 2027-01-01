@@ -71,6 +71,20 @@ pub struct RegistrarInfo {
     pub credential_expires_at: Option<Timestamp>,
 }
 
+/// A ceiling which a file of the server's holds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct FileCeilingInfo {
+    /// The namespace it is for, with everything inside it.
+    pub namespace: String,
+
+    /// The file it is in, as the server knows it.
+    pub file: String,
+
+    /// What it allows.
+    pub ceiling: CeilingInfo,
+}
+
 /// A registrar, as an administrator sees it. Never a credential's secret.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -89,8 +103,18 @@ pub struct RegistrarDetails {
     /// `publishers`, `delete`).
     pub operations: Vec<String>,
 
-    /// What it may give a client.
+    /// What it may give a client in a namespace which is not in `file_namespaces`.
     pub ceiling: CeilingInfo,
+
+    /// Which of its namespaces take their ceilings from the server's files instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_namespaces: Vec<String>,
+
+    /// The entries of those files which bear on its namespaces. A client's ceiling is the
+    /// union of those for its namespace and the ones above it. Empty if the files cannot be
+    /// read, and then it can change no client in those namespaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_ceilings: Vec<FileCeilingInfo>,
 
     /// When it was created.
     #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]

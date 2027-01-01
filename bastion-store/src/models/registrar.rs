@@ -298,6 +298,32 @@ impl Ceiling {
         Ok(())
     }
 
+    /// Add what `other` allows to what this one does.
+    pub fn merge(&mut self, other: &Ceiling) {
+        fn add(list: &mut Vec<String>, more: &[String]) {
+            for item in more {
+                if !list.contains(item) {
+                    list.push(item.clone());
+                }
+            }
+        }
+        for scope in other.service_scopes.iter() {
+            if !self.service_scopes.has(scope) {
+                self.service_scopes.push(scope.clone());
+            }
+        }
+        for capability in other.capabilities.iter() {
+            if !self.capabilities.has(capability) {
+                self.capabilities.push(capability.clone());
+            }
+        }
+        add(&mut self.resources, &other.resources);
+        add(&mut self.redirect_hosts, &other.redirect_hosts);
+        self.confidential |= other.confidential;
+        self.public |= other.public;
+        self.service_secret |= other.service_secret;
+    }
+
     /// Whether `grant` is within the ceiling. The error says what is over, and is for the
     /// registrar, which already knows its own ceiling.
     pub fn check(&self, grant: &Grant<'_>) -> Result<(), String> {

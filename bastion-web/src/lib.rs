@@ -7,6 +7,7 @@
 // them are documented yet.
 
 pub mod auth;
+pub mod ceilings;
 pub mod clients;
 pub mod config;
 /// CSRF protection.

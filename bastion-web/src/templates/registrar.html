@@ -31,6 +31,7 @@
                     <dd class="col-sm-9"><code>{{ registrar.namespaces }}</code></dd>
                     <dt class="col-sm-3">Operations</dt>
                     <dd class="col-sm-9">{{ registrar.operations }}</dd>
+                    {% if not files_only %}
                     <dt class="col-sm-3">Ceiling</dt>
                     <dd class="col-sm-9">
                         <div>Redirect hosts: <code>{{ ceiling_redirect_hosts }}</code></div>
@@ -39,6 +40,29 @@
                         <div>Capabilities: <code>{{ ceiling_capabilities or "none" }}</code></div>
                         <div>Resources: <code>{{ ceiling_resources or "none" }}</code></div>
                     </dd>
+                    {% endif %}
+                    {% if file_namespaces %}
+                    <dt class="col-sm-3">Ceilings from files</dt>
+                    <dd class="col-sm-9">
+                        <p class="text-muted small mb-2">For <code>{{ file_namespaces }}</code> and the namespaces inside, a client may have what every entry for its namespace, and for those above it, allows together.</p>
+                        {% if file_error %}
+                        <div class="alert alert-danger" role="alert">No client in these namespaces can be made or changed: {{ file_error }}</div>
+                        {% else %}
+                        {% for entry in file_ceilings %}
+                        <div class="mb-2">
+                            <div><code>{{ entry.namespace }}</code> <span class="text-muted small">from <code>{{ entry.file }}</code></span></div>
+                            <div>Redirect hosts: <code>{{ entry.redirect_hosts or "none" }}</code></div>
+                            <div>Kinds of client: {{ entry.kinds }}</div>
+                            <div>Service scopes: <code>{{ entry.service_scopes or "none" }}</code></div>
+                            <div>Capabilities: <code>{{ entry.capabilities or "none" }}</code></div>
+                            <div>Resources: <code>{{ entry.resources or "none" }}</code></div>
+                        </div>
+                        {% else %}
+                        <div>No file has an entry, so no client can be made.</div>
+                        {% endfor %}
+                        {% endif %}
+                    </dd>
+                    {% endif %}
                 </dl>
             </div>
         </div>

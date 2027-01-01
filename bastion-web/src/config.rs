@@ -6,6 +6,23 @@ use std::time::Duration;
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 
+/// Namespaces whose registrar ceilings are read from files rather than from the registrar.
+///
+/// ```toml
+/// [registrar_ceilings]
+/// directory = "/etc/bastion/ceilings"
+/// namespaces = ["prd"]
+/// ```
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegistrarCeilingsConfig {
+    /// The directory whose `*.toml` files hold the ceilings.
+    pub directory: Option<PathBuf>,
+
+    /// The namespaces, with everything inside them, whose ceilings come from the files.
+    pub namespaces: Vec<String>,
+}
+
 /// Where Bastion finds its signing and cookie keys on startup.
 ///
 /// Keys already in the database are always used as-is. For any key that is
