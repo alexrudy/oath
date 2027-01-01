@@ -32,6 +32,16 @@ pub struct ApplyCommand {
     #[arg(long, env = "BASTION_REGISTRAR_TOKEN", hide_env_values = true)]
     token: Option<String>,
 
+    /// A file holding a registrar key, in place of a credential. `bastion registrars keygen`
+    /// makes one
+    #[arg(long, value_name = "FILE", env = "BASTION_REGISTRAR_KEY_FILE")]
+    key_file: Option<PathBuf>,
+
+    /// The issuer of the Bastion at `--url`, which the key's tokens are for, if it is not
+    /// `--url` itself
+    #[arg(long, env = "BASTION_ISSUER")]
+    issuer: Option<String>,
+
     /// The namespace to act in, if the declaration does not say
     #[arg(long, env = "BASTION_NAMESPACE")]
     namespace: Option<String>,
@@ -79,21 +89,7 @@ impl ApplyCommand {
             .validate(&namespace)
             .map_err(Error::invalid_request)?;
 
-        let token = match (&self.token_file, &self.token) {
-            (Some(path), None) => TokenSource::file(path),
-            (None, Some(token)) => TokenSource::Fixed(Secret::from(token.clone())),
-            (Some(_), Some(_)) => {
-                return Err(Error::invalid_request(
-                    "give --token-file or --token, not both (they are also read from \
-                     BASTION_REGISTRAR_TOKEN_FILE and BASTION_REGISTRAR_TOKEN)",
-                ));
-            }
-            (None, None) => {
-                return Err(Error::invalid_request(
-                    "no credential: use --token-file, or BASTION_REGISTRAR_TOKEN_FILE",
-                ));
-            }
-        };
+        let token = self.credential()?;
         let transport = hyperdriver::Client::build_tcp_http().build_service();
         let client = Client::new(transport, self.url.clone(), token)
             .in_namespace(namespace)
@@ -117,6 +113,31 @@ impl ApplyCommand {
             std::process::exit(1);
         }
         Ok(())
+    }
+
+    /// What to authenticate with: a credential, or a key which signs for itself.
+    fn credential(&self) -> Result<TokenSource> {
+        match (&self.token_file, &self.token, &self.key_file) {
+            (Some(path), None, None) => Ok(TokenSource::file(path)),
+            (None, Some(token), None) => Ok(TokenSource::Fixed(Secret::from(token.clone()))),
+            (None, None, Some(path)) => {
+                let issuer = self.issuer.clone().unwrap_or_else(|| self.url.to_string());
+                TokenSource::key_file(path, issuer).map_err(|error| {
+                    let cause = std::error::Error::source(&error)
+                        .map_or_else(String::new, |cause| format!(": {cause}"));
+                    Error::invalid_request(format!("{error}{cause}"))
+                })
+            }
+            (None, None, None) => Err(Error::invalid_request(
+                "no credential: use --key-file or --token-file, or BASTION_REGISTRAR_KEY_FILE \
+                 or BASTION_REGISTRAR_TOKEN_FILE",
+            )),
+            _ => Err(Error::invalid_request(
+                "give one of --key-file, --token-file and --token (they are also read from \
+                 BASTION_REGISTRAR_KEY_FILE, BASTION_REGISTRAR_TOKEN_FILE and \
+                 BASTION_REGISTRAR_TOKEN)",
+            )),
+        }
     }
 
     fn read(&self) -> Result<Declaration> {

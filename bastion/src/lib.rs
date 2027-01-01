@@ -37,6 +37,7 @@ pub(crate) use bastion_web::{ceilings, clients, csrf, keyring, keystore, templat
 pub use bastion_store::clock;
 pub(crate) use bastion_store::{db, models, passwords, scope};
 
+pub use self::cli::registrars::RegistrarsCommand;
 pub use self::cli::{Cli, Commands, SERVICE};
 pub use self::config::Config;
 pub use self::db::Database;

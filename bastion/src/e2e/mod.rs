@@ -31,6 +31,7 @@ mod people_grants_web;
 mod prompt;
 mod publisher_ceiling_web;
 mod publisher_managers;
+mod registrar_keys;
 mod registrars;
 mod registrars_web;
 mod resources;

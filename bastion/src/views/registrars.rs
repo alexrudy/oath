@@ -155,6 +155,15 @@ pub struct FileCeilingRow {
     pub row: CeilingRow,
 }
 
+/// A registrar key which a file holds.
+#[derive(Debug, Serialize)]
+pub struct KeyRow {
+    pub thumbprint: String,
+    pub namespace: String,
+    pub operations: String,
+    pub file: String,
+}
+
 /// A namespace ceiling the registrar stores.
 #[derive(Debug, Serialize)]
 pub struct StoredCeilingRow {
@@ -200,6 +209,9 @@ pub struct RegistrarView<'a> {
     pub file_ceilings: Vec<FileCeilingRow>,
     /// What is wrong with each file or directory left out.
     pub file_errors: Vec<String>,
+    pub keys: Vec<KeyRow>,
+    /// What is wrong with each key left out on its own.
+    pub key_errors: Vec<String>,
     pub credentials: Vec<CredentialRow>,
     pub clients: Vec<RegistrarClientRow>,
     pub csrf: String,

@@ -40,8 +40,19 @@ impl AuditLog {
                 format!("{} (publisher manager)", self.account_label(*account).await),
             ),
             Caller::Registrar {
-                name, namespace, ..
-            } => (None, format!("registrar {name} (namespace {namespace})")),
+                name,
+                namespace,
+                key,
+                ..
+            } => {
+                let key = key
+                    .as_ref()
+                    .map_or_else(String::new, |key| format!(", key {key}"));
+                (
+                    None,
+                    format!("registrar {name} (namespace {namespace}{key})"),
+                )
+            }
         };
         let event = NewAuditEvent {
             actor_account,

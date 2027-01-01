@@ -19,6 +19,8 @@ mod passwords;
 mod publisher_ceiling;
 mod publishers;
 mod registrar;
+#[cfg(feature = "registrar-key")]
+pub mod registrar_key;
 mod self_service;
 mod tokens;
 mod trust;
@@ -46,6 +48,7 @@ pub use self::publishers::{
 };
 pub use self::registrar::{
     CeilingInfo, FileCeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo,
+    RegistrarKeyInfo,
 };
 pub use self::self_service::{
     AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,

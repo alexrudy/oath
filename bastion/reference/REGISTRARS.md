@@ -2,8 +2,8 @@
 
 **Status: Built, except the agent and the helper in `bastion-api`.** The first slice is
 the registrar with its bearer credentials and no per-application authentication: the agent and
-delegations below were not built, and [keys in ceiling files](#keys-in-ceiling-files), which are
-proposed, would take their place. An administrator manages registrars on the `/registrars` pages
+delegations below were not built, and [keys in ceiling files](#keys-in-ceiling-files) take their
+place. An administrator manages registrars on the `/registrars` pages
 (create, read, add and revoke credentials, revoke the registrar, enable a client it left disabled), as
 well as with the command line. What was built is in `API.md`. Where it differs from the plan:
 there is no `Principal::Registrar`, because a `bastion_reg_` bearer is read only by the client routes
@@ -53,7 +53,8 @@ bastion apply bintainer.toml --url https://bastion.example.com --token-file /etc
 ```
 
 The file holds no credential, so it can be kept with the source. The credential comes from
-`--token-file` (or `BASTION_REGISTRAR_TOKEN_FILE`), or `BASTION_REGISTRAR_TOKEN`; the address from
+`--token-file` (or `BASTION_REGISTRAR_TOKEN_FILE`), or `BASTION_REGISTRAR_TOKEN`, or a
+[registrar key](#keys-in-ceiling-files) takes its place with `--key-file`; the address from
 `--url` (`BASTION_URL`); and the namespace from the file or `--namespace` (`BASTION_NAMESPACE`), which
 must agree if both are given.
 
@@ -142,8 +143,6 @@ service_secret = false
 
 ## Keys in ceiling files
 
-**Status: proposed. None of this is built.**
-
 A *registrar key* is a public key in a ceiling file. Whoever holds the private key may act as a
 registrar, but only for one service's clients. Each service has its own key, so the services on a
 host no longer share a credential which can change all of their clients.
@@ -187,8 +186,8 @@ A key for `prd.bintainer` reaches two things, and a request still says which nam
 
 The second is needed because the client `prd.bintainer` is in the namespace `prd`. Without it, a
 service with one client named after itself would have to rename that client, and a new id loses what
-people have authorized. Every other client in `prd` is a `404` to the key, and a list leaves it out.
-Any other namespace is `403`, and is audited.
+people have authorized. The registrar and the directory must both hold `prd` too. Every other client
+in `prd` is a `404` to the key, and a list leaves it out. Any other namespace is `403`, and is audited.
 
 **The ceiling is narrowed too.** When a key acts on the client `prd.bintainer`, it gets the entries
 for `prd.bintainer` and for `prd`. A bearer credential acting in `prd` gets only those for `prd`. So a
@@ -213,8 +212,8 @@ The service signs a short-lived JWT and sends it as its bearer token, on the sam
 | `aud` | Bastion's issuer |
 | `iat`, `exp` | At most 5 minutes apart |
 
-Bastion uses `typ` to tell it from its own tokens, and never tries one as the other. It checks the
-`alg`, `aud` and times, finds the key in the files by its `kid`, and checks the signature. It allows
+Bastion uses `typ` to tell it from its own tokens, and never tries one as the other. It finds
+the key in the files by its `kid`, and checks the signature, the `aud` and the times. It allows
 a minute of difference between the clocks. The `alg` must be `ES256` whatever the token says, and a
 key in the token itself is never used. Every failure is the same `401`, and the log says why. As with
 a bearer credential, every route besides the client and publisher routes refuses it.
@@ -237,8 +236,9 @@ Removing an entry stops its key at the next request, including any JWT it has al
 not undo what the key did. Revoking the registrar would, but it disables the clients of every service
 under it. So an administrator also gets `bastion clients disable --namespace prd.bintainer
 [--dry-run]`, which disables the clients that key could reach, including `prd.bintainer` itself, and
-revokes their authorizations as revoking a registrar does. Remove the key first. The clients come back
-with `bastion clients enable`.
+revokes their authorizations as revoking a registrar does. A running Bastion may use what it has
+cached of a client for up to a minute after. Remove the key first. The clients come back with
+`bastion clients enable`, by id.
 
 ### What changes for an administrator
 
@@ -293,23 +293,6 @@ which the keys still act as.
 
 Signing in to the token endpoint with a key (`private_key_jwt`) is a separate change. Until then a
 confidential client still has a secret, which `apply` writes as it does now.
-
-### Work
-
-1. **Files.** Parse `[[key]]`, compute thumbprints, and report a key found twice.
-2. **Authentication.** Recognise the `typ` in `ClientAccess`, verify the JWT, and refuse a key whose
-   registrar is not active or does not hold the namespace.
-3. **Reach.** A scope for the one client a key reaches in the namespace above its own. It applies to
-   reading, listing, changing and creating, and the ceiling is resolved for that client.
-4. **Tools.** `--key-file` and `--issuer` for `apply`, the signing `TokenSource`, `registrars keygen`
-   and `clients disable --namespace`.
-5. **Records.** The thumbprint in the audit log, and keys on the registrar's page and in the API.
-6. **Docs.** `API.md` and the OpenAPI document.
-
-Tests, besides the ordinary path: a key for `prd.app` never sees, lists, changes or makes `prd.other`
-or `prd.application`, and cannot give its client a resource from the entry for `prd.other`. A JWT is
-refused if it has the wrong `aud`, `typ` or `alg`, a life which is too long, or a key of its own in the
-header. Removing an entry, or revoking the registrar, refuses a JWT which was signed before.
 
 ## Problem
 
@@ -396,7 +379,7 @@ flag `false`, and the namespace comes from the credential and the header is only
 
 ### Hosts with several applications: the agent
 
-**Not built.** [Keys in ceiling files](#keys-in-ceiling-files) are proposed in its place.
+**Not built.** [Keys in ceiling files](#keys-in-ceiling-files) take its place.
 
 Bastion is not always on the same machine as the applications, so it cannot look at who is calling
 it. A small program on each host can. `bastion-agent` runs on a host as a systemd service, and
@@ -660,7 +643,7 @@ worth having, because every application would otherwise write it.
 - **Letting Bastion look at the caller itself.** Where Bastion is on the same machine as the
   applications, it could read `SO_PEERCRED` on its own socket, with no agent. That is a credential
   kind of its own, and is left until it is wanted.
-- **Public keys and Tailscale as credentials.** Public keys are now proposed, in
+- **Public keys and Tailscale as credentials.** Public keys were built since, in
   [ceiling files](#keys-in-ceiling-files) and not in the credential table, which allows for both. A
   Tailscale tag for the agent's host credential is the likeliest first: it would make that
   credential useless anywhere but on its host.

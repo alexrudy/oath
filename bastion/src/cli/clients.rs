@@ -65,6 +65,22 @@ pub enum ClientsCommand {
         #[arg(long)]
         keep_secret: bool,
     },
+    /// Disable the clients a registrar key can reach
+    ///
+    /// Every client in the namespace and those inside it is disabled, and the client which has
+    /// the namespace as its id, and their authorizations and refresh tokens are revoked. Remove
+    /// the key from its ceiling file first. A client an administrator made is left alone.
+    Disable {
+        /// The namespace of the key
+        #[arg(long)]
+        namespace: String,
+        /// List the clients which would be disabled, and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Why, for the record
+        #[arg(long, default_value = "registrar key revoked")]
+        reason: String,
+    },
     Revoke {
         id: String,
     },
@@ -113,6 +129,11 @@ impl ClientsCommand {
                 namespace,
                 keep_secret,
             } => enable(config, db, id, namespace, keep_secret).await,
+            ClientsCommand::Disable {
+                namespace,
+                dry_run,
+                reason,
+            } => super::registrars::disable_clients(db, &namespace, dry_run, &reason).await,
             ClientsCommand::Device { id, off } => {
                 if !ClientRegistry::new(db.clone())
                     .set_device_flow(&id, !off)

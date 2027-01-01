@@ -2,7 +2,8 @@
 
 use bastion::Config;
 use bastion::Database;
-use bastion::{Cli, Commands};
+
+use bastion::{Cli, Commands, RegistrarsCommand};
 use clap::Parser;
 
 #[tokio::main]
@@ -18,6 +19,15 @@ async fn main() -> bastion::error::Result<()> {
         // Returning the error would print its `Debug` form, with a declaration's parse error
         // escaped onto one line.
         if let Err(error) = cmd.execute().await {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // A registrar key is made on whatever machine will hold it.
+    if let Commands::Registrars(RegistrarsCommand::Keygen(cmd)) = cli.command {
+        if let Err(error) = cmd.execute() {
             eprintln!("error: {error}");
             std::process::exit(1);
         }

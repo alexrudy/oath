@@ -1,8 +1,11 @@
 //! `bastion registrars`: create, inspect and revoke registrars, and their credentials. See
 //! `reference/REGISTRARS.md`.
 
+use std::io::Write as _;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use bastion_api::registrar_key::RegistrarKey;
 use clap::{Args, Subcommand};
 use jiff::Timestamp;
 use oath_types::{Scope, ScopeSet};
@@ -13,7 +16,7 @@ use crate::ceilings::CeilingFiles;
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, Result};
-use crate::models::{AuditAction, Ceiling, NewAuditEvent, Operation, Registrar};
+use crate::models::{AuditAction, Ceiling, NewAuditEvent, Operation, Registrar, is_namespace};
 use crate::scope::BastionScope as _;
 
 /// Registrar subcommands
@@ -27,13 +30,17 @@ pub enum RegistrarsCommand {
     List,
 
     /// Show a registrar, its credentials, and its clients
-    Show { name: String },
+    Show {
+        /// The registrar's name
+        name: String,
+    },
 
     /// Revoke a registrar and its credentials, and disable its clients
     ///
     /// Every client in a namespace the registrar holds is disabled, whoever made it, and its
     /// authorizations and refresh tokens are revoked, in one transaction.
     Revoke {
+        /// The registrar's name
         name: String,
         /// List the clients which would be disabled, and change nothing
         #[arg(long)]
@@ -45,11 +52,18 @@ pub enum RegistrarsCommand {
 
     /// What a registrar has done, from the audit log
     Activity {
+        /// The registrar's name
         name: String,
         /// Only since this time, such as `2026-01-01T00:00:00Z`
         #[arg(long)]
         since: Option<Timestamp>,
     },
+
+    /// Make a registrar key for one service, and print its entry for a ceiling file
+    ///
+    /// The private key is written to `--key-file`. This uses no server, database or
+    /// configuration.
+    Keygen(KeygenCommand),
 
     /// Add and revoke credentials
     #[command(subcommand)]
@@ -71,6 +85,80 @@ pub enum CredentialCommand {
     },
     /// Revoke one credential and nothing else
     Revoke { id: Uuid },
+}
+
+/// The arguments of `bastion registrars keygen`.
+#[derive(Debug, Args)]
+pub struct KeygenCommand {
+    /// The registrar the key acts as
+    #[arg(long)]
+    registrar: String,
+
+    /// The namespace the key may act in, such as `prd.bintainer`. It also reaches the client
+    /// with this id
+    #[arg(long)]
+    namespace: String,
+
+    /// An operation besides `register`: rotate_secret, publishers, delete (repeatable)
+    #[arg(long = "operation")]
+    operations: Vec<Operation>,
+
+    /// Where to write the private key. A file which exists is not replaced
+    #[arg(long, value_name = "FILE")]
+    key_file: PathBuf,
+}
+
+impl KeygenCommand {
+    /// Execute the keygen command.
+    pub fn execute(self) -> Result<()> {
+        print!("{}", self.generate()?);
+        eprintln!("Wrote the private key to {}", self.key_file.display());
+        Ok(())
+    }
+
+    /// Write the private key, and return the entry for its public half.
+    fn generate(&self) -> Result<String> {
+        if !is_namespace(&self.namespace) {
+            return Err(Error::invalid_request(format!(
+                "{:?} is not a namespace",
+                self.namespace
+            )));
+        }
+        let failed = |error: &dyn std::fmt::Display| {
+            Error::invalid_request(format!("making a key: {error}"))
+        };
+        let (key, pem) = RegistrarKey::generate().map_err(|e| failed(&e))?;
+        let public = key.public().to_pem().map_err(|e| failed(&e))?;
+
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        options
+            .open(&self.key_file)
+            .and_then(|mut file| {
+                file.write_all(pem.revealed().as_bytes())?;
+                file.sync_all()
+            })
+            .map_err(|error| {
+                Error::invalid_request(format!("writing {}: {error}", self.key_file.display()))
+            })?;
+
+        let mut entry = format!(
+            "[[key]]\nregistrar = {}\nnamespace = {}\n",
+            toml::Value::from(self.registrar.as_str()),
+            toml::Value::from(self.namespace.as_str()),
+        );
+        if !self.operations.is_empty() {
+            let operations: Vec<_> = self.operations.iter().map(|op| op.as_str()).collect();
+            entry.push_str(&format!("operations = {}\n", toml::Value::from(operations)));
+        }
+        entry.push_str(&format!("public_key = \"\"\"\n{public}\"\"\"\n"));
+        Ok(entry)
+    }
 }
 
 /// The arguments of `bastion registrars create`.
@@ -134,6 +222,7 @@ impl RegistrarsCommand {
             .map_err(|error| Error::config(error.to_string()))?;
         match self {
             Self::Create(command) => command.execute(db, &files).await,
+            Self::Keygen(command) => command.execute(),
             Self::List => list(db).await,
             Self::Show { name } => show(db, &files, &name).await,
             Self::Revoke {
@@ -329,6 +418,19 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
     for error in errors {
         println!("  left out of the ceiling: {error}");
     }
+    let (keys, errors) = files.keys_of(&registrar.name);
+    for key in &keys {
+        println!(
+            "  key for {} from {}: {}  {}",
+            key.namespace,
+            key.file.display(),
+            key.operations,
+            key.key.thumbprint()
+        );
+    }
+    for error in errors {
+        println!("  left out of the keys: {error}");
+    }
     println!("  credentials:");
     for credential in db.registrars().credentials(registrar.id).await? {
         let status = match (credential.revoked_at, credential.expires_at) {
@@ -356,8 +458,8 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
         if client.is_disabled() {
             notes.push("disabled".to_owned());
         }
-        let resolved = files.ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace));
-        if let Err(over) = resolved.ceiling.check(&crate::models::Grant {
+        let ceiling = files.client_ceiling(&client, &registrar, &keys);
+        if let Err(over) = ceiling.check(&crate::models::Grant {
             confidential: client.is_confidential(),
             service_scopes: &client.service_scopes,
             capabilities: &client.capabilities,
@@ -459,6 +561,42 @@ async fn record(db: &Database, action: AuditAction, target: String, detail: Opti
     }
 }
 
+/// Disable the clients which a key for `namespace` can reach.
+pub(crate) async fn disable_clients(
+    db: &Database,
+    namespace: &str,
+    dry_run: bool,
+    reason: &str,
+) -> Result<()> {
+    if !is_namespace(namespace) {
+        return Err(Error::invalid_request(format!(
+            "{namespace:?} is not a namespace"
+        )));
+    }
+    let clients = db
+        .registrars()
+        .disable_clients(namespace, reason, dry_run)
+        .await?;
+    if dry_run {
+        println!("This would disable {} clients:", clients.len());
+    } else {
+        println!("Disabled {} clients:", clients.len());
+    }
+    for client_id in clients {
+        println!("  {client_id}");
+        if !dry_run {
+            record(
+                db,
+                AuditAction::ClientDisable,
+                format!("client {client_id}"),
+                Some(reason.to_owned()),
+            )
+            .await;
+        }
+    }
+    Ok(())
+}
+
 /// Record that an administrator enabled a client.
 pub(crate) async fn record_enable(db: &Database, client_id: &str, detail: String) {
     record(
@@ -468,4 +606,46 @@ pub(crate) async fn record_enable(db: &Database, client_id: &str, detail: String
         Some(detail),
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keygen_prints_an_entry_which_bastion_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let ceilings = tempfile::tempdir().unwrap();
+        let command = KeygenCommand {
+            registrar: "host \"a\"".into(),
+            namespace: "prd.app".into(),
+            operations: vec![Operation::Delete],
+            key_file: directory.path().join("app.key"),
+        };
+        let entry = command.generate().unwrap();
+        std::fs::write(ceilings.path().join("app.toml"), entry).unwrap();
+
+        let mut config = crate::config::RegistrarConfig::default();
+        config
+            .files
+            .insert("prd".into(), ceilings.path().to_owned());
+        let files = CeilingFiles::new(&config).unwrap();
+        assert!(files.problems().is_empty(), "{:?}", files.problems());
+        let (keys, _) = files.keys_of("host \"a\"");
+        assert!(keys[0].operations.allows(Operation::Delete));
+
+        let pem = std::fs::read_to_string(&command.key_file).unwrap();
+        let key = RegistrarKey::from_pem(&pem).unwrap();
+        assert_eq!(key.public().thumbprint(), keys[0].key.thumbprint());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = command.key_file.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // A key which exists is not replaced.
+        assert!(command.generate().is_err());
+        assert_eq!(std::fs::read_to_string(&command.key_file).unwrap(), pem);
+    }
 }

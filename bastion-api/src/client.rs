@@ -67,6 +67,7 @@ use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use http::{Method, Request, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use hyperdriver::Body;
+use jiff::Timestamp;
 use oath_types::token::OAuthErrorResponse;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use secret::Secret;
@@ -76,6 +77,7 @@ use tower::ServiceExt as _;
 
 use oath_grants::Schema;
 
+use crate::registrar_key::RegistrarKey;
 use crate::{
     ClientDetails, ClientGrants, ClientGrantsRecord, CreateAccountRequest, CreatePublisherRequest,
     LinkResponse, PatchClientRequest, PublisherCeiling, PublisherDetail, PublisherId,
@@ -122,6 +124,14 @@ pub enum TokenSource {
 
     /// A token which does not change.
     Fixed(Secret),
+
+    /// A registrar key, which signs a short-lived token each time a request is sent.
+    Key {
+        /// The key.
+        key: Arc<RegistrarKey>,
+        /// The issuer of the Bastion the tokens are for.
+        audience: String,
+    },
 }
 
 impl TokenSource {
@@ -130,11 +140,31 @@ impl TokenSource {
         Self::File(path.into())
     }
 
+    /// The registrar key in the PEM file at `path`, which is read now. Its tokens are for the
+    /// Bastion whose issuer is `audience`.
+    pub fn key_file(path: impl AsRef<Path>, audience: impl Into<String>) -> Result<Self, Error> {
+        let path = path.as_ref();
+        let failed = |source| Error::KeyFile {
+            path: path.to_owned(),
+            source: Arc::new(source),
+        };
+        let pem = Secret::from(std::fs::read_to_string(path).map_err(failed)?);
+        let key = RegistrarKey::from_pem(pem.revealed())
+            .map_err(|error| failed(std::io::Error::other(error)))?;
+        Ok(Self::Key {
+            key: Arc::new(key),
+            audience: audience.into(),
+        })
+    }
+
     /// The token to send now.
     fn token(&self) -> Result<Secret, Error> {
         match self {
             Self::Fixed(token) => Ok(token.clone()),
             Self::File(path) => read_token(path),
+            Self::Key { key, audience } => {
+                key.sign(audience, Timestamp::now()).map_err(Error::request)
+            }
         }
     }
 }
@@ -185,6 +215,16 @@ pub enum Error {
     /// The token could not be read from its file.
     #[error("reading the token from {}", path.display())]
     TokenFile {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+
+    /// A registrar key could not be read from its file.
+    #[error("reading the registrar key from {}", path.display())]
+    KeyFile {
         /// The file.
         path: PathBuf,
         /// What went wrong.

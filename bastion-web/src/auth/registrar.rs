@@ -5,6 +5,10 @@
 //! SHA-256 like an API token. Only [`ClientAccess`] reads one: everything else sees a bearer
 //! value with this prefix as a token that does not verify, so a registrar never passes a route
 //! that wants an administrator, an account or `userinfo`.
+//!
+//! The other credential is a [token](RegistrarToken) signed with a registrar key, whose public
+//! half is in a ceiling file. It acts as the registrar the file names, and reaches only the
+//! clients of the key's namespace, and the one client which has that namespace as its id.
 
 // A refusal is a ready-made response, which the handlers return as it is.
 #![allow(clippy::result_large_err)]
@@ -14,6 +18,7 @@ use std::time::Duration;
 
 use axum::extract::{FromRef, FromRequestParts};
 use axum::response::{IntoResponse as _, Response};
+use bastion_api::registrar_key::RegistrarToken;
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use http::StatusCode;
 use http::request::Parts;
@@ -29,7 +34,7 @@ use super::access::{
 use super::middleware::bearer_token;
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
-use crate::ceilings::CeilingFiles;
+use crate::ceilings::{CeilingFiles, FileKey};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response};
@@ -198,6 +203,53 @@ pub async fn authenticate(db: &Database, token: &str) -> Result<(Registrar, Regi
     Ok((registrar, credential))
 }
 
+/// The registrar which a token signed with a registrar key acts as, [narrowed](FileKey::narrow)
+/// to what the key may do, and the key. Every refusal is the same `401`.
+async fn authenticate_key(access: &AccessState, token: &str) -> Result<(Registrar, FileKey)> {
+    let refused = |reason: &dyn std::fmt::Display| {
+        tracing::info!(%reason, "Registrar key rejected");
+        Error::unauthorized()
+    };
+    let now = access.db.clock().now();
+
+    let token = RegistrarToken::parse(token).map_err(|e| refused(&e))?;
+    let thumbprint = token
+        .thumbprint()
+        .ok_or_else(|| refused(&"the token names no key"))?;
+    let key = access.ceiling_files.key(thumbprint).ok_or_else(|| {
+        refused(&format_args!(
+            "no usable file has the key {:?}",
+            thumbprint.chars().take(64).collect::<String>()
+        ))
+    })?;
+    token
+        .verify(&key.key, access.token_manager.issuer(), now)
+        .map_err(|e| refused(&e))?;
+
+    // The token is good, so what is wrong from here is for an administrator to put right.
+    let unusable = |problem: &str| {
+        refused(&format_args!(
+            "the key for {} in {} names the registrar {:?}, which {problem}",
+            key.namespace,
+            key.file.display(),
+            key.registrar
+        ))
+    };
+    let registrar = access
+        .db
+        .registrars()
+        .get_by_name(&key.registrar)
+        .await?
+        .ok_or_else(|| unusable("does not exist"))?;
+    if !registrar.is_active(now) {
+        return Err(unusable("is revoked or has expired"));
+    }
+    if !registrar.namespaces.allows(&key.namespace) {
+        return Err(unusable("does not hold the namespace"));
+    }
+    Ok((registrar, key))
+}
+
 fn generate() -> Result<Secret> {
     let mut bytes = [0_u8; 32];
     SysRng
@@ -224,6 +276,9 @@ pub enum ClientScope {
         registrar: Box<Registrar>,
         /// The namespace.
         namespace: String,
+        /// The one client of it which may be reached, for a registrar key acting in the
+        /// namespace above its own.
+        only: Option<String>,
         /// The ceiling on its clients here, which the files may give instead of the
         /// registrar.
         ceiling: Box<Ceiling>,
@@ -243,13 +298,13 @@ pub enum ClientScope {
 /// [`ClientsAdmin`](super::access::ClientsAdmin) where a registrar may also call.
 ///
 /// An administrator passes as it does for [`ClientsAdmin`](super::access::ClientsAdmin). A
-/// bearer with the registrar prefix is a registrar, which must say its namespace in
+/// bearer with the registrar prefix, or signed with a registrar key, is a registrar, which must say its namespace in
 /// `Bastion-Namespace` and may only reach the clients of it, within its ceiling and operations.
 #[derive(Debug)]
 pub struct ClientAccess {
     caller: Caller,
     scope: ClientScope,
-    /// The registrar's credential, for a registrar.
+    /// The registrar's credential, for a registrar which used one and not a key.
     credential: Option<RegistrarCredential>,
     /// Whether the request is a dry run (`?dry_run=true`): every check is made and nothing
     /// is changed.
@@ -304,7 +359,7 @@ impl ClientAccess {
         self.dry_run
     }
 
-    /// The credential this request used, if the caller is a registrar.
+    /// The credential this request used, if the caller is a registrar and did not use a key.
     pub fn credential(&self) -> Option<&RegistrarCredential> {
         self.credential.as_ref()
     }
@@ -313,8 +368,12 @@ impl ClientAccess {
     pub fn sees(&self, client: &OAuthClient) -> bool {
         match &self.scope {
             ClientScope::All => true,
-            ClientScope::Namespace { namespace, .. } => {
-                !client.namespace.is_empty() && client.namespace == *namespace
+            ClientScope::Namespace {
+                namespace, only, ..
+            } => {
+                !client.namespace.is_empty()
+                    && client.namespace == *namespace
+                    && only.as_ref().is_none_or(|only| client.client_id == *only)
             }
             ClientScope::Manager { client: managed } => client.client_id == *managed,
         }
@@ -356,8 +415,23 @@ impl ClientAccess {
         Ok(())
     }
 
-    /// For a registrar, refuse an id that is not `<namespace>.<name>` for its namespace.
+    /// For a registrar, refuse an id that is not `<namespace>.<name>` for its namespace, or
+    /// is not the one client a registrar key may reach there.
     pub fn check_id(&self, client_id: &str) -> std::result::Result<(), Response> {
+        if let ClientScope::Namespace {
+            only: Some(only), ..
+        } = &self.scope
+        {
+            return if client_id == only {
+                Ok(())
+            } else {
+                Err(error_message(
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    format!("this key may only name the client {only} here"),
+                ))
+            };
+        }
         let Some((_, namespace)) = self.registrar() else {
             return Ok(());
         };
@@ -467,7 +541,9 @@ impl ClientAccess {
         let access = AccessState::from_ref(state);
         let dry_run = dry_run_requested(parts.uri.query())?;
         let bearer = bearer_token(&parts.headers).map_err(|e| e.into_response())?;
-        let Some(token) = bearer.filter(|token| token.starts_with(PREFIX)) else {
+        let Some(token) =
+            bearer.filter(|token| token.starts_with(PREFIX) || RegistrarToken::is_one(token))
+        else {
             let admin = Admin::<S>::from_request_parts(parts, state)
                 .await
                 .map_err(|e| e.into_response())?;
@@ -480,9 +556,17 @@ impl ClientAccess {
         };
         mark_checked(parts);
 
-        let (registrar, credential) = authenticate(&access.db, token)
-            .await
-            .map_err(|e| e.into_response())?;
+        let (registrar, credential, key) = if token.starts_with(PREFIX) {
+            let (registrar, credential) = authenticate(&access.db, token)
+                .await
+                .map_err(|e| e.into_response())?;
+            (registrar, Some(credential), None)
+        } else {
+            let (registrar, key) = authenticate_key(&access, token)
+                .await
+                .map_err(|e| e.into_response())?;
+            (registrar, None, Some(key))
+        };
 
         let namespace = parts
             .headers
@@ -497,13 +581,28 @@ impl ClientAccess {
                 "Bastion-Namespace is required",
             ));
         };
-        if !is_namespace(namespace) || !registrar.namespaces.allows(namespace) {
+        let caller = Caller::Registrar {
+            registrar: registrar.id,
+            name: registrar.name.clone(),
+            namespace: namespace.to_owned(),
+            key: key.as_ref().map(|key| key.key.thumbprint().to_owned()),
+        };
+        // A key reaches the client named after its namespace, which is in the namespace
+        // above. The registrar and the files must both hold that one too.
+        let only = key
+            .as_ref()
+            .filter(|key| {
+                key.outer() == Some(namespace)
+                    && registrar.namespaces.allows(namespace)
+                    && access.ceiling_files.manages(namespace)
+            })
+            .map(|key| key.namespace.clone());
+        let registrar = match &key {
+            Some(key) => key.narrow(registrar),
+            None => registrar,
+        };
+        if !is_namespace(namespace) || !(only.is_some() || registrar.namespaces.allows(namespace)) {
             tracing::warn!(registrar = %registrar.name, namespace, "Namespace refused");
-            let caller = Caller::Registrar {
-                registrar: registrar.id,
-                name: registrar.name.clone(),
-                namespace: namespace.to_owned(),
-            };
             access
                 .audit_log()
                 .record(
@@ -521,25 +620,25 @@ impl ClientAccess {
         }
 
         let namespace = namespace.to_owned();
+        // The one client takes the entries for its own id as a namespace, so that what it
+        // alone needs is not in an entry which every client beside it shares.
+        let bounded_by = only.as_deref().unwrap_or(&namespace);
         let resolved = access
             .ceiling_files
-            .ceiling(&namespace, &registrar.ceiling_for(&namespace));
+            .ceiling(bounded_by, &registrar.ceiling_for(bounded_by));
         for error in &resolved.skipped {
             tracing::error!(%error, "Left a file out of a registrar ceiling");
         }
         Ok(Self {
-            caller: Caller::Registrar {
-                registrar: registrar.id,
-                name: registrar.name.clone(),
-                namespace: namespace.clone(),
-            },
+            caller,
             scope: ClientScope::Namespace {
                 registrar: Box::new(registrar),
                 namespace,
+                only,
                 ceiling: Box::new(resolved.ceiling),
                 skipped: !resolved.skipped.is_empty(),
             },
-            credential: Some(credential),
+            credential,
             dry_run,
         })
     }

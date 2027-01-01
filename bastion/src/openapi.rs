@@ -92,8 +92,8 @@ impl Modify for SecuritySchemes {
             "registrar",
             http(
                 HttpAuthScheme::Bearer,
-                "A registrar's credential (`bastion_reg_...`), with the namespace it acts in \
-                 in a `Bastion-Namespace` header.",
+                "A registrar's credential (`bastion_reg_...`), or a short-lived JWT signed with a \
+                 registrar key, with the namespace it acts in in a `Bastion-Namespace` header.",
             ),
         );
         components.add_security_scheme(
