@@ -81,6 +81,13 @@ must agree if both are given.
 
 The same is `Client::apply` in `bastion-api`, for a service that would rather do it in its own code.
 
+## Ceilings for namespaces
+
+A registrar's ceiling holds in every namespace it may act in. On its page an administrator may
+add a ceiling for one namespace: a client there, or in a namespace inside it, may have what the
+registrar's ceiling allows and also what each of these for its namespace and those above it
+allows. So an added ceiling only ever adds, and gives nothing to namespaces beside its own.
+
 ## Ceilings from files
 
 The ceiling can be kept in files beside each application's deploy configuration, in place of the

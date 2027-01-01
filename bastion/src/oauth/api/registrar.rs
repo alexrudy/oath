@@ -112,6 +112,11 @@ async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDeta
         namespaces: namespaces(&registrar),
         operations: operations(&registrar),
         ceiling: ceiling(&registrar.ceiling),
+        namespace_ceilings: registrar
+            .namespace_ceilings
+            .iter()
+            .map(|(namespace, more)| (namespace.clone(), ceiling(more)))
+            .collect(),
         file_namespaces: namespaces(&registrar)
             .into_iter()
             .filter(|namespace| state.access.ceiling_files.manages(namespace))

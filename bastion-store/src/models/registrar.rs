@@ -1,7 +1,7 @@
 //! Registrars: an authority over the OAuth clients of some namespaces. See
 //! `reference/REGISTRARS.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -409,8 +409,10 @@ pub struct Registrar {
     pub name: String,
     /// The namespaces its clients' ids may be under.
     pub namespaces: Namespaces,
-    /// The most any of its clients may be given.
+    /// The most any of its clients may be given, in any of its namespaces.
     pub ceiling: Ceiling,
+    /// What its clients may be given besides, in a namespace and those inside it.
+    pub namespace_ceilings: BTreeMap<String, Ceiling>,
     /// What it may do with its clients.
     pub operations: Operations,
     /// When it was created.
@@ -422,6 +424,19 @@ pub struct Registrar {
 }
 
 impl Registrar {
+    /// The most a client of `namespace` may be given: [`ceiling`](Self::ceiling), and what
+    /// each entry of [`namespace_ceilings`](Self::namespace_ceilings) for `namespace` or one
+    /// above it adds.
+    pub fn ceiling_for(&self, namespace: &str) -> Ceiling {
+        let mut ceiling = self.ceiling.clone();
+        for (held, more) in &self.namespace_ceilings {
+            if is_within(namespace, held) {
+                ceiling.merge(more);
+            }
+        }
+        ceiling
+    }
+
     /// Whether the registrar may act at `now`.
     pub fn is_active(&self, now: Timestamp) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)

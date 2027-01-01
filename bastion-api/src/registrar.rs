@@ -1,6 +1,8 @@
 //! Registrars: one describing itself (`GET /api/registrar`), and all of them as an administrator
 //! sees them (`GET /api/registrars`).
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
@@ -105,6 +107,10 @@ pub struct RegistrarDetails {
 
     /// What it may give a client in a namespace which is not in `file_namespaces`.
     pub ceiling: CeilingInfo,
+
+    /// What it may give besides, by namespace: each also holds for the namespaces inside.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub namespace_ceilings: BTreeMap<String, CeilingInfo>,
 
     /// Which of its namespaces take their ceilings from the server's files instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

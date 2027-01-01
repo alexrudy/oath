@@ -232,6 +232,7 @@ async fn registrar_token(
             service_secret,
             ..Ceiling::default()
         },
+        namespace_ceilings: Default::default(),
         operations: Operations::new(operations.iter().copied()),
         created_at: app.state.db.clock().now(),
         expires_at: None,

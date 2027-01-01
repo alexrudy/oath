@@ -40,6 +40,31 @@
                         <div>Capabilities: <code>{{ ceiling_capabilities or "none" }}</code></div>
                         <div>Resources: <code>{{ ceiling_resources or "none" }}</code></div>
                     </dd>
+                    <dt class="col-sm-3">Added by namespace</dt>
+                    <dd class="col-sm-9">
+                        {% for entry in namespace_ceilings %}
+                        <div class="mb-2">
+                            <div class="d-flex gap-2 align-items-center">
+                                <code>{{ entry.namespace }}</code>
+                                {% if entry.from_files %}
+                                <span class="text-muted small">not used: this namespace&rsquo;s ceiling comes from files</span>
+                                {% else %}
+                                <a href="/registrars/{{ registrar.id }}/ceilings/{{ entry.namespace }}" class="small">Edit</a>
+                                {% endif %}
+                                <form method="post" action="/registrars/{{ registrar.id }}/ceilings/{{ entry.namespace }}/remove" onsubmit="return confirm('Remove this ceiling?')">
+                                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                                    <button type="submit" class="btn btn-link btn-sm text-danger p-0">Remove</button>
+                                </form>
+                            </div>
+                            <div>Redirect hosts: <code>{{ entry.redirect_hosts or "none" }}</code></div>
+                            <div>Kinds of client: {{ entry.kinds }}</div>
+                            <div>Service scopes: <code>{{ entry.service_scopes or "none" }}</code></div>
+                            <div>Capabilities: <code>{{ entry.capabilities or "none" }}</code></div>
+                            <div>Resources: <code>{{ entry.resources or "none" }}</code></div>
+                        </div>
+                        {% endfor %}
+                        <a href="/registrars/{{ registrar.id }}/add-ceiling" class="btn btn-sm btn-outline-primary">Add namespace ceiling</a>
+                    </dd>
                     {% endif %}
                     {% if file_namespaces %}
                     <dt class="col-sm-3">Ceilings from files</dt>

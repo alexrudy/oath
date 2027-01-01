@@ -27,9 +27,9 @@ use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::clients::ClientSecretView;
 use crate::views::registrars::{
-    CredentialRow, EditRegistrarView, FileCeilingRow, RegisterRegistrarView, RegistrarClientRow,
-    RegistrarFields, RegistrarSecretView, RegistrarSummary, RegistrarView, RegistrarsView,
-    RevokeRegistrarView,
+    CeilingRow, CredentialRow, EditRegistrarView, FileCeilingRow, NamespaceCeilingView,
+    RegisterRegistrarView, RegistrarClientRow, RegistrarFields, RegistrarSecretView,
+    RegistrarSummary, RegistrarView, RegistrarsView, RevokeRegistrarView, StoredCeilingRow,
 };
 
 const DAY: Duration = Duration::from_hours(24);
@@ -357,6 +357,17 @@ fn kinds(ceiling: &Ceiling) -> String {
     }
 }
 
+fn ceiling_row(namespace: String, ceiling: &Ceiling) -> CeilingRow {
+    CeilingRow {
+        namespace,
+        redirect_hosts: ceiling.redirect_hosts.join(" "),
+        kinds: kinds(ceiling),
+        service_scopes: list(&ceiling.service_scopes),
+        capabilities: list(&ceiling.capabilities),
+        resources: ceiling.resources.join(" "),
+    }
+}
+
 /// Which of a registrar's namespaces take their ceilings from files. For one with `*`, which
 /// of all namespaces do.
 fn file_namespaces(files: &CeilingFiles, registrar: &Registrar) -> String {
@@ -388,7 +399,9 @@ pub async fn registrar_page(
             continue;
         };
         clients.push(RegistrarClientRow {
-            over_ceiling: match files.ceiling(&client.namespace, &registrar.ceiling) {
+            over_ceiling: match files
+                .ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace))
+            {
                 Ok(ceiling) => over_ceiling(&ceiling, &client),
                 Err(_) => None,
             },
@@ -433,13 +446,16 @@ pub async fn registrar_page(
     let file_ceilings = entries
         .into_iter()
         .map(|entry| FileCeilingRow {
-            redirect_hosts: entry.ceiling.redirect_hosts.join(" "),
-            kinds: kinds(&entry.ceiling),
-            service_scopes: list(&entry.ceiling.service_scopes),
-            capabilities: list(&entry.ceiling.capabilities),
-            resources: entry.ceiling.resources.join(" "),
-            namespace: entry.namespace,
             file: entry.file.display().to_string(),
+            row: ceiling_row(entry.namespace, &entry.ceiling),
+        })
+        .collect();
+    let namespace_ceilings = registrar
+        .namespace_ceilings
+        .iter()
+        .map(|(namespace, ceiling)| StoredCeilingRow {
+            from_files: files.manages(namespace),
+            row: ceiling_row(namespace.clone(), ceiling),
         })
         .collect();
     let file_errors = errors.iter().map(ToString::to_string).collect();
@@ -452,6 +468,7 @@ pub async fn registrar_page(
         ceiling_kinds: kinds(ceiling),
         files_only: files.manages_all(&registrar.namespaces),
         file_namespaces: file_namespaces(files, &registrar),
+        namespace_ceilings,
         file_ceilings,
         file_errors,
         credentials,
@@ -463,16 +480,14 @@ pub async fn registrar_page(
     Ok(html.into_response())
 }
 
-/// What a registrar holds now, as the edit form's fields.
-fn fields_of(registrar: &Registrar) -> RegistrarFields {
-    let ceiling = &registrar.ceiling;
-    let operations = &registrar.operations;
+/// A ceiling as the fields of a form.
+fn ceiling_fields(ceiling: &Ceiling) -> RegistrarFields {
     RegistrarFields {
-        name: registrar.name.clone(),
+        name: String::new(),
         namespaces: Vec::new(),
-        rotate_secret: operations.allows(Operation::RotateSecret),
-        publishers: operations.allows(Operation::Publishers),
-        delete: operations.allows(Operation::Delete),
+        rotate_secret: false,
+        publishers: false,
+        delete: false,
         service_scopes: ceiling
             .service_scopes
             .iter()
@@ -489,6 +504,18 @@ fn fields_of(registrar: &Registrar) -> RegistrarFields {
         service_secret: ceiling.service_secret,
         expires_in_days: String::new(),
         credential_days: String::new(),
+    }
+}
+
+/// What a registrar holds now, as the edit form's fields.
+fn fields_of(registrar: &Registrar) -> RegistrarFields {
+    let operations = &registrar.operations;
+    RegistrarFields {
+        name: registrar.name.clone(),
+        rotate_secret: operations.allows(Operation::RotateSecret),
+        publishers: operations.allows(Operation::Publishers),
+        delete: operations.allows(Operation::Delete),
+        ..ceiling_fields(&registrar.ceiling)
     }
 }
 
@@ -539,7 +566,7 @@ pub async fn edit_registrar_page(
     )
 }
 
-/// Replace the registrar's operations and ceiling with what the form says. An administrator may
+/// Replace the registrar's operations and base ceiling with what the form says. An administrator may
 /// raise either: the ceiling is checked against what the registrar writes from now on, and
 /// clients it already made are left as they are.
 pub async fn edit_registrar_form(
@@ -573,7 +600,12 @@ pub async fn edit_registrar_form(
         registrar.ceiling.clone()
     } else {
         match form.ceiling().and_then(|ceiling| {
-            registrar::check_ceiling(&ceiling)?;
+            // With namespace ceilings to add to it, the base need not allow any client.
+            if registrar.namespace_ceilings.is_empty() {
+                registrar::check_ceiling(&ceiling)?;
+            } else {
+                ceiling.validate().map_err(Error::invalid_request)?;
+            }
             Ok(ceiling)
         }) {
             Ok(ceiling) => ceiling,
@@ -585,7 +617,12 @@ pub async fn edit_registrar_form(
     if !state
         .db
         .registrars()
-        .set_policy(registrar.id, &operations, &ceiling)
+        .set_policy(
+            registrar.id,
+            &operations,
+            &ceiling,
+            &registrar.namespace_ceilings,
+        )
         .await?
     {
         return Err(not_found("no such registrar"));
@@ -606,6 +643,228 @@ pub async fn edit_registrar_form(
         )
         .await;
     Ok(Redirect::to(&format!("/registrars/{}", registrar.id)).into_response())
+}
+
+fn render_ceiling(
+    state: &AppState,
+    user: &AdminUser,
+    csrf: &CsrfToken,
+    registrar: &Registrar,
+    // The namespace, and whether the form is adding it.
+    (namespace, new): (String, bool),
+    fields: RegistrarFields,
+    error: Option<Cow<'static, str>>,
+) -> Result<Response> {
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let html = state.templates.view(&NamespaceCeilingView {
+        error,
+        registrar: summary(registrar, 0, state.db.clock().now()),
+        namespace,
+        new,
+        fields,
+        csrf: csrf.generate(),
+        user,
+        page: "registrar",
+    })?;
+    Ok((status, html).into_response())
+}
+
+/// Why a namespace cannot have the ceiling the form asks for, if it cannot.
+fn check_namespace_ceiling(
+    state: &AppState,
+    registrar: &Registrar,
+    namespace: &str,
+    ceiling: &Ceiling,
+) -> Result<()> {
+    if !registrar.namespaces.allows(namespace) {
+        return Err(Error::invalid_request(format!(
+            "{namespace:?} is not a namespace this registrar holds"
+        )));
+    }
+    if state.access.ceiling_files.manages(namespace) {
+        return Err(Error::invalid_request(format!(
+            "the ceiling for {namespace} comes from files on this server"
+        )));
+    }
+    if *ceiling == Ceiling::default() {
+        return Err(Error::invalid_request("this ceiling adds nothing"));
+    }
+    ceiling.validate().map_err(Error::invalid_request)
+}
+
+/// Store the registrar's namespace ceilings, and say in the audit log what changed.
+async fn set_namespace_ceiling(
+    state: &AppState,
+    user: &AdminUser,
+    registrar: &Registrar,
+    namespace: &str,
+    ceiling: Option<Ceiling>,
+) -> Result<Response> {
+    let mut ceilings = registrar.namespace_ceilings.clone();
+    let after = ceiling.as_ref().map_or_else(|| "none".to_owned(), describe);
+    let before = match ceiling {
+        Some(ceiling) => ceilings.insert(namespace.to_owned(), ceiling),
+        None => ceilings.remove(namespace),
+    };
+    if !state
+        .db
+        .registrars()
+        .set_policy(
+            registrar.id,
+            &registrar.operations,
+            &registrar.ceiling,
+            &ceilings,
+        )
+        .await?
+    {
+        return Err(not_found("no such registrar"));
+    }
+    tracing::info!(account_id = %user.id(), registrar = %registrar.name, %namespace, "Edited registrar");
+    state
+        .audit(
+            &user.caller(),
+            AuditAction::RegistrarUpdate,
+            format!("registrar {}", registrar.name),
+            Some(format!(
+                "ceiling for {namespace} {} -> {after}",
+                before.as_ref().map_or_else(|| "none".to_owned(), describe),
+            )),
+        )
+        .await;
+    Ok(Redirect::to(&format!("/registrars/{}", registrar.id)).into_response())
+}
+
+/// The form which adds a ceiling for a namespace.
+pub async fn add_ceiling_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let registrar = find(&state, &id).await?;
+    render_ceiling(
+        &state,
+        &user,
+        &csrf,
+        &registrar,
+        (String::new(), true),
+        ceiling_fields(&Ceiling::default()),
+        None,
+    )
+}
+
+pub async fn add_ceiling_form(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Response> {
+    let form = NewRegistrarForm::parse(&body);
+    csrf.verify(&form.csrf)?;
+    let registrar = find(&state, &id).await?;
+    // The parser keeps each `namespace` input, and this form has one.
+    let namespace = form.fields.namespaces.join(" ");
+
+    let checked = form.ceiling().and_then(|ceiling| {
+        if registrar.namespace_ceilings.contains_key(&namespace) {
+            return Err(Error::invalid_request(format!(
+                "{namespace} has a ceiling already: edit that one"
+            )));
+        }
+        check_namespace_ceiling(&state, &registrar, &namespace, &ceiling)?;
+        Ok(ceiling)
+    });
+    match checked {
+        Ok(ceiling) => {
+            set_namespace_ceiling(&state, &user, &registrar, &namespace, Some(ceiling)).await
+        }
+        Err(error) => render_ceiling(
+            &state,
+            &user,
+            &csrf,
+            &registrar,
+            (namespace, true),
+            form.fields,
+            Some(message(error)),
+        ),
+    }
+}
+
+/// The form which edits the ceiling for a namespace.
+pub async fn edit_ceiling_page(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path((id, namespace)): Path<(String, String)>,
+) -> Result<Response> {
+    let registrar = find(&state, &id).await?;
+    let Some(ceiling) = registrar.namespace_ceilings.get(&namespace) else {
+        return Err(not_found("no ceiling for that namespace"));
+    };
+    let fields = ceiling_fields(ceiling);
+    render_ceiling(
+        &state,
+        &user,
+        &csrf,
+        &registrar,
+        (namespace, false),
+        fields,
+        None,
+    )
+}
+
+pub async fn edit_ceiling_form(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path((id, namespace)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Response> {
+    let form = NewRegistrarForm::parse(&body);
+    csrf.verify(&form.csrf)?;
+    let registrar = find(&state, &id).await?;
+    if !registrar.namespace_ceilings.contains_key(&namespace) {
+        return Err(not_found("no ceiling for that namespace"));
+    }
+
+    let checked = form.ceiling().and_then(|ceiling| {
+        check_namespace_ceiling(&state, &registrar, &namespace, &ceiling)?;
+        Ok(ceiling)
+    });
+    match checked {
+        Ok(ceiling) => {
+            set_namespace_ceiling(&state, &user, &registrar, &namespace, Some(ceiling)).await
+        }
+        Err(error) => render_ceiling(
+            &state,
+            &user,
+            &csrf,
+            &registrar,
+            (namespace, false),
+            form.fields,
+            Some(message(error)),
+        ),
+    }
+}
+
+pub async fn remove_ceiling_form(
+    State(state): State<AppState>,
+    csrf: CsrfToken,
+    user: AdminUser,
+    Path((id, namespace)): Path<(String, String)>,
+    Form(form): Form<ConfirmForm>,
+) -> Result<Response> {
+    csrf.verify(&form.csrf)?;
+    let registrar = find(&state, &id).await?;
+    if !registrar.namespace_ceilings.contains_key(&namespace) {
+        return Err(not_found("no ceiling for that namespace"));
+    }
+    set_namespace_ceiling(&state, &user, &registrar, &namespace, None).await
 }
 
 /// A ceiling in a line, for the audit log.

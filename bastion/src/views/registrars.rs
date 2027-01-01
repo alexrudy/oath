@@ -136,16 +136,50 @@ pub struct RegistrarClientRow {
     pub over_ceiling: Option<String>,
 }
 
-/// A ceiling which a file holds, on a registrar's page.
+/// A ceiling for a namespace, on a registrar's page.
 #[derive(Debug, Serialize)]
-pub struct FileCeilingRow {
+pub struct CeilingRow {
     pub namespace: String,
-    pub file: String,
     pub redirect_hosts: String,
     pub kinds: String,
     pub service_scopes: String,
     pub capabilities: String,
     pub resources: String,
+}
+
+/// A ceiling which a file holds.
+#[derive(Debug, Serialize)]
+pub struct FileCeilingRow {
+    pub file: String,
+    #[serde(flatten)]
+    pub row: CeilingRow,
+}
+
+/// A namespace ceiling the registrar stores.
+#[derive(Debug, Serialize)]
+pub struct StoredCeilingRow {
+    /// Whether the files give this namespace's ceiling, so that this one is not used.
+    pub from_files: bool,
+    #[serde(flatten)]
+    pub row: CeilingRow,
+}
+
+/// The form which adds or edits a namespace ceiling (`registrar-ceiling.html`).
+#[derive(Debug, Serialize)]
+pub struct NamespaceCeilingView<'a> {
+    pub error: Option<Cow<'a, str>>,
+    pub registrar: RegistrarSummary,
+    pub namespace: String,
+    /// Whether the form is adding, so it asks for the namespace.
+    pub new: bool,
+    pub fields: RegistrarFields,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for NamespaceCeilingView<'_> {
+    const TEMPLATE: &'static str = "registrar-ceiling.html";
 }
 
 /// A registrar's page (`registrar.html`).
@@ -162,6 +196,7 @@ pub struct RegistrarView<'a> {
     pub files_only: bool,
     /// The registrar's namespaces whose ceilings come from files, if any.
     pub file_namespaces: String,
+    pub namespace_ceilings: Vec<StoredCeilingRow>,
     pub file_ceilings: Vec<FileCeilingRow>,
     /// What is wrong with each directory which cannot be read.
     pub file_errors: Vec<String>,

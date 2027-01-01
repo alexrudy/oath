@@ -119,6 +119,7 @@ pub async fn create(
         name,
         namespaces,
         ceiling,
+        namespace_ceilings: Default::default(),
         operations: Operations::new(new.operations),
         created_at: now,
         expires_at: new.expires_in.map(|ttl| now + ttl),
@@ -519,7 +520,7 @@ impl ClientAccess {
         let namespace = namespace.to_owned();
         let ceiling = access
             .ceiling_files
-            .ceiling(&namespace, &registrar.ceiling)
+            .ceiling(&namespace, &registrar.ceiling_for(&namespace))
             .inspect_err(|error| tracing::error!(%error, "Failed to read a registrar ceiling"))
             .map(Box::new);
         Ok(Self {

@@ -90,6 +90,7 @@ async fn make(
         name: name.into(),
         namespaces: namespaces.parse::<Namespaces>().unwrap(),
         ceiling,
+        namespace_ceilings: Default::default(),
         operations: Operations::new(operations.iter().copied()),
         created_at: app.state.db.clock().now(),
         expires_at: None,

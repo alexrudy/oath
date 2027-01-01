@@ -311,6 +311,11 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
     println!("  operations: {}", registrar.operations);
     if !files.manages_all(&registrar.namespaces) {
         println!("  ceiling: {}", describe(&registrar.ceiling));
+        for (namespace, ceiling) in &registrar.namespace_ceilings {
+            if !files.manages(namespace) {
+                println!("  ceiling added for {namespace}: {}", describe(ceiling));
+            }
+        }
     }
     let (entries, errors) = files.entries_for(&registrar.namespaces);
     for entry in entries {
@@ -351,7 +356,7 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
         if client.is_disabled() {
             notes.push("disabled".to_owned());
         }
-        match files.ceiling(&client.namespace, &registrar.ceiling) {
+        match files.ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace)) {
             Ok(ceiling) => {
                 if let Err(over) = ceiling.check(&crate::models::Grant {
                     confidential: client.is_confidential(),
