@@ -71,6 +71,7 @@ async fn main() -> bastion::error::Result<ExitCode> {
         Commands::Keys(cmd) => cmd.execute(&database).await,
         Commands::Token(cmd) => cmd.execute(&config, &database).await,
         Commands::ApiToken(cmd) => cmd.execute(&config, &database).await,
+        Commands::ClientToken(cmd) => cmd.execute(&config, &database).await,
         Commands::Registrars(cmd) => cmd.execute(&config, &database).await,
         Commands::Clients(cmd) => cmd.execute(&config, &database).await,
         Commands::Sessions(cmd) => cmd.execute(&database).await,

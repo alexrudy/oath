@@ -54,6 +54,20 @@ impl AuditLog {
                 )
             }
         };
+        self.record_as(actor_account, actor, action, target, detail)
+            .await;
+    }
+
+    /// [`record`](Self::record) an action of something which is not a [`Caller`], named in
+    /// words which will still make sense after it is gone.
+    pub async fn record_as(
+        &self,
+        actor_account: Option<AccountId>,
+        actor: String,
+        action: AuditAction,
+        target: impl Into<String>,
+        detail: Option<String>,
+    ) {
         let event = NewAuditEvent {
             actor_account,
             actor,

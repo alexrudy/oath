@@ -161,7 +161,8 @@ impl<'a> Tokens<'a> {
     }
 }
 
-async fn insert(
+/// Record newly signed tokens in the grant `grant_id`.
+pub(super) async fn insert(
     db: &mut dyn toasty::Executor,
     grant_id: Uuid,
     tokens: &[&TokenClaims<OAuthClaims>],
@@ -229,7 +230,7 @@ pub(super) async fn revoke_client(db: &mut dyn toasty::Executor, client_id: &str
 }
 
 /// Revoke every token of this subject for this client. For use in the transaction
-/// which deletes a trusted publisher.
+/// which deletes a trusted publisher or revokes a client token.
 pub(super) async fn revoke_subject(
     db: &mut dyn toasty::Executor,
     client_id: &str,

@@ -17,6 +17,7 @@ use crate::auth::middleware::AdminUser;
 use crate::csrf::CsrfToken;
 use crate::error::Result;
 use crate::models::AuditAction;
+use crate::oauth::fit::misfit;
 use crate::oauth::pages::{client_not_found, missing_value};
 use crate::oauth::publishing::PublishingState;
 use crate::views::grants::{
@@ -205,9 +206,9 @@ pub async fn grants_schema_page(
 
 /// Save the grants schema of a client.
 ///
-/// Refused, with the form shown back, when it is not a schema or when a publisher, another client
-/// or an account holds something in the client that the new schema does not allow, so a stored
-/// grant is always one that fits.
+/// Refused, with the form shown back, when it is not a schema or when a publisher, another client,
+/// a working client token or an account holds something in the client that the new schema does not
+/// allow, so a stored grant is always one that fits.
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn grants_schema_form(
     State(state): State<PublishingState>,
@@ -257,15 +258,11 @@ pub async fn grants_schema_form(
         }
     }
 
-    for record in state.db.client_grants().for_client(&client_id).await? {
-        if let Err(error) = Grants::from_details(&schema, &record.grants) {
-            return refused(format!(
-                "The grants of client {} would no longer fit: {error}. \
-                 Change that client's grants first.",
-                record.subject
-            ))
-            .await;
-        }
+    if let Some((holder, error)) = misfit(&state.db, &client_id, &schema).await? {
+        return refused(format!(
+            "The grants of {holder} would no longer fit: {error}."
+        ))
+        .await;
     }
 
     for record in state.db.account_grants().for_client(&client_id).await? {

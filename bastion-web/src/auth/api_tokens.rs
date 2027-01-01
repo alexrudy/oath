@@ -2,19 +2,15 @@
 //! an administrator creates for a script on another machine. See
 //! `reference/API_TOKENS.md`.
 //!
-//! A token is opaque: a prefix and 32 random bytes. The database keeps only its SHA-256,
-//! which is enough for 256 random bits and cheap to compute on every request.
+//! A token is opaque (see [`opaque`]), and the database keeps only its hash.
 
 use std::time::Duration;
 
-use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use oath_types::{Scope, ScopeSet};
-use rand::TryRng as _;
-use rand::rngs::SysRng;
 use secret::Secret;
-use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use super::opaque;
 use crate::config::ApiTokensConfig;
 use crate::db::Database;
 use crate::error::{Error, Result};
@@ -27,12 +23,6 @@ pub const PREFIX: &str = "bastion_api_";
 
 /// How long a token lasts if its creator does not say.
 pub const DEFAULT_TTL: Duration = Duration::from_hours(24 * 30);
-
-/// The shortest life a token may be given.
-const MIN_TTL: Duration = Duration::from_secs(60);
-
-/// The longest name a token may have, in characters.
-const MAX_NAME: usize = 100;
 
 /// The scopes an API token may hold.
 pub fn grantable() -> [Scope; 4] {
@@ -70,12 +60,7 @@ pub async fn issue(
         return Err(Error::invalid_request("API tokens are not enabled"));
     }
 
-    let name = new.name.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
-        return Err(Error::invalid_request(format!(
-            "a name of 1 to {MAX_NAME} characters is needed"
-        )));
-    }
+    let name = opaque::check_name(&new.name)?;
 
     let mut scope = ScopeSet::new();
     for requested in new.scope.iter() {
@@ -92,17 +77,9 @@ pub async fn issue(
         return Err(Error::invalid_request("a scope is needed"));
     }
 
-    // A server which allows less than the default gives what it allows.
-    let ttl = new.ttl.unwrap_or_else(|| DEFAULT_TTL.min(config.max_ttl));
-    if ttl < MIN_TTL || ttl > config.max_ttl {
-        return Err(Error::invalid_request(format!(
-            "ttl must be from {} to {}",
-            humantime::format_duration(MIN_TTL),
-            humantime::format_duration(config.max_ttl),
-        )));
-    }
+    let ttl = opaque::check_ttl(new.ttl, DEFAULT_TTL, config.max_ttl)?;
 
-    let token = generate()?;
+    let token = opaque::generate(PREFIX)?;
     let created_at = db.clock().now();
     let info = ApiTokenInfo {
         id: TokenId::new(Uuid::now_v7()),
@@ -116,7 +93,7 @@ pub async fn issue(
     };
     if !db
         .api_tokens()
-        .create(&info, &hash(token.revealed()))
+        .create(&info, &opaque::hash(token.revealed()))
         .await?
     {
         return Err(Error::invalid_request(
@@ -152,7 +129,7 @@ pub async fn authenticate(
     if !config.enabled {
         return Err(refused("API tokens are not enabled"));
     }
-    let Some(info) = db.api_tokens().find_by_hash(&hash(token)).await? else {
+    let Some(info) = db.api_tokens().find_by_hash(&opaque::hash(token)).await? else {
         return Err(refused("unknown"));
     };
     if info.revoked_at.is_some() {
@@ -173,45 +150,4 @@ pub async fn authenticate(
         tracing::warn!(%error, token = %info.id, "Failed to record the use of an API token");
     }
     Ok(info)
-}
-
-/// A new token: the prefix, then 32 random bytes as base64url.
-fn generate() -> Result<Secret> {
-    let mut bytes = [0_u8; 32];
-    SysRng
-        .try_fill_bytes(&mut bytes)
-        .map_err(|error| Error::internal(format!("No randomness: {error}")))?;
-    Ok(Secret::from(format!(
-        "{PREFIX}{}",
-        BASE64URL_NOPAD.encode(&bytes)
-    )))
-}
-
-/// What is stored of a token: the SHA-256 of the whole string, in hex.
-fn hash(token: &str) -> String {
-    HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_is_the_prefix_and_43_characters_of_base64url() {
-        let token = generate().unwrap();
-        let random = token.revealed().strip_prefix(PREFIX).expect("the prefix");
-
-        assert_eq!(random.len(), 43);
-        assert_eq!(BASE64URL_NOPAD.decode(random.as_bytes()).unwrap().len(), 32);
-        assert_ne!(token.revealed(), generate().unwrap().revealed());
-    }
-
-    #[test]
-    fn the_hash_is_of_the_whole_token() {
-        // SHA-256 of "abc", from FIPS 180-2.
-        assert_eq!(
-            hash("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
 }

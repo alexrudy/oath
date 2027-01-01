@@ -30,7 +30,8 @@ pub fn client_not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not_found", "client not found")
 }
 
-async fn get_client_or_not_found(
+/// The client, disabled or not, or the response when it does not exist.
+pub async fn get_client_or_not_found(
     clients: &ClientRegistry,
     client_id: &str,
 ) -> Result<Result<OAuthClient, Response>, Error> {

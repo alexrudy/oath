@@ -92,6 +92,7 @@ pub fn create_auth_web_router() -> Router<AppState> {
         .route("/account/{account}/display-name", post(display_name_form))
         .route("/accounts", get(accounts_page))
         .route("/audit", get(super::audit::audit_page))
+        .route("/expirations", get(super::expirations::expirations_page))
         .route("/new-passkey", get(new_passkey))
         .route(
             "/set-password",

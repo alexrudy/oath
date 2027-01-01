@@ -14,6 +14,7 @@ use serde::Deserialize;
 use super::access::{AccountsAdmin, AccountsReader, Caller, CurrentApiToken, RecentAdmin};
 use super::api_tokens::{self, NewApiToken};
 use super::middleware::{AdminUser, AuthenticatedUser};
+use super::opaque::parse_ttl;
 use crate::csrf::CsrfToken;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_response, json_body, path_params};
@@ -21,17 +22,6 @@ use crate::models::{AccountId, ApiTokenInfo, AuditAction, TokenId};
 use crate::scope::BastionScope as _;
 use crate::server::AppState;
 use crate::views::api_tokens::ApiTokenView;
-
-/// A lifetime as a person writes it, such as `30d`. Blank is none.
-fn parse_ttl(ttl: Option<&str>) -> Result<Option<std::time::Duration>> {
-    ttl.map(str::trim)
-        .filter(|ttl| !ttl.is_empty())
-        .map(|ttl| {
-            humantime::parse_duration(ttl)
-                .map_err(|_| Error::invalid_request("ttl is a duration, such as 30d"))
-        })
-        .transpose()
-}
 
 /// Create an API token
 ///

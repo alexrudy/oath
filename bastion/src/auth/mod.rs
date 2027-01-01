@@ -1,10 +1,13 @@
 //! Authentication module for WebAuthn passkey authentication
 
 pub mod account;
-pub use bastion_web::auth::{access, api_tokens, client_addr, local, middleware, registrar, state};
+pub use bastion_web::auth::{
+    access, api_tokens, client_addr, local, middleware, opaque, registrar, state,
+};
 pub mod api;
 pub mod api_token_handlers;
 pub mod audit;
+pub mod expirations;
 pub mod known_browser;
 pub mod management;
 pub mod passkey;

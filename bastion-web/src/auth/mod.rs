@@ -6,5 +6,6 @@ pub mod audit;
 pub mod client_addr;
 pub mod local;
 pub mod middleware;
+pub mod opaque;
 pub mod registrar;
 pub mod state;

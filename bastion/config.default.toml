@@ -137,6 +137,14 @@ require_login = true
 enabled = false
 max_ttl = "90d" # the longest a token may be created to last
 
+# Named, expiring bearer tokens for one client each, with scopes and grants of their own. An
+# administrator creates one for a script with `bastion client-token create`, and the script
+# sends it to the client's service. While off, none can be created and existing ones are not
+# active. See reference/CLIENT_TOKENS.md.
+[client_tokens]
+enabled = false
+max_ttl = "365d" # the longest a token may be created to last
+
 # Read the ceiling on registrars' clients from files instead of from the registrar: for each
 # namespace named here, and those inside it, from the *.toml files of its directory. See
 # reference/REGISTRARS.md.
