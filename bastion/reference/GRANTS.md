@@ -149,7 +149,12 @@ client = ".agent"
 grants = [{ type = "repository", identifier = "me/*", actions = ["read"] }]
 ```
 
-Deleting either client deletes the record. There are no web pages for these.
+An administrator can also set them on web pages. A client's page lists the other clients which have
+grants in it, `/clients/{client}/client-grants` offers the clients to add, and
+`/clients/{client}/client-grants/{subject}` edits one record. They use the same checks and audit as
+the API. A record made by someone else while the form to add one was open is shown, not replaced.
+
+Deleting either client deletes the record.
 
 ## Where it lives
 

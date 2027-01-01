@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use oath_grants::Schema;
 use serde::Serialize;
 
+use super::client_grants::ClientGrantsRow;
 use super::people::AccountAccessRow;
 use super::publishers::PublisherRow;
 use crate::auth::middleware::AdminUser;
@@ -37,6 +38,8 @@ pub struct ClientView<'a> {
     pub schema: Option<Schema>,
     /// The accounts which hold grants or roles in this client.
     pub accounts: Vec<AccountAccessRow>,
+    /// The other clients which hold grants in this client.
+    pub client_grants: Vec<ClientGrantsRow>,
     pub user: &'a AdminUser,
     pub page: &'static str,
     pub csrf: String,

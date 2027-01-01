@@ -206,8 +206,9 @@ pub async fn grants_schema_page(
 
 /// Save the grants schema of a client.
 ///
-/// Refused, with the form shown back, when it is not a schema or when a publisher of the client
-/// holds a grant that the new schema does not allow, so a stored grant is always one that fits.
+/// Refused, with the form shown back, when it is not a schema or when a publisher, another client,
+/// a working client token or an account holds something in the client that the new schema does not
+/// allow, so a stored grant is always one that fits.
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn grants_schema_form(
     State(state): State<PublishingState>,
