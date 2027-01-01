@@ -20,6 +20,7 @@ mod bearer;
 mod browser;
 mod client_credentials;
 mod client_grants;
+mod client_grants_web;
 mod clients;
 mod csrf;
 mod device;

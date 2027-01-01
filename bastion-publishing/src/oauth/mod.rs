@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod ceiling_web;
+pub mod client_grants_web;
 pub mod grants_web;
 pub mod jwks;
 pub mod publisher_web;

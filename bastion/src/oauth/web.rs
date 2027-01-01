@@ -30,6 +30,7 @@ use crate::oauth::people::PeopleState;
 use crate::oauth::prompt::{
     Freshness, Prompt, request_sign_in, sign_in_answered, sign_in_requested,
 };
+use crate::oauth::publishing::PublishingState;
 use crate::scope::{BastionScope as _, BastionScopeSet};
 use crate::server::{AppState, login_location};
 use crate::views::clients::{
@@ -296,6 +297,9 @@ async fn render_client(
     let schema = state.db.grant_schemas().get(&client.client_id).await?;
     let accounts =
         super::account_access_web::rows_for_client(&PeopleState::from_ref(state), client).await?;
+    let client_grants =
+        super::client_grants_web::rows_for_client(&PublishingState::from_ref(state), client)
+            .await?;
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -310,6 +314,7 @@ async fn render_client(
         ceiling: client.publisher_ceiling.clone(),
         schema,
         accounts,
+        client_grants,
         user,
         page: "client",
         csrf: csrf.generate(),

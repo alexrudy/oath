@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block title %}Edit Client Grants - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow">
+            <div class="card-body">
+                <h2 class="card-title text-center mb-2">Client grants</h2>
+                <p class="text-center text-muted mb-4">
+                    What <a href="/clients/{{ subject.client_id }}/">{{ subject.name }}</a> <kbd>{{ subject.client_id }}</kbd>,
+                    acting as itself, may do in
+                    <a href="/clients/{{ client.client_id }}/">{{ client.name }}</a> <kbd>{{ client.client_id }}</kbd>
+                </p>
+
+                {% if error %}
+                <div class="alert alert-danger" role="alert">{{ error }}</div>
+                {% endif %}
+                {% if subject.registered_via == "dynamic" %}
+                <div class="alert alert-warning" role="alert">
+                    {{ subject.client_id }} registered itself, so its name is unverified.
+                </div>
+                {% endif %}
+                {% if subject.disabled_at %}
+                <div class="alert alert-warning" role="alert">
+                    {{ subject.client_id }} is disabled, so its grants have no effect until it is enabled.
+                </div>
+                {% endif %}
+
+                {% if schema and schema.kinds %}
+                <form method="post">
+                    <div class="mb-4">
+                        <label class="form-label">Grants</label>
+                        <div class="form-text mb-2">
+                            Each grant is a kind of thing, a pattern for the names it covers, and the
+                            actions it allows.
+                        </div>
+                        <div id="grants">
+                            {% for grant in grants %}
+                            {% include "grant-row.html" %}
+                            {% endfor %}
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                hx-get="/clients/{{ client.client_id }}/grants/row"
+                                hx-target="#grants"
+                                hx-swap="beforeend"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add grant</button>
+                    </div>
+
+                    {% if not exists %}<input type="hidden" name="adding" value="true" />{% endif %}
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+
+                    <div class="d-grid gap-2">
+                        <button type="submit" class="btn btn-primary">Save grants</button>
+                        <a href="/clients/{{ client.client_id }}/" class="btn btn-outline-secondary">Cancel</a>
+                    </div>
+                </form>
+                {% else %}
+                <div class="mb-4 text-muted small">
+                    {% if schema %}
+                    This client's grants schema has no kinds, so nothing can be granted in it.
+                    <a href="/clients/{{ client.client_id }}/grants-schema">Edit the schema</a> to add one.
+                    {% else %}
+                    This client has no grants schema, so nothing can be granted in it.
+                    <a href="/clients/{{ client.client_id }}/grants-schema">Set the schema</a> first.
+                    {% endif %}
+                </div>
+                <div class="d-grid">
+                    <a href="/clients/{{ client.client_id }}/" class="btn btn-outline-secondary">Back</a>
+                </div>
+                {% endif %}
+
+                {% if exists %}
+                <hr />
+                <form method="post" action="/clients/{{ client.client_id }}/client-grants/{{ subject.client_id }}/delete"
+                      onsubmit="return confirm('Remove all grants of this client?')">
+                    <input type="hidden" name="csrf" value="{{ csrf }}" />
+                    <button type="submit" class="btn btn-outline-danger w-100">Remove all grants in this client</button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<meta name="csrf" content="{{ csrf }}">
+<script src="/static/htmx.js"></script>
+{% endblock %}

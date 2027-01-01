@@ -10,15 +10,16 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse as _, Response};
 use bastion_api::{ClientGrants, ClientGrantsRecord, SubjectAccess};
 use http::StatusCode;
-use oath_grants::Grants;
+use oath_grants::{Detail, Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
 use super::common::{answered, visible_client};
 use super::policy::may_grant;
+use crate::auth::access::Caller;
 use crate::auth::registrar::{ClientAccess, ClientRead};
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response, json_body, path_params};
-use crate::models::{AuditAction, Operation};
+use crate::models::{AuditAction, OAuthClient, Operation};
 use crate::oauth::publishing::PublishingState;
 use bastion_web::oauth::access::ServiceClient;
 
@@ -43,6 +44,75 @@ fn describe(record: Option<&ClientGrantsRecord>) -> String {
         Some(record) => serde_json::to_string(&record.grants).unwrap_or_else(|_| "?".into()),
         None => "none".into(),
     }
+}
+
+/// Whether `subject` can hold grants in another client, or why not, in words for a person.
+pub(crate) fn may_hold_grants(subject: &OAuthClient) -> Result<(), &'static str> {
+    if subject.is_confidential() {
+        Ok(())
+    } else {
+        Err("Only a confidential client can act as itself, so only one can hold grants")
+    }
+}
+
+/// Whether `grants` fit the schema of the client they are in, or why not, in words for a person.
+pub(crate) fn fit(schema: Option<&Schema>, grants: &[Detail]) -> Result<(), String> {
+    let schema =
+        schema.ok_or("The client has no grants schema, so nothing can be granted in it")?;
+    Grants::from_details(schema, grants).map_err(|error| format!("Invalid grants: {error}"))?;
+    Ok(())
+}
+
+/// Set the record of `subject` in `client_id` to `grants`, which must already [`fit`] the
+/// client's schema, and record the change in the audit log with what it was before.
+pub(crate) async fn store(
+    state: &PublishingState,
+    caller: &Caller,
+    client_id: &str,
+    subject: &str,
+    grants: &Vec<Detail>,
+) -> Result<()> {
+    let before = state
+        .db
+        .client_grants()
+        .set(client_id, subject, grants, &caller.to_string())
+        .await?;
+    let after = serde_json::to_string(grants).unwrap_or_else(|_| "?".into());
+    state
+        .audit
+        .record(
+            caller,
+            AuditAction::ClientGrantsSet,
+            format!("client {subject} in client {client_id}"),
+            Some(format!(
+                "before: {}; after: {after}",
+                describe(before.as_ref())
+            )),
+        )
+        .await;
+    Ok(())
+}
+
+/// Delete the record of `subject` in `client_id` and audit it. Returns whether there was one.
+pub(crate) async fn remove(
+    state: &PublishingState,
+    caller: &Caller,
+    client_id: &str,
+    subject: &str,
+) -> Result<bool> {
+    let Some(before) = state.db.client_grants().delete(client_id, subject).await? else {
+        return Ok(false);
+    };
+    state
+        .audit
+        .record(
+            caller,
+            AuditAction::ClientGrantsDelete,
+            format!("client {subject} in client {client_id}"),
+            Some(format!("before: {}", describe(Some(&before)))),
+        )
+        .await;
+    Ok(true)
 }
 
 /// List what other clients may do in a client
@@ -119,11 +189,7 @@ pub async fn put_client_grants(
         Ok(subject) => subject,
         Err(response) => return Ok(response),
     };
-    if !subject.is_confidential() {
-        return Err(Error::invalid_request(
-            "Only a confidential client can act as itself, so only one can hold grants",
-        ));
-    }
+    may_hold_grants(&subject).map_err(Error::invalid_request)?;
     if !may_grant(&state.db, &admin, &client_id).await? {
         admin
             .rejected(
@@ -134,39 +200,18 @@ pub async fn put_client_grants(
             .await;
         return Ok(not_your_schema());
     }
-    let schema = state
-        .db
-        .grant_schemas()
-        .get(&client_id)
-        .await?
-        .ok_or_else(|| {
-            Error::invalid_request(
-                "The client has no grants schema, so nothing can be granted in it",
-            )
-        })?;
-    Grants::from_details(&schema, &requested.grants)
-        .map_err(|error| Error::invalid_request(format!("Invalid grants: {error}")))?;
+    let schema = state.db.grant_schemas().get(&client_id).await?;
+    fit(schema.as_ref(), &requested.grants).map_err(Error::invalid_request)?;
 
     if !admin.dry_run() {
-        let by = admin.caller().to_string();
-        let before = state
-            .db
-            .client_grants()
-            .set(&client_id, &subject_id, &requested.grants, &by)
-            .await?;
-        let after = serde_json::to_string(&requested.grants).unwrap_or_else(|_| "?".into());
-        state
-            .audit
-            .record(
-                admin.caller(),
-                AuditAction::ClientGrantsSet,
-                format!("client {subject_id} in client {client_id}"),
-                Some(format!(
-                    "before: {}; after: {after}",
-                    describe(before.as_ref())
-                )),
-            )
-            .await;
+        store(
+            &state,
+            admin.caller(),
+            &client_id,
+            &subject_id,
+            &requested.grants,
+        )
+        .await?;
     }
 
     Ok(answered(&admin, Json(requested).into_response()))
@@ -216,34 +261,18 @@ pub async fn delete_client_grants(
         return Ok(not_your_schema());
     }
 
-    if admin.dry_run() {
-        if state
+    let existed = if admin.dry_run() {
+        state
             .db
             .client_grants()
             .get(&client_id, &subject_id)
             .await?
-            .is_none()
-        {
-            return Ok(record_not_found());
-        }
+            .is_some()
     } else {
-        let Some(before) = state
-            .db
-            .client_grants()
-            .delete(&client_id, &subject_id)
-            .await?
-        else {
-            return Ok(record_not_found());
-        };
-        state
-            .audit
-            .record(
-                admin.caller(),
-                AuditAction::ClientGrantsDelete,
-                format!("client {subject_id} in client {client_id}"),
-                Some(format!("before: {}", describe(Some(&before)))),
-            )
-            .await;
+        remove(&state, admin.caller(), &client_id, &subject_id).await?
+    };
+    if !existed {
+        return Ok(record_not_found());
     }
     Ok(answered(&admin, StatusCode::NO_CONTENT.into_response()))
 }

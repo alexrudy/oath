@@ -18,7 +18,7 @@ pub mod audit;
 pub mod clients;
 pub mod consent;
 pub use bastion_people::views::people;
-pub use bastion_publishing::views::publishers;
+pub use bastion_publishing::views::{client_grants, publishers};
 pub use bastion_web::views::general;
 pub mod registrars;
 pub mod sign_in;

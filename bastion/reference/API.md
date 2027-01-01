@@ -373,7 +373,8 @@ Web pages and HTMX actions for the same things (`/account/{account}`, `DELETE
 
 Administrators set what an account may do in a client on web pages too: `/account/{account}/access`
 lists it, and `/account/{account}/access/{client}` edits one record. They use the same checks and
-audit as the account grants API. A client's roles are set with its grants schema, at
+audit as the account grants API. What one client may do in another is set at
+`/clients/{client}/client-grants` in the same way. A client's roles are set with its grants schema, at
 `/clients/{client}/grants-schema`.
 
 ---

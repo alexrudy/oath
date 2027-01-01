@@ -205,8 +205,9 @@ pub async fn grants_schema_page(
 
 /// Save the grants schema of a client.
 ///
-/// Refused, with the form shown back, when it is not a schema or when a publisher of the client
-/// holds a grant that the new schema does not allow, so a stored grant is always one that fits.
+/// Refused, with the form shown back, when it is not a schema or when a publisher, another client
+/// or an account holds something in the client that the new schema does not allow, so a stored
+/// grant is always one that fits.
 #[tracing::instrument(skip_all, fields(client_id = %client_id))]
 pub async fn grants_schema_form(
     State(state): State<PublishingState>,
@@ -251,6 +252,17 @@ pub async fn grants_schema_form(
                 "The grants of publisher {} would no longer fit: {error}. \
                  Change that publisher's grants first.",
                 publisher.id
+            ))
+            .await;
+        }
+    }
+
+    for record in state.db.client_grants().for_client(&client_id).await? {
+        if let Err(error) = Grants::from_details(&schema, &record.grants) {
+            return refused(format!(
+                "The grants of client {} would no longer fit: {error}. \
+                 Change that client's grants first.",
+                record.subject
             ))
             .await;
         }

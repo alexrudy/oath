@@ -9,7 +9,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::api::{audience, ceiling, client_grants, grants_schema, publishers};
 use super::publishers::PublisherRegistry;
-use super::{ceiling_web, grants_web, publisher_web};
+use super::{ceiling_web, client_grants_web, grants_web, publisher_web};
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
 use crate::clients::ClientRegistry;
@@ -112,6 +112,19 @@ where
         .route(
             "/clients/{client_id}/publisher-ceiling/delete",
             post(ceiling_web::delete_ceiling_form),
+        )
+        .route(
+            "/clients/{client_id}/client-grants",
+            get(client_grants_web::choose_client_page),
+        )
+        .route(
+            "/clients/{client_id}/client-grants/{subject}",
+            get(client_grants_web::edit_client_grants_page)
+                .post(client_grants_web::edit_client_grants_form),
+        )
+        .route(
+            "/clients/{client_id}/client-grants/{subject}/delete",
+            post(client_grants_web::delete_client_grants_form),
         )
         .route(
             "/clients/{client_id}/grants/row",
