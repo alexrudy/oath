@@ -2,7 +2,8 @@
 
 **Status: Built, except the agent and the helper in `bastion-api`.** The first slice is
 the registrar with its bearer credentials and no per-application authentication: the agent and
-delegations below are still proposed. An administrator manages registrars on the `/registrars` pages
+delegations below were not built, and [keys in ceiling files](#keys-in-ceiling-files), which are
+proposed, would take their place. An administrator manages registrars on the `/registrars` pages
 (create, read, add and revoke credentials, revoke the registrar, enable a client it left disabled), as
 well as with the command line. What was built is in `API.md`. Where it differs from the plan:
 there is no `Principal::Registrar`, because a `bastion_reg_` bearer is read only by the client routes
@@ -139,6 +140,177 @@ service_secret = false
 - **Writing these files grants authority.** Whoever can write to a directory can raise its
   namespace's ceiling, short of a reserved scope. Nothing records the change in Bastion's audit log.
 
+## Keys in ceiling files
+
+**Status: proposed. None of this is built.**
+
+A *registrar key* is a public key in a ceiling file. Whoever holds the private key may act as a
+registrar, but only for one service's clients. Each service has its own key, so the services on a
+host no longer share a credential which can change all of their clients.
+
+```toml
+[[key]]
+registrar = "prd"
+namespace = "prd.bintainer"
+operations = ["rotate_secret", "publishers"]
+public_key = """
+-----BEGIN PUBLIC KEY-----
+...
+-----END PUBLIC KEY-----
+"""
+
+[[ceiling]]
+namespace = "prd.bintainer"
+resources = ["https://api.example.com"]
+```
+
+- **`registrar`** names a registrar which an administrator made. The key acts as that registrar, so
+  ownership and the audit log work as they do now. It must hold `namespace`, and the key stops
+  working when the registrar is revoked or expires.
+- **`namespace`** is what the key may reach (below). As for a ceiling, it must be the directory's
+  namespace or one inside it.
+- **`operations`** are those the key has besides `register`. Left out, it has no others. `delete` is
+  allowed if it is listed. One the registrar does not have is refused when it is used.
+- **`public_key`** is a P-256 key, as PEM. A file with any other kind is left out.
+
+Only a namespace whose ceilings come from files can have keys. Other registrars keep their bearer
+credentials, which go on working everywhere.
+
+### What a key may reach
+
+A key for `prd.bintainer` reaches two things, and a request still says which namespace it acts in:
+
+| `Bastion-Namespace` | What it reaches |
+|---|---|
+| `prd.bintainer`, or one inside it | The clients of that namespace, such as `prd.bintainer.ci` |
+| `prd` | The client `prd.bintainer`, and no other |
+
+The second is needed because the client `prd.bintainer` is in the namespace `prd`. Without it, a
+service with one client named after itself would have to rename that client, and a new id loses what
+people have authorized. Every other client in `prd` is a `404` to the key, and a list leaves it out.
+Any other namespace is `403`, and is audited.
+
+**The ceiling is narrowed too.** When a key acts on the client `prd.bintainer`, it gets the entries
+for `prd.bintainer` and for `prd`. A bearer credential acting in `prd` gets only those for `prd`. So a
+service's own resources and scopes can be in an entry for its own namespace. This matters: whatever
+is in the entry for `prd` is open to every key under it, and a service could give its client the
+resources or scopes of another. Keep in `prd` only what any service may have.
+
+This rule is for keys alone. A bearer credential reaches many clients in one namespace, so giving it
+the same rule would mean a ceiling for each client and not one for the request, for a credential which
+keys are to replace.
+
+### How a service uses its key
+
+The service signs a short-lived JWT and sends it as its bearer token, on the same routes as a
+`bastion_reg_` credential:
+
+| Part | Value |
+|---|---|
+| `typ` | `bastion-registrar+jwt` |
+| `alg` | `ES256` |
+| `kid` | The key's RFC 7638 thumbprint, SHA-256 |
+| `aud` | Bastion's issuer |
+| `iat`, `exp` | At most 5 minutes apart |
+
+Bastion uses `typ` to tell it from its own tokens, and never tries one as the other. It checks the
+`alg`, `aud` and times, finds the key in the files by its `kid`, and checks the signature. It allows
+a minute of difference between the clocks. The `alg` must be `ES256` whatever the token says, and a
+key in the token itself is never used. Every failure is the same `401`, and the log says why. As with
+a bearer credential, every route besides the client and publisher routes refuses it.
+
+`bastion apply` takes `--key-file` (`BASTION_REGISTRAR_KEY_FILE`) in place of a token, and signs for
+itself. The audience is `--url`, unless `--issuer` (`BASTION_ISSUER`) says otherwise, for a host which
+reaches Bastion at another address. It is not taken from Bastion's metadata, so that a wrong address
+cannot ask for a token which is good at the right one. `bastion-api` gets the same as a `TokenSource`.
+
+`bastion registrars keygen --registrar prd --namespace prd.bintainer --key-file <path>` writes a new
+private key with mode `0600` and prints the `[[key]]` entry. It talks to no server.
+
+### Replacing and revoking a key
+
+A namespace may have several keys. To replace one, add the new one, move the service to it, and
+remove the old one. A key has no expiry, so a service does not stop registering because nobody
+renewed it.
+
+Removing an entry stops its key at the next request, including any JWT it has already signed. It does
+not undo what the key did. Revoking the registrar would, but it disables the clients of every service
+under it. So an administrator also gets `bastion clients disable --namespace prd.bintainer
+[--dry-run]`, which disables the clients that key could reach, including `prd.bintainer` itself, and
+revokes their authorizations as revoking a registrar does. Remove the key first. The clients come back
+with `bastion clients enable`.
+
+### What changes for an administrator
+
+- **Writing to the directory is now enough to act.** Today it raises a ceiling, and using that still
+  takes a credential. With keys, whoever can write a file can add their own key. They get no more than
+  the registrar named holds, but a registrar for `prd` holds every client in it.
+- **A mistake in a file stops its keys.** The file is left out whole, as now, so a wrong `[[ceiling]]`
+  also takes away the keys beside it. It is reported in the same places.
+- **The same key in two entries works in neither**, and both are reported. Otherwise which entry
+  applied would depend on the order of the files.
+- **Upgrade Bastion first.** A version without keys leaves out a file which has one, with its
+  ceilings.
+- **The registrar's page and `GET /api/registrars` list its keys**, with their namespaces, operations,
+  files and thumbprints. Each audit record names the key's thumbprint. Bastion does not record when a
+  key was last used.
+
+### Moving a host to keys
+
+Nothing has to change at once, since bearer credentials and keys work side by side. For each service:
+
+1. Add its key, and an entry for its own namespace with what it needs.
+2. Give the service the private key, and change `--token-file` to `--key-file`. Its declaration and
+   client ids stay the same.
+3. Take what it alone needed out of the entry for the host's namespace.
+
+When no service uses the shared credential, revoke it. Revoke the credential and not the registrar,
+which the keys still act as.
+
+### Why not something else
+
+- **X.509 certificates.** A certificate would also tie a key to a namespace, and a service could
+  enrol with no change to the files. It needs an authority to run, certificates to renew and a way to
+  revoke them. Every service here already has its ceiling in a file, so adding a key there costs
+  less. Certificates are worth another look if services must enrol without such a change.
+- **Mutual TLS.** Bastion is often behind a proxy which ends TLS. It would have to trust a header in
+  which the proxy names the certificate, and a signed token needs no such trust.
+- **Exchanging the JWT for a `bastion_reg_` credential.** That adds a route and a stored credential,
+  and the JWT is already short-lived.
+- **The agent** (below). Keys give each service its own authority with no program on the host and no
+  list of units in Bastion. An agent would still avoid keeping a private key for each service.
+
+### What this does not protect
+
+- A JWT can be used again until it expires, by anyone who reads it. It is sent only over TLS, and is
+  not limited to one request, because `apply` makes several.
+- A stolen private key works from anywhere until its entry is removed.
+- Two services which can read each other's keys are one service to Bastion. Deliver each with
+  `LoadCredential=`, to its own unit.
+- Root on the host can read every key there.
+
+### Left out
+
+Signing in to the token endpoint with a key (`private_key_jwt`) is a separate change. Until then a
+confidential client still has a secret, which `apply` writes as it does now.
+
+### Work
+
+1. **Files.** Parse `[[key]]`, compute thumbprints, and report a key found twice.
+2. **Authentication.** Recognise the `typ` in `ClientAccess`, verify the JWT, and refuse a key whose
+   registrar is not active or does not hold the namespace.
+3. **Reach.** A scope for the one client a key reaches in the namespace above its own. It applies to
+   reading, listing, changing and creating, and the ceiling is resolved for that client.
+4. **Tools.** `--key-file` and `--issuer` for `apply`, the signing `TokenSource`, `registrars keygen`
+   and `clients disable --namespace`.
+5. **Records.** The thumbprint in the audit log, and keys on the registrar's page and in the API.
+6. **Docs.** `API.md` and the OpenAPI document.
+
+Tests, besides the ordinary path: a key for `prd.app` never sees, lists, changes or makes `prd.other`
+or `prd.application`, and cannot give its client a resource from the entry for `prd.other`. A JWT is
+refused if it has the wrong `aud`, `typ` or `alg`, a life which is too long, or a key of its own in the
+header. Removing an entry, or revoking the registrar, refuses a JWT which was signed before.
+
 ## Problem
 
 An application often needs several OAuth clients, one for each purpose. Bintainer has three: one
@@ -223,6 +395,8 @@ Where the applications do not trust each other, use the agent: a registrar that 
 flag `false`, and the namespace comes from the credential and the header is only checked against it.
 
 ### Hosts with several applications: the agent
+
+**Not built.** [Keys in ceiling files](#keys-in-ceiling-files) are proposed in its place.
 
 Bastion is not always on the same machine as the applications, so it cannot look at who is calling
 it. A small program on each host can. `bastion-agent` runs on a host as a systemd service, and
@@ -486,7 +660,8 @@ worth having, because every application would otherwise write it.
 - **Letting Bastion look at the caller itself.** Where Bastion is on the same machine as the
   applications, it could read `SO_PEERCRED` on its own socket, with no agent. That is a credential
   kind of its own, and is left until it is wanted.
-- **Public keys and Tailscale as credentials.** The credential table allows for them. A
+- **Public keys and Tailscale as credentials.** Public keys are now proposed, in
+  [ceiling files](#keys-in-ceiling-files) and not in the credential table, which allows for both. A
   Tailscale tag for the agent's host credential is the likeliest first: it would make that
   credential useless anywhere but on its host.
 - **Agents for other platforms.** The agent is for Linux and systemd, because it reads cgroups.
