@@ -164,6 +164,16 @@ codegen-units = 1
 opt-level = "s"
 strip = "symbols"
 
+# Full debug info makes up much of `target`. Line tables keep file and line numbers in
+# backtraces through workspace crates. For a debugger session which needs variables, build
+# with `CARGO_PROFILE_DEV_DEBUG=full`.
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies get none: their backtrace frames have function names but no line numbers.
+[profile.dev.package."*"]
+debug = false
+
 # RSA key generation and signing take seconds per operation without
 # optimization, which dominated the test run. Optimize just the crates which do
 # that arithmetic, so that everything else still builds quickly and debuggably.
