@@ -621,6 +621,26 @@ mod tests {
     }
 
     #[test]
+    fn registrar_ceilings_are_a_directory_for_each_namespace() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bastion.toml");
+        std::fs::write(
+            &path,
+            "[registrar_ceilings]\nprd = \"/ceilings/prd\"\n\"stg.app\" = \"/ceilings/app\"\n",
+        )
+        .unwrap();
+
+        let directories = Config::from_file(path)
+            .unwrap()
+            .registrar_ceilings
+            .directories;
+
+        assert_eq!(directories.len(), 2, "{directories:?}");
+        assert_eq!(directories["prd"], PathBuf::from("/ceilings/prd"));
+        assert_eq!(directories["stg.app"], PathBuf::from("/ceilings/app"));
+    }
+
+    #[test]
     fn tailscale_is_off_unless_it_names_a_tailnet() {
         let off: Config = parse("");
         assert!(!off.tailscale.enabled && off.tailscale.validate().is_ok());

@@ -45,9 +45,9 @@
                     <dt class="col-sm-3">Ceilings from files</dt>
                     <dd class="col-sm-9">
                         <p class="text-muted small mb-2">For <code>{{ file_namespaces }}</code> and the namespaces inside, a client may have what every entry for its namespace, and for those above it, allows together.</p>
-                        {% if file_error %}
-                        <div class="alert alert-danger" role="alert">No client in these namespaces can be made or changed: {{ file_error }}</div>
-                        {% else %}
+                        {% for problem in file_errors %}
+                        <div class="alert alert-danger" role="alert">No client in this namespace can be made or changed: {{ problem }}</div>
+                        {% endfor %}
                         {% for entry in file_ceilings %}
                         <div class="mb-2">
                             <div><code>{{ entry.namespace }}</code> <span class="text-muted small">from <code>{{ entry.file }}</code></span></div>
@@ -58,9 +58,10 @@
                             <div>Resources: <code>{{ entry.resources or "none" }}</code></div>
                         </div>
                         {% else %}
+                        {% if not file_errors %}
                         <div>No file has an entry, so no client can be made.</div>
-                        {% endfor %}
                         {% endif %}
+                        {% endfor %}
                     </dd>
                     {% endif %}
                 </dl>

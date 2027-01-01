@@ -544,8 +544,10 @@ async fn the_pages_leave_out_a_ceiling_which_comes_from_files() {
     .unwrap();
     let path = directory.path().to_owned();
     let builder = crate::testing::TestApp::builder().configure(move |config| {
-        config.registrar_ceilings.directory = Some(path);
-        config.registrar_ceilings.namespaces = vec!["bintainer".into()];
+        config
+            .registrar_ceilings
+            .directories
+            .insert("bintainer".into(), path);
     });
     let app = TestApp::from_builder(builder).await;
     admin(&app).await;

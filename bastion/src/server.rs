@@ -206,7 +206,7 @@ impl AppState {
 
         let ceiling_files = CeilingFiles::new(&config.registrar_ceilings)
             .map_err(|error| Error::config(error.to_string()))?;
-        if let Err(error) = ceiling_files.entries() {
+        for error in ceiling_files.problems() {
             tracing::error!(%error, "Failed to read a registrar ceiling");
         }
         let access = AccessState::new(AccessStateInner {

@@ -312,9 +312,7 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
     if !files.manages_all(&registrar.namespaces) {
         println!("  ceiling: {}", describe(&registrar.ceiling));
     }
-    let entries = files
-        .entries_for(&registrar.namespaces)
-        .map_err(|error| Error::config(error.to_string()))?;
+    let (entries, errors) = files.entries_for(&registrar.namespaces);
     for entry in entries {
         println!(
             "  ceiling for {} from {}: {}",
@@ -322,6 +320,9 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
             entry.file.display(),
             describe(&entry.ceiling)
         );
+    }
+    for error in errors {
+        println!("  ceiling cannot be read: {error}");
     }
     println!("  credentials:");
     for credential in db.registrars().credentials(registrar.id).await? {
@@ -350,18 +351,20 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
         if client.is_disabled() {
             notes.push("disabled".to_owned());
         }
-        let ceiling = files
-            .ceiling(&client.namespace, &registrar.ceiling)
-            .map_err(|error| Error::config(error.to_string()))?;
-        if let Err(over) = ceiling.check(&crate::models::Grant {
-            confidential: client.is_confidential(),
-            service_scopes: &client.service_scopes,
-            capabilities: &client.capabilities,
-            resources: &client.resources,
-            domains: &client.domains,
-            redirect_uris: &client.redirect_uris,
-        }) {
-            notes.push(format!("over the ceiling: {over}"));
+        match files.ceiling(&client.namespace, &registrar.ceiling) {
+            Ok(ceiling) => {
+                if let Err(over) = ceiling.check(&crate::models::Grant {
+                    confidential: client.is_confidential(),
+                    service_scopes: &client.service_scopes,
+                    capabilities: &client.capabilities,
+                    resources: &client.resources,
+                    domains: &client.domains,
+                    redirect_uris: &client.redirect_uris,
+                }) {
+                    notes.push(format!("over the ceiling: {over}"));
+                }
+            }
+            Err(_) => notes.push("its ceiling cannot be read".to_owned()),
         }
         println!(
             "    {}  {}  {}",

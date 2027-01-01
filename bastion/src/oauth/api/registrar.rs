@@ -13,7 +13,7 @@ use oath_types::token::OAuthErrorResponse;
 
 use crate::auth::access::ClientsReader;
 use crate::auth::registrar::ClientAccess;
-use crate::ceilings::{CeilingError, CeilingFiles};
+use crate::ceilings::CeilingFiles;
 use crate::error::Result;
 use crate::handlers::api::{error_response, path_params};
 use crate::models::{Ceiling, Namespaces, Registrar, RegistrarId};
@@ -86,20 +86,21 @@ fn ceiling(ceiling: &Ceiling) -> CeilingInfo {
     }
 }
 
-/// The file entries which bear on a namespace the registrar holds.
-fn file_ceilings(
-    files: &CeilingFiles,
-    registrar: &Registrar,
-) -> std::result::Result<Vec<FileCeilingInfo>, CeilingError> {
-    Ok(files
-        .entries_for(&registrar.namespaces)?
+/// The file entries which bear on a namespace the registrar holds. A directory which cannot be
+/// read has none.
+fn file_ceilings(files: &CeilingFiles, registrar: &Registrar) -> Vec<FileCeilingInfo> {
+    let (entries, errors) = files.entries_for(&registrar.namespaces);
+    for error in errors {
+        tracing::error!(%error, "Failed to read a registrar ceiling");
+    }
+    entries
         .into_iter()
         .map(|entry| FileCeilingInfo {
             namespace: entry.namespace,
             file: entry.file.display().to_string(),
             ceiling: ceiling(&entry.ceiling),
         })
-        .collect())
+        .collect()
 }
 
 async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDetails> {
@@ -115,13 +116,7 @@ async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDeta
             .into_iter()
             .filter(|namespace| state.access.ceiling_files.manages(namespace))
             .collect(),
-        file_ceilings: match file_ceilings(&state.access.ceiling_files, &registrar) {
-            Ok(entries) => entries,
-            Err(error) => {
-                tracing::error!(%error, "Failed to read a registrar ceiling");
-                Vec::new()
-            }
-        },
+        file_ceilings: file_ceilings(&state.access.ceiling_files, &registrar),
         name: registrar.name,
         created_at: registrar.created_at,
         expires_at: registrar.expires_at,

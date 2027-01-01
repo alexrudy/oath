@@ -84,16 +84,19 @@ The same is `Client::apply` in `bastion-api`, for a service that would rather do
 ## Ceilings from files
 
 The ceiling can be kept in files beside each application's deploy configuration, in place of the
-one stored with a registrar. The configuration names a directory, and the namespaces whose
-ceilings come from it:
+one stored with a registrar. The configuration names the namespaces whose ceilings come from
+files, and a directory for each:
 
 ```toml
 [registrar_ceilings]
-directory = "/etc/bastion/ceilings"
-namespaces = ["prd"]
+prd = "/etc/bastion/ceilings/prd"
+stg = "/etc/bastion/ceilings/stg"
 ```
 
-Every `*.toml` file in the directory holds `[[ceiling]]` tables, each for one namespace. The other
+No named namespace may be inside another. A file may only have entries for its directory's
+namespace and those inside it. A namespace with a dot in it is quoted, as `"prd.app"`.
+
+Every `*.toml` file in a directory holds `[[ceiling]]` tables, each for one namespace. The other
 fields are those of a ceiling, and any left out allow nothing:
 
 ```toml
@@ -119,12 +122,12 @@ service_secret = false
   back the stored ceiling.
 - **The files are read whenever a ceiling is needed,** so a change needs no restart. A change to
   the configuration does.
-- **A wrong file refuses every named namespace:** one which does not parse, has an unknown field,
-  or asks for a reserved scope, or a missing directory. A registrar gets `503` for anything the
-  ceiling judges, and the log and the registrar's page say what is wrong. Other namespaces,
-  and signing in, are not affected.
-- **Writing these files grants authority.** Whoever can write to the directory can raise a
-  ceiling, short of a reserved scope. Nothing records the change in Bastion's audit log.
+- **A wrong file refuses its directory's namespace:** one which does not parse, has an unknown
+  field, asks for a reserved scope or names a namespace outside the directory's, or a missing
+  directory. A registrar gets `503` for anything the ceiling judges there, and the log and the
+  registrar's page say what is wrong. Other namespaces, and signing in, are not affected.
+- **Writing these files grants authority.** Whoever can write to a directory can raise its
+  namespace's ceiling, short of a reserved scope. Nothing records the change in Bastion's audit log.
 
 ## Problem
 

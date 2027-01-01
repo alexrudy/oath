@@ -1,26 +1,25 @@
 //! The parts of the configuration which this crate reads.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 
-/// Namespaces whose registrar ceilings are read from files rather than from the registrar.
+/// Namespaces whose registrar ceilings are read from files rather than from the registrar,
+/// each with the directory which holds them.
 ///
 /// ```toml
 /// [registrar_ceilings]
-/// directory = "/etc/bastion/ceilings"
-/// namespaces = ["prd"]
+/// prd = "/etc/bastion/ceilings/prd"
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(transparent)]
 pub struct RegistrarCeilingsConfig {
-    /// The directory whose `*.toml` files hold the ceilings.
-    pub directory: Option<PathBuf>,
-
-    /// The namespaces, with everything inside them, whose ceilings come from the files.
-    pub namespaces: Vec<String>,
+    /// The namespaces, each with everything inside it, and the directory whose `*.toml` files
+    /// hold their ceilings.
+    pub directories: BTreeMap<String, PathBuf>,
 }
 
 /// Where Bastion finds its signing and cookie keys on startup.

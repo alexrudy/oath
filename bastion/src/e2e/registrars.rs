@@ -2385,8 +2385,10 @@ async fn app_with_ceiling_files(directory: &std::path::Path) -> TestApp {
     let directory = directory.to_owned();
     TestApp::builder()
         .configure(move |config| {
-            config.registrar_ceilings.directory = Some(directory);
-            config.registrar_ceilings.namespaces = vec!["bintainer".into()];
+            config
+                .registrar_ceilings
+                .directories
+                .insert("bintainer".into(), directory);
         })
         .build()
         .await

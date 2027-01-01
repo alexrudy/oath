@@ -1,11 +1,11 @@
 //! Registrar ceilings read from files. See `reference/REGISTRARS.md`.
 //!
 //! In a namespace the configuration names, the ceiling on a registrar's clients is not the one
-//! stored with the registrar: it is the union of the entries which the files of a directory
-//! hold for that namespace and for those it is inside. The files are read each time a ceiling
-//! is needed, so a change takes effect without a restart.
+//! stored with the registrar: it is the union of the entries which the files of that
+//! namespace's directory hold for the client's namespace and for those it is inside. The files
+//! are read each time a ceiling is needed, so a change takes effect without a restart.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,55 +41,47 @@ pub struct FileCeiling {
 
 /// The ceilings held in files. The default manages no namespace.
 #[derive(Debug, Clone, Default)]
-pub struct CeilingFiles(Option<Arc<Managed>>);
-
-#[derive(Debug)]
-struct Managed {
-    directory: PathBuf,
-    namespaces: BTreeSet<String>,
-}
+pub struct CeilingFiles(Arc<BTreeMap<String, PathBuf>>);
 
 impl CeilingFiles {
     /// Take the configuration. The files are not read here: one which is wrong must not stop
     /// Bastion from starting.
+    ///
+    /// No namespace may be inside another, so that one directory answers for any namespace.
     pub fn new(config: &RegistrarCeilingsConfig) -> Result<Self, CeilingError> {
-        let refuse = |problem: &str| Err(CeilingError::Config(problem.to_owned()));
-        match (&config.directory, config.namespaces.is_empty()) {
-            (None, true) => Ok(Self::default()),
-            (None, false) => refuse("namespaces need a directory to read their ceilings from"),
-            (Some(_), true) => refuse("a directory needs the namespaces its files are for"),
-            (Some(directory), false) => {
-                if let Some(name) = config.namespaces.iter().find(|name| !is_namespace(name)) {
-                    return Err(CeilingError::Config(format!("{name:?} is not a namespace")));
-                }
-                Ok(Self(Some(Arc::new(Managed {
-                    directory: directory.clone(),
-                    namespaces: config.namespaces.iter().cloned().collect(),
-                }))))
+        let directories = &config.directories;
+        for name in directories.keys() {
+            if !is_namespace(name) {
+                return Err(CeilingError::Config(format!("{name:?} is not a namespace")));
+            }
+            if let Some(outer) = directories
+                .keys()
+                .find(|outer| *outer != name && is_within(name, outer))
+            {
+                return Err(CeilingError::Config(format!(
+                    "{name} is inside {outer}, which has a directory already"
+                )));
             }
         }
+        Ok(Self(Arc::new(directories.clone())))
     }
 
     /// The namespaces the configuration names, separated by spaces.
     pub fn namespaces(&self) -> String {
-        self.0.as_ref().map_or_else(String::new, |managed| {
-            managed
-                .namespaces
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        self.0.keys().cloned().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The configured namespace which `namespace` is in, and its directory.
+    fn directory(&self, namespace: &str) -> Option<(&str, &Path)> {
+        self.0
+            .iter()
+            .find(|(held, _)| is_within(namespace, held))
+            .map(|(held, directory)| (held.as_str(), directory.as_path()))
     }
 
     /// Whether the ceiling of `namespace` comes from the files.
     pub fn manages(&self, namespace: &str) -> bool {
-        self.0.as_ref().is_some_and(|managed| {
-            managed
-                .namespaces
-                .iter()
-                .any(|held| is_within(namespace, held))
-        })
+        self.directory(namespace).is_some()
     }
 
     /// Whether every namespace a registrar holds takes its ceiling from the files, which
@@ -104,11 +96,11 @@ impl CeilingFiles {
     /// The ceiling on a client in `namespace`, for a registrar whose stored ceiling is
     /// `stored`. A managed namespace which no file names is allowed nothing.
     pub fn ceiling(&self, namespace: &str, stored: &Ceiling) -> Result<Ceiling, CeilingError> {
-        if !self.manages(namespace) {
+        let Some((held, directory)) = self.directory(namespace) else {
             return Ok(stored.clone());
-        }
+        };
         let mut ceiling = Ceiling::default();
-        for entry in self.entries()? {
+        for entry in read(held, directory)? {
             if is_within(namespace, &entry.namespace) {
                 ceiling.merge(&entry.ceiling);
             }
@@ -116,67 +108,70 @@ impl CeilingFiles {
         Ok(ceiling)
     }
 
-    /// The entries which bear on a namespace in `held`: those for a managed namespace inside
-    /// one of them, or which one of them is inside.
-    pub fn entries_for(&self, held: &Namespaces) -> Result<Vec<FileCeiling>, CeilingError> {
-        let mut entries = self.entries()?;
-        entries.retain(|entry| {
-            self.manages(&entry.namespace)
-                && match held {
-                    Namespaces::Any => true,
-                    Namespaces::Only(names) => names.iter().any(|name| {
-                        is_within(&entry.namespace, name) || is_within(name, &entry.namespace)
-                    }),
-                }
-        });
-        Ok(entries)
-    }
-
-    /// Every entry of every file, in the order of the files' names.
-    pub fn entries(&self) -> Result<Vec<FileCeiling>, CeilingError> {
-        let Some(managed) = &self.0 else {
-            return Ok(Vec::new());
+    /// The entries which bear on a namespace in `held`, those for a namespace inside one of
+    /// them or which one of them is inside, and what is wrong with the directories which
+    /// cannot be read.
+    pub fn entries_for(&self, held: &Namespaces) -> (Vec<FileCeiling>, Vec<CeilingError>) {
+        let overlaps = |namespace: &str| match held {
+            Namespaces::Any => true,
+            Namespaces::Only(names) => names
+                .iter()
+                .any(|name| is_within(namespace, name) || is_within(name, namespace)),
         };
-        let failed = |path: &Path, problem: String| CeilingError::File {
-            path: path.to_owned(),
-            problem,
-        };
-        let mut files = Vec::new();
-        for item in std::fs::read_dir(&managed.directory)
-            .map_err(|e| failed(&managed.directory, e.to_string()))?
-        {
-            let path = item
-                .map_err(|e| failed(&managed.directory, e.to_string()))?
-                .path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "toml")
-            {
-                files.push(path);
-            }
-        }
-        files.sort();
-
         let mut entries = Vec::new();
-        for path in files {
-            let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e.to_string()))?;
-            for (namespace, ceiling) in parse(&text).map_err(|problem| failed(&path, problem))? {
-                if !self.manages(&namespace) {
-                    tracing::warn!(
-                        %namespace,
-                        file = %path.display(),
-                        "A ceiling for a namespace which is not read from files does nothing"
-                    );
-                }
-                entries.push(FileCeiling {
-                    namespace,
-                    file: path.clone(),
-                    ceiling,
-                });
+        let mut errors = Vec::new();
+        for (namespace, directory) in self.0.iter().filter(|(name, _)| overlaps(name)) {
+            match read(namespace, directory) {
+                Ok(found) => entries.extend(found.into_iter().filter(|e| overlaps(&e.namespace))),
+                Err(error) => errors.push(error),
             }
         }
-        Ok(entries)
+        (entries, errors)
     }
+
+    /// What is wrong with each directory which cannot be read.
+    pub fn problems(&self) -> Vec<CeilingError> {
+        self.entries_for(&Namespaces::Any).1
+    }
+}
+
+/// Every entry of the files in `directory`, in the order of their names. Each must be for
+/// `held` or a namespace inside it.
+fn read(held: &str, directory: &Path) -> Result<Vec<FileCeiling>, CeilingError> {
+    let failed = |path: &Path, problem: String| CeilingError::File {
+        path: path.to_owned(),
+        problem,
+    };
+    let mut files = Vec::new();
+    for item in std::fs::read_dir(directory).map_err(|e| failed(directory, e.to_string()))? {
+        let path = item.map_err(|e| failed(directory, e.to_string()))?.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "toml")
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+
+    let mut entries = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).map_err(|e| failed(&path, e.to_string()))?;
+        for (namespace, ceiling) in parse(&text).map_err(|problem| failed(&path, problem))? {
+            if !is_within(&namespace, held) {
+                return Err(failed(
+                    &path,
+                    format!("namespace {namespace} is not in {held}, whose directory this is"),
+                ));
+            }
+            entries.push(FileCeiling {
+                namespace,
+                file: path.clone(),
+                ceiling,
+            });
+        }
+    }
+    Ok(entries)
 }
 
 /// The entries of one file: `[[ceiling]]` tables, each a `namespace` and the fields of a
@@ -224,16 +219,22 @@ fn parse(text: &str) -> Result<Vec<(String, Ceiling)>, String> {
 mod tests {
     use super::*;
 
+    fn config(directories: &[(&str, &Path)]) -> RegistrarCeilingsConfig {
+        RegistrarCeilingsConfig {
+            directories: directories
+                .iter()
+                .map(|(name, directory)| ((*name).to_owned(), directory.to_path_buf()))
+                .collect(),
+        }
+    }
+
     fn managed(files: &[(&str, &str)]) -> (tempfile::TempDir, CeilingFiles) {
         let directory = tempfile::tempdir().expect("a directory");
         for (name, text) in files {
             std::fs::write(directory.path().join(name), text).expect("a file");
         }
-        let ceilings = CeilingFiles::new(&RegistrarCeilingsConfig {
-            directory: Some(directory.path().to_owned()),
-            namespaces: vec!["prd".into()],
-        })
-        .expect("a configuration");
+        let ceilings =
+            CeilingFiles::new(&config(&[("prd", directory.path())])).expect("a configuration");
         (directory, ceilings)
     }
 
@@ -301,6 +302,7 @@ mod tests {
             "[prd]",
             "[[ceiling]]\nresources = []",
             "[[ceiling]]\nnamespace = \"Prd\"",
+            "[[ceiling]]\nnamespace = \"stg\"",
             "[[ceiling]]\nnamespace = \"prd\"\nresource = []",
             "[[ceiling]]\nnamespace = \"prd\"\nresources = [\"api\"]",
             "[[ceiling]]\nnamespace = \"prd\"\nservice_scopes = \"bastion:admin:clients\"",
@@ -320,22 +322,33 @@ mod tests {
     }
 
     #[test]
-    fn a_configuration_needs_both_halves() {
-        for config in [
-            RegistrarCeilingsConfig {
-                directory: Some("ceilings".into()),
-                namespaces: vec![],
-            },
-            RegistrarCeilingsConfig {
-                directory: None,
-                namespaces: vec!["prd".into()],
-            },
-            RegistrarCeilingsConfig {
-                directory: Some("ceilings".into()),
-                namespaces: vec!["*".into()],
-            },
-        ] {
-            assert!(CeilingFiles::new(&config).is_err(), "{config:?}");
+    fn a_wrong_directory_leaves_the_others_alone() {
+        let (prd, _) = managed(&[(
+            "host.toml",
+            "[[ceiling]]\nnamespace = \"prd\"\nconfidential = true",
+        )]);
+        let (stg, _) = managed(&[("wrong.toml", "not toml")]);
+        let ceilings =
+            CeilingFiles::new(&config(&[("prd", prd.path()), ("stg", stg.path())])).unwrap();
+
+        assert!(ceilings.ceiling("prd", &stored()).unwrap().confidential);
+        assert!(ceilings.ceiling("stg", &stored()).is_err());
+        let (entries, errors) = ceilings.entries_for(&Namespaces::Any);
+        assert_eq!((entries.len(), errors.len()), (1, 1));
+        let (_, errors) = ceilings.entries_for(&"prd.app".parse().unwrap());
+        assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn a_configuration_names_namespaces_which_do_not_overlap() {
+        let here = Path::new("ceilings");
+        for names in [&["*"][..], &["Prd"], &["prd", "prd.app"]] {
+            let directories: Vec<_> = names.iter().map(|name| (*name, here)).collect();
+            assert!(
+                CeilingFiles::new(&config(&directories)).is_err(),
+                "{names:?}"
+            );
         }
+        assert!(CeilingFiles::new(&config(&[("prd", here), ("prdx", here)])).is_ok());
     }
 }

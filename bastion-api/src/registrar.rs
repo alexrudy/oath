@@ -111,8 +111,8 @@ pub struct RegistrarDetails {
     pub file_namespaces: Vec<String>,
 
     /// The entries of those files which bear on its namespaces. A client's ceiling is the
-    /// union of those for its namespace and the ones above it. Empty if the files cannot be
-    /// read, and then it can change no client in those namespaces.
+    /// union of those for its namespace and the ones above it. A directory which cannot be read
+    /// has no entries here, and no client in its namespace can be changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_ceilings: Vec<FileCeilingInfo>,
 

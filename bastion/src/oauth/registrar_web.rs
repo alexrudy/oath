@@ -382,7 +382,6 @@ pub async fn registrar_page(
     let now = state.db.clock().now();
 
     let files = &state.access.ceiling_files;
-    let mut file_error = None;
     let mut clients = Vec::new();
     for client_id in state.db.registrars().clients_of(&registrar).await? {
         let Some(client) = state.db.clients().get(&client_id).await? else {
@@ -430,25 +429,20 @@ pub async fn registrar_page(
         .collect();
 
     let ceiling = &registrar.ceiling;
-    let file_ceilings = match files.entries_for(&registrar.namespaces) {
-        Ok(entries) => entries
-            .into_iter()
-            .map(|entry| FileCeilingRow {
-                redirect_hosts: entry.ceiling.redirect_hosts.join(" "),
-                kinds: kinds(&entry.ceiling),
-                service_scopes: list(&entry.ceiling.service_scopes),
-                capabilities: list(&entry.ceiling.capabilities),
-                resources: entry.ceiling.resources.join(" "),
-                namespace: entry.namespace,
-                file: entry.file.display().to_string(),
-            })
-            .collect(),
-        Err(error) => {
-            tracing::error!(%error, "Failed to read a registrar ceiling");
-            file_error = Some(error.to_string());
-            Vec::new()
-        }
-    };
+    let (entries, errors) = files.entries_for(&registrar.namespaces);
+    let file_ceilings = entries
+        .into_iter()
+        .map(|entry| FileCeilingRow {
+            redirect_hosts: entry.ceiling.redirect_hosts.join(" "),
+            kinds: kinds(&entry.ceiling),
+            service_scopes: list(&entry.ceiling.service_scopes),
+            capabilities: list(&entry.ceiling.capabilities),
+            resources: entry.ceiling.resources.join(" "),
+            namespace: entry.namespace,
+            file: entry.file.display().to_string(),
+        })
+        .collect();
+    let file_errors = errors.iter().map(ToString::to_string).collect();
     let html = state.templates.view(&RegistrarView {
         registrar: summary(&registrar, clients.len(), now),
         ceiling_service_scopes: list(&ceiling.service_scopes),
@@ -459,7 +453,7 @@ pub async fn registrar_page(
         files_only: files.manages_all(&registrar.namespaces),
         file_namespaces: file_namespaces(files, &registrar),
         file_ceilings,
-        file_error,
+        file_errors,
         credentials,
         clients,
         csrf: csrf.generate(),

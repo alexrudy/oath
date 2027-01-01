@@ -163,8 +163,8 @@ pub struct RegistrarView<'a> {
     /// The registrar's namespaces whose ceilings come from files, if any.
     pub file_namespaces: String,
     pub file_ceilings: Vec<FileCeilingRow>,
-    /// What is wrong with the files, if they cannot be read.
-    pub file_error: Option<String>,
+    /// What is wrong with each directory which cannot be read.
+    pub file_errors: Vec<String>,
     pub credentials: Vec<CredentialRow>,
     pub clients: Vec<RegistrarClientRow>,
     pub csrf: String,
