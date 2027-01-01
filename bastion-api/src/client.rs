@@ -199,10 +199,11 @@ pub enum Error {
         source: Arc<std::io::Error>,
     },
 
-    /// The record of when a secret file's secret was set could not be read or written.
-    #[error("reading or writing {}", path.display())]
-    SecretRecord {
-        /// The record's file.
+    /// The modification time of a secret file, which says when its secret was set, could not
+    /// be read or set.
+    #[error("reading or setting the modification time of {}", path.display())]
+    SecretTime {
+        /// The secret's file.
         path: PathBuf,
         /// What went wrong.
         #[source]

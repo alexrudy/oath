@@ -8,8 +8,10 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use http::{Method, StatusCode};
+use jiff::Timestamp;
 use oath_types::ScopeSet;
 use secret::Secret;
 
@@ -198,10 +200,9 @@ where
     /// makes every check, nothing is written, and what a client which would be made would
     /// need is not asked of the server.
     ///
-    /// When each secret file's secret was set is recorded in a file beside it, named with
-    /// `.set-at` added. A client fails if Bastion says its secret has been set since: someone
-    /// else replaced it, so the file no longer works. A secret file with no record is taken
-    /// to be current, and is given one.
+    /// A secret file which is written is given the time Bastion says its secret was set as its
+    /// modification time. A client fails if a secret file is older than its secret: someone
+    /// else has replaced it since, so the file no longer works.
     pub async fn apply(&self, declaration: &Declaration) -> Report {
         let mut clients = Vec::with_capacity(declaration.clients.len());
         for declared in &declaration.clients {
@@ -314,8 +315,9 @@ where
         self.check_secrets(declared, report).await
     }
 
-    /// Fail if a secret file holds a secret which has been replaced since it was written,
-    /// and record when the secret was set for a file which has no record.
+    /// Fail if a secret file is older than the secret it should hold, which has then been
+    /// replaced since the file was written. A file written just now is given the time its
+    /// secret was set, so that later comparisons are of two times from the server's clock.
     async fn check_secrets(
         &self,
         declared: &ClientDeclaration,
@@ -342,24 +344,21 @@ where
             let (Some(path), Some(set_at)) = (path, set_at) else {
                 continue;
             };
-            let record = record_path(path);
-            let failed = |source| Error::SecretRecord {
-                path: record.clone(),
+            let set_at = system_time(set_at);
+            let failed = |source| Error::SecretTime {
+                path: path.to_owned(),
                 source: Arc::new(source),
             };
-            match std::fs::read_to_string(&record) {
-                Ok(recorded) if recorded.trim() == set_at.to_string() => {}
-                Ok(_) => {
-                    return Err(Error::StaleSecret {
-                        path: path.to_owned(),
-                    });
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    if !self.dry_run {
-                        write_private(&record, &set_at.to_string()).map_err(failed)?;
-                    }
-                }
-                Err(error) => return Err(failed(error)),
+            if report.secret_file.as_deref() == Some(path) {
+                set_modified(path, set_at).map_err(failed)?;
+            } else if std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .map_err(failed)?
+                < set_at
+            {
+                return Err(Error::StaleSecret {
+                    path: path.to_owned(),
+                });
             }
         }
         Ok(())
@@ -602,22 +601,23 @@ fn describe(publisher: &PublisherDeclaration) -> String {
     format!("{} [{}]", publisher.issuer, claims.join(", "))
 }
 
-/// The file which records when the secret in `path` was set.
-fn record_path(path: &Path) -> PathBuf {
-    let mut record = path.as_os_str().to_owned();
-    record.push(".set-at");
-    record.into()
+/// `timestamp` as a file's time. Bastion sets no secret before 1970.
+fn system_time(timestamp: Timestamp) -> SystemTime {
+    let since_epoch = Duration::try_from(timestamp.as_duration()).unwrap_or_default();
+    SystemTime::UNIX_EPOCH + since_epoch
+}
+
+/// Set the modification time of `path`.
+fn set_modified(path: &Path, time: SystemTime) -> std::io::Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(time)
 }
 
 /// Write `secret` to `path`, and say so in the report.
 fn write_to(path: &Path, secret: &Secret, report: &mut ClientReport) -> Result<(), Error> {
-    // The record is of the secret being replaced, so it goes first: a secret with no record
-    // is taken to be current, and one with an old record is not.
-    match std::fs::remove_file(record_path(path)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => write_private(path, secret.revealed()),
-    }
-    .map_err(|source| Error::SecretFile {
+    write_secret(path, secret).map_err(|source| Error::SecretFile {
         path: path.to_owned(),
         source: Arc::new(source),
     })?;
@@ -625,9 +625,9 @@ fn write_to(path: &Path, secret: &Secret, report: &mut ClientReport) -> Result<(
     Ok(())
 }
 
-/// Write `contents` to `path`, readable only by its owner, replacing what is there. It is
+/// Write `secret` to `path`, readable only by its owner, replacing what is there. It is
 /// written beside the file and renamed into place, so nobody reads part of it.
-fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+fn write_secret(path: &Path, secret: &Secret) -> std::io::Result<()> {
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -645,7 +645,7 @@ fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
-        writeln!(file, "{contents}")?;
+        writeln!(file, "{}", secret.revealed())?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)
     })();
