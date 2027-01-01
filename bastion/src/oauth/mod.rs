@@ -1,7 +1,7 @@
 //! OAuth2 implementation
 
 pub use bastion_people::oauth::{account_access_web, account_grants, people};
-pub use bastion_publishing::oauth::{publishers, publishing, trust};
+pub use bastion_publishing::oauth::{client_tokens, publishers, publishing, trust};
 pub use bastion_web::oauth::{access, token};
 pub mod api;
 pub mod flows;

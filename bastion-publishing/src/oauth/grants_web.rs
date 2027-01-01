@@ -17,6 +17,7 @@ use crate::auth::middleware::AdminUser;
 use crate::csrf::CsrfToken;
 use crate::error::Result;
 use crate::models::AuditAction;
+use crate::oauth::fit::misfit;
 use crate::oauth::pages::{client_not_found, missing_value};
 use crate::oauth::publishing::PublishingState;
 use crate::views::grants::{
@@ -254,6 +255,13 @@ pub async fn grants_schema_form(
             ))
             .await;
         }
+    }
+
+    if let Some((holder, error)) = misfit(&state.db, &client_id, &schema).await? {
+        return refused(format!(
+            "The grants of {holder} would no longer fit: {error}."
+        ))
+        .await;
     }
 
     for record in state.db.account_grants().for_client(&client_id).await? {

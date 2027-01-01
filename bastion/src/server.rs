@@ -224,6 +224,7 @@ impl AppState {
             clients.clone(),
             publishers.clone(),
             config.trusted.clone(),
+            config.client_tokens.clone(),
             trusted_publisher_manager.audience().to_owned(),
             templates.clone(),
         );

@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod api_tokens;
 pub mod apply;
+pub mod client_tokens;
 pub mod clients;
 pub mod config;
 pub mod db;
@@ -77,6 +78,10 @@ pub enum Commands {
     /// Create, list and revoke administrators' API tokens
     #[command(subcommand)]
     ApiToken(api_tokens::ApiTokenCommand),
+
+    /// Create, list and revoke tokens for one client, with scopes and grants of their own
+    #[command(subcommand)]
+    ClientToken(client_tokens::ClientTokenCommand),
 
     /// Create, inspect and revoke registrars: hosts which manage their own clients
     #[command(subcommand)]

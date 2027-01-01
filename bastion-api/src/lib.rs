@@ -12,6 +12,7 @@ mod api_tokens;
 #[cfg(feature = "client")]
 pub mod client;
 mod client_grants;
+mod client_tokens;
 mod clients;
 mod declaration;
 mod ids;
@@ -32,6 +33,10 @@ pub use self::accounts::{
 };
 pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
 pub use self::client_grants::{ClientGrants, ClientGrantsRecord, SubjectAccess};
+pub use self::client_tokens::{
+    ActiveToken, CLIENT_TOKEN_PREFIX, CheckClientTokenRequest, ClientTokenInfo,
+    CreateClientTokenRequest, CreateClientTokenResponse, TokenAccess,
+};
 pub use self::clients::{
     ClientDetails, ClientInfo, PatchClientRequest, PutClientRequest, RegisterClientRequest,
     RegisterClientResponse, ServiceSecretResponse,

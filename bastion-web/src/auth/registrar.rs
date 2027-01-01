@@ -19,19 +19,16 @@ use std::time::Duration;
 use axum::extract::{FromRef, FromRequestParts};
 use axum::response::{IntoResponse as _, Response};
 use bastion_api::registrar_key::RegistrarToken;
-use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use http::StatusCode;
 use http::request::Parts;
-use rand::TryRng as _;
-use rand::rngs::SysRng;
 use secret::Secret;
-use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use super::access::{
     Account, Admin, AdminScope, Caller, ClientPublishers, Clients, ReadsClients, Via, mark_checked,
 };
 use super::middleware::bearer_token;
+use super::opaque;
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
 use crate::ceilings::{CeilingFiles, FileKey};
@@ -159,7 +156,7 @@ pub async fn issue(
             "a name of 1 to 100 characters is needed",
         ));
     }
-    let secret = generate()?;
+    let secret = opaque::generate(PREFIX)?;
     let created_at = db.clock().now();
     let credential = RegistrarCredential {
         id: Uuid::now_v7(),
@@ -171,7 +168,7 @@ pub async fn issue(
         revoked_at: None,
     };
     db.registrars()
-        .add_credential(&credential, &hash(secret.revealed()))
+        .add_credential(&credential, &opaque::hash(secret.revealed()))
         .await?;
     Ok((credential, secret))
 }
@@ -185,7 +182,11 @@ pub async fn authenticate(db: &Database, token: &str) -> Result<(Registrar, Regi
     };
     let now = db.clock().now();
 
-    let Some(credential) = db.registrars().find_credential(&hash(token)).await? else {
+    let Some(credential) = db
+        .registrars()
+        .find_credential(&opaque::hash(token))
+        .await?
+    else {
         return Err(refused("unknown"));
     };
     if !credential.is_active(now) {
@@ -248,21 +249,6 @@ async fn authenticate_key(access: &AccessState, token: &str) -> Result<(Registra
         return Err(unusable("does not hold the namespace"));
     }
     Ok((registrar, key))
-}
-
-fn generate() -> Result<Secret> {
-    let mut bytes = [0_u8; 32];
-    SysRng
-        .try_fill_bytes(&mut bytes)
-        .map_err(|error| Error::internal(format!("No randomness: {error}")))?;
-    Ok(Secret::from(format!(
-        "{PREFIX}{}",
-        BASE64URL_NOPAD.encode(&bytes)
-    )))
-}
-
-fn hash(token: &str) -> String {
-    HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
 }
 
 /// What a caller of the client routes may reach.
@@ -844,15 +830,20 @@ where
 
 #[cfg(test)]
 mod tests {
+    use data_encoding::BASE64URL_NOPAD;
+
     use super::*;
 
     #[test]
     fn a_credential_is_the_prefix_and_43_characters_of_base64url() {
-        let secret = generate().unwrap();
+        let secret = opaque::generate(PREFIX).unwrap();
         let random = secret.revealed().strip_prefix(PREFIX).expect("the prefix");
         assert_eq!(random.len(), 43);
         assert_eq!(BASE64URL_NOPAD.decode(random.as_bytes()).unwrap().len(), 32);
-        assert_ne!(secret.revealed(), generate().unwrap().revealed());
+        assert_ne!(
+            secret.revealed(),
+            opaque::generate(PREFIX).unwrap().revealed()
+        );
     }
 
     #[test]

@@ -7,13 +7,13 @@ use axum::extract::FromRef;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::api::{audience, ceiling, client_grants, grants_schema, publishers};
+use super::api::{audience, ceiling, client_grants, client_tokens, grants_schema, publishers};
 use super::publishers::PublisherRegistry;
 use super::{ceiling_web, grants_web, publisher_web};
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
 use crate::clients::ClientRegistry;
-use crate::config::TrustedPublishingConfig;
+use crate::config::{ClientTokensConfig, TrustedPublishingConfig};
 use crate::csrf::CsrfManager;
 use crate::db::Database;
 use crate::templates::Render;
@@ -26,6 +26,7 @@ pub struct PublishingState {
     pub(super) clients: ClientRegistry,
     pub(super) publishers: PublisherRegistry,
     pub(super) trusted: Arc<TrustedPublishingConfig>,
+    pub(super) client_tokens: ClientTokensConfig,
     /// The `aud` an external token must carry.
     pub(super) audience: String,
     pub(super) audit: AuditLog,
@@ -39,12 +40,14 @@ impl PublishingState {
         clients: ClientRegistry,
         publishers: PublisherRegistry,
         trusted: TrustedPublishingConfig,
+        client_tokens: ClientTokensConfig,
         audience: String,
         templates: Arc<Render>,
     ) -> Self {
         Self {
             audit: AuditLog::new(db.clone()),
             trusted: Arc::new(trusted),
+            client_tokens,
             db,
             clients,
             publishers,
@@ -54,8 +57,8 @@ impl PublishingState {
     }
 }
 
-/// The API for a client's trusted publishers, their ceiling and their grants schema, and the
-/// audience endpoint.
+/// The API for a client's trusted publishers, their ceiling and their grants schema, for its
+/// tokens and for what other clients may do in it, and the audience endpoint.
 ///
 /// It works under any application state which can produce what it uses.
 pub fn api_router<S>() -> OpenApiRouter<S>
@@ -73,6 +76,13 @@ where
             client_grants::delete_client_grants
         ))
         .routes(routes!(client_grants::client_access))
+        .routes(routes!(
+            client_tokens::list_client_tokens,
+            client_tokens::create_client_token
+        ))
+        .routes(routes!(client_tokens::revoke_client_token))
+        .routes(routes!(client_tokens::revoke_current_client_token))
+        .routes(routes!(client_tokens::check_client_token))
         .routes(routes!(
             grants_schema::get_grants_schema,
             grants_schema::put_grants_schema

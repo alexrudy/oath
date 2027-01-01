@@ -16,6 +16,7 @@ use crate::handlers::api::error_message;
 use crate::handlers::api::{error_response, json_body};
 use crate::models::AuditAction;
 use crate::models::Operation;
+use crate::oauth::fit::misfit;
 use crate::oauth::publishing::PublishingState;
 
 /// The header which says who set a client's grants schema: `administrator` or `registrar`. A
@@ -77,8 +78,8 @@ pub async fn get_grants_schema(
 ///
 /// Replaces any schema the client had. A registrar may replace only a schema that none set or
 /// that a registrar set, and then owns it: it may set publisher grants under it. It is refused if
-/// a publisher, a client or an account holds a grant or role which the new schema does not allow, so that
-/// a stored grant is always one which fits.
+/// a publisher, a client, a client token or an account holds a grant or role which the new schema
+/// does not allow, so that a stored grant is always one which fits.
 #[utoipa::path(
     put,
     path = "/clients/{id}/grants-schema",
@@ -147,13 +148,10 @@ pub async fn put_grants_schema(
         })?;
     }
 
-    for record in state.db.client_grants().for_client(&client_id).await? {
-        Grants::from_details(&schema, &record.grants).map_err(|error| {
-            Error::invalid_request(format!(
-                "The grants of client {} do not fit the schema: {error}",
-                record.subject
-            ))
-        })?;
+    if let Some((holder, error)) = misfit(&state.db, &client_id, &schema).await? {
+        return Err(Error::invalid_request(format!(
+            "The grants of {holder} do not fit the schema: {error}"
+        )));
     }
 
     for record in state.db.account_grants().for_client(&client_id).await? {
