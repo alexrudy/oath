@@ -130,7 +130,7 @@ pub struct CreateCommand {
 impl RegistrarsCommand {
     /// Execute the registrars command
     pub async fn execute(self, config: &Config, db: &Database) -> Result<()> {
-        let files = CeilingFiles::new(&config.registrar_ceilings)
+        let files = CeilingFiles::new(&config.registrar)
             .map_err(|error| Error::config(error.to_string()))?;
         match self {
             Self::Create(command) => command.execute(db, &files).await,

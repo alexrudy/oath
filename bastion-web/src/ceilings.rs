@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::config::RegistrarCeilingsConfig;
+use crate::config::RegistrarConfig;
 use crate::models::{Ceiling, Namespaces, is_namespace, is_within};
 
 /// What is wrong with the configuration or with one of the files.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum CeilingError {
     /// The configuration cannot be used.
-    #[error("registrar_ceilings: {0}")]
+    #[error("registrar.files: {0}")]
     Config(String),
     /// A file, or the directory, cannot be used.
     #[error("{}: {problem}", path.display())]
@@ -48,8 +48,8 @@ impl CeilingFiles {
     /// Bastion from starting.
     ///
     /// No namespace may be inside another, so that one directory answers for any namespace.
-    pub fn new(config: &RegistrarCeilingsConfig) -> Result<Self, CeilingError> {
-        let directories = &config.directories;
+    pub fn new(config: &RegistrarConfig) -> Result<Self, CeilingError> {
+        let directories = &config.files;
         for name in directories.keys() {
             if !is_namespace(name) {
                 return Err(CeilingError::Config(format!("{name:?} is not a namespace")));
@@ -219,9 +219,9 @@ fn parse(text: &str) -> Result<Vec<(String, Ceiling)>, String> {
 mod tests {
     use super::*;
 
-    fn config(directories: &[(&str, &Path)]) -> RegistrarCeilingsConfig {
-        RegistrarCeilingsConfig {
-            directories: directories
+    fn config(directories: &[(&str, &Path)]) -> RegistrarConfig {
+        RegistrarConfig {
+            files: directories
                 .iter()
                 .map(|(name, directory)| ((*name).to_owned(), directory.to_path_buf()))
                 .collect(),

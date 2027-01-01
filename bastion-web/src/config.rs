@@ -7,19 +7,18 @@ use std::time::Duration;
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 
-/// Namespaces whose registrar ceilings are read from files rather than from the registrar,
-/// each with the directory which holds them.
+/// Settings for registrars.
 ///
 /// ```toml
-/// [registrar_ceilings]
+/// [registrar.files]
 /// prd = "/etc/bastion/ceilings/prd"
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RegistrarCeilingsConfig {
-    /// The namespaces, each with everything inside it, and the directory whose `*.toml` files
-    /// hold their ceilings.
-    pub directories: BTreeMap<String, PathBuf>,
+#[serde(default, deny_unknown_fields)]
+pub struct RegistrarConfig {
+    /// Namespaces whose ceilings are read from files rather than from the registrar, each with
+    /// everything inside it, and the directory whose `*.toml` files hold them.
+    pub files: BTreeMap<String, PathBuf>,
 }
 
 /// Where Bastion finds its signing and cookie keys on startup.

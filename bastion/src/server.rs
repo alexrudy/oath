@@ -204,7 +204,7 @@ impl AppState {
         let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION)?);
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
 
-        let ceiling_files = CeilingFiles::new(&config.registrar_ceilings)
+        let ceiling_files = CeilingFiles::new(&config.registrar)
             .map_err(|error| Error::config(error.to_string()))?;
         for error in ceiling_files.problems() {
             tracing::error!(%error, "Failed to read a registrar ceiling");

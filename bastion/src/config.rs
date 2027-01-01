@@ -8,8 +8,7 @@ use crate::{
 };
 pub use bastion_publishing::config::TrustedPublishingConfig;
 pub use bastion_web::config::{
-    ApiTokensConfig, BootstrapConfig, ClientAddrConfig, KeysConfig, RegistrarCeilingsConfig,
-    SiteConfig,
+    ApiTokensConfig, BootstrapConfig, ClientAddrConfig, KeysConfig, RegistrarConfig, SiteConfig,
 };
 use bastion_web::lifetime::MAX_TOKEN_LIFETIME;
 pub use bastion_web::oauth::token::TokenSettings;
@@ -62,8 +61,8 @@ pub struct Config {
     /// Signing in with Tailscale
     pub tailscale: TailscaleConfig,
 
-    /// Registrar ceilings read from files
-    pub registrar_ceilings: RegistrarCeilingsConfig,
+    /// Settings for registrars
+    pub registrar: RegistrarConfig,
 }
 
 /// `BASTION_*` environment variables, with `__` separating nested keys, so that
@@ -621,19 +620,16 @@ mod tests {
     }
 
     #[test]
-    fn registrar_ceilings_are_a_directory_for_each_namespace() {
+    fn registrar_files_are_a_directory_for_each_namespace() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("bastion.toml");
         std::fs::write(
             &path,
-            "[registrar_ceilings]\nprd = \"/ceilings/prd\"\n\"stg.app\" = \"/ceilings/app\"\n",
+            "[registrar.files]\nprd = \"/ceilings/prd\"\n\"stg.app\" = \"/ceilings/app\"\n",
         )
         .unwrap();
 
-        let directories = Config::from_file(path)
-            .unwrap()
-            .registrar_ceilings
-            .directories;
+        let directories = Config::from_file(path).unwrap().registrar.files;
 
         assert_eq!(directories.len(), 2, "{directories:?}");
         assert_eq!(directories["prd"], PathBuf::from("/ceilings/prd"));

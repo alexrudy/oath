@@ -95,7 +95,7 @@ one stored with a registrar. The configuration names the namespaces whose ceilin
 files, and a directory for each:
 
 ```toml
-[registrar_ceilings]
+[registrar.files]
 prd = "/etc/bastion/ceilings/prd"
 stg = "/etc/bastion/ceilings/stg"
 ```
