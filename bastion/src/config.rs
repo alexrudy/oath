@@ -376,7 +376,8 @@ pub struct OAuthConfig {
 /// Both ways may be on. A request with a bearer token is judged by the token alone, and one
 /// without is judged by the network.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+// An unknown key is an error, so that a misspelled `tailscale` can't let more people register.
+#[serde(default, deny_unknown_fields)]
 pub struct ClientRegistrationConfig {
     /// Let an administrator register with a bearer token holding `bastion:admin:clients`: the
     /// "initial access token" of RFC 7591. With no bearer and no `network`, a signed-in
@@ -664,6 +665,29 @@ mod tests {
         let unknown: Vec<_> = loaded.unknown.iter().collect();
         assert_eq!(unknown.len(), 2, "{unknown:?}");
         assert!(unknown.contains(&"storage") && unknown.contains(&"server.prot"));
+    }
+
+    /// Ignoring it would let a client register without the check it asks for.
+    #[test]
+    fn a_misspelled_registration_requirement_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bastion.toml");
+        let load = |key: &str| {
+            let text = format!("[oauth]\nissuer = \"i\"\n[oauth.registration]\n{key} = true\n");
+            std::fs::write(&path, text).unwrap();
+            Config::from_file(&path)
+        };
+        assert!(
+            load("tailscale")
+                .unwrap()
+                .config
+                .oauth
+                .registration
+                .tailscale
+        );
+
+        let error = load("tailscle").unwrap_err();
+        assert!(error.to_string().contains("tailscle"), "{error}");
     }
 
     #[test]
