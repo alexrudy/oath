@@ -17,6 +17,7 @@ pub mod api_tokens;
 pub mod audit;
 pub mod clients;
 pub mod consent;
+pub mod expirations;
 pub use bastion_people::views::people;
 pub use bastion_publishing::views::publishers;
 pub use bastion_web::views::general;
