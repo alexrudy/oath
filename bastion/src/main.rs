@@ -33,7 +33,7 @@ async fn main() -> bastion::error::Result<ExitCode> {
             eprintln!("error: {error}");
             std::process::exit(1);
         }
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Commands::Config(cmd) = cli.command {
