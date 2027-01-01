@@ -8,8 +8,10 @@ use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use http::{Method, StatusCode};
+use jiff::Timestamp;
 use oath_types::ScopeSet;
 use secret::Secret;
 
@@ -65,7 +67,8 @@ pub struct ClientReport {
     pub service_secret_created: bool,
     /// Things to know which are not failures.
     pub warnings: Vec<String>,
-    /// What stopped the rest of this client, if anything did.
+    /// Why this client is not as declared: what stopped the rest of it, or a secret file
+    /// which is out of date.
     pub error: Option<Error>,
 }
 
@@ -196,6 +199,10 @@ where
     /// replace one. In a dry run (see [`Client::dry_run`]) the server
     /// makes every check, nothing is written, and what a client which would be made would
     /// need is not asked of the server.
+    ///
+    /// A secret file which is written is given the time Bastion says its secret was set as its
+    /// modification time. A client fails if a secret file is older than its secret: someone
+    /// else has replaced it since, so the file no longer works.
     pub async fn apply(&self, declaration: &Declaration) -> Report {
         let mut clients = Vec::with_capacity(declaration.clients.len());
         for declared in &declaration.clients {
@@ -304,6 +311,55 @@ where
         for publisher in &declared.publishers {
             let action = self.apply_publisher(id, publisher, current).await?;
             report.publishers.push((describe(publisher), action));
+        }
+        self.check_secrets(declared, report).await
+    }
+
+    /// Fail if a secret file is older than the secret it should hold, which has then been
+    /// replaced since the file was written. A file written just now is given the time its
+    /// secret was set, so that later comparisons are of two times from the server's clock.
+    async fn check_secrets(
+        &self,
+        declared: &ClientDeclaration,
+        report: &ClientReport,
+    ) -> Result<(), Error> {
+        // A dry run which would replace the secrets has nothing to say about the old ones.
+        if self.dry_run && report.rotated {
+            return Ok(());
+        }
+        let secret_file = declared.secret_file.as_deref().filter(|path| path.exists());
+        let service_secret_file = declared
+            .service_secret_file
+            .as_deref()
+            .filter(|path| path.exists());
+        if secret_file.is_none() && service_secret_file.is_none() {
+            return Ok(());
+        }
+
+        let details = self.get_client(&declared.id).await?;
+        for (path, set_at) in [
+            (secret_file, details.secret_set_at),
+            (service_secret_file, details.service_secret_set_at),
+        ] {
+            let (Some(path), Some(set_at)) = (path, set_at) else {
+                continue;
+            };
+            let set_at = system_time(set_at);
+            let failed = |source| Error::SecretTime {
+                path: path.to_owned(),
+                source: Arc::new(source),
+            };
+            if report.secret_file.as_deref() == Some(path) {
+                set_modified(path, set_at).map_err(failed)?;
+            } else if std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .map_err(failed)?
+                < set_at
+            {
+                return Err(Error::StaleSecret {
+                    path: path.to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -543,6 +599,20 @@ fn describe(publisher: &PublisherDeclaration) -> String {
         .map(|claim| format!("{}={}", claim.key, claim.value))
         .collect();
     format!("{} [{}]", publisher.issuer, claims.join(", "))
+}
+
+/// `timestamp` as a file's time. Bastion sets no secret before 1970.
+fn system_time(timestamp: Timestamp) -> SystemTime {
+    let since_epoch = Duration::try_from(timestamp.as_duration()).unwrap_or_default();
+    SystemTime::UNIX_EPOCH + since_epoch
+}
+
+/// Set the modification time of `path`.
+fn set_modified(path: &Path, time: SystemTime) -> std::io::Result<()> {
+    std::fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(time)
 }
 
 /// Write `secret` to `path`, and say so in the report.

@@ -199,6 +199,25 @@ pub enum Error {
         source: Arc<std::io::Error>,
     },
 
+    /// The modification time of a secret file, which says when its secret was set, could not
+    /// be read or set.
+    #[error("reading or setting the modification time of {}", path.display())]
+    SecretTime {
+        /// The secret's file.
+        path: PathBuf,
+        /// What went wrong.
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+
+    /// The client's secret has been set since this file was written, by someone else, so the
+    /// file no longer works.
+    #[error("the secret in {} has been replaced since it was written: delete the file and apply with --secrets replace-missing", path.display())]
+    StaleSecret {
+        /// The secret's file.
+        path: PathBuf,
+    },
+
     /// The request was not answered.
     #[error("sending the request")]
     Transport(#[source] SharedError),
