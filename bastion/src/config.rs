@@ -115,6 +115,8 @@ impl config::Source for Settings {
             "namespace",
             "registrar_token",
             "registrar_token_file",
+            "registrar_key_file",
+            "issuer",
         ] {
             settings.remove(argument);
         }
