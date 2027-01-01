@@ -134,7 +134,8 @@ does not see that, so there a revoked token can work for up to 15 minutes longer
 
 Every token expires. The default is 90 days, and the most is `client_tokens.max_ttl`, by default a
 year. That is longer than for an API token, since a client token reaches one service and cannot
-administer Bastion.
+administer Bastion. The `/expirations` page lists the working tokens of every client, soonest to
+expire first, and [the metrics](METRICS.md) say when each expires.
 
 An administrator revokes a token for good, or it revokes itself. Revoking is one transaction with
 revoking its JWTs, and a JWT is only recorded if its token still works at that moment, so an exchange
@@ -196,7 +197,7 @@ max_ttl = "365d"
 
 ## Not built
 
-There are no web pages. A section on the client's page, and a list of an administrator's tokens where
+No web page creates or revokes them. A section on the client's page, and a list of an administrator's tokens where
 they are demoted, disabled or deleted, would suit both. The `/grants` overview shows publishers only.
 
 ## Not covered

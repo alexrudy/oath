@@ -53,7 +53,7 @@ pub fn describe() {
     describe_gauge!(
         EXPIRATION,
         Unit::Seconds,
-        "When an API token, a registrar or its credential stops working"
+        "When an API token, a client token, a registrar or its credential stops working"
     );
     describe_gauge!(
         KEY_ROTATION,
@@ -174,11 +174,26 @@ pub fn issuer_key_fetch(issuer: impl ToString, ok: bool) {
     counter!(ISSUER_KEY_FETCHES, "issuer" => issuer.to_string(), "outcome" => outcome).increment(1);
 }
 
-/// Something stops working at `at`, in seconds since the epoch. `registrar` is the one a
-/// credential belongs to, and empty for anything else.
-pub fn expiration(kind: &'static str, id: String, name: String, registrar: String, at: i64) {
-    gauge!(EXPIRATION, "kind" => kind, "id" => id, "name" => name, "registrar" => registrar)
-        .set(at as f64);
+/// Something stops working at `at`, in seconds since the epoch. `client` is the id of
+/// the one a client token is for, and `registrar` the one a credential belongs to. Each is
+/// empty for anything else.
+pub fn expiration(
+    kind: &'static str,
+    id: String,
+    name: String,
+    client: String,
+    registrar: String,
+    at: i64,
+) {
+    gauge!(
+        EXPIRATION,
+        "kind" => kind,
+        "id" => id,
+        "name" => name,
+        "client" => client,
+        "registrar" => registrar,
+    )
+    .set(at as f64);
 }
 
 /// The signing keys are due to rotate `interval` after the newest was made, at `created_at`

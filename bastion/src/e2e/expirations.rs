@@ -7,17 +7,19 @@ use axum::http::StatusCode;
 use super::support::TestApp;
 use crate::auth::api_tokens::{self, NewApiToken};
 use crate::auth::registrar;
-use crate::config::ApiTokensConfig;
-use crate::models::{AccountId, ApiTokenInfo, Operations, Registrar, RegistrarId};
+use crate::config::{ApiTokensConfig, ClientTokensConfig};
+use crate::models::{AccountId, ApiTokenInfo, ClientTokenInfo, Operations, Registrar, RegistrarId};
+use crate::oauth::client_tokens::{self, NewClientToken};
 use crate::testing::TestApp as Inner;
 
 const PASSWORD: &str = "pw-12345678";
 const DAY: Duration = Duration::from_hours(24);
 
 async fn spawn(tokens_enabled: bool) -> (TestApp, AccountId) {
-    let app = TestApp::from_builder(
-        Inner::builder().configure(|config| config.api_tokens.enabled = tokens_enabled),
-    )
+    let app = TestApp::from_builder(Inner::builder().configure(|config| {
+        config.api_tokens.enabled = tokens_enabled;
+        config.client_tokens.enabled = tokens_enabled;
+    }))
     .await;
     let admin = app.seed_account("admin@example.com", PASSWORD, true).await;
     app.login("admin@example.com", PASSWORD).await;
@@ -36,6 +38,36 @@ async fn token(app: &TestApp, account: AccountId, name: &str, days: u32) -> ApiT
         ttl: Some(DAY * days),
     };
     api_tokens::issue(&config, &app.state.db, new)
+        .await
+        .unwrap()
+        .0
+}
+
+async fn client(app: &TestApp, id: &str, name: &str) {
+    app.register_client(id, &format!("{id}.example.com"), name, false)
+        .await;
+}
+
+async fn client_token(
+    app: &TestApp,
+    account: AccountId,
+    client: &str,
+    name: &str,
+    days: u32,
+) -> ClientTokenInfo {
+    let config = ClientTokensConfig {
+        enabled: true,
+        ..app.state.config.client_tokens.clone()
+    };
+    let new = NewClientToken {
+        client: client.into(),
+        created_by: account,
+        name: name.into(),
+        scope: "read".parse().unwrap(),
+        grants: Vec::new(),
+        ttl: Some(DAY * days),
+    };
+    client_tokens::issue(&config, &app.state.db, new)
         .await
         .unwrap()
         .0
@@ -79,12 +111,15 @@ async fn what_will_expire_is_listed_soonest_first() {
     credential(&app, &host, "second-credential", Some(10)).await;
     credential(&app, &host, "endless-credential", None).await;
     make_registrar(&app, "endless-host", None).await;
+    client(&app, "registry", "Package Registry").await;
+    client_token(&app, admin, "registry", "nightly-mirror", 20).await;
 
     let html = page(&app).await;
     let position = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
     let order = [
         position(">first-token<"),
         position(">second-credential<"),
+        position(">nightly-mirror<"),
         // The link, because the credential's row names the registrar too.
         position(">ending-host</a>"),
         position(">later-token<"),
@@ -93,6 +128,8 @@ async fn what_will_expire_is_listed_soonest_first() {
     // The template escapes the slashes of a link, so look for what follows them.
     assert!(html.contains(&format!("{admin}#api-tokens")), "{html}");
     assert!(html.contains(&format!("{}#credentials", host.id)), "{html}");
+    assert!(html.contains("registry&#x2f;\">nightly-mirror"), "{html}");
+    assert!(html.contains("Package Registry"), "{html}");
     assert!(!html.contains("endless"), "{html}");
 }
 
@@ -103,6 +140,18 @@ async fn what_no_longer_works_is_not_listed() {
     token(&app, admin, "expired-token", 1).await;
     let revoked = token(&app, admin, "revoked-token", 20).await;
     db.api_tokens().revoke(revoked.id).await.unwrap();
+
+    client(&app, "registry", "Registry").await;
+    client_token(&app, admin, "registry", "expired-client-token", 1).await;
+    let revoked = client_token(&app, admin, "registry", "revoked-client-token", 20).await;
+    db.client_tokens().revoke(revoked.id, None).await.unwrap();
+
+    // A disabled client's tokens do not work until it is enabled again.
+    client(&app, "disabled", "Disabled").await;
+    client_token(&app, admin, "disabled", "disabled-client-token", 20).await;
+    let mut disabled = db.clients().get("disabled").await.unwrap().unwrap();
+    disabled.disabled_at = Some(db.clock().now());
+    db.clients().save(&disabled).await.unwrap();
 
     // The credentials outlive the registrar, and stop working with it.
     let ended = make_registrar(&app, "ended-host", Some(1)).await;
@@ -128,9 +177,11 @@ async fn what_no_longer_works_is_not_listed() {
 async fn tokens_are_not_listed_while_they_are_turned_off() {
     let (app, admin) = spawn(false).await;
     token(&app, admin, "idle-token", 3).await;
+    client(&app, "registry", "Registry").await;
+    client_token(&app, admin, "registry", "idle-client-token", 3).await;
 
     let html = page(&app).await;
-    assert!(!html.contains("idle-token"), "{html}");
+    assert!(!html.contains("idle-"), "{html}");
 }
 
 #[tokio::test]

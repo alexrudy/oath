@@ -11,7 +11,7 @@ pub struct ExpirationRow {
     /// What kind of thing it is, in words.
     pub kind: &'static str,
     pub name: String,
-    /// Whose it is: an account or a registrar. A registrar belongs to nobody.
+    /// Whose it is: an account, a client or a registrar. A registrar belongs to nobody.
     pub owner: Option<String>,
     /// The page where it is replaced.
     pub href: String,
