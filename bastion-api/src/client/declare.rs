@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use http::{Method, StatusCode};
+use oath_grants::Detail;
 use oath_types::ScopeSet;
 use secret::Secret;
 
 use super::{BoxError, Client, Error, PutClient, SecretPolicy, client_path};
 use crate::{
-    ClientDeclaration, ClientDetails, CreatePublisherRequest, Declaration, PatchClientRequest,
-    PublisherDeclaration, PublisherDetail, PutClientRequest, PutPublisher,
+    ClientDeclaration, ClientDetails, ClientGrants, CreatePublisherRequest, Declaration,
+    PatchClientRequest, PublisherDeclaration, PublisherDetail, PutClientRequest, PutPublisher,
 };
 
 /// What was done, or in a dry run what would be, about one thing.
@@ -57,6 +58,10 @@ pub struct ClientReport {
     pub publishers: Vec<(String, Action)>,
     /// The publishers which could not be made as declared: a description of each, and why.
     pub publisher_errors: Vec<(String, Error)>,
+    /// What other clients may do in it: each one named, and what happened to its grants.
+    pub client_grants: Vec<(String, Action)>,
+    /// The clients whose grants in it could not be made as declared, and why.
+    pub client_grant_errors: Vec<(String, Error)>,
     /// The file a secret was written to: of a client which was made or whose secret was
     /// replaced, or the service secret of a public client.
     pub secret_file: Option<PathBuf>,
@@ -80,12 +85,22 @@ impl ClientReport {
             ceiling: None,
             publishers: Vec::new(),
             publisher_errors: Vec::new(),
+            client_grants: Vec::new(),
+            client_grant_errors: Vec::new(),
             secret_file: None,
             rotated: false,
             service_secret_created: false,
             warnings: Vec::new(),
             error: None,
         }
+    }
+
+    /// Everything which went wrong with this client.
+    pub fn errors(&self) -> impl Iterator<Item = &Error> {
+        self.error
+            .iter()
+            .chain(self.publisher_errors.iter().map(|(_, error)| error))
+            .chain(self.client_grant_errors.iter().map(|(_, error)| error))
     }
 
     /// Whether anything was, or would be, changed.
@@ -96,6 +111,7 @@ impl ClientReport {
                 .into_iter()
                 .flatten()
                 .chain(self.publishers.iter().map(|(_, action)| *action))
+                .chain(self.client_grants.iter().map(|(_, action)| *action))
                 .any(|action| action != Action::Unchanged)
     }
 }
@@ -114,7 +130,7 @@ impl Report {
     pub fn is_ok(&self) -> bool {
         self.clients
             .iter()
-            .all(|client| client.error.is_none() && client.publisher_errors.is_empty())
+            .all(|client| client.errors().next().is_none())
     }
 
     /// Whether anything was, or would be, changed.
@@ -150,6 +166,9 @@ impl fmt::Display for Report {
             for (publisher, action) in &client.publishers {
                 parts.push(format!("publisher {publisher} {}", action.word(dry)));
             }
+            for (subject, action) in &client.client_grants {
+                parts.push(format!("grants of {subject} {}", action.word(dry)));
+            }
             if !parts.is_empty() {
                 write!(f, " {}", parts.join(", "))?;
             }
@@ -162,6 +181,9 @@ impl fmt::Display for Report {
             }
             for (publisher, error) in &client.publisher_errors {
                 writeln!(f, "  publisher {publisher} failed: {}", with_causes(error))?;
+            }
+            for (subject, error) in &client.client_grant_errors {
+                writeln!(f, "  grants of {subject} failed: {}", with_causes(error))?;
             }
             if let Some(error) = &client.error {
                 writeln!(f, "  failed: {}", with_causes(error))?;
@@ -195,8 +217,8 @@ where
 {
     /// Make the clients in `declaration` as declared, in the namespace this client acts in.
     ///
-    /// Every client is tried, and so is every publisher of a client which could be made. What
-    /// went wrong is in the client's report. Check [`Report::is_ok`].
+    /// Every client is tried, and so is every publisher and client grant of a client which
+    /// could be made. What went wrong is in the client's report. Check [`Report::is_ok`].
     ///
     /// The secret of a client which is made is written to its `secret_file` as soon as it is
     /// known, since it is sent only once. A public client with a `service_secret_file` is given
@@ -217,10 +239,79 @@ where
             }
             clients.push(report);
         }
+        self.apply_all_client_grants(declaration, &mut clients)
+            .await;
         Report {
             dry_run: self.dry_run,
             clients,
         }
+    }
+
+    /// Give clients their grants in each other, once every client has been made, since a
+    /// client may be granted something in one declared before it. A client which failed is
+    /// left alone.
+    async fn apply_all_client_grants(
+        &self,
+        declaration: &Declaration,
+        reports: &mut [ClientReport],
+    ) {
+        let full = |id: &str| match &self.namespace {
+            Some(namespace) if id.starts_with('.') => format!("{namespace}{id}"),
+            _ => id.to_owned(),
+        };
+        // A dry run did not make these, so the server can't be asked about them.
+        let unmade: Vec<String> = reports
+            .iter()
+            .filter(|report| self.dry_run && report.client == Some(Action::Created))
+            .map(|report| report.client_id.clone())
+            .collect();
+        for (declared, report) in declaration.clients.iter().zip(reports) {
+            if declared.client_grants.is_empty() || report.error.is_some() {
+                continue;
+            }
+            for grant in &declared.client_grants {
+                let subject = full(&grant.client);
+                let target = report.client_id.clone();
+                let new = unmade.contains(&target) || unmade.contains(&subject);
+                match self
+                    .apply_client_grant(&target, &subject, &grant.grants, new)
+                    .await
+                {
+                    Ok(action) => report.client_grants.push((subject, action)),
+                    Err(error) => report.client_grant_errors.push((subject, error)),
+                }
+            }
+        }
+    }
+
+    /// Make one client's grants in another so. `new` says that a dry run would have made one
+    /// of the two, so there is nothing to ask about.
+    async fn apply_client_grant(
+        &self,
+        client_id: &str,
+        subject: &str,
+        grants: &[Detail],
+        new: bool,
+    ) -> Result<Action, Error> {
+        if new {
+            return Ok(Action::Created);
+        }
+        let current = self
+            .list_client_grants(client_id)
+            .await?
+            .into_iter()
+            .find(|record| record.subject == subject);
+        if current
+            .as_ref()
+            .is_some_and(|record| record.grants == grants)
+        {
+            return Ok(Action::Unchanged);
+        }
+        let request = ClientGrants {
+            grants: grants.to_vec(),
+        };
+        self.put_client_grants(client_id, subject, &request).await?;
+        Ok(action_for(current.is_some()))
     }
 
     async fn apply_client(

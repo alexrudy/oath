@@ -105,12 +105,7 @@ impl ApplyCommand {
         let unreachable = report
             .clients
             .iter()
-            .flat_map(|client| {
-                client
-                    .error
-                    .iter()
-                    .chain(client.publisher_errors.iter().map(|(_, error)| error))
-            })
+            .flat_map(|client| client.errors())
             .any(|error| matches!(error, client::Error::Transport(_)));
         if unreachable {
             eprintln!(

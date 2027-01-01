@@ -77,10 +77,10 @@ use tower::ServiceExt as _;
 use oath_grants::Schema;
 
 use crate::{
-    ClientDetails, CreateAccountRequest, CreatePublisherRequest, LinkResponse, PatchClientRequest,
-    PublisherCeiling, PublisherDetail, PublisherId, PutClientRequest, PutPublisher,
-    RegisterClientResponse, RegistrationRequest, RegistrationResponse, RegistrationToken,
-    ServiceSecretResponse,
+    ClientDetails, ClientGrants, ClientGrantsRecord, CreateAccountRequest, CreatePublisherRequest,
+    LinkResponse, PatchClientRequest, PublisherCeiling, PublisherDetail, PublisherId,
+    PutClientRequest, PutPublisher, RegisterClientResponse, RegistrationRequest,
+    RegistrationResponse, RegistrationToken, ServiceSecretResponse,
 };
 
 /// What is not escaped in a path segment: the unreserved characters of RFC 3986.
@@ -96,6 +96,14 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type SharedError = Arc<dyn std::error::Error + Send + Sync>;
 
 /// `/api/clients/{id}` and what follows it.
+/// The part of a path which names what `subject` may do in a client.
+fn client_grants_suffix(subject: &str) -> String {
+    format!(
+        "/client-grants/{}",
+        percent_encoding::utf8_percent_encode(subject, SEGMENT)
+    )
+}
+
 fn client_path(client_id: &str, rest: &str) -> String {
     format!(
         "/api/clients/{}{rest}",
@@ -448,6 +456,35 @@ where
     pub async fn put_grants_schema(&self, client_id: &str, schema: &Schema) -> Result<(), Error> {
         let path = client_path(client_id, "/grants-schema");
         self.call(Method::PUT, &path, Some(schema)).await?;
+        Ok(())
+    }
+
+    /// What other clients, acting as themselves, may do in a client.
+    pub async fn list_client_grants(
+        &self,
+        client_id: &str,
+    ) -> Result<Vec<ClientGrantsRecord>, Error> {
+        let path = client_path(client_id, "/client-grants");
+        let (status, body) = self.call(Method::GET, &path, None::<&()>).await?;
+        decode(status, &body)
+    }
+
+    /// Set what `subject`, acting as itself, may do in a client.
+    pub async fn put_client_grants(
+        &self,
+        client_id: &str,
+        subject: &str,
+        grants: &ClientGrants,
+    ) -> Result<(), Error> {
+        let path = client_path(client_id, &client_grants_suffix(subject));
+        self.call(Method::PUT, &path, Some(grants)).await?;
+        Ok(())
+    }
+
+    /// Remove what `subject` may do in a client.
+    pub async fn delete_client_grants(&self, client_id: &str, subject: &str) -> Result<(), Error> {
+        let path = client_path(client_id, &client_grants_suffix(subject));
+        self.call(Method::DELETE, &path, None::<&()>).await?;
         Ok(())
     }
 

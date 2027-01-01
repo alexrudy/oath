@@ -59,7 +59,7 @@ must agree if both are given.
 
 - **It is safe to run at every start.** It reads each client first and sends only what differs, so a
   second run changes nothing. `--dry-run` makes every check the server makes and changes nothing.
-- **It never removes anything.** A client, publisher, grants schema or ceiling which the file leaves out
+- **It never removes anything.** A client, publisher, client's grants, grants schema or ceiling which the file leaves out
   stays as it is. A publisher is found by its issuer and claims, not by an id.
 - **What the file leaves out is left alone.** `redirect_uris`, `service_scopes`, `resources` and
   `capabilities` are managed only if the file has them, so a value set by hand on an existing client
@@ -495,7 +495,7 @@ A registrar is given any of these:
 |---|---|
 | `register` | Create and change clients: their name, redirect domains, scopes and capabilities, within the ceiling. Read them. |
 | `rotate_secret` | Make a new secret for a confidential client, or replace or remove a public client's service secret. The new secret is returned once, as it is for an administrator. |
-| `publishers` | Create, change and remove trusted publishers on its clients, read their activity, and set the grants schema of a client. A registrar sets a publisher's grants only under a schema that a registrar set. An administrator's schema is not the registrar's to replace, and grants under it stay the administrator's. An administrator who sets a schema takes it back. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
+| `publishers` | Create, change and remove trusted publishers on its clients, read their activity, set the grants schema of a client, and set what its clients may do in each other (`client_grants`, under a schema a registrar set). A registrar sets a publisher's grants only under a schema that a registrar set. An administrator's schema is not the registrar's to replace, and grants under it stay the administrator's. An administrator who sets a schema takes it back. The scopes a publisher may mint stay within the ceiling's `service_scopes`, and may not be reserved. |
 | `delete` | Delete a client, which revokes its authorizations and every token issued for it. |
 | `delegate` | Ask for a short-lived credential for one of the registrar's listed units. Only for an agent's credential, which holds no other operation. |
 

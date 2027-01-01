@@ -109,3 +109,8 @@ snapshot_name = "0020_snapshot.toml"
 id = 9107054492258196791
 name = "0021_tailscale_machines.sql"
 snapshot_name = "0021_snapshot.toml"
+
+[[migrations]]
+id = 439664608271686048
+name = "0022_client_grants.sql"
+snapshot_name = "0022_snapshot.toml"

@@ -19,6 +19,7 @@ mod authorize;
 mod bearer;
 mod browser;
 mod client_credentials;
+mod client_grants;
 mod clients;
 mod csrf;
 mod device;

@@ -39,7 +39,9 @@ pub use registration_links::{Completion, RegistrationLinks};
 pub use sessions::Sessions;
 pub use tailscale::{ApproveResult, Device, TailscaleIdentities};
 pub use tokens::{Rotation, Tokens};
-pub use trust::{AccountGrants, GrantSchemas, TrustedPublishers, TrustedTokens};
+pub use trust::{
+    AccountGrants, ClientGrantRecords, GrantSchemas, TrustedPublishers, TrustedTokens,
+};
 
 use super::Database;
 
@@ -142,6 +144,11 @@ impl Database {
     /// What accounts may do in each client.
     pub fn account_grants(&self) -> AccountGrants<'_> {
         AccountGrants::new(self)
+    }
+
+    /// What clients, acting as themselves, may do in each other.
+    pub fn client_grants(&self) -> ClientGrantRecords<'_> {
+        ClientGrantRecords::new(self)
     }
 
     /// Trusted Tokens

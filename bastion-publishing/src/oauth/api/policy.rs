@@ -64,15 +64,7 @@ pub(super) async fn grants_unchanged_for_registrar(
     current: &[Detail],
     requested: &[Detail],
 ) -> Result<Result<(), Response>, Error> {
-    if access.registrar().is_none() || current == requested {
-        return Ok(Ok(()));
-    }
-    let owned = db
-        .grant_schemas()
-        .get_owned(client_id)
-        .await?
-        .is_some_and(|(_, registrar_owned)| registrar_owned);
-    if owned {
+    if current == requested || may_grant(db, access, client_id).await? {
         return Ok(Ok(()));
     }
     Ok(Err(error_message(
@@ -80,4 +72,21 @@ pub(super) async fn grants_unchanged_for_registrar(
         "access_denied",
         "only an administrator may change a publisher's grants under a schema that an administrator set",
     )))
+}
+
+/// Whether the caller may change grants under the client's schema: an administrator under any,
+/// and a registrar only under one a registrar set.
+pub(super) async fn may_grant(
+    db: &Database,
+    access: &ClientAccess,
+    client_id: &str,
+) -> Result<bool, Error> {
+    if access.registrar().is_none() {
+        return Ok(true);
+    }
+    Ok(db
+        .grant_schemas()
+        .get_owned(client_id)
+        .await?
+        .is_some_and(|(_, registrar_owned)| registrar_owned))
 }
