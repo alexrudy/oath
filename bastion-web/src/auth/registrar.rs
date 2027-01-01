@@ -29,7 +29,7 @@ use super::access::{
 use super::middleware::bearer_token;
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
-use crate::ceilings::{CeilingError, CeilingFiles};
+use crate::ceilings::CeilingFiles;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response};
@@ -225,8 +225,10 @@ pub enum ClientScope {
         /// The namespace.
         namespace: String,
         /// The ceiling on its clients here, which the files may give instead of the
-        /// registrar. An error if they cannot be read.
-        ceiling: std::result::Result<Box<Ceiling>, CeilingError>,
+        /// registrar.
+        ceiling: Box<Ceiling>,
+        /// Whether a file, or the directory, was left out of the ceiling.
+        skipped: bool,
     },
     /// The one client a person manages the publishers of: the client their token was issued
     /// to. Only the publisher routes ([`PublisherAccess`]) ever make this, and it may do
@@ -374,42 +376,43 @@ impl ClientAccess {
         }
     }
 
-    /// For a registrar, the ceiling on its clients in this namespace. Refused if it comes
-    /// from files which cannot be read.
-    pub fn ceiling(&self) -> std::result::Result<Option<&Ceiling>, Response> {
+    /// For a registrar, the ceiling on its clients in this namespace.
+    pub fn ceiling(&self) -> Option<&Ceiling> {
         match &self.scope {
-            ClientScope::All | ClientScope::Manager { .. } => Ok(None),
-            ClientScope::Namespace { ceiling, .. } => match ceiling {
-                Ok(ceiling) => Ok(Some(ceiling)),
-                // The path and the problem are for the administrator, and are in the log.
-                Err(_) => Err(error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "temporarily_unavailable",
-                    "the ceiling for this namespace cannot be read: an administrator must fix \
-                     its files",
-                )),
-            },
+            ClientScope::All | ClientScope::Manager { .. } => None,
+            ClientScope::Namespace { ceiling, .. } => Some(ceiling),
         }
+    }
+
+    /// The refusal of what is over the ceiling, for `reason`. It says if a file was left out
+    /// of the ceiling, since that may be why. Which file and why are for the administrator.
+    pub fn over_ceiling(&self, reason: impl Into<String>) -> Response {
+        let mut reason = reason.into();
+        if matches!(self.scope, ClientScope::Namespace { skipped: true, .. }) {
+            reason.push_str(
+                " (a ceiling file for this namespace could not be used: an administrator can \
+                 see why on the registrar's page)",
+            );
+        }
+        error_message(StatusCode::FORBIDDEN, "access_denied", reason)
     }
 
     /// For a registrar, refuse what is over its ceiling.
     pub fn check_grant(&self, grant: &Grant<'_>) -> std::result::Result<(), Response> {
-        let Some(ceiling) = self.ceiling()? else {
+        let Some(ceiling) = self.ceiling() else {
             return Ok(());
         };
         ceiling
             .check(grant)
-            .map_err(|reason| error_message(StatusCode::FORBIDDEN, "access_denied", reason))
+            .map_err(|reason| self.over_ceiling(reason))
     }
 
     /// For a registrar, refuse to give a service secret unless its ceiling allows it.
     pub fn check_service_secret(&self) -> std::result::Result<(), Response> {
-        match self.ceiling()? {
-            Some(ceiling) if !ceiling.service_secret => Err(error_message(
-                StatusCode::FORBIDDEN,
-                "access_denied",
-                "this registrar may not give clients service secrets",
-            )),
+        match self.ceiling() {
+            Some(ceiling) if !ceiling.service_secret => {
+                Err(self.over_ceiling("this registrar may not give clients service secrets"))
+            }
             _ => Ok(()),
         }
     }
@@ -518,11 +521,12 @@ impl ClientAccess {
         }
 
         let namespace = namespace.to_owned();
-        let ceiling = access
+        let resolved = access
             .ceiling_files
-            .ceiling(&namespace, &registrar.ceiling_for(&namespace))
-            .inspect_err(|error| tracing::error!(%error, "Failed to read a registrar ceiling"))
-            .map(Box::new);
+            .ceiling(&namespace, &registrar.ceiling_for(&namespace));
+        for error in &resolved.skipped {
+            tracing::error!(%error, "Left a file out of a registrar ceiling");
+        }
         Ok(Self {
             caller: Caller::Registrar {
                 registrar: registrar.id,
@@ -532,7 +536,8 @@ impl ClientAccess {
             scope: ClientScope::Namespace {
                 registrar: Box::new(registrar),
                 namespace,
-                ceiling,
+                ceiling: Box::new(resolved.ceiling),
+                skipped: !resolved.skipped.is_empty(),
             },
             credential: Some(credential),
             dry_run,

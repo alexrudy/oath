@@ -327,7 +327,7 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
         );
     }
     for error in errors {
-        println!("  ceiling cannot be read: {error}");
+        println!("  left out of the ceiling: {error}");
     }
     println!("  credentials:");
     for credential in db.registrars().credentials(registrar.id).await? {
@@ -356,20 +356,16 @@ async fn show(db: &Database, files: &CeilingFiles, name: &str) -> Result<()> {
         if client.is_disabled() {
             notes.push("disabled".to_owned());
         }
-        match files.ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace)) {
-            Ok(ceiling) => {
-                if let Err(over) = ceiling.check(&crate::models::Grant {
-                    confidential: client.is_confidential(),
-                    service_scopes: &client.service_scopes,
-                    capabilities: &client.capabilities,
-                    resources: &client.resources,
-                    domains: &client.domains,
-                    redirect_uris: &client.redirect_uris,
-                }) {
-                    notes.push(format!("over the ceiling: {over}"));
-                }
-            }
-            Err(_) => notes.push("its ceiling cannot be read".to_owned()),
+        let resolved = files.ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace));
+        if let Err(over) = resolved.ceiling.check(&crate::models::Grant {
+            confidential: client.is_confidential(),
+            service_scopes: &client.service_scopes,
+            capabilities: &client.capabilities,
+            resources: &client.resources,
+            domains: &client.domains,
+            redirect_uris: &client.redirect_uris,
+        }) {
+            notes.push(format!("over the ceiling: {over}"));
         }
         println!(
             "    {}  {}  {}",

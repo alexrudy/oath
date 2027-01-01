@@ -129,10 +129,12 @@ service_secret = false
   back the stored ceiling.
 - **The files are read whenever a ceiling is needed,** so a change needs no restart. A change to
   the configuration does.
-- **A wrong file refuses its directory's namespace:** one which does not parse, has an unknown
-  field, asks for a reserved scope or names a namespace outside the directory's, or a missing
-  directory. A registrar gets `503` for anything the ceiling judges there, and the log and the
-  registrar's page say what is wrong. Other namespaces, and signing in, are not affected.
+- **A wrong file is left out:** one which does not parse, has an unknown field, asks for a
+  reserved scope or names a namespace outside the directory's. Entries only ever add, so this
+  takes away what the file allowed and gives nothing, and the other files are used. A missing
+  directory allows nothing. A refusal says when a file was left out, and the log, the
+  registrar's page and `GET /api/registrars` say which and why. A mistake in a file may only
+  show when a client needs it, so look there after changing one.
 - **Writing these files grants authority.** Whoever can write to a directory can raise its
   namespace's ceiling, short of a reserved scope. Nothing records the change in Bastion's audit log.
 

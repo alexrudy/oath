@@ -2445,23 +2445,27 @@ async fn a_managed_namespace_takes_its_ceiling_from_the_files() {
     assert_eq!(body["ceiling"]["redirect_hosts"], json!([DOMAIN]));
     assert_eq!(body["ceiling"]["public"], json!(false));
 
-    // A wrong file stops the managed namespace and no other.
+    // A wrong file is left out, which takes away what it alone allowed and nothing else.
     std::fs::write(
-        &file,
+        directory.path().join("app.toml"),
         "[[ceiling]]\nnamespace = \"bintainer\"\nhosts = []\n",
     )
     .unwrap();
-    let (status, body) = send(
-        &app,
-        Method::PATCH,
-        "/api/clients/bintainer.users",
-        Some(&token),
-        Some("bintainer"),
-        Some(json!({ "name": "Renamed" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert!(!body.to_string().contains("bintainer.toml"), "{body}");
-    let (status, body) = create("other").await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let patch = async |body: Value| {
+        send(
+            &app,
+            Method::PATCH,
+            "/api/clients/bintainer.users",
+            Some(&token),
+            Some("bintainer"),
+            Some(body),
+        )
+        .await
+    };
+    let (status, body) = patch(json!({ "name": "Renamed" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = patch(json!({ "resources": ["https://api.example.com"] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.to_string().contains("ceiling file"), "{body}");
+    assert!(!body.to_string().contains("app.toml"), "{body}");
 }

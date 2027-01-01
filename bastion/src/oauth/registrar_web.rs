@@ -399,12 +399,12 @@ pub async fn registrar_page(
             continue;
         };
         clients.push(RegistrarClientRow {
-            over_ceiling: match files
-                .ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace))
-            {
-                Ok(ceiling) => over_ceiling(&ceiling, &client),
-                Err(_) => None,
-            },
+            over_ceiling: over_ceiling(
+                &files
+                    .ceiling(&client.namespace, &registrar.ceiling_for(&client.namespace))
+                    .ceiling,
+                &client,
+            ),
             disabled: client.disabled_at.is_some(),
             disabled_reason: client.disabled_reason.clone(),
             confidential: client.is_confidential(),

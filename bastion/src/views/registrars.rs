@@ -198,7 +198,7 @@ pub struct RegistrarView<'a> {
     pub file_namespaces: String,
     pub namespace_ceilings: Vec<StoredCeilingRow>,
     pub file_ceilings: Vec<FileCeilingRow>,
-    /// What is wrong with each directory which cannot be read.
+    /// What is wrong with each file or directory left out.
     pub file_errors: Vec<String>,
     pub credentials: Vec<CredentialRow>,
     pub clients: Vec<RegistrarClientRow>,
