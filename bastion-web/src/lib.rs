@@ -19,6 +19,7 @@ pub mod keystore;
 pub mod lifetime;
 pub mod listen;
 mod log_fields;
+pub mod measure;
 pub mod oauth;
 pub mod openapi;
 pub mod templates;

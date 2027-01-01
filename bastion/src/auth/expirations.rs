@@ -8,9 +8,11 @@
 use axum::extract::State;
 use axum::response::Html;
 use jiff::{SignedDuration, Timestamp};
+use uuid::Uuid;
 
 use super::middleware::AdminUser;
 use crate::error::Result;
+use crate::models::{AccountId, RegistrarId};
 use crate::server::AppState;
 use crate::views::expirations::{ExpirationRow, ExpirationsView};
 
@@ -30,39 +32,58 @@ fn urgency(left: SignedDuration) -> &'static str {
     }
 }
 
+/// What kind of thing expires, and whose it is.
+#[derive(Debug, Clone)]
+pub enum Source {
+    /// An administrator's API token.
+    ApiToken {
+        /// The administrator.
+        account: AccountId,
+    },
+    /// A credential of a registrar.
+    Credential {
+        /// The registrar.
+        registrar: RegistrarId,
+        /// The registrar's name.
+        registrar_name: String,
+    },
+    /// A registrar itself.
+    Registrar,
+}
+
+/// Something which stops working at a set time.
+#[derive(Debug, Clone)]
+pub struct Expiration {
+    /// When it stops working.
+    pub at: Timestamp,
+    /// What it is.
+    pub source: Source,
+    /// Its id.
+    pub id: Uuid,
+    /// The name it was given.
+    pub name: String,
+    /// When it was last used, if ever. Not recorded for a registrar.
+    pub last_used_at: Option<Timestamp>,
+}
+
 /// Everything which works at `now` and has an expiry, soonest first.
-async fn upcoming(state: &AppState, now: Timestamp) -> Result<Vec<ExpirationRow>> {
+pub async fn upcoming(state: &AppState, now: Timestamp) -> Result<Vec<Expiration>> {
     let mut found = Vec::new();
-    let mut add = |at: Timestamp, kind, name, owner, href, last_used: Option<Option<Timestamp>>| {
-        let left = at.duration_since(now);
-        let row = ExpirationRow {
-            kind,
-            name,
-            owner,
-            href,
-            expires_at: at.to_string(),
-            days_left: left.as_hours() / 24,
-            urgency: urgency(left),
-            last_used_at: last_used.flatten().map(|at| at.to_string()),
-            records_use: last_used.is_some(),
-        };
-        found.push((at, row));
-    };
 
     // No token works while they are turned off, so none needs replacing.
     if state.config.api_tokens.enabled {
         for token in state.db.api_tokens().list().await? {
-            if token.revoked_at.is_some() || token.expires_at <= now {
-                continue;
+            if token.revoked_at.is_none() && now < token.expires_at {
+                found.push(Expiration {
+                    at: token.expires_at,
+                    source: Source::ApiToken {
+                        account: token.account,
+                    },
+                    id: token.id.uuid(),
+                    name: token.name,
+                    last_used_at: token.last_used_at,
+                });
             }
-            add(
-                token.expires_at,
-                "API token",
-                token.name,
-                Some(state.account_label(token.account).await),
-                format!("/account/{}#api-tokens", token.account),
-                Some(token.last_used_at),
-            );
         }
     }
 
@@ -71,28 +92,66 @@ async fn upcoming(state: &AppState, now: Timestamp) -> Result<Vec<ExpirationRow>
         if !registrar.is_active(now) {
             continue;
         }
-        let href = format!("/registrars/{}", registrar.id);
         for credential in state.db.registrars().credentials(registrar.id).await? {
             if let Some(at) = credential.expires_at
                 && credential.is_active(now)
             {
-                add(
+                found.push(Expiration {
                     at,
-                    "Registrar credential",
-                    credential.name,
-                    Some(registrar.name.clone()),
-                    format!("{href}#credentials"),
-                    Some(credential.last_used_at),
-                );
+                    source: Source::Credential {
+                        registrar: registrar.id,
+                        registrar_name: registrar.name.clone(),
+                    },
+                    id: credential.id,
+                    name: credential.name,
+                    last_used_at: credential.last_used_at,
+                });
             }
         }
         if let Some(at) = registrar.expires_at {
-            add(at, "Registrar", registrar.name, None, href, None);
+            found.push(Expiration {
+                at,
+                source: Source::Registrar,
+                id: registrar.id.uuid(),
+                name: registrar.name,
+                last_used_at: None,
+            });
         }
     }
 
-    found.sort_by_key(|(at, _)| *at);
-    Ok(found.into_iter().map(|(_, row)| row).collect())
+    found.sort_by_key(|item| item.at);
+    Ok(found)
+}
+
+async fn row(state: &AppState, item: Expiration, now: Timestamp) -> ExpirationRow {
+    let (kind, owner, href) = match &item.source {
+        Source::ApiToken { account } => (
+            "API token",
+            Some(state.account_label(*account).await),
+            format!("/account/{account}#api-tokens"),
+        ),
+        Source::Credential {
+            registrar,
+            registrar_name,
+        } => (
+            "Registrar credential",
+            Some(registrar_name.clone()),
+            format!("/registrars/{registrar}#credentials"),
+        ),
+        Source::Registrar => ("Registrar", None, format!("/registrars/{}", item.id)),
+    };
+    let left = item.at.duration_since(now);
+    ExpirationRow {
+        kind,
+        name: item.name,
+        owner,
+        href,
+        expires_at: item.at.to_string(),
+        days_left: left.as_hours() / 24,
+        urgency: urgency(left),
+        last_used_at: item.last_used_at.map(|at| at.to_string()),
+        records_use: !matches!(item.source, Source::Registrar),
+    }
 }
 
 /// The expirations page.
@@ -100,7 +159,11 @@ pub async fn expirations_page(
     State(state): State<AppState>,
     user: AdminUser,
 ) -> Result<Html<String>> {
-    let expirations = upcoming(&state, state.db.clock().now()).await?;
+    let now = state.db.clock().now();
+    let mut expirations = Vec::new();
+    for item in upcoming(&state, now).await? {
+        expirations.push(row(&state, item, now).await);
+    }
     state.templates.view(&ExpirationsView {
         expirations,
         user: &user,

@@ -27,6 +27,7 @@ humantime-serde.workspace = true
 hyperdriver.workspace = true
 jaws.workspace = true
 jiff = { workspace = true, features = ["serde", "alloc"] }
+metrics.workspace = true
 minijinja.workspace = true
 moka = { workspace = true, features = ["future"] }
 oath-csrf.workspace = true

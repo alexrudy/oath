@@ -7,7 +7,7 @@
 //! (so a login in one request authenticates the next).
 
 mod account_grants;
-mod support;
+pub(crate) mod support;
 
 mod account;
 mod admin_ui;

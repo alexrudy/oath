@@ -6,6 +6,9 @@ origin = "http://localhost:3000"
 # socket = "/run/bastion/bastion.sock"
 # tcp = false      # listen on the socket only
 # systemd = true   # serve the sockets systemd passes in, instead of the above
+# Serve metrics for Prometheus at /metrics here. Nobody signs in to read them, so keep the
+# address private. See reference/METRICS.md.
+# metrics_address = "127.0.0.1:9155"
 
 [database]
 path = "bastion.db"

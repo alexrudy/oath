@@ -21,6 +21,7 @@ use bastion_api::{
     CreateAccountRequest, Credential, LinkResponse, RegistrationLinkInfo, RegistrationRequest,
     RegistrationResponse, ResetAccountRequest,
 };
+use bastion_web::measure::{self, SignIn, SignInResult};
 use oath_types::token::OAuthErrorResponse;
 
 use http::StatusCode;
@@ -310,7 +311,8 @@ pub async fn finish_authentication(
     let account = state
         .passkey_manager
         .finish_discoverable_authentication(&state.db, &req.credential, auth_state)
-        .await?;
+        .await
+        .inspect_err(|error| measure::sign_in(SignIn::Passkey, error))?;
 
     // Clean up the authentication state
     state
@@ -329,6 +331,7 @@ pub async fn finish_authentication(
         account_id = %account.id,
         "Authentication completed successfully"
     );
+    measure::sign_in(SignIn::Passkey, SignInResult::Ok);
 
     let response_body = FinishAuthenticationResponse {
         success: true,

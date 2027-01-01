@@ -325,7 +325,9 @@ impl TrustedPublisherManager {
         let set = self
             .fetcher
             .fetch_keys(&entry.iss, entry.config.jwks_uri.as_deref())
-            .await?;
+            .await;
+        bastion_web::measure::issuer_key_fetch(issuer, set.is_ok());
+        let set = set?;
         self.db.web_keys().insert(set.clone()).await?;
         entry.install(&set);
         tracing::info!(%issuer, uri = %set.uri, keys = set.keys.len(), "Fetched issuer keys");
@@ -817,6 +819,7 @@ fn log_rejection(
     stage: &'static str,
     detail: &dyn fmt::Display,
 ) {
+    bastion_web::measure::exchange_refused(stage);
     tracing::info!(
         client = %client_id,
         publisher = publisher.map(|p| p.id.to_string()),

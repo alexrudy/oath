@@ -23,6 +23,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
 };
 use bastion_api::CLIENT_TOKEN_PREFIX;
+use bastion_web::measure;
 use bastion_web::oauth::token::Access;
 use http::Uri;
 use jaws::key::{Identified, PublicWebKey};
@@ -97,9 +98,10 @@ pub async fn token(
     headers: HeaderMap,
     extracted: Result<RawForm, RawFormRejection>,
 ) -> Result<impl IntoResponse> {
-    token_response(&state, headers, extracted)
-        .await
-        .map(no_store)
+    let mut grant = "unknown";
+    let answer = token_response(&state, headers, extracted, &mut grant).await;
+    measure::token_request(grant, answer.as_ref().err());
+    answer.map(no_store)
 }
 
 /// Tokens and the codes which lead to them must not be kept by a cache (RFC 6749 section
@@ -114,10 +116,12 @@ fn no_store<T: IntoResponse>(body: T) -> impl IntoResponse {
     )
 }
 
+/// Answer a token request. Sets `grant` to the kind of grant, once that is known.
 async fn token_response(
     state: &AppState,
     headers: HeaderMap,
     extracted: Result<RawForm, RawFormRejection>,
+    grant: &mut &'static str,
 ) -> Result<Json<TokenResponse>> {
     // `resource` may repeat (RFC 8707), which a struct cannot read: it is read apart.
     let (mut req, resources) =
@@ -160,6 +164,13 @@ async fn token_response(
         }
         TokenRequestError::Invalid(message) => Error::invalid_request(message),
     })?;
+    *grant = match &grant_request {
+        GrantRequest::AuthorizationCode(_) => "authorization_code",
+        GrantRequest::ClientCredentials(_) => "client_credentials",
+        GrantRequest::Refresh(_) => "refresh_token",
+        GrantRequest::DeviceCode(_) => "device_code",
+        GrantRequest::TokenExchange(_) => "token_exchange",
+    };
 
     // The token exchange grant names a client with `resource`. Every other grant names
     // resource servers (RFC 8707), which are URIs.
