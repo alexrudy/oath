@@ -39,6 +39,7 @@ use crate::views::api_tokens::ApiTokensSection;
 use crate::views::general::ErrorView;
 use crate::views::sign_in::{ForgotView, LoginView, RegisterView, SetPasswordView};
 use crate::views::tailscale::TailscaleSection;
+use bastion_web::measure::{self, SignIn, SignInResult};
 
 #[derive(Debug, Deserialize)]
 pub struct LoginQuery {
@@ -228,6 +229,7 @@ pub async fn post_login(
             known_browser = matches!(guesser, Guesser::Known(_)),
             "Too many wrong passwords"
         );
+        measure::sign_in(SignIn::Password, SignInResult::Limited);
         return login_error(StatusCode::TOO_MANY_REQUESTS, TOO_MANY_PASSWORDS);
     };
 
@@ -241,6 +243,7 @@ pub async fn post_login(
         (Ok(()), Some((account, _))) if !account.is_active() => {
             guess.forgive();
             tracing::info!(account_id = %account.id, "Refused the right password of a disabled account");
+            measure::sign_in(SignIn::Password, SignInResult::Refused);
             login_error(StatusCode::FORBIDDEN, ACCOUNT_DISABLED)
         }
         (Ok(()), Some((account, password))) => {
@@ -257,12 +260,14 @@ pub async fn post_login(
                 account_id = %account.id,
                 "Password authentication completed successfully"
             );
+            measure::sign_in(SignIn::Password, SignInResult::Ok);
 
             let uri = relative_redirect(return_to.as_deref(), "/account/@me");
             Ok((jar, Redirect::to(&uri)).into_response())
         }
         (Err(PasswordError::Internal(msg)), _) => {
             guess.forgive();
+            measure::sign_in(SignIn::Password, SignInResult::Error);
             Err(Error::internal(msg))
         }
         // Not even the decoy's own password signs in, since it belongs to no account.
@@ -272,6 +277,7 @@ pub async fn post_login(
                 has_password = credential.is_some(),
                 "Password sign-in refused"
             );
+            measure::sign_in(SignIn::Password, SignInResult::Refused);
             // Recoverable: re-render the login form with an inline error. This is
             // a successful response, not an `Err`, so it keeps the page's context
             // (including a fresh CSRF token).

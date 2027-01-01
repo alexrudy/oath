@@ -20,9 +20,10 @@ use crate::db::Database;
 use crate::db::repos::{ApproveResult, Device};
 use crate::error::{Error, Result};
 use crate::handlers::api::{json_body, path_params};
-use crate::models::{AccountId, TailscaleLink, TailscaleMachine};
+use crate::models::{Account, AccountId, TailscaleLink, TailscaleMachine};
 
 use super::Tailscale;
+use bastion_web::measure::{self, SignIn, SignInResult};
 
 /// What the Tailscale routes use.
 #[derive(Debug, Clone)]
@@ -114,7 +115,34 @@ pub async fn sign_in(
     let tailscale = enabled(&state)?;
     let request = json_body(body)?;
 
-    let identity = tailscale.identify(&headers, &extensions).await?;
+    let (account, machine) = approved(&state, tailscale, &headers, &extensions)
+        .await
+        .inspect_err(|error| measure::sign_in(SignIn::Tailscale, error))?;
+    measure::sign_in(SignIn::Tailscale, SignInResult::Ok);
+    let response = TailscaleSignInResponse {
+        account_id: account.id,
+        email: account.email,
+        return_to: relative_redirect(request.return_to.as_deref(), "/account/@me").into_owned(),
+    };
+    Ok((
+        jar.add(tailscale_cookie(
+            account.id,
+            machine,
+            state.db.clock().now(),
+            access.secure_cookies,
+        )),
+        Json(response),
+    ))
+}
+
+/// The account the request's machine may sign in to, and the id of the machine's approval.
+async fn approved(
+    state: &TailscaleState,
+    tailscale: &Tailscale,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Result<(Account, Uuid)> {
+    let identity = tailscale.identify(headers, extensions).await?;
 
     // Not linked, not an approved machine, or an account that is gone or disabled: not signed
     // in, and not told which.
@@ -148,20 +176,7 @@ pub async fn sign_in(
         node = %identity.node,
         "Signed in with Tailscale"
     );
-    let response = TailscaleSignInResponse {
-        account_id: account.id,
-        email: account.email,
-        return_to: relative_redirect(request.return_to.as_deref(), "/account/@me").into_owned(),
-    };
-    Ok((
-        jar.add(tailscale_cookie(
-            account.id,
-            machine,
-            state.db.clock().now(),
-            access.secure_cookies,
-        )),
-        Json(response),
-    ))
+    Ok((account, machine))
 }
 
 /// A Tailscale identity that signs in to an account

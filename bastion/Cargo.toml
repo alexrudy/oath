@@ -57,6 +57,8 @@ humantime-serde.workspace = true
 hyperdriver.workspace = true
 jaws.workspace = true
 jiff = { workspace = true, features = ["serde", "alloc"] }
+metrics-exporter-prometheus.workspace = true
+metrics-util.workspace = true
 mime_guess.workspace = true
 minijinja.workspace = true
 moka = { workspace = true, features = ["future"] }
@@ -111,6 +113,7 @@ bastion-publishing = { workspace = true, features = ["testing"] }
 bastion-store = { workspace = true, features = ["testing"] }
 chromiumoxide.workspace = true
 futures.workspace = true
+metrics.workspace = true
 oath-resource.workspace = true
 oath-testing.workspace = true
 tempfile.workspace = true

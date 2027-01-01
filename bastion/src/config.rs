@@ -15,7 +15,7 @@ use bastion_web::lifetime::MAX_TOKEN_LIFETIME;
 pub use bastion_web::oauth::token::TokenSettings;
 use serde::{Deserialize, Serialize};
 use service_config::Loaded;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 /// Main configuration for Bastion
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -150,6 +150,10 @@ pub struct ServerConfig {
 
     /// Public origin URL (must be HTTPS in production)
     pub origin: String,
+
+    /// Where to serve metrics for Prometheus, at `/metrics`. Nobody signs in to read them, so
+    /// keep this private. Without it there are none.
+    pub metrics_address: Option<SocketAddr>,
 }
 
 impl Default for ServerConfig {
@@ -161,6 +165,7 @@ impl Default for ServerConfig {
             socket: None,
             systemd: false,
             origin: "http://localhost:3000".to_string(),
+            metrics_address: None,
         }
     }
 }

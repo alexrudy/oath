@@ -297,7 +297,10 @@ pub fn create_router(state: AppState) -> Router {
         .with_state(state);
 
     // Traces requests, sets the standard response headers and turns panics into 500s.
-    web_server::StandardLayers::new().apply(router)
+    web_server::StandardLayers::new()
+        .apply(router)
+        // Outermost, to see the status which is sent.
+        .layer(axum::middleware::from_fn(bastion_web::measure::requests))
 }
 
 /// Header HTMX sets on every request it issues.
@@ -569,6 +572,10 @@ const BACKGROUND_GRACE: Duration = Duration::from_secs(10);
 pub async fn start_server(config: Config, db: Database) -> Result<()> {
     tracing::info!(origin = %config.server.origin, "Starting server");
     warn_if_rotation_outlasted_by_a_token(&config);
+    let measured = config
+        .server
+        .metrics_address
+        .is_some_and(crate::metrics::serve);
 
     let _cleanup = launch_cleanup_task(&config, &db).await;
 
@@ -580,6 +587,7 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
         state.db.clone(),
         state.config.keys.clone(),
     );
+    let _sampling = measured.then(|| crate::metrics::spawn_sampling(state.clone()));
     let app = create_router(state.clone());
 
     let listeners = listen::bind(&state.config.server).await?;

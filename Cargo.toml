@@ -66,6 +66,9 @@ hyper = "1"
 hyproxy = "~0.13"
 jaws = { version = "3.0.0-rc1", features = ["rand", "spki", "der"] }
 jiff = { version = "1" }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false, features = ["http-listener"] }
+metrics-util = { version = "0.21", default-features = false }
 mime_guess = "2.0.5"
 minijinja = { version = "2", features = ["loader"] }
 moka = { version = "0.12.16", features = ["future"] }

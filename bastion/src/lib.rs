@@ -17,6 +17,7 @@ mod guesses;
 mod handlers;
 mod listen;
 mod mail;
+mod metrics;
 mod oauth;
 mod openapi;
 mod server;
