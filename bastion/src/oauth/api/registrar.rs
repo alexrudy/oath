@@ -5,16 +5,18 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse as _;
 use axum::response::Response;
-use bastion_api::{CeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo};
+use bastion_api::{
+    CeilingInfo, FileCeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo,
+};
 use http::StatusCode;
 use oath_types::token::OAuthErrorResponse;
 
 use crate::auth::access::ClientsReader;
 use crate::auth::registrar::ClientAccess;
-use crate::db::Database;
+use crate::ceilings::CeilingFiles;
 use crate::error::Result;
 use crate::handlers::api::{error_response, path_params};
-use crate::models::{Namespaces, Registrar, RegistrarId};
+use crate::models::{Ceiling, Namespaces, Registrar, RegistrarId};
 use crate::server::AppState;
 
 /// Describe the registrar
@@ -41,11 +43,16 @@ pub async fn get_registrar(access: ClientAccess) -> Result<Response> {
             "only a registrar has this",
         ));
     };
+    let held = match access.ceiling() {
+        Ok(Some(held)) => ceiling(held),
+        Ok(None) => ceiling(&registrar.ceiling),
+        Err(refused) => return Ok(refused),
+    };
     Ok(Json(RegistrarInfo {
         name: registrar.name.clone(),
         namespaces: namespaces(registrar),
         operations: operations(registrar),
-        ceiling: ceiling(registrar),
+        ceiling: held,
         expires_at: registrar.expires_at,
         credential_expires_at: access.credential().and_then(|c| c.expires_at),
     })
@@ -67,8 +74,7 @@ fn operations(registrar: &Registrar) -> Vec<String> {
         .collect()
 }
 
-fn ceiling(registrar: &Registrar) -> CeilingInfo {
-    let ceiling = &registrar.ceiling;
+fn ceiling(ceiling: &Ceiling) -> CeilingInfo {
     CeilingInfo {
         service_scopes: ceiling.service_scopes.clone(),
         capabilities: ceiling.capabilities.clone(),
@@ -80,14 +86,42 @@ fn ceiling(registrar: &Registrar) -> CeilingInfo {
     }
 }
 
-async fn details(db: &Database, registrar: Registrar) -> Result<RegistrarDetails> {
+/// The file entries which bear on a namespace the registrar holds. A directory which cannot be
+/// read has none.
+fn file_ceilings(files: &CeilingFiles, registrar: &Registrar) -> Vec<FileCeilingInfo> {
+    let (entries, errors) = files.entries_for(&registrar.namespaces);
+    for error in errors {
+        tracing::error!(%error, "Failed to read a registrar ceiling");
+    }
+    entries
+        .into_iter()
+        .map(|entry| FileCeilingInfo {
+            namespace: entry.namespace,
+            file: entry.file.display().to_string(),
+            ceiling: ceiling(&entry.ceiling),
+        })
+        .collect()
+}
+
+async fn details(state: &AppState, registrar: Registrar) -> Result<RegistrarDetails> {
+    let db = &state.db;
     let credentials = db.registrars().credentials(registrar.id).await?;
     let clients = db.registrars().clients_of(&registrar).await?;
     Ok(RegistrarDetails {
         id: registrar.id.uuid(),
         namespaces: namespaces(&registrar),
         operations: operations(&registrar),
-        ceiling: ceiling(&registrar),
+        ceiling: ceiling(&registrar.ceiling),
+        namespace_ceilings: registrar
+            .namespace_ceilings
+            .iter()
+            .map(|(namespace, more)| (namespace.clone(), ceiling(more)))
+            .collect(),
+        file_namespaces: namespaces(&registrar)
+            .into_iter()
+            .filter(|namespace| state.access.ceiling_files.manages(namespace))
+            .collect(),
+        file_ceilings: file_ceilings(&state.access.ceiling_files, &registrar),
         name: registrar.name,
         created_at: registrar.created_at,
         expires_at: registrar.expires_at,
@@ -127,7 +161,7 @@ pub async fn list_registrars(
 ) -> Result<Json<Vec<RegistrarDetails>>> {
     let mut registrars = Vec::new();
     for registrar in state.db.registrars().list().await? {
-        registrars.push(details(&state.db, registrar).await?);
+        registrars.push(details(&state, registrar).await?);
     }
     Ok(Json(registrars))
 }
@@ -159,5 +193,5 @@ pub async fn get_registrar_details(
             "registrar not found",
         ));
     };
-    Ok(Json(details(&state.db, registrar).await?).into_response())
+    Ok(Json(details(&state, registrar).await?).into_response())
 }

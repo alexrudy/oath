@@ -40,6 +40,10 @@ impl View for RegistrarsView<'_> {
 pub struct RegisterRegistrarView<'a> {
     pub error: Option<Cow<'a, str>>,
     pub fields: RegistrarFields,
+    /// The namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    /// Whether the form asks for no ceiling, because none would be used.
+    pub files_only: bool,
     pub csrf: String,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -55,6 +59,10 @@ pub struct EditRegistrarView<'a> {
     pub error: Option<Cow<'a, str>>,
     pub registrar: RegistrarSummary,
     pub fields: RegistrarFields,
+    /// The registrar's namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    /// Whether that is all of them, so that the form has no ceiling.
+    pub files_only: bool,
     pub csrf: String,
     pub user: &'a AdminUser,
     pub page: &'static str,
@@ -128,6 +136,52 @@ pub struct RegistrarClientRow {
     pub over_ceiling: Option<String>,
 }
 
+/// A ceiling for a namespace, on a registrar's page.
+#[derive(Debug, Serialize)]
+pub struct CeilingRow {
+    pub namespace: String,
+    pub redirect_hosts: String,
+    pub kinds: String,
+    pub service_scopes: String,
+    pub capabilities: String,
+    pub resources: String,
+}
+
+/// A ceiling which a file holds.
+#[derive(Debug, Serialize)]
+pub struct FileCeilingRow {
+    pub file: String,
+    #[serde(flatten)]
+    pub row: CeilingRow,
+}
+
+/// A namespace ceiling the registrar stores.
+#[derive(Debug, Serialize)]
+pub struct StoredCeilingRow {
+    /// Whether the files give this namespace's ceiling, so that this one is not used.
+    pub from_files: bool,
+    #[serde(flatten)]
+    pub row: CeilingRow,
+}
+
+/// The form which adds or edits a namespace ceiling (`registrar-ceiling.html`).
+#[derive(Debug, Serialize)]
+pub struct NamespaceCeilingView<'a> {
+    pub error: Option<Cow<'a, str>>,
+    pub registrar: RegistrarSummary,
+    pub namespace: String,
+    /// Whether the form is adding, so it asks for the namespace.
+    pub new: bool,
+    pub fields: RegistrarFields,
+    pub csrf: String,
+    pub user: &'a AdminUser,
+    pub page: &'static str,
+}
+
+impl View for NamespaceCeilingView<'_> {
+    const TEMPLATE: &'static str = "registrar-ceiling.html";
+}
+
 /// A registrar's page (`registrar.html`).
 #[derive(Debug, Serialize)]
 pub struct RegistrarView<'a> {
@@ -137,6 +191,15 @@ pub struct RegistrarView<'a> {
     pub ceiling_resources: String,
     pub ceiling_redirect_hosts: String,
     pub ceiling_kinds: String,
+    /// Whether every namespace takes its ceiling from files, so that the stored one above is
+    /// not used.
+    pub files_only: bool,
+    /// The registrar's namespaces whose ceilings come from files, if any.
+    pub file_namespaces: String,
+    pub namespace_ceilings: Vec<StoredCeilingRow>,
+    pub file_ceilings: Vec<FileCeilingRow>,
+    /// What is wrong with each directory which cannot be read.
+    pub file_errors: Vec<String>,
     pub credentials: Vec<CredentialRow>,
     pub clients: Vec<RegistrarClientRow>,
     pub csrf: String,

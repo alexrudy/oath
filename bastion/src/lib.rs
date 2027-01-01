@@ -31,7 +31,7 @@ pub mod testing;
 
 // What moved to the web crate, under the names this crate has always used for it.
 pub use bastion_web::error;
-pub(crate) use bastion_web::{clients, csrf, keyring, keystore, templates};
+pub(crate) use bastion_web::{ceilings, clients, csrf, keyring, keystore, templates};
 
 // The store, under the names this crate has always used for it.
 pub use bastion_store::clock;

@@ -105,6 +105,18 @@ pub fn create_oauth_web_router() -> Router<AppState> {
             get(registrar_web::edit_registrar_page).post(registrar_web::edit_registrar_form),
         )
         .route(
+            "/registrars/{id}/add-ceiling",
+            get(registrar_web::add_ceiling_page).post(registrar_web::add_ceiling_form),
+        )
+        .route(
+            "/registrars/{id}/ceilings/{namespace}",
+            get(registrar_web::edit_ceiling_page).post(registrar_web::edit_ceiling_form),
+        )
+        .route(
+            "/registrars/{id}/ceilings/{namespace}/remove",
+            post(registrar_web::remove_ceiling_form),
+        )
+        .route(
             "/registrars/{id}/credentials",
             post(registrar_web::add_credential_form),
         )

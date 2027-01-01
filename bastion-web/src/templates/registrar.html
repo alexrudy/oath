@@ -31,6 +31,7 @@
                     <dd class="col-sm-9"><code>{{ registrar.namespaces }}</code></dd>
                     <dt class="col-sm-3">Operations</dt>
                     <dd class="col-sm-9">{{ registrar.operations }}</dd>
+                    {% if not files_only %}
                     <dt class="col-sm-3">Ceiling</dt>
                     <dd class="col-sm-9">
                         <div>Redirect hosts: <code>{{ ceiling_redirect_hosts }}</code></div>
@@ -39,6 +40,55 @@
                         <div>Capabilities: <code>{{ ceiling_capabilities or "none" }}</code></div>
                         <div>Resources: <code>{{ ceiling_resources or "none" }}</code></div>
                     </dd>
+                    <dt class="col-sm-3">Added by namespace</dt>
+                    <dd class="col-sm-9">
+                        {% for entry in namespace_ceilings %}
+                        <div class="mb-2">
+                            <div class="d-flex gap-2 align-items-center">
+                                <code>{{ entry.namespace }}</code>
+                                {% if entry.from_files %}
+                                <span class="text-muted small">not used: this namespace&rsquo;s ceiling comes from files</span>
+                                {% else %}
+                                <a href="/registrars/{{ registrar.id }}/ceilings/{{ entry.namespace }}" class="small">Edit</a>
+                                {% endif %}
+                                <form method="post" action="/registrars/{{ registrar.id }}/ceilings/{{ entry.namespace }}/remove" onsubmit="return confirm('Remove this ceiling?')">
+                                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                                    <button type="submit" class="btn btn-link btn-sm text-danger p-0">Remove</button>
+                                </form>
+                            </div>
+                            <div>Redirect hosts: <code>{{ entry.redirect_hosts or "none" }}</code></div>
+                            <div>Kinds of client: {{ entry.kinds }}</div>
+                            <div>Service scopes: <code>{{ entry.service_scopes or "none" }}</code></div>
+                            <div>Capabilities: <code>{{ entry.capabilities or "none" }}</code></div>
+                            <div>Resources: <code>{{ entry.resources or "none" }}</code></div>
+                        </div>
+                        {% endfor %}
+                        <a href="/registrars/{{ registrar.id }}/add-ceiling" class="btn btn-sm btn-outline-primary">Add namespace ceiling</a>
+                    </dd>
+                    {% endif %}
+                    {% if file_namespaces %}
+                    <dt class="col-sm-3">Ceilings from files</dt>
+                    <dd class="col-sm-9">
+                        <p class="text-muted small mb-2">For <code>{{ file_namespaces }}</code> and the namespaces inside, a client may have what every entry for its namespace, and for those above it, allows together.</p>
+                        {% for problem in file_errors %}
+                        <div class="alert alert-danger" role="alert">No client in this namespace can be made or changed: {{ problem }}</div>
+                        {% endfor %}
+                        {% for entry in file_ceilings %}
+                        <div class="mb-2">
+                            <div><code>{{ entry.namespace }}</code> <span class="text-muted small">from <code>{{ entry.file }}</code></span></div>
+                            <div>Redirect hosts: <code>{{ entry.redirect_hosts or "none" }}</code></div>
+                            <div>Kinds of client: {{ entry.kinds }}</div>
+                            <div>Service scopes: <code>{{ entry.service_scopes or "none" }}</code></div>
+                            <div>Capabilities: <code>{{ entry.capabilities or "none" }}</code></div>
+                            <div>Resources: <code>{{ entry.resources or "none" }}</code></div>
+                        </div>
+                        {% else %}
+                        {% if not file_errors %}
+                        <div>No file has an entry, so no client can be made.</div>
+                        {% endif %}
+                        {% endfor %}
+                    </dd>
+                    {% endif %}
                 </dl>
             </div>
         </div>

@@ -1,7 +1,7 @@
 //! Registrars: an authority over the OAuth clients of some namespaces. See
 //! `reference/REGISTRARS.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -298,6 +298,32 @@ impl Ceiling {
         Ok(())
     }
 
+    /// Add what `other` allows to what this one does.
+    pub fn merge(&mut self, other: &Ceiling) {
+        fn add(list: &mut Vec<String>, more: &[String]) {
+            for item in more {
+                if !list.contains(item) {
+                    list.push(item.clone());
+                }
+            }
+        }
+        for scope in other.service_scopes.iter() {
+            if !self.service_scopes.has(scope) {
+                self.service_scopes.push(scope.clone());
+            }
+        }
+        for capability in other.capabilities.iter() {
+            if !self.capabilities.has(capability) {
+                self.capabilities.push(capability.clone());
+            }
+        }
+        add(&mut self.resources, &other.resources);
+        add(&mut self.redirect_hosts, &other.redirect_hosts);
+        self.confidential |= other.confidential;
+        self.public |= other.public;
+        self.service_secret |= other.service_secret;
+    }
+
     /// Whether `grant` is within the ceiling. The error says what is over, and is for the
     /// registrar, which already knows its own ceiling.
     pub fn check(&self, grant: &Grant<'_>) -> Result<(), String> {
@@ -383,8 +409,10 @@ pub struct Registrar {
     pub name: String,
     /// The namespaces its clients' ids may be under.
     pub namespaces: Namespaces,
-    /// The most any of its clients may be given.
+    /// The most any of its clients may be given, in any of its namespaces.
     pub ceiling: Ceiling,
+    /// What its clients may be given besides, in a namespace and those inside it.
+    pub namespace_ceilings: BTreeMap<String, Ceiling>,
     /// What it may do with its clients.
     pub operations: Operations,
     /// When it was created.
@@ -396,6 +424,19 @@ pub struct Registrar {
 }
 
 impl Registrar {
+    /// The most a client of `namespace` may be given: [`ceiling`](Self::ceiling), and what
+    /// each entry of [`namespace_ceilings`](Self::namespace_ceilings) for `namespace` or one
+    /// above it adds.
+    pub fn ceiling_for(&self, namespace: &str) -> Ceiling {
+        let mut ceiling = self.ceiling.clone();
+        for (held, more) in &self.namespace_ceilings {
+            if is_within(namespace, held) {
+                ceiling.merge(more);
+            }
+        }
+        ceiling
+    }
+
     /// Whether the registrar may act at `now`.
     pub fn is_active(&self, now: Timestamp) -> bool {
         self.revoked_at.is_none() && self.expires_at.is_none_or(|end| now < end)

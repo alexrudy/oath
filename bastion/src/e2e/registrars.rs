@@ -90,6 +90,7 @@ async fn make(
         name: name.into(),
         namespaces: namespaces.parse::<Namespaces>().unwrap(),
         ceiling,
+        namespace_ceilings: Default::default(),
         operations: Operations::new(operations.iter().copied()),
         created_at: app.state.db.clock().now(),
         expires_at: None,
@@ -2378,4 +2379,89 @@ async fn an_administrator_reads_what_a_registrar_is() {
         let (status, _) = fx.call(Method::GET, path, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
     }
+}
+
+/// An app which reads the ceilings of `bintainer` from `directory`.
+async fn app_with_ceiling_files(directory: &std::path::Path) -> TestApp {
+    let directory = directory.to_owned();
+    TestApp::builder()
+        .configure(move |config| {
+            config.registrar.files.insert("bintainer".into(), directory);
+        })
+        .build()
+        .await
+}
+
+#[tokio::test]
+async fn a_managed_namespace_takes_its_ceiling_from_the_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = app_with_ceiling_files(directory.path()).await;
+    // The stored ceiling allows the client, and is not used.
+    let (_, token) = make(
+        &app,
+        "host-a",
+        "bintainer other",
+        &Operation::ALL,
+        ceiling(),
+    )
+    .await;
+    let create = async |namespace: &str| {
+        send(
+            &app,
+            Method::POST,
+            "/api/clients",
+            Some(&token),
+            Some(namespace),
+            Some(client_body(&format!("{namespace}.users"))),
+        )
+        .await
+    };
+
+    let (status, body) = create("bintainer").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // A file is read as soon as it is there.
+    let file = directory.path().join("bintainer.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[[ceiling]]\nnamespace = \"bintainer\"\nredirect_hosts = [\"{DOMAIN}\"]\n\
+             confidential = true\n"
+        ),
+    )
+    .unwrap();
+    let (status, body) = create("bintainer").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = send(
+        &app,
+        Method::GET,
+        "/api/registrar",
+        Some(&token),
+        Some("bintainer"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["ceiling"]["redirect_hosts"], json!([DOMAIN]));
+    assert_eq!(body["ceiling"]["public"], json!(false));
+
+    // A wrong file stops the managed namespace and no other.
+    std::fs::write(
+        &file,
+        "[[ceiling]]\nnamespace = \"bintainer\"\nhosts = []\n",
+    )
+    .unwrap();
+    let (status, body) = send(
+        &app,
+        Method::PATCH,
+        "/api/clients/bintainer.users",
+        Some(&token),
+        Some("bintainer"),
+        Some(json!({ "name": "Renamed" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(!body.to_string().contains("bintainer.toml"), "{body}");
+    let (status, body) = create("other").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }

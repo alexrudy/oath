@@ -29,6 +29,7 @@ use crate::auth::{
     create_auth_web_router,
 };
 use crate::bootstrap::BootstrapManager;
+use crate::ceilings::CeilingFiles;
 use crate::clients::ClientRegistry;
 use crate::config::Config;
 use crate::csrf::CsrfManager;
@@ -203,11 +204,17 @@ impl AppState {
         let templates = Arc::new(Render::new(&config.site, crate::cli::VERSION)?);
         let mail_manager = MailManager::new(mailer, &config, templates.clone());
 
+        let ceiling_files = CeilingFiles::new(&config.registrar)
+            .map_err(|error| Error::config(error.to_string()))?;
+        for error in ceiling_files.problems() {
+            tracing::error!(%error, "Failed to read a registrar ceiling");
+        }
         let access = AccessState::new(AccessStateInner {
             db: db.clone(),
             token_manager: token_manager.clone(),
             local_policy: local_policy.clone(),
             api_tokens: config.api_tokens.clone(),
+            ceiling_files,
             cookie_key: cookie_key.clone(),
             secure_cookies: origin_is_https(&config.server.origin)?,
         });

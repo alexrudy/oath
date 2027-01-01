@@ -1,6 +1,8 @@
 //! Registrars: one describing itself (`GET /api/registrar`), and all of them as an administrator
 //! sees them (`GET /api/registrars`).
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
@@ -71,6 +73,20 @@ pub struct RegistrarInfo {
     pub credential_expires_at: Option<Timestamp>,
 }
 
+/// A ceiling which a file of the server's holds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct FileCeilingInfo {
+    /// The namespace it is for, with everything inside it.
+    pub namespace: String,
+
+    /// The file it is in, as the server knows it.
+    pub file: String,
+
+    /// What it allows.
+    pub ceiling: CeilingInfo,
+}
+
 /// A registrar, as an administrator sees it. Never a credential's secret.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
@@ -89,8 +105,22 @@ pub struct RegistrarDetails {
     /// `publishers`, `delete`).
     pub operations: Vec<String>,
 
-    /// What it may give a client.
+    /// What it may give a client in a namespace which is not in `file_namespaces`.
     pub ceiling: CeilingInfo,
+
+    /// What it may give besides, by namespace: each also holds for the namespaces inside.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub namespace_ceilings: BTreeMap<String, CeilingInfo>,
+
+    /// Which of its namespaces take their ceilings from the server's files instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_namespaces: Vec<String>,
+
+    /// The entries of those files which bear on its namespaces. A client's ceiling is the
+    /// union of those for its namespace and the ones above it. A directory which cannot be read
+    /// has no entries here, and no client in its namespace can be changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_ceilings: Vec<FileCeilingInfo>,
 
     /// When it was created.
     #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]

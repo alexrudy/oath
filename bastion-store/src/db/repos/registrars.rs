@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use crate::db::entities::{AuthorizationRow, OAuthClientRow, RegistrarCredentialRow, RegistrarRow};
@@ -39,10 +41,10 @@ impl<'a> Registrars<'a> {
             .id(registrar.id.uuid())
             .name(&registrar.name)
             .namespaces(registrar.namespaces.to_string())
-            .ceiling(
-                serde_json::to_string(&registrar.ceiling)
-                    .map_err(|e| Error::internal(e.to_string()))?,
-            )
+            .ceiling(ceiling_to_column(
+                &registrar.ceiling,
+                &registrar.namespace_ceilings,
+            )?)
             .operations(registrar.operations.to_string())
             .created_at(time::to_db(registrar.created_at))
             .expires_at(registrar.expires_at.map(time::to_db))
@@ -83,13 +85,14 @@ impl<'a> Registrars<'a> {
             .transpose()
     }
 
-    /// Replace what a registrar may do and the ceiling on its clients. Returns whether there is
+    /// Replace what a registrar may do and the ceilings on its clients. Returns whether there is
     /// such a registrar.
     pub async fn set_policy(
         &self,
         id: RegistrarId,
         operations: &Operations,
         ceiling: &Ceiling,
+        namespace_ceilings: &BTreeMap<String, Ceiling>,
     ) -> Result<bool> {
         let mut db = self.database.handle();
         if RegistrarRow::filter_by_id(id.uuid())
@@ -102,7 +105,7 @@ impl<'a> Registrars<'a> {
         }
         RegistrarRow::update_by_id(id.uuid())
             .operations(operations.to_string())
-            .ceiling(serde_json::to_string(ceiling).map_err(|e| Error::internal(e.to_string()))?)
+            .ceiling(ceiling_to_column(ceiling, namespace_ceilings)?)
             .exec(&mut db)
             .await?;
         Ok(true)
@@ -298,6 +301,24 @@ async fn clients_in_scope(
     Ok(ids)
 }
 
+/// The `ceiling` column: a [`Ceiling`]'s fields, and beside them those for namespaces. A
+/// version of Bastion which knows nothing of the latter reads the former, which allows less.
+#[derive(Default, Serialize, Deserialize)]
+struct StoredCeilings {
+    #[serde(flatten)]
+    ceiling: Ceiling,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    namespaces: BTreeMap<String, Ceiling>,
+}
+
+fn ceiling_to_column(ceiling: &Ceiling, namespaces: &BTreeMap<String, Ceiling>) -> Result<String> {
+    serde_json::to_string(&StoredCeilings {
+        ceiling: ceiling.clone(),
+        namespaces: namespaces.clone(),
+    })
+    .map_err(|e| Error::internal(e.to_string()))
+}
+
 fn registrar_from_row(row: RegistrarRow) -> Result<Registrar> {
     let bad = |what: &str, error: String| {
         Error::internal(format!(
@@ -305,13 +326,16 @@ fn registrar_from_row(row: RegistrarRow) -> Result<Registrar> {
             row.name
         ))
     };
+    let ceilings: StoredCeilings =
+        serde_json::from_str(&row.ceiling).map_err(|e| bad("ceiling", e.to_string()))?;
     Ok(Registrar {
         id: RegistrarId::new(row.id),
         namespaces: row
             .namespaces
             .parse()
             .map_err(|e: String| bad("namespaces", e))?,
-        ceiling: serde_json::from_str(&row.ceiling).map_err(|e| bad("ceiling", e.to_string()))?,
+        ceiling: ceilings.ceiling,
+        namespace_ceilings: ceilings.namespaces,
         operations: row
             .operations
             .parse()

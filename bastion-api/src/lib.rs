@@ -40,7 +40,9 @@ pub use self::publishers::{
     ClaimRule, CreatePublisherRequest, OidcTokenInfo, PublisherDetail, PutPublisher, RequestInfo,
     TrustedTokenInfo,
 };
-pub use self::registrar::{CeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo};
+pub use self::registrar::{
+    CeilingInfo, FileCeilingInfo, RegistrarCredentialInfo, RegistrarDetails, RegistrarInfo,
+};
 pub use self::self_service::{
     AccountInfoResponse, AuthorizationInfo, ListAuthorizationsResponse, ListPasskeysResponse,
     RevokeAuthorizationRequest, RevokeAuthorizationResponse,

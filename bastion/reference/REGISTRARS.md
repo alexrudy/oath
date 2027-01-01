@@ -81,6 +81,61 @@ must agree if both are given.
 
 The same is `Client::apply` in `bastion-api`, for a service that would rather do it in its own code.
 
+## Ceilings for namespaces
+
+A registrar's ceiling holds in every namespace it may act in. On its page an administrator may
+add a ceiling for one namespace: a client there, or in a namespace inside it, may have what the
+registrar's ceiling allows and also what each of these for its namespace and those above it
+allows. So an added ceiling only ever adds, and gives nothing to namespaces beside its own.
+
+## Ceilings from files
+
+The ceiling can be kept in files beside each application's deploy configuration, in place of the
+one stored with a registrar. The configuration names the namespaces whose ceilings come from
+files, and a directory for each:
+
+```toml
+[registrar.files]
+prd = "/etc/bastion/ceilings/prd"
+stg = "/etc/bastion/ceilings/stg"
+```
+
+No named namespace may be inside another. A file may only have entries for its directory's
+namespace and those inside it. A namespace with a dot in it is quoted, as `"prd.app"`.
+
+Every `*.toml` file in a directory holds `[[ceiling]]` tables, each for one namespace. The other
+fields are those of a ceiling, and any left out allow nothing:
+
+```toml
+[[ceiling]]
+namespace = "prd.bintainer"
+redirect_hosts = ["ci.example.com"]
+resources = ["https://api.example.com"]
+service_scopes = "publish:library"
+capabilities = "bastion:admin:device"
+confidential = true
+public = false
+service_secret = false
+```
+
+- **An entry is for its namespace and those inside it.** A client in `prd.bintainer` may have what
+  the entries for `prd.bintainer` and for `prd` allow together. An entry for `prd.bintainer` gives
+  `prd.other` nothing.
+- **It goes by namespace, not by registrar.** Every registrar which may act in the namespace gets
+  the same ceiling there. A namespace the configuration names has no use for a registrar's stored
+  ceiling, so the registrar's pages leave it out for a registrar whose namespaces are all named.
+  Its namespaces, operations and credentials are still set as before.
+- **A named namespace with no entry is allowed nothing.** Removing its last file does not bring
+  back the stored ceiling.
+- **The files are read whenever a ceiling is needed,** so a change needs no restart. A change to
+  the configuration does.
+- **A wrong file refuses its directory's namespace:** one which does not parse, has an unknown
+  field, asks for a reserved scope or names a namespace outside the directory's, or a missing
+  directory. A registrar gets `503` for anything the ceiling judges there, and the log and the
+  registrar's page say what is wrong. Other namespaces, and signing in, are not affected.
+- **Writing these files grants authority.** Whoever can write to a directory can raise its
+  namespace's ceiling, short of a reserved scope. Nothing records the change in Bastion's audit log.
+
 ## Problem
 
 An application often needs several OAuth clients, one for each purpose. Bintainer has three: one

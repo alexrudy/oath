@@ -35,6 +35,7 @@ async fn make(
         name: name.into(),
         namespaces: namespaces.parse::<Namespaces>().unwrap(),
         ceiling,
+        namespace_ceilings: Default::default(),
         operations: Operations::new(operations.iter().copied()),
         created_at: app.state.db.clock().now(),
         expires_at: None,
@@ -530,5 +531,157 @@ async fn the_ceiling_form_takes_resources() {
             .await
             .unwrap()
             .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_pages_leave_out_a_ceiling_which_comes_from_files() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("host.toml"),
+        "[[ceiling]]\nnamespace = \"bintainer\"\nredirect_hosts = [\"files.example.com\"]\n\
+         confidential = true\n",
+    )
+    .unwrap();
+    let path = directory.path().to_owned();
+    let builder = crate::testing::TestApp::builder().configure(move |config| {
+        config.registrar.files.insert("bintainer".into(), path);
+    });
+    let app = TestApp::from_builder(builder).await;
+    admin(&app).await;
+
+    // A new one needs no ceiling.
+    let made = app
+        .server
+        .post("/registrars/new")
+        .form(&[
+            ("name", "host-a"),
+            ("namespace", "bintainer"),
+            ("credential_days", "30"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(made.status_code(), StatusCode::OK, "{}", made.text());
+    let held = app
+        .state
+        .db
+        .registrars()
+        .get_by_name("host-a")
+        .await
+        .unwrap()
+        .unwrap();
+
+    let page = app.server.get(&format!("/registrars/{}", held.id)).await;
+    let html = page.text();
+    assert!(html.contains("files.example.com"), "{html}");
+    assert!(html.contains("host.toml"), "{html}");
+
+    let edit = app
+        .server
+        .get(&format!("/registrars/{}/edit", held.id))
+        .await;
+    assert!(!edit.text().contains("name=\"redirect_host\""));
+
+    // Saving the operations leaves the unused ceiling alone.
+    let saved = app
+        .server
+        .post(&format!("/registrars/{}/edit", held.id))
+        .form(&[("delete", "on"), ("csrf", &app.csrf())])
+        .await;
+    assert_eq!(
+        saved.status_code(),
+        StatusCode::SEE_OTHER,
+        "{}",
+        saved.text()
+    );
+    let after = app
+        .state
+        .db
+        .registrars()
+        .get(held.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after.operations.allows(Operation::Delete));
+    assert_eq!(after.ceiling, held.ceiling);
+}
+
+#[tokio::test]
+async fn a_ceiling_for_a_namespace_adds_to_the_registrars_there_and_inside() {
+    let app = TestApp::spawn().await;
+    admin(&app).await;
+    let (registrar, _) = make(&app, "host-a", "bintainer", &Operation::ALL, ceiling()).await;
+    let base = format!("/registrars/{}", registrar.id);
+    let held = async || {
+        app.state
+            .db
+            .registrars()
+            .get(registrar.id)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let add = async |namespace: &str| {
+        app.server
+            .post(&format!("{base}/add-ceiling"))
+            .form(&[
+                ("namespace", namespace),
+                ("resource", "https://api.example.com"),
+                ("public", "on"),
+                ("csrf", &app.csrf()),
+            ])
+            .await
+    };
+
+    let outside = add("other").await;
+    assert_eq!(outside.status_code(), StatusCode::BAD_REQUEST);
+    assert!(held().await.namespace_ceilings.is_empty());
+
+    let added = add("bintainer.ci").await;
+    assert_eq!(
+        added.status_code(),
+        StatusCode::SEE_OTHER,
+        "{}",
+        added.text()
+    );
+    let now = held().await;
+    let inside = now.ceiling_for("bintainer.ci.runner");
+    assert_eq!(inside.resources, ["https://api.example.com"]);
+    assert!(inside.public && inside.confidential);
+    assert_eq!(now.ceiling_for("bintainer"), ceiling());
+    assert!(app.server.get(&base).await.text().contains("bintainer.ci"));
+
+    // Editing the operations keeps it.
+    let saved = app
+        .server
+        .post(&format!("{base}/edit"))
+        .form(&[
+            ("redirect_host", DOMAIN),
+            ("confidential", "on"),
+            ("csrf", &app.csrf()),
+        ])
+        .await;
+    assert_eq!(
+        saved.status_code(),
+        StatusCode::SEE_OTHER,
+        "{}",
+        saved.text()
+    );
+    assert_eq!(held().await.namespace_ceilings, now.namespace_ceilings);
+
+    let entry = format!("{base}/ceilings/bintainer.ci");
+    assert_eq!(app.server.get(&entry).await.status_code(), StatusCode::OK);
+    let removed = app
+        .server
+        .post(&format!("{entry}/remove"))
+        .form(&[("csrf", &app.csrf())])
+        .await;
+    assert_eq!(removed.status_code(), StatusCode::SEE_OTHER);
+    assert!(held().await.namespace_ceilings.is_empty());
+    assert!(
+        audit(&app)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == "registrar.update")
     );
 }

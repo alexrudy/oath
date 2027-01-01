@@ -29,6 +29,7 @@ use super::access::{
 use super::middleware::bearer_token;
 use crate::auth::audit::AuditLog;
 use crate::auth::state::AccessState;
+use crate::ceilings::{CeilingError, CeilingFiles};
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::handlers::api::{error_message, error_response};
@@ -87,16 +88,24 @@ pub fn check_ceiling(ceiling: &Ceiling) -> Result<()> {
 
 /// Make a registrar and its first credential. The [`Secret`] is the only copy.
 ///
+/// A registrar whose namespaces all take their ceilings from files is stored with none.
+///
 /// Everything the caller can get wrong is a `400` with a message for the administrator.
 pub async fn create(
     db: &Database,
+    ceiling_files: &CeilingFiles,
     new: NewRegistrar,
 ) -> Result<(Registrar, RegistrarCredential, Secret)> {
     let namespaces = new
         .namespaces
         .parse::<Namespaces>()
         .map_err(Error::invalid_request)?;
-    check_ceiling(&new.ceiling)?;
+    let ceiling = if ceiling_files.manages_all(&namespaces) {
+        Ceiling::default()
+    } else {
+        check_ceiling(&new.ceiling)?;
+        new.ceiling
+    };
     let name = new.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(Error::invalid_request(
@@ -109,7 +118,8 @@ pub async fn create(
         id: RegistrarId::generate(),
         name,
         namespaces,
-        ceiling: new.ceiling,
+        ceiling,
+        namespace_ceilings: Default::default(),
         operations: Operations::new(new.operations),
         created_at: now,
         expires_at: new.expires_in.map(|ttl| now + ttl),
@@ -214,6 +224,9 @@ pub enum ClientScope {
         registrar: Box<Registrar>,
         /// The namespace.
         namespace: String,
+        /// The ceiling on its clients here, which the files may give instead of the
+        /// registrar. An error if they cannot be read.
+        ceiling: std::result::Result<Box<Ceiling>, CeilingError>,
     },
     /// The one client a person manages the publishers of: the client their token was issued
     /// to. Only the publisher routes ([`PublisherAccess`]) ever make this, and it may do
@@ -279,6 +292,7 @@ impl ClientAccess {
             ClientScope::Namespace {
                 registrar,
                 namespace,
+                ..
             } => Some((registrar, namespace)),
         }
     }
@@ -360,21 +374,38 @@ impl ClientAccess {
         }
     }
 
+    /// For a registrar, the ceiling on its clients in this namespace. Refused if it comes
+    /// from files which cannot be read.
+    pub fn ceiling(&self) -> std::result::Result<Option<&Ceiling>, Response> {
+        match &self.scope {
+            ClientScope::All | ClientScope::Manager { .. } => Ok(None),
+            ClientScope::Namespace { ceiling, .. } => match ceiling {
+                Ok(ceiling) => Ok(Some(ceiling)),
+                // The path and the problem are for the administrator, and are in the log.
+                Err(_) => Err(error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "temporarily_unavailable",
+                    "the ceiling for this namespace cannot be read: an administrator must fix \
+                     its files",
+                )),
+            },
+        }
+    }
+
     /// For a registrar, refuse what is over its ceiling.
     pub fn check_grant(&self, grant: &Grant<'_>) -> std::result::Result<(), Response> {
-        let Some((registrar, _)) = self.registrar() else {
+        let Some(ceiling) = self.ceiling()? else {
             return Ok(());
         };
-        registrar
-            .ceiling
+        ceiling
             .check(grant)
             .map_err(|reason| error_message(StatusCode::FORBIDDEN, "access_denied", reason))
     }
 
     /// For a registrar, refuse to give a service secret unless its ceiling allows it.
     pub fn check_service_secret(&self) -> std::result::Result<(), Response> {
-        match self.registrar() {
-            Some((registrar, _)) if !registrar.ceiling.service_secret => Err(error_message(
+        match self.ceiling()? {
+            Some(ceiling) if !ceiling.service_secret => Err(error_message(
                 StatusCode::FORBIDDEN,
                 "access_denied",
                 "this registrar may not give clients service secrets",
@@ -487,6 +518,11 @@ impl ClientAccess {
         }
 
         let namespace = namespace.to_owned();
+        let ceiling = access
+            .ceiling_files
+            .ceiling(&namespace, &registrar.ceiling_for(&namespace))
+            .inspect_err(|error| tracing::error!(%error, "Failed to read a registrar ceiling"))
+            .map(Box::new);
         Ok(Self {
             caller: Caller::Registrar {
                 registrar: registrar.id,
@@ -496,6 +532,7 @@ impl ClientAccess {
             scope: ClientScope::Namespace {
                 registrar: Box::new(registrar),
                 namespace,
+                ceiling,
             },
             credential: Some(credential),
             dry_run,

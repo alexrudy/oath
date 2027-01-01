@@ -8,6 +8,7 @@ use axum_extra::extract::cookie::Key;
 
 use super::audit::AuditLog;
 use super::local::LocalPolicy;
+use crate::ceilings::CeilingFiles;
 use crate::config::ApiTokensConfig;
 use crate::db::Database;
 use crate::oauth::TokenManager;
@@ -28,6 +29,8 @@ pub struct AccessStateInner {
     pub local_policy: LocalPolicy,
     /// Which API tokens are accepted.
     pub api_tokens: ApiTokensConfig,
+    /// Registrar ceilings read from files.
+    pub ceiling_files: CeilingFiles,
     /// Reads session cookies.
     pub cookie_key: Key,
     /// Whether session cookies carry `Secure`, which is so when the public origin is `https`.
