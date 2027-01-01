@@ -1,19 +1,28 @@
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use config::ConfigError;
 use hyperdriver::client::conn::transport::tcp::TcpTransportConfig;
-use oath::server::OAuth2RouterConfig;
-use otool::config::{ProvidersConfig, ServerConfig, SessionsConfig};
+use oath::server::{OAuth2RouterConfig, ProviderId};
+use otool::config::{OAuthProviderConfig, ProvidersConfig, ServerConfig, SessionsConfig};
 use serde::{Deserialize, Serialize};
+use service_config::Loaded;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub oath: OAuth2RouterConfig,
 
-    /// `[provider]`, `[providers.<id>]`, and `default_provider`.
-    #[serde(flatten)]
-    pub providers: ProvidersConfig,
+    /// The provider mounted at `/auth/login`.
+    #[serde(default)]
+    pub provider: Option<OAuthProviderConfig>,
+
+    /// Other providers by ID, each mounted at `/auth/<id>/login`.
+    #[serde(default)]
+    pub providers: BTreeMap<ProviderId, OAuthProviderConfig>,
+
+    /// Which of `providers` serves `/auth/login`.
+    #[serde(default)]
+    pub default_provider: Option<ProviderId>,
 
     #[serde(skip, default)]
     pub tcp: TcpTransportConfig,
@@ -32,8 +41,17 @@ pub struct Config {
 impl Config {
     /// Load configuration from an optional file, overridden by
     /// `OTUNNEL_*` environment variables (see [`otool::config::env_source`]).
-    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+    pub fn load(path: Option<&Path>) -> Result<Loaded<Self>, ConfigError> {
         otool::config::load("OTUNNEL", path)
+    }
+
+    /// The providers people sign in with.
+    pub fn providers_config(&self) -> ProvidersConfig {
+        ProvidersConfig {
+            provider: self.provider.clone(),
+            providers: self.providers.clone(),
+            default_provider: self.default_provider.clone(),
+        }
     }
 }
 
@@ -94,6 +112,41 @@ impl Default for ProxyConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A provider's own settings are reported too, not only those at the top.
+    #[test]
+    fn unknown_settings_are_named() {
+        let settings = config::Config::builder()
+            .add_source(config::File::from_str(
+                r#"
+                default_provder = "google"
+                [providers.google]
+                client_id = "g"
+                provider_name = "Google"
+                skip_isuer_validation = true
+                [providers.google.endpoints]
+                issuer = "https://accounts.google.com"
+                [server]
+                bind_adr = "127.0.0.1:80"
+                "#,
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap();
+        let loaded: Loaded<Config> = service_config::deserialize(settings).unwrap();
+
+        assert_eq!(loaded.config.providers.len(), 1);
+        let mut unknown: Vec<_> = loaded.unknown.iter().collect();
+        unknown.sort_unstable();
+        assert_eq!(
+            unknown,
+            [
+                "default_provder",
+                "providers.google.skip_isuer_validation",
+                "server.bind_adr"
+            ]
+        );
+    }
 
     const SESSION_KEY: &str =
         "TEhlfrAGb3U1RoQ2zL8xaFOnHJ/Eg4Uf8ASXCUNi50tYW2nXG2Ud3cR+L7XQSwPkgn4Or1nYtwccNSYFwZubfQ";
@@ -233,12 +286,12 @@ mod tests {
             .try_deserialize()
             .unwrap();
 
-        let root = config.providers.provider.as_ref().unwrap();
+        let root = config.provider.as_ref().unwrap();
         assert_eq!(root.client_id, "42");
-        let google = &config.providers.providers[&"google".parse().unwrap()];
+        let google = &config.providers[&"google".parse().unwrap()];
         assert!(google.skip_issuer_validation);
         assert_eq!(config.server.bind_addr.to_string(), "127.0.0.1:3030");
         assert_eq!(config.proxy.role_cache, Some(Duration::from_secs(60)));
-        assert!(config.providers.validate().is_ok());
+        assert!(config.providers_config().validate().is_ok());
     }
 }

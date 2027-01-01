@@ -6,8 +6,7 @@
 //! - [`config::load`] and [`config::ServerConfig`]: file plus
 //!   `{PREFIX}_*` environment loading, and the listener's bind address.
 //! - [`config::ProvidersConfig`]: `[provider]`, `[providers.<id>]`, and
-//!   `default_provider`, meant to be `#[serde(flatten)]`ed into an app's
-//!   config; [`config::SessionsConfig`] for the cookie key, TTL, and
+//!   `default_provider`; [`config::SessionsConfig`] for the cookie key, TTL, and
 //!   storage backend.
 //! - [`store`]: the session and user stores, picked in config by
 //!   [`store::StoreConfig`] from the backends enabled by cargo features.

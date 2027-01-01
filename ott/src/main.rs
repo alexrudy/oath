@@ -4,8 +4,11 @@
 //! `oath::server` feature end-to-end. See `PLAN.md` and `README.md`
 //! for setup.
 
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use axum::Router;
 use axum::routing::get;
@@ -14,6 +17,7 @@ use eyre::Context as _;
 use otool::build_router_with;
 use otool::state::AppState as OtoolState;
 use rust_embed::Embed;
+use service_config::Loaded;
 use tower_embed::EmbedServer;
 
 use crate::state::AppState;
@@ -57,19 +61,37 @@ struct Cli {
     /// `OTT_*` environment variables alone.
     #[clap(long, short, env = "OTT_CONFIG")]
     config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum Command {
+    /// Inspect the configuration
+    #[command(subcommand)]
+    Config(service_config::ConfigCommand),
 }
 
 #[tokio::main]
-async fn main() -> eyre::Result<()> {
+async fn main() -> eyre::Result<ExitCode> {
     oath_tls::install_default_provider();
     let args = Cli::parse();
-    let config = Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
+
+    if let Some(Command::Config(command)) = args.command {
+        let default = args.config.as_deref().unwrap_or(Path::new("config.toml"));
+        return Ok(command.run(default, |path| Config::load(Some(path)))?);
+    }
+    let Loaded { config, unknown } =
+        Config::load(args.config.as_deref()).wrap_err("loading configuration")?;
     let _tracing =
         otool::telemetry::init(&config.tracing, SERVICE).wrap_err("initializing tracing")?;
+    unknown.warn();
     tracing::info!(version = VERSION, "Starting ott");
     tracing::debug!(?config, "loaded configuration");
 
-    let state = OtoolState::<AppUser>::new(config.oath, config.providers, config.sessions)
+    let providers = config.providers_config();
+    let state = OtoolState::<AppUser>::new(config.oath, providers, config.sessions)
         .await
         .wrap_err("opening session stores")?;
     let oauth_router = build_router_with(&state, user::identity_resolver())
@@ -104,5 +126,5 @@ async fn main() -> eyre::Result<()> {
     web_server::serve(listener, app, shutdown, DRAIN)
         .await
         .wrap_err("serving")?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

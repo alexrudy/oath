@@ -10,9 +10,9 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self, otool::store::StoreError> {
+        let providers = config.providers_config();
         Ok(Self {
-            inner: otool::state::AppState::new(config.oath, config.providers, config.sessions)
-                .await?,
+            inner: otool::state::AppState::new(config.oath, providers, config.sessions).await?,
         })
     }
 }

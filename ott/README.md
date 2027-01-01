@@ -84,7 +84,7 @@ documented in [`otool/README.md`](../otool/README.md): `[provider]`,
 
 1. A TOML file, if `--config <path>` (`-c`) is passed or `OTT_CONFIG` is
    set. See [`ott.toml.example`](ott.toml.example). Unknown keys are
-   ignored.
+   ignored with a warning, and `ott config check` lists them.
 2. `OTT_*` environment variables, which override the file. Nested keys are
    separated by `__`: `OTT_PROVIDERS__GOOGLE__CLIENT_ID` is
    `providers.google.client_id`. With no file, they are the only source.

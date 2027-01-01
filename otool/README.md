@@ -23,15 +23,18 @@ signed-in user.
 
 ## Usage
 
-Flatten the config types into your app's config:
+Give your app's config these fields. `#[serde(flatten)]` would be shorter for the providers,
+but `otool::config::load` couldn't report unknown settings then:
 
 ```rust
 #[derive(serde::Deserialize)]
 struct Config {
     #[serde(default)]
     oath: oath::server::OAuth2RouterConfig,
-    #[serde(flatten)]
-    providers: otool::config::ProvidersConfig,
+    provider: Option<otool::config::OAuthProviderConfig>,
+    #[serde(default)]
+    providers: BTreeMap<oath::server::ProviderId, otool::config::OAuthProviderConfig>,
+    default_provider: Option<oath::server::ProviderId>,
     #[serde(default)]
     sessions: otool::config::SessionsConfig,
 }
@@ -40,7 +43,12 @@ struct Config {
 Then build the state and router:
 
 ```rust
-let state = otool::state::AppState::new(config.oath, config.providers, config.sessions);
+let providers = otool::config::ProvidersConfig {
+    provider: config.provider,
+    providers: config.providers,
+    default_provider: config.default_provider,
+};
+let state = otool::state::AppState::new(config.oath, providers, config.sessions).await?;
 
 let oauth = otool::build_router::<http::Uri>(&state).await?;
 // Optionally: oauth = oauth.redirect(Arc::new(oath::server::XForwardedHeaders::new()));

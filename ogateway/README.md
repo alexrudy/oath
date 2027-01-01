@@ -55,6 +55,17 @@ details. With `--systemd`, ogateway serves
 HTTP/1.1 on the first socket passed by systemd socket activation (e.g.
 a Unix socket) instead of binding `server.bind_addr`.
 
+An unknown setting is ignored with a warning. To look for them before a deploy, or to fail
+when there are any:
+
+```sh
+ogateway config check config.toml
+ogateway config check --strict config.toml
+```
+
+The check reads `OGATEWAY_*` variables too. It can't see unknown settings in `[server.origin]`,
+`[sessions.store]` or a provider's `endpoints`.
+
 ## Configuration
 
 See [`config.toml`](config.toml) for an annotated example. Provider,

@@ -37,6 +37,7 @@ ovalkey = { workspace = true, optional = true }
 percent-encoding.workspace = true
 secret.workspace = true
 serde.workspace = true
+service-config.workspace = true
 telemetry = { workspace = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time", "net"] }

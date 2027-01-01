@@ -1,9 +1,13 @@
 //! A reverse proxy with OAuth protection
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::Parser;
 use http::{Uri, uri::Authority};
+use service_config::Loaded;
 
 use self::{config::Config, state::AppState};
 
@@ -32,28 +36,45 @@ const SERVICE: otool::telemetry::Service = otool::telemetry::Service {
 };
 
 #[derive(Debug, clap::Parser)]
-#[command(version = VERSION)]
+#[command(version = VERSION, subcommand_negates_reqs = true)]
 struct Cli {
     /// Path to a configuration file
     #[clap(long)]
     config: Option<PathBuf>,
 
     /// Upstream authority
-    upstream: String,
+    #[arg(required = true)]
+    upstream: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum Command {
+    /// Inspect the configuration
+    #[command(subcommand)]
+    Config(service_config::ConfigCommand),
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     oath_tls::install_default_provider();
     let args = Cli::parse();
 
-    let config = Config::load(args.config.as_deref())?;
+    if let Some(Command::Config(command)) = args.command {
+        let default = args.config.as_deref().unwrap_or(Path::new("config.toml"));
+        return Ok(command.run(default, |path| Config::load(Some(path)))?);
+    }
+
+    let Loaded { config, unknown } = Config::load(args.config.as_deref())?;
     let _tracing = otool::telemetry::init(&config.tracing, SERVICE)?;
+    unknown.warn();
     tracing::info!(version = VERSION, "Starting otunnel");
 
     tracing::debug!(?config, "loaded configuration");
 
-    let upstream: Uri = parse_authority_or_uri(&args.upstream)?;
+    let upstream: Uri = parse_authority_or_uri(&args.upstream.unwrap_or_default())?;
     tracing::debug!(%upstream, "tunnel upstream");
 
     let state = AppState::new(config.clone()).await?;
@@ -66,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = web_server::shutdown_on_signal()?;
     web_server::serve(listener, router, shutdown, DRAIN).await?;
 
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn parse_authority_or_uri(s: &str) -> Result<Uri, Box<dyn std::error::Error>> {

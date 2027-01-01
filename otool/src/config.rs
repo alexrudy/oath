@@ -12,6 +12,7 @@ use jiff::{Span, ToSpan};
 use oath::server::ProviderId;
 pub use oath::{provider::OAuthProviderConfig, server::OAuth2RouterConfig};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use service_config::Loaded;
 use thiserror::Error;
 
 use crate::store::StoreConfig;
@@ -21,18 +22,37 @@ use crate::store::StoreConfig;
 /// Reads the file at `path` (format chosen by extension, e.g. TOML), if
 /// given, then lets `{PREFIX}_*` environment variables override it (see
 /// [`env_source`]). With no `path`, the environment is the only source.
+///
+/// Settings which `T` doesn't know are ignored, and named beside the configuration for the
+/// caller to report. `{PREFIX}_CONFIG` isn't one of them, as it may name the file itself.
 pub fn load<T: DeserializeOwned>(
     env_prefix: &str,
     path: Option<&Path>,
-) -> Result<T, ::config::ConfigError> {
+) -> Result<Loaded<T>, ::config::ConfigError> {
     let mut builder = ::config::Config::builder();
     if let Some(path) = path {
         builder = builder.add_source(::config::File::from(path));
     }
-    builder
-        .add_source(env_source(env_prefix))
-        .build()?
-        .try_deserialize()
+    let settings = builder
+        .add_source(Settings(env_source(env_prefix)))
+        .build()?;
+    service_config::deserialize(settings)
+}
+
+/// The environment without `{PREFIX}_CONFIG`, which is for the command line.
+#[derive(Debug, Clone)]
+struct Settings(::config::Environment);
+
+impl ::config::Source for Settings {
+    fn clone_into_box(&self) -> Box<dyn ::config::Source + Send + Sync> {
+        Box::new(self.clone())
+    }
+
+    fn collect(&self) -> Result<::config::Map<String, ::config::Value>, ::config::ConfigError> {
+        let mut settings = self.0.collect()?;
+        settings.remove("config");
+        Ok(settings)
+    }
 }
 
 /// `{PREFIX}_*` environment variables, with `__` separating nested keys:
@@ -163,7 +183,8 @@ impl Default for SessionsConfig {
 
 /// The OAuth providers an app signs users in with.
 ///
-/// Meant to be `#[serde(flatten)]`ed into an app's top-level config:
+/// An app's top-level config has these three fields itself, and makes this from them. With
+/// `#[serde(flatten)]` instead, [`load`] couldn't report unknown settings:
 ///
 /// ```toml
 /// # A single provider, mounted at /auth/login and /auth/callback.
@@ -255,6 +276,18 @@ mod tests {
 
     fn id(s: &str) -> ProviderId {
         ProviderId::new(s).unwrap()
+    }
+
+    #[test]
+    fn the_variable_naming_the_file_is_not_a_setting() {
+        let vars = [("APP_CONFIG", "app.toml"), ("APP_SERVER__BIND", "x")];
+        let env = env_source("APP").source(Some(
+            vars.map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into_iter()
+                .collect(),
+        ));
+        let settings = ::config::Source::collect(&Settings(env)).unwrap();
+        assert_eq!(settings.keys().collect::<Vec<_>>(), ["server.bind"]);
     }
 
     #[test]

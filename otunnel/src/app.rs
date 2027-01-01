@@ -52,7 +52,7 @@ pub async fn build(state: &AppState, config: &Config, upstream: Uri) -> Result<R
             provider: config.proxy.provider_header.as_deref(),
             name: config.proxy.name_header.as_deref(),
         },
-        &config.providers,
+        &config.providers_config(),
     )?;
     let role = RequiredRole::from_config(config)?;
     match &role {
