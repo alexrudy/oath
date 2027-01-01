@@ -24,6 +24,7 @@ mod clients;
 mod csrf;
 mod device;
 mod dynamic_registration;
+mod expirations;
 mod grants_web;
 mod local_access;
 mod oidc;

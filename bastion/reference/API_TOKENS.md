@@ -80,7 +80,9 @@ leaked token can still do damage, but cannot add an administrator.
 ### Lifetime and revocation
 
 Every token expires. The default is 30 days and the most is `api_tokens.max_ttl`, by default 90
-days. There is no refresh: to rotate, create a second token, deploy it, and revoke the first.
+days. There is no refresh: to rotate, create a second token, deploy it, and revoke the first. The
+`/expirations` page lists every administrator's working tokens, soonest to expire first, with
+registrars and their credentials.
 
 A token is revoked permanently when:
 

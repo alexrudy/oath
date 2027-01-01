@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Expirations - {{ site.name }}{% endblock %}
+
+{% block content %}
+<div class="card shadow">
+    <div class="card-body">
+        <h2 class="card-title mb-2">Expirations</h2>
+        <p class="text-muted">
+            API tokens, registrars and registrar credentials which will stop working, soonest first.
+            To replace a token or credential without a gap, create the new one, deploy it, then revoke the old one.
+        </p>
+
+        {% if expirations %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr><th>Expires</th><th>Time left</th><th>Kind</th><th>Name</th><th>Belongs to</th><th>Last used</th></tr>
+                </thead>
+                <tbody>
+                    {% for item in expirations %}
+                    <tr>
+                        <td class="text-nowrap"><span title="{{ item.expires_at }}">{{ item.expires_at[:10] }}</span></td>
+                        <td class="text-nowrap">
+                            <span class="badge {% if item.urgency == 'urgent' %}text-bg-danger{% elif item.urgency == 'soon' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">
+                                {%- if item.days_left == 0 %}less than a day{% elif item.days_left == 1 %}1 day{% else %}{{ item.days_left }} days{% endif -%}
+                            </span>
+                        </td>
+                        <td>{{ item.kind }}</td>
+                        <td class="text-break"><a href="{{ item.href }}">{{ item.name }}</a></td>
+                        <td class="text-break">{{ item.owner or "" }}</td>
+                        <td class="text-nowrap">{% if item.last_used_at %}<span title="{{ item.last_used_at }}">{{ item.last_used_at[:10] }}</span>{% elif item.records_use %}never{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted mb-0">Nothing is due to expire.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -577,7 +577,8 @@ with `PATCH`.
 
 **What does not deactivate clients.** A registrar or a credential that reaches its expiry stops
 acting and leaves its clients alone. Otherwise a lapsed date would take an application down. The
-registrar's page says which clients it owns, and which have no live credential.
+registrar's page says which clients it owns, and which have no live credential. The `/expirations`
+page lists the registrars and credentials with an expiry ahead of them, soonest first.
 
 ### What is not decided here
 
