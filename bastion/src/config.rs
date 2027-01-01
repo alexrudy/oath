@@ -13,6 +13,7 @@ pub use bastion_web::config::{
 use bastion_web::lifetime::MAX_TOKEN_LIFETIME;
 pub use bastion_web::oauth::token::TokenSettings;
 use serde::{Deserialize, Serialize};
+use service_config::Loaded;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// Main configuration for Bastion
@@ -83,26 +84,41 @@ impl Config {
             .map_err(|e| Error::config(e.to_string()))
     }
 
-    /// Load configuration from a file
-    pub fn from_file(path: impl Into<PathBuf>) -> Result<Self> {
-        let path = path.into();
-        let settings = config::Config::builder()
-            .add_source(config::File::from(path))
-            .add_source(env_source())
+    /// Load configuration from a file, overridden by `BASTION_*` environment variables.
+    ///
+    /// Settings Bastion doesn't know are ignored, and named beside the configuration.
+    pub fn from_file(path: impl Into<PathBuf>) -> Result<Loaded<Self>> {
+        config::Config::builder()
+            .add_source(config::File::from(path.into()))
+            .add_source(Settings(env_source()))
             .build()
-            .map_err(|e| Error::config(e.to_string()))?;
-
-        // Cloud storage is gone; say so rather than silently ignoring the section.
-        if settings.get::<config::Value>("storage").is_ok() {
-            tracing::warn!(
-                "The [storage] configuration section is no longer used and is ignored; \
-                 data now lives in the SQLite database named by [database].path"
-            );
-        }
-
-        settings
-            .try_deserialize()
+            .and_then(service_config::deserialize)
             .map_err(|e| Error::config(e.to_string()))
+    }
+}
+
+/// The environment without the variables of `bastion apply`, which aren't settings.
+#[derive(Debug, Clone)]
+struct Settings(config::Environment);
+
+impl config::Source for Settings {
+    fn clone_into_box(&self) -> Box<dyn config::Source + Send + Sync> {
+        Box::new(self.clone())
+    }
+
+    fn collect(
+        &self,
+    ) -> std::result::Result<config::Map<String, config::Value>, config::ConfigError> {
+        let mut settings = self.0.collect()?;
+        for argument in [
+            "url",
+            "namespace",
+            "registrar_token",
+            "registrar_token_file",
+        ] {
+            settings.remove(argument);
+        }
+        Ok(settings)
     }
 }
 
@@ -629,11 +645,44 @@ mod tests {
         )
         .unwrap();
 
-        let directories = Config::from_file(path).unwrap().registrar.files;
+        let directories = Config::from_file(path).unwrap().config.registrar.files;
 
         assert_eq!(directories.len(), 2, "{directories:?}");
         assert_eq!(directories["prd"], PathBuf::from("/ceilings/prd"));
         assert_eq!(directories["stg.app"], PathBuf::from("/ceilings/app"));
+    }
+
+    #[test]
+    fn unknown_settings_are_named() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bastion.toml");
+        std::fs::write(&path, "[storage]\nb2 = 1\n[server]\nprot = 80\nport = 81\n").unwrap();
+
+        let loaded = Config::from_file(path).unwrap();
+
+        assert_eq!(loaded.config.server.port, 81);
+        let unknown: Vec<_> = loaded.unknown.iter().collect();
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        assert!(unknown.contains(&"storage") && unknown.contains(&"server.prot"));
+    }
+
+    #[test]
+    fn arguments_of_apply_are_not_settings() {
+        use clap::CommandFactory as _;
+
+        let cli = crate::Cli::command();
+        let arguments = cli.find_subcommand("apply").unwrap().get_arguments();
+        let mut vars: config::Map<String, String> = arguments
+            .filter_map(|argument| argument.get_env()?.to_str())
+            .map(|name| (name.to_owned(), String::new()))
+            .collect();
+        assert!(!vars.is_empty());
+        vars.insert("BASTION_SERVER__PORT".into(), "80".into());
+
+        let settings = Settings(env_source().source(Some(vars)));
+        let settings = config::Source::collect(&settings).unwrap();
+
+        assert_eq!(settings.keys().collect::<Vec<_>>(), ["server.port"]);
     }
 
     #[test]

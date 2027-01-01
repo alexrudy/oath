@@ -38,6 +38,7 @@ oath = { workspace = true, features = ["server"] }
 oath-tls.workspace = true
 otool = { workspace = true, features = ["bastion"] }
 serde.workspace = true
+service-config = { workspace = true, features = ["clap"] }
 thiserror.workspace = true
 tokio.workspace = true
 tower.workspace = true

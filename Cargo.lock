@@ -171,7 +171,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "api-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -475,7 +475,7 @@ dependencies = [
 [[package]]
 name = "b2-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "api-client",
  "arc-swap",
@@ -592,6 +592,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_urlencoded",
+ "service-config",
  "sha2 0.11.3",
  "storage",
  "storage-driver",
@@ -999,11 +1000,12 @@ dependencies = [
 
 [[package]]
 name = "chateau"
-version = "0.5.5"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d5cb0c8fb5344d84834a6a17d3f5d509cb85a52c714c5f070117a84c0275b1f"
+checksum = "fbb54cd663af0e43dd44d3a694f54757c72611857b9c1a57324e4f2746ce46b8"
 dependencies = [
  "futures",
+ "if-addrs",
  "libc",
  "parking_lot 0.12.5",
  "pin-project",
@@ -1737,7 +1739,7 @@ dependencies = [
 [[package]]
 name = "echocache"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "futures",
  "parking_lot 0.13.0",
@@ -1817,7 +1819,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2374,9 +2376,9 @@ dependencies = [
 
 [[package]]
 name = "hyperdriver"
-version = "0.14.0"
+version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2e8ab0618e78234407902df168df4d42a80bc0fd97f10a8bc2e3c94b4539566"
+checksum = "d4ba661afc9b627b33e0dd32d441ea0b938cd06fd2f84e4c0eabfedcff5669af"
 dependencies = [
  "axum",
  "bytes",
@@ -2549,6 +2551,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3320,6 +3332,7 @@ dependencies = [
  "otool",
  "serde",
  "serde_json",
+ "service-config",
  "systemd-connector",
  "tokio",
  "tower",
@@ -3476,6 +3489,7 @@ dependencies = [
  "secret",
  "serde",
  "serde_json",
+ "service-config",
  "telemetry",
  "thiserror 2.0.21",
  "tokio",
@@ -3507,6 +3521,7 @@ dependencies = [
  "rust-embed",
  "serde",
  "serde_json",
+ "service-config",
  "tokio",
  "tower",
  "tower-embed",
@@ -3534,6 +3549,7 @@ dependencies = [
  "oath-tls",
  "otool",
  "serde",
+ "service-config",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -4377,7 +4393,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4527,7 +4543,7 @@ dependencies = [
 [[package]]
 name = "secret"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "http",
  "serde",
@@ -4649,6 +4665,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_ignored"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4735,6 +4761,19 @@ checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
 dependencies = [
  "base16ct",
  "serde",
+]
+
+[[package]]
+name = "service-config"
+version = "0.11.0"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_ignored",
+ "thiserror 2.0.21",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
@@ -4955,31 +4994,33 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "async-trait",
  "b2-client",
  "camino",
- "http",
  "jiff 1.1.1",
  "serde",
  "storage-driver",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "storage-driver"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "async-trait",
  "camino",
- "http",
  "jiff 1.1.1",
+ "percent-encoding",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-error",
+ "url",
 ]
 
 [[package]]
@@ -5093,7 +5134,7 @@ dependencies = [
 [[package]]
 name = "telemetry"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "axum",
  "http",
@@ -5124,7 +5165,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5549,7 +5590,7 @@ dependencies = [
 [[package]]
 name = "tower-embed"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "axum",
  "camino",
@@ -6096,12 +6137,12 @@ dependencies = [
 [[package]]
 name = "web-server"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "axum",
- "chateau",
  "http",
  "hyperdriver",
+ "serde",
  "telemetry",
  "tokio",
  "tokio-util",
@@ -6122,7 +6163,7 @@ dependencies = [
 [[package]]
 name = "web-templates"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#725c946fedb1fce866c952db7f1d1065e16de389"
+source = "git+https://github.com/alexrudy/emporium.git#c9e102440577c4e27f7534e79422bc09d369b5af"
 dependencies = [
  "axum",
  "minijinja",
@@ -6229,7 +6270,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

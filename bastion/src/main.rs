@@ -4,9 +4,11 @@ use bastion::Config;
 use bastion::Database;
 use bastion::{Cli, Commands};
 use clap::Parser;
+use service_config::Loaded;
+use std::process::ExitCode;
 
 #[tokio::main]
-async fn main() -> bastion::error::Result<()> {
+async fn main() -> bastion::error::Result<ExitCode> {
     oath_tls::install_default_provider();
     // Parse CLI arguments
     let cli = Cli::parse();
@@ -21,27 +23,31 @@ async fn main() -> bastion::error::Result<()> {
             eprintln!("error: {error}");
             std::process::exit(1);
         }
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Commands::Config(cmd) = cli.command {
         let _ = telemetry::TracingConfig::default().init(bastion::SERVICE);
-        cmd.execute().await?;
-        return Ok(());
+        let path = cli.config.as_deref().unwrap_or("config.toml");
+        return cmd.execute(path.as_ref()).await;
     }
 
     // Load configuration
-    let config = if let Some(config_path) = &cli.config {
+    let Loaded { config, unknown } = if let Some(config_path) = &cli.config {
         Config::from_file(config_path)?
     } else {
-        Config::default()
+        Loaded {
+            config: Config::default(),
+            unknown: Default::default(),
+        }
     };
 
     let _tracing = config.init_tracing()?;
+    unknown.warn();
 
     // Database commands open the database themselves.
     if let Commands::Db(cmd) = cli.command {
-        return cmd.execute(&config).await;
+        return cmd.execute(&config).await.map(|()| ExitCode::SUCCESS);
     }
 
     let database = Database::connect(&config.database).await?;
@@ -63,4 +69,5 @@ async fn main() -> bastion::error::Result<()> {
         Commands::Config(_) => unreachable!("This command ran before configuration was parsed"),
         Commands::Db(_) => unreachable!("This command ran before the database was opened"),
     }
+    .map(|()| ExitCode::SUCCESS)
 }

@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use clap::{Args, Subcommand};
 
@@ -11,16 +14,19 @@ pub enum ConfigCommand {
     /// Write a default configuration file to the specified path
     Default(DefaultCommand),
 
-    /// Validate the configuration file at the specified path
-    Validate(ValidateCommand),
+    /// Check that a configuration file loads, and list the settings which would be ignored
+    #[command(visible_alias = "validate")]
+    Check(service_config::CheckArgs),
 }
 
 impl ConfigCommand {
-    /// Execute the config command
-    pub async fn execute(self) -> Result<()> {
+    /// Execute the config command. `path` is the file to check unless the command names one.
+    pub async fn execute(self, path: &Path) -> Result<ExitCode> {
         match self {
-            ConfigCommand::Default(cmd) => cmd.execute().await,
-            ConfigCommand::Validate(cmd) => cmd.execute().await,
+            ConfigCommand::Default(cmd) => cmd.execute().await.map(|()| ExitCode::SUCCESS),
+            ConfigCommand::Check(args) => service_config::ConfigCommand::Check(args)
+                .run(path, |path| Config::from_file(path))
+                .map_err(|error| Error::config(error.to_string())),
         }
     }
 }
@@ -57,24 +63,5 @@ impl DefaultCommand {
         }
 
         Ok(())
-    }
-}
-
-#[derive(Debug, Args)]
-pub struct ValidateCommand {
-    /// Configuration file path
-    path: PathBuf,
-}
-
-impl ValidateCommand {
-    async fn execute(&self) -> Result<()> {
-        match Config::from_file(&self.path) {
-            Ok(_) => Ok(()),
-            Err(error) => {
-                eprintln!("Configuration at {} is not valid:", self.path.display());
-                eprintln!("{}", error);
-                Err(Error::Common(CommonError::Config(error.to_string())))
-            }
-        }
     }
 }

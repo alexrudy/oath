@@ -36,6 +36,7 @@ oath-redirect.workspace = true
 oath-tls.workspace = true
 otool = { workspace = true, features = ["bastion"] }
 serde.workspace = true
+service-config = { workspace = true, features = ["clap"] }
 systemd-connector.workspace = true
 tokio.workspace = true
 tower.workspace = true

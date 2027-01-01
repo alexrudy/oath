@@ -74,6 +74,7 @@ secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_urlencoded.workspace = true
+service-config = { workspace = true, features = ["clap"] }
 sha2 = { workspace = true, features = ["oid"] }
 storage.workspace = true
 storage-driver.workspace = true

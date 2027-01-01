@@ -1,19 +1,28 @@
-use std::{path::Path, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, path::Path, time::Duration};
 
 use config::ConfigError;
-use oath::server::OAuth2RouterConfig;
+use oath::server::{OAuth2RouterConfig, ProviderId};
 use oath_redirect::config::OriginConfig;
-use otool::config::{ProvidersConfig, SessionsConfig};
+use otool::config::{OAuthProviderConfig, ProvidersConfig, SessionsConfig};
 use serde::{Deserialize, Serialize};
+use service_config::Loaded;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub oath: OAuth2RouterConfig,
 
-    /// `[provider]`, `[providers.<id>]`, and `default_provider`.
-    #[serde(flatten)]
-    pub providers: ProvidersConfig,
+    /// The provider mounted at `/auth/login`.
+    #[serde(default)]
+    pub provider: Option<OAuthProviderConfig>,
+
+    /// Other providers by ID, each mounted at `/auth/<id>/login`.
+    #[serde(default)]
+    pub providers: BTreeMap<ProviderId, OAuthProviderConfig>,
+
+    /// Which of `providers` serves `/auth/login`.
+    #[serde(default)]
+    pub default_provider: Option<ProviderId>,
 
     #[serde(default)]
     pub sessions: SessionsConfig,
@@ -27,17 +36,25 @@ pub struct Config {
 impl Config {
     /// Load configuration from an optional file, overridden by
     /// `OGATEWAY_*` environment variables (see [`otool::config::env_source`]).
-    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+    pub fn load(path: Option<&Path>) -> Result<Loaded<Self>, ConfigError> {
         otool::config::load("OGATEWAY", path)
+    }
+
+    /// The providers people sign in with.
+    pub fn providers_config(&self) -> ProvidersConfig {
+        ProvidersConfig {
+            provider: self.provider.clone(),
+            providers: self.providers.clone(),
+            default_provider: self.default_provider.clone(),
+        }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
-    /// Where to listen (`bind_addr`).
-    #[serde(flatten)]
-    pub listen: otool::config::ServerConfig,
+    /// Where to listen.
+    pub bind_addr: SocketAddr,
 
     /// Where to read the request's public origin from. Each provider's
     /// redirect URI is that origin joined to its callback path, which
@@ -75,7 +92,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            listen: Default::default(),
+            bind_addr: otool::config::ServerConfig::default().bind_addr,
             origin: None,
             trusted_header: None,
             verify_route: "/verify".into(),
@@ -97,13 +114,11 @@ impl Config {
     /// providers reject.
     pub fn check_origins(&self) -> eyre::Result<Vec<String>> {
         let providers = self
-            .providers
             .provider
             .iter()
             .map(|p| ("[provider]".to_owned(), p))
             .chain(
                 self.providers
-                    .providers
                     .iter()
                     .map(|(id, p)| (format!("[providers.{id}]"), p)),
             );
@@ -152,6 +167,41 @@ mod tests {
     use super::*;
     use oath::provider::IssParameter;
     use oath_redirect::config::DefaultScheme;
+
+    /// A provider's own settings are reported too, not only those at the top.
+    #[test]
+    fn unknown_settings_are_named() {
+        let settings = config::Config::builder()
+            .add_source(config::File::from_str(
+                r#"
+                default_provder = "google"
+                [providers.google]
+                client_id = "g"
+                provider_name = "Google"
+                skip_isuer_validation = true
+                [providers.google.endpoints]
+                issuer = "https://accounts.google.com"
+                [server]
+                bind_adr = "127.0.0.1:80"
+                "#,
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap();
+        let loaded: Loaded<Config> = service_config::deserialize(settings).unwrap();
+
+        assert_eq!(loaded.config.providers.len(), 1);
+        let mut unknown: Vec<_> = loaded.unknown.iter().collect();
+        unknown.sort_unstable();
+        assert_eq!(
+            unknown,
+            [
+                "default_provder",
+                "providers.google.skip_isuer_validation",
+                "server.bind_adr"
+            ]
+        );
+    }
 
     fn server(toml: &str) -> ServerConfig {
         config::Config::builder()
@@ -285,14 +335,10 @@ mod tests {
             ("OGATEWAY_SERVER__ORIGIN__DEFAULT_SCHEME", "https"),
         ]);
 
-        let providers = &cfg.providers;
-        assert!(providers.provider.is_none());
-        assert_eq!(
-            providers.default_provider.as_ref().unwrap().as_str(),
-            "google"
-        );
+        assert!(cfg.provider.is_none());
+        assert_eq!(cfg.default_provider.as_ref().unwrap().as_str(), "google");
 
-        let google = &providers.providers[&"google".parse().unwrap()];
+        let google = &cfg.providers[&"google".parse().unwrap()];
         // Numeric-looking values stay strings.
         assert_eq!(google.client_id, "123456789");
         assert_eq!(
@@ -303,7 +349,7 @@ mod tests {
         assert!(google.skip_issuer_validation);
         assert_eq!(google.iss_parameter, IssParameter::Ignored);
 
-        let idp = &providers.providers[&"my_idp".parse().unwrap()];
+        let idp = &cfg.providers[&"my_idp".parse().unwrap()];
         assert_eq!(idp.client_id, "m");
         assert!(!idp.skip_issuer_validation);
         assert_eq!(
@@ -314,7 +360,7 @@ mod tests {
         assert!(!cfg.oath.secure_cookies);
         assert_eq!(cfg.oath.scopes.to_string(), "openid");
         assert_eq!(cfg.sessions.key.encode(), SESSION_KEY);
-        assert_eq!(cfg.server.listen.bind_addr.to_string(), "127.0.0.1:3030");
+        assert_eq!(cfg.server.bind_addr.to_string(), "127.0.0.1:3030");
         assert_eq!(cfg.server.verify_route, "/proxy/verify");
         assert_eq!(
             cfg.server.origin().unwrap(),
@@ -322,7 +368,7 @@ mod tests {
                 default_scheme: Some(DefaultScheme::Https)
             })
         );
-        assert!(cfg.providers.validate().is_ok());
+        assert!(cfg.providers_config().validate().is_ok());
     }
 
     #[test]
@@ -348,7 +394,7 @@ mod tests {
             .try_deserialize()
             .unwrap();
 
-        let provider = cfg.providers.provider.unwrap();
+        let provider = cfg.provider.unwrap();
         assert_eq!(provider.client_id, "from-file");
         assert_eq!(provider.client_secret.unwrap().revealed(), "env-secret");
         assert!(provider.skip_issuer_validation);
@@ -365,7 +411,7 @@ mod tests {
                 "https://okta.example.com",
             ),
         ]);
-        assert_eq!(cfg.providers.default_provider.unwrap().as_str(), "okta");
+        assert_eq!(cfg.default_provider.unwrap().as_str(), "okta");
     }
 
     fn full(toml: &str) -> Config {
@@ -408,8 +454,8 @@ mod tests {
             issuer = "https://bastion.example.com"
             "#,
         );
-        assert_eq!(cfg.providers.provider.unwrap().client_id, "ogateway");
-        assert!(cfg.providers.providers.is_empty());
+        assert_eq!(cfg.provider.unwrap().client_id, "ogateway");
+        assert!(cfg.providers.is_empty());
     }
 
     #[test]
@@ -437,32 +483,25 @@ mod tests {
         );
         let ids: Vec<_> = cfg
             .providers
-            .providers
             .keys()
             .map(|id| id.as_str().to_owned())
             .collect();
         assert_eq!(ids, ["google", "okta"]);
-        assert_eq!(cfg.providers.default_provider.unwrap().as_str(), "google");
+        assert_eq!(cfg.default_provider.unwrap().as_str(), "google");
         assert_eq!(
-            cfg.providers.providers.values().next().unwrap().scopes,
+            cfg.providers.values().next().unwrap().scopes,
             Some("openid email".parse().unwrap())
         );
-        assert!(cfg.providers.provider.is_none());
+        assert!(cfg.provider.is_none());
 
         let skips: Vec<_> = cfg
-            .providers
             .providers
             .values()
             .map(|p| p.skip_issuer_validation)
             .collect();
         assert_eq!(skips, [false, true]);
 
-        let iss: Vec<_> = cfg
-            .providers
-            .providers
-            .values()
-            .map(|p| p.iss_parameter)
-            .collect();
+        let iss: Vec<_> = cfg.providers.values().map(|p| p.iss_parameter).collect();
         assert_eq!(iss, [IssParameter::Auto, IssParameter::Ignored]);
     }
 

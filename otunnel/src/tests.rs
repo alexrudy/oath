@@ -456,7 +456,7 @@ async fn unusable_identity_headers_stop_startup() {
 async fn config_requiring(role: &str, issuer: &str) -> Config {
     let mut config = config().await;
     config.proxy.required_role = Some(role.to_owned());
-    let provider = config.providers.provider.as_mut().unwrap();
+    let provider = config.provider.as_mut().unwrap();
     provider.client_id = CLIENT_ID.into();
     provider.client_secret = Some(CLIENT_SECRET.to_owned().into());
     provider.endpoints = ProviderEndpoints::Discover {
@@ -535,7 +535,7 @@ async fn nobody_gets_in_when_the_role_cannot_be_checked() {
     let account = uuid::Uuid::now_v7().to_string();
     let mut config = config_requiring("reader", &bastion(&account, "reader").await).await;
     // Bastion refuses to answer a client with the wrong secret.
-    config.providers.provider.as_mut().unwrap().client_secret = Some("wrong".to_owned().into());
+    config.provider.as_mut().unwrap().client_secret = Some("wrong".to_owned().into());
     let (router, state) = otunnel_with(config, authority).await;
     let cookie = session_cookie_for(&state, &account).await;
 

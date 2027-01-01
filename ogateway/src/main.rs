@@ -5,7 +5,8 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::net::UnixListener,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::ExitCode,
     sync::Arc,
 };
 
@@ -19,6 +20,7 @@ use otool::{
     router_with_chooser,
     state::AppState,
 };
+use service_config::Loaded;
 use systemd_connector::sockets;
 
 use self::config::Config;
@@ -51,15 +53,31 @@ struct Cli {
     /// Enable systemd socket activation
     #[clap(long)]
     systemd: bool,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum Command {
+    /// Inspect the configuration
+    #[command(subcommand)]
+    Config(service_config::ConfigCommand),
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn main() -> Result<ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     oath_tls::install_default_provider();
     let args = Cli::parse();
 
-    let config = Config::load(args.config.as_deref())?;
+    if let Some(Command::Config(command)) = args.command {
+        let default = args.config.as_deref().unwrap_or(Path::new("config.toml"));
+        return Ok(command.run(default, |path| Config::load(Some(path)))?);
+    }
+
+    let Loaded { config, unknown } = Config::load(args.config.as_deref())?;
     let _tracing = otool::telemetry::init(&config.tracing, SERVICE)?;
+    unknown.warn();
     tracing::info!(version = VERSION, "Starting ogateway");
 
     for provider in config.check_origins()? {
@@ -69,6 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         );
     }
 
+    let providers = config.providers_config();
     let identity = IdentityHeaders::new(
         IdentityHeaderNames {
             section: "server",
@@ -76,13 +95,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             provider: config.server.provider_header.as_deref(),
             name: config.server.name_header.as_deref(),
         },
-        &config.providers,
+        &providers,
     )?;
-    let mut roles = Roles::new(&config.providers);
+    let mut roles = Roles::new(&providers);
     if let Some(max_age) = config.server.role_cache {
         roles = roles.caching(max_age);
     }
-    let state = AppState::new(config.oath, config.providers, config.sessions).await?;
+    let state = AppState::new(config.oath, providers, config.sessions).await?;
 
     tracing::info!("Proxy verification at {}", config.server.verify_route);
     let oauth_router = build_router(&state).await?;
@@ -102,11 +121,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let listener = systemd_listener()?;
         web_server::serve(listener, router, shutdown, DRAIN).await?;
     } else {
-        let listener = config.server.listen.bind().await?;
+        let listener = otool::config::ServerConfig {
+            bind_addr: config.server.bind_addr,
+        }
+        .bind()
+        .await?;
         web_server::serve(listener, router, shutdown, DRAIN).await?;
     }
 
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The first socket systemd passed in, as a listener.

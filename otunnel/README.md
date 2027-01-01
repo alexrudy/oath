@@ -64,7 +64,9 @@ allow_upgrades = true          # default: pass upgrades such as WebSockets throu
 ```
 
 An unknown key in `[proxy]` stops otunnel from starting, so that a misspelled
-`required_role` can't leave the upstream open.
+`required_role` can't leave the upstream open. Elsewhere, an unknown setting is ignored with a
+warning. To look for them without starting otunnel, run `otunnel config check config.toml`, or add
+`--strict` to fail when there are any.
 
 Redirect URIs come from each provider's `external_origin`, which should
 be otunnel's public origin: register `<origin>/auth/callback` for
