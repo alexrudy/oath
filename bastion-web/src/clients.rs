@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bastion_api::PublisherCeiling;
-use http::uri::Authority;
 use moka::future::Cache;
 use oath_types::grant::ClientCredentials;
 use oath_types::token::OAuthErrorCode;
@@ -19,7 +18,7 @@ use serde::Serialize;
 
 use crate::db::Database;
 use crate::error::{Error, OAuthError, Result};
-use crate::models::redirect::check_redirect_uri;
+use crate::models::redirect::{check_redirect_domain, check_redirect_uri};
 use crate::models::{OAuthClient, Owner};
 use crate::passwords::{GenerateSecret as _, HashSecret as _, Password};
 use crate::scope::{BastionScope as _, BastionScopeSet as _};
@@ -327,7 +326,7 @@ impl ClientRegistry {
             redirect_uris,
         } = scopes;
         check_resources(&resources)?;
-        let redirect_domains = clean_domains(redirect_domains)?;
+        let redirect_domains = clean_domains(redirect_domains, confidential)?;
         let redirect_uris = clean_redirect_uris(&redirect_uris)?;
 
         if client_id.starts_with(BASTION_CLIENT_PREFIX) {
@@ -662,7 +661,7 @@ impl ClientRegistry {
             None => client.name.clone(),
         };
         let domains = match domains {
-            Some(domains) => clean_domains(domains)?,
+            Some(domains) => clean_domains(domains, client.is_confidential())?,
             None => client.domains.clone(),
         };
         let service_scopes = service_scopes.unwrap_or_else(|| client.service_scopes.clone());
@@ -744,7 +743,7 @@ impl ClientRegistry {
             (client.domains.clone(), client.redirect_uris.clone())
         } else {
             (
-                clean_domains(redirect_domains)?,
+                clean_domains(redirect_domains, client.is_confidential())?,
                 clean_redirect_uris(redirect_uris)?,
             )
         };
@@ -849,15 +848,10 @@ fn check_resources(resources: &[String]) -> Result<()> {
         .map_err(|problem| Error::invalid_request(format!("invalid resources: {problem}")))
 }
 
-fn clean_domains(domains: &[String]) -> Result<Vec<String>> {
+fn clean_domains(domains: &[String], confidential: bool) -> Result<Vec<String>> {
     let mut cleaned: Vec<String> = Vec::with_capacity(domains.len());
     for domain in domains {
-        if let Err(error) = domain.parse::<Authority>() {
-            tracing::debug!("invalid redirect domain: {}", error);
-            return Err(Error::invalid_request(format!(
-                "invalid redirect domain: {domain}"
-            )));
-        }
+        check_redirect_domain(domain, confidential).map_err(Error::invalid_request)?;
         if !cleaned.contains(domain) {
             cleaned.push(domain.clone());
         }
@@ -998,6 +992,31 @@ mod tests {
             client.verify_secret(secret.as_ref()).await,
             "the secret is kept"
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_confidential_client_may_have_a_wildcard_domain() {
+        let registry = setup().await;
+        let wildcard = ["*.example.com".to_string()];
+        for (id, confidential) in [("conf", true), ("pub", false)] {
+            registry
+                .register_client(id, "app.example.com", "App", confidential)
+                .await
+                .unwrap();
+
+            let new = registry
+                .register_client(&format!("{id}-new"), &wildcard[0], "New", confidential)
+                .await;
+            let patched = registry
+                .patch_client(id, None, Some(&wildcard), None, None, None, None, false)
+                .await;
+            let updated = registry
+                .update_client(id, &wildcard, &[], "App", ScopeSet::new(), &[])
+                .await;
+            assert_eq!(new.is_ok(), confidential);
+            assert_eq!(patched.is_ok(), confidential);
+            assert_eq!(updated.is_ok(), confidential);
+        }
     }
 
     /// A client registered again after being deleted must be
