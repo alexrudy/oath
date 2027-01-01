@@ -55,6 +55,8 @@ pub struct ClientReport {
     pub ceiling: Option<Action>,
     /// Its publishers: a description of each, and what happened to it.
     pub publishers: Vec<(String, Action)>,
+    /// The publishers which could not be made as declared: a description of each, and why.
+    pub publisher_errors: Vec<(String, Error)>,
     /// The file a secret was written to: of a client which was made or whose secret was
     /// replaced, or the service secret of a public client.
     pub secret_file: Option<PathBuf>,
@@ -77,6 +79,7 @@ impl ClientReport {
             schema: None,
             ceiling: None,
             publishers: Vec::new(),
+            publisher_errors: Vec::new(),
             secret_file: None,
             rotated: false,
             service_secret_created: false,
@@ -109,7 +112,9 @@ pub struct Report {
 impl Report {
     /// Whether every client was made as declared.
     pub fn is_ok(&self) -> bool {
-        self.clients.iter().all(|client| client.error.is_none())
+        self.clients
+            .iter()
+            .all(|client| client.error.is_none() && client.publisher_errors.is_empty())
     }
 
     /// Whether anything was, or would be, changed.
@@ -155,6 +160,9 @@ impl fmt::Display for Report {
             for warning in &client.warnings {
                 writeln!(f, "  warning: {warning}")?;
             }
+            for (publisher, error) in &client.publisher_errors {
+                writeln!(f, "  publisher {publisher} failed: {}", with_causes(error))?;
+            }
             if let Some(error) = &client.error {
                 writeln!(f, "  failed: {}", with_causes(error))?;
             }
@@ -187,8 +195,8 @@ where
 {
     /// Make the clients in `declaration` as declared, in the namespace this client acts in.
     ///
-    /// Every client is tried, and what went wrong with one is in its report. Check
-    /// [`Report::is_ok`].
+    /// Every client is tried, and so is every publisher of a client which could be made. What
+    /// went wrong is in the client's report. Check [`Report::is_ok`].
     ///
     /// The secret of a client which is made is written to its `secret_file` as soon as it is
     /// known, since it is sent only once. A public client with a `service_secret_file` is given
@@ -302,8 +310,10 @@ where
 
         let current: &[PublisherDetail] = details.map_or(&[], |d| &d.trusted_publishers);
         for publisher in &declared.publishers {
-            let action = self.apply_publisher(id, publisher, current).await?;
-            report.publishers.push((describe(publisher), action));
+            match self.apply_publisher(id, publisher, current).await {
+                Ok(action) => report.publishers.push((describe(publisher), action)),
+                Err(error) => report.publisher_errors.push((describe(publisher), error)),
+            }
         }
         Ok(())
     }

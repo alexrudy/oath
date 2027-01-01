@@ -105,7 +105,13 @@ impl ApplyCommand {
         let unreachable = report
             .clients
             .iter()
-            .any(|client| matches!(client.error, Some(client::Error::Transport(_))));
+            .flat_map(|client| {
+                client
+                    .error
+                    .iter()
+                    .chain(client.publisher_errors.iter().map(|(_, error)| error))
+            })
+            .any(|error| matches!(error, client::Error::Transport(_)));
         if unreachable {
             eprintln!(
                 "could not talk to the server at {}: check --url (or BASTION_URL)",
