@@ -3,14 +3,15 @@ use bastion_api::AccountGrants as AccountAccessSet;
 use std::time::Duration;
 use uuid::Uuid;
 
-use bastion_api::AccountGrantsRecord;
+use bastion_api::{AccountGrantsRecord, ClientGrantsRecord};
+use oath_grants::Detail;
 use oath_grants::Schema;
 
 use oath_types::{Scope, ScopeSet};
 
 use crate::db::Database;
 use crate::db::entities::{
-    AccountGrantRow, ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow,
+    AccountGrantRow, ClientGrantRow, ClientGrantSchemaRow, TrustedPublisherRow, TrustedTokenRow,
 };
 use crate::db::repos::tokens;
 use crate::db::time;
@@ -368,6 +369,103 @@ impl<'a> AccountGrants<'a> {
     }
 }
 
+/// What each client, acting as itself, may do in another.
+#[derive(Debug, Clone, Copy)]
+pub struct ClientGrantRecords<'a> {
+    database: &'a Database,
+}
+
+impl<'a> ClientGrantRecords<'a> {
+    pub(super) fn new(database: &'a Database) -> Self {
+        Self { database }
+    }
+
+    /// The record of `subject` in `client_id`, if it has one.
+    pub async fn get(&self, client_id: &str, subject: &str) -> Result<Option<ClientGrantsRecord>> {
+        let mut db = self.database.handle();
+        let row = ClientGrantRow::filter_by_client_id_and_subject_id(client_id, subject)
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(client_record_from_row).transpose()
+    }
+
+    /// Every record in `client_id`, one for each subject.
+    pub async fn for_client(&self, client_id: &str) -> Result<Vec<ClientGrantsRecord>> {
+        let mut db = self.database.handle();
+        let rows = ClientGrantRow::filter_by_client_id(client_id)
+            .exec(&mut db)
+            .await?;
+        let mut records = rows
+            .into_iter()
+            .map(client_record_from_row)
+            .collect::<Result<Vec<_>>>()?;
+        records.sort_by(|a, b| a.subject.cmp(&b.subject));
+        Ok(records)
+    }
+
+    /// Set the record of `subject` in `client_id`, replacing the one it had. Returns the record
+    /// which was replaced.
+    pub async fn set(
+        &self,
+        client_id: &str,
+        subject: &str,
+        grants: &Vec<Detail>,
+        updated_by: &str,
+    ) -> Result<Option<ClientGrantsRecord>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let before = ClientGrantRow::filter_by_client_id_and_subject_id(client_id, subject)
+            .first()
+            .exec(&mut tx)
+            .await?
+            .map(client_record_from_row)
+            .transpose()?;
+        ClientGrantRow::upsert_by_client_id_and_subject_id(client_id, subject)
+            .grants(grants)
+            .updated_at(time::to_db(jiff::Timestamp::now()))
+            .updated_by(updated_by)
+            .exec(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(before)
+    }
+
+    /// Delete the record of `subject` in `client_id`. Returns the record, if there was one.
+    pub async fn delete(
+        &self,
+        client_id: &str,
+        subject: &str,
+    ) -> Result<Option<ClientGrantsRecord>> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let before = ClientGrantRow::filter_by_client_id_and_subject_id(client_id, subject)
+            .first()
+            .exec(&mut tx)
+            .await?
+            .map(client_record_from_row)
+            .transpose()?;
+        if before.is_some() {
+            ClientGrantRow::filter_by_client_id_and_subject_id(client_id, subject)
+                .delete()
+                .exec(&mut tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(before)
+    }
+}
+
+fn client_record_from_row(row: ClientGrantRow) -> Result<ClientGrantsRecord> {
+    Ok(ClientGrantsRecord {
+        client: row.client_id,
+        subject: row.subject_id,
+        grants: row.grants.0,
+        updated_at: time::from_db(row.updated_at)?,
+        updated_by: row.updated_by,
+    })
+}
+
 /// Delete every record of an account, within the transaction which deletes the account.
 pub(super) async fn delete_for_account(db: &mut dyn toasty::Executor, account: Uuid) -> Result<()> {
     AccountGrantRow::filter_by_account_id(account)
@@ -383,6 +481,16 @@ pub(super) async fn delete_for_client(
     client_id: &str,
 ) -> Result<()> {
     AccountGrantRow::filter_by_client_id(client_id)
+        .delete()
+        .exec(&mut *db)
+        .await?;
+    // Both what others held in it and what it held in others, so that a client made later
+    // with the same id starts with nothing.
+    ClientGrantRow::filter_by_client_id(client_id)
+        .delete()
+        .exec(&mut *db)
+        .await?;
+    ClientGrantRow::filter_by_subject_id(client_id)
         .delete()
         .exec(db)
         .await?;

@@ -1,6 +1,6 @@
-//! A service's question about a person: what may this account do here?
+//! A service's questions about its callers: what may this account, or this client, do here?
 //!
-//! See `bastion/reference/PEOPLE_GRANTS.md`.
+//! See `bastion/reference/PEOPLE_GRANTS.md`, and `GRANTS.md` for clients.
 
 use std::fmt;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use secret::Secret;
 use tower::ServiceExt as _;
 
 use super::{BoxError, Error, ErrorBody, SEGMENT, decode};
-use crate::{AccountAccess, AccountId};
+use crate::{AccountAccess, AccountId, SubjectAccess};
 
 /// The longest Bastion is given to answer.
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -24,10 +24,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest answer accepted.
 const MAX_BODY: usize = 256 * 1024;
 
-/// The most accounts whose answers are kept, if any are.
+/// The most accounts, and the most clients, whose answers are kept, if any are.
 const MAX_CACHED: u64 = 10_000;
 
-/// Asks Bastion what accounts may do in one client, authenticating as that client: with its
+/// Asks Bastion what accounts, and other clients, may do in one client, authenticating as that client: with its
 /// secret if it is confidential, and with its service secret if it is public.
 ///
 /// Every question goes to Bastion, so a grant withdrawn there, or an account disabled there,
@@ -65,6 +65,8 @@ pub struct PeopleClient<S> {
     secret: Secret,
     /// Answers by account, if they are kept.
     answers: Option<Cache<AccountId, AccountAccess>>,
+    /// Answers by client, if they are kept.
+    client_answers: Option<Cache<String, SubjectAccess>>,
 }
 
 /// Leaves out the answers, which say what people may do.
@@ -88,6 +90,7 @@ impl<S> PeopleClient<S> {
             client_id: client_id.into(),
             secret,
             answers: None,
+            client_answers: None,
         }
     }
 
@@ -106,6 +109,12 @@ impl<S> PeopleClient<S> {
     /// Clones made from the returned client share its answers.
     pub fn caching(mut self, max_age: Duration) -> Self {
         self.answers = Some(
+            Cache::builder()
+                .max_capacity(MAX_CACHED)
+                .time_to_live(max_age)
+                .build(),
+        );
+        self.client_answers = Some(
             Cache::builder()
                 .max_capacity(MAX_CACHED)
                 .time_to_live(max_age)
@@ -167,10 +176,46 @@ where
         Ok(access)
     }
 
+    /// What the client `subject`, acting as itself, may do in this client.
+    ///
+    /// Ask this about a token from the client credentials grant, whose `sub` is `client:<id>`:
+    /// pass the id. A client which is disabled, unknown or public is not
+    /// [`active`](SubjectAccess::active). The answer is kept as for
+    /// [`account_access`](Self::account_access).
+    pub async fn client_access(&self, subject: &str) -> Result<SubjectAccess, Error> {
+        match &self.client_answers {
+            Some(answers) => answers
+                .try_get_with_by_ref(subject, self.ask_client(subject))
+                .await
+                .map_err(|error| Error::clone(&error)),
+            None => self.ask_client(subject).await,
+        }
+    }
+
+    /// What the client `subject` may do in this client, asked of Bastion now, as
+    /// [`refresh_account_access`](Self::refresh_account_access) does for an account.
+    pub async fn refresh_client_access(&self, subject: &str) -> Result<SubjectAccess, Error> {
+        let access = self.ask_client(subject).await?;
+        if let Some(answers) = &self.client_answers {
+            answers.insert(subject.to_owned(), access.clone()).await;
+        }
+        Ok(access)
+    }
+
+    async fn ask_client(&self, subject: &str) -> Result<SubjectAccess, Error> {
+        let subject = utf8_percent_encode(subject, SEGMENT);
+        self.get(&format!("clients/{subject}/grants")).await
+    }
+
     /// Ask Bastion what `account` may do.
     async fn ask(&self, account: AccountId) -> Result<AccountAccess, Error> {
+        self.get(&format!("accounts/{account}/grants")).await
+    }
+
+    /// Get what is at `path` under this client in Bastion's API.
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         let uri = format!(
-            "{}/api/clients/{}/accounts/{account}/grants",
+            "{}/api/clients/{}/{path}",
             self.base.to_string().trim_end_matches('/'),
             utf8_percent_encode(&self.client_id, SEGMENT),
         );

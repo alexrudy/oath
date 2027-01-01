@@ -861,6 +861,72 @@ async fn a_registrar_cannot_change_a_publishers_grants() {
     assert_eq!(kept.unwrap().grants.len(), 1);
 }
 
+/// A registrar gives its clients grants in each other, under a schema it set and no other.
+#[tokio::test]
+async fn a_registrar_sets_client_grants_only_under_its_own_schema() {
+    use oath_grants::{PatternKind, Schema};
+
+    let fx = Fixture::new().await;
+    for id in ["bintainer.pub", "bintainer.agent"] {
+        fx.call(Method::POST, "/api/clients", Some(client_body(id)))
+            .await;
+    }
+    let schema = json!({
+        "kinds": {
+            "repository": { "pattern": "repository", "actions": ["read", "publish"] },
+        },
+        "default_kind": "repository",
+    });
+    let grants = json!({
+        "grants": [{ "type": "repository", "identifier": "me/*", "actions": ["read"] }],
+    });
+    let path = "/api/clients/bintainer.pub/client-grants/bintainer.agent";
+
+    let (status, _) = fx.call(Method::PUT, path, Some(grants.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "no schema of its own");
+    fx.call(
+        Method::PUT,
+        "/api/clients/bintainer.pub/grants-schema",
+        Some(schema),
+    )
+    .await;
+    let (status, body) = fx.call(Method::PUT, path, Some(grants.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = fx
+        .call(
+            Method::GET,
+            "/api/clients/bintainer.pub/client-grants",
+            None,
+        )
+        .await;
+    assert_eq!(body[0]["subject"], "bintainer.agent", "{body}");
+
+    // Neither end may be outside its namespace.
+    for path in [
+        "/api/clients/bintainer.pub/client-grants/other.theirs",
+        "/api/clients/other.theirs/client-grants/bintainer.agent",
+    ] {
+        let (status, _) = fx.call(Method::PUT, path, Some(grants.clone())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+
+    // An administrator setting the schema takes it back.
+    let admin_schema = Schema::new()
+        .kind("repository", PatternKind::Repository, ["read", "publish"])
+        .default_kind("repository");
+    fx.app
+        .state
+        .db
+        .grant_schemas()
+        .set("bintainer.pub", &admin_schema, false)
+        .await
+        .unwrap();
+    let (status, _) = fx.call(Method::PUT, path, Some(grants)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "setting");
+    let (status, _) = fx.call(Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "removing");
+}
+
 /// A registrar defines the grants schema of its own clients, and no one else's.
 #[tokio::test]
 async fn a_registrar_sets_the_schema_of_its_own_clients() {
@@ -1808,8 +1874,8 @@ mod declaration {
     use axum::Router;
     use bastion_api::client::{Action, Client, Report, SecretPolicy, TokenSource};
     use bastion_api::{
-        ClaimBound, ClaimRule, ClientDeclaration, Declaration, PublisherCeiling,
-        PublisherDeclaration,
+        ClaimBound, ClaimRule, ClientDeclaration, ClientGrantsDeclaration, Declaration,
+        PublisherCeiling, PublisherDeclaration,
     };
     use oath_grants::{PatternKind, Schema};
     use secret::Secret;
@@ -1863,6 +1929,7 @@ mod declaration {
                 scopes: "read".parse().unwrap(),
             }),
             publishers: vec![publisher("read", 600)],
+            client_grants: Vec::new(),
         }
     }
 
@@ -1881,6 +1948,7 @@ mod declaration {
             grants_schema: None,
             publisher_ceiling: None,
             publishers: Vec::new(),
+            client_grants: Vec::new(),
         }
     }
 
@@ -2168,6 +2236,44 @@ mod declaration {
         assert!(report.is_ok() && report.clients[0].rotated, "{report}");
         let third = std::fs::read_to_string(&secret_file).unwrap();
         assert!(third != second && third != first);
+    }
+
+    #[tokio::test]
+    async fn grants_to_a_client_declared_later_are_applied_once() {
+        let fx = Fixture::new().await;
+        let directory = tempfile::tempdir().unwrap();
+        let mut target = web();
+        target.grants_schema =
+            Some(Schema::new().kind("repository", PatternKind::Repository, ["read"]));
+        target.client_grants = vec![ClientGrantsDeclaration {
+            client: ".ci".into(),
+            grants: vec![
+                serde_json::from_value(
+                    json!({ "type": "repository", "identifier": "me/*", "actions": ["read"] }),
+                )
+                .unwrap(),
+            ],
+        }];
+        let declared = declaration(vec![target, ci(&directory.path().join("ci-secret"))]);
+
+        let report = client(&fx, true).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert!(
+            report
+                .to_string()
+                .contains("grants of bintainer.ci would create"),
+            "{report}"
+        );
+
+        let report = client(&fx, false).apply(&declared).await;
+        assert!(report.is_ok(), "{report}");
+        assert_eq!(
+            report.clients[0].client_grants,
+            [("bintainer.ci".to_owned(), Action::Created)]
+        );
+
+        let report = client(&fx, false).apply(&declared).await;
+        assert!(report.is_ok() && !report.changed(), "{report}");
     }
 
     #[tokio::test]

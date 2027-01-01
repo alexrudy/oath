@@ -11,6 +11,7 @@ mod accounts;
 mod api_tokens;
 #[cfg(feature = "client")]
 pub mod client;
+mod client_grants;
 mod clients;
 mod declaration;
 mod ids;
@@ -28,11 +29,14 @@ pub use self::accounts::{
     RegistrationLinkInfo, RegistrationRequest, RegistrationResponse, ResetAccountRequest,
 };
 pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
+pub use self::client_grants::{ClientGrants, ClientGrantsRecord, SubjectAccess};
 pub use self::clients::{
     ClientDetails, ClientInfo, PatchClientRequest, PutClientRequest, RegisterClientRequest,
     RegisterClientResponse, ServiceSecretResponse,
 };
-pub use self::declaration::{ClientDeclaration, Declaration, PublisherDeclaration};
+pub use self::declaration::{
+    ClientDeclaration, ClientGrantsDeclaration, Declaration, PublisherDeclaration,
+};
 pub use self::ids::{AccountId, InvalidPasskeyId, PasskeyId, PublisherId, TokenId};
 pub use self::passwords::{Passcode, Password};
 pub use self::publisher_ceiling::{ClaimBound, PublisherCeiling};

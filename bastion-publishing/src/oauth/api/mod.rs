@@ -2,6 +2,7 @@
 
 pub mod audience;
 pub mod ceiling;
+pub mod client_grants;
 pub mod grants_schema;
 mod policy;
 pub mod publishers;

@@ -110,6 +110,11 @@ pub struct ClientDeclaration {
     /// which is not listed is not removed.
     #[serde(default)]
     pub publishers: Vec<PublisherDeclaration>,
+
+    /// What other clients, acting as themselves, may do in it. They need the grants schema. A
+    /// client which is not listed keeps what it has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_grants: Vec<ClientGrantsDeclaration>,
 }
 
 impl ClientDeclaration {
@@ -121,6 +126,18 @@ impl ClientDeclaration {
             Cow::Borrowed(&self.id)
         }
     }
+}
+
+/// What another client may do in the declared one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientGrantsDeclaration {
+    /// The id of the client which holds the grants. A leading dot stands for the namespace,
+    /// as in [`ClientDeclaration::id`]. It must be confidential, and in the namespace.
+    pub client: String,
+
+    /// What it may do.
+    pub grants: Vec<Detail>,
 }
 
 /// A trusted publisher of a client.
@@ -204,6 +221,20 @@ impl Declaration {
                 return Err(format!(
                     "client {id:?} is confidential, so its service asks with the secret in secret_file, not a service_secret_file"
                 ));
+            }
+            let mut subjects = BTreeSet::new();
+            for grant in &client.client_grants {
+                let subject = if grant.client.starts_with('.') {
+                    format!("{namespace}{}", grant.client)
+                } else {
+                    grant.client.clone()
+                };
+                if !subjects.insert(subject) {
+                    return Err(format!(
+                        "client {id:?} declares grants of {:?} twice",
+                        grant.client
+                    ));
+                }
             }
             let mut publishers = BTreeSet::new();
             for publisher in &client.publishers {

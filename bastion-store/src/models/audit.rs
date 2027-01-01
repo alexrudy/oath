@@ -49,6 +49,10 @@ pub enum AuditAction {
     AccountGrantsSet,
     /// An account's access to a client was removed.
     AccountGrantsDelete,
+    /// A client's access to another client was set.
+    ClientGrantsSet,
+    /// A client's access to another client was removed.
+    ClientGrantsDelete,
     /// An API token was created.
     ApiTokenCreate,
     /// An API token was revoked.
@@ -93,6 +97,8 @@ impl AuditAction {
             Self::PublisherCeilingSet => "client.publisher_ceiling",
             Self::AccountGrantsSet => "account.grants_set",
             Self::AccountGrantsDelete => "account.grants_delete",
+            Self::ClientGrantsSet => "client.grants_set",
+            Self::ClientGrantsDelete => "client.grants_delete",
             Self::ApiTokenCreate => "api_token.create",
             Self::ApiTokenRevoke => "api_token.revoke",
             Self::RegistrarCreate => "registrar.create",

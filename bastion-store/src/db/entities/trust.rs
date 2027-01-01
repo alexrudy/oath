@@ -128,3 +128,27 @@ pub struct AccountGrantRow {
     /// Who set it, in words.
     pub updated_by: String,
 }
+
+/// What one client, acting as itself, may do in another.
+#[derive(Debug, toasty::Model)]
+#[table = "client_grants"]
+#[key(client_id, subject_id)]
+pub struct ClientGrantRow {
+    /// The client the grants are in.
+    #[index]
+    pub client_id: String,
+
+    /// The client which holds them.
+    #[index]
+    pub subject_id: String,
+
+    /// The grants, checked against the client's schema when they were set.
+    #[column(type = text)]
+    pub grants: Json<Vec<Detail>>,
+
+    /// The timestamp when the record was last set.
+    pub updated_at: i64,
+
+    /// Who set it, in words.
+    pub updated_by: String,
+}

@@ -7,7 +7,7 @@ use axum::extract::FromRef;
 use axum::routing::{get, post};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::api::{audience, ceiling, grants_schema, publishers};
+use super::api::{audience, ceiling, client_grants, grants_schema, publishers};
 use super::publishers::PublisherRegistry;
 use super::{ceiling_web, grants_web, publisher_web};
 use crate::auth::audit::AuditLog;
@@ -63,9 +63,16 @@ where
     S: Clone + Send + Sync + 'static,
     PublishingState: FromRef<S>,
     AccessState: FromRef<S>,
+    ClientRegistry: FromRef<S>,
 {
     OpenApiRouter::new()
         .routes(routes!(audience::audience))
+        .routes(routes!(client_grants::list_client_subject_grants))
+        .routes(routes!(
+            client_grants::put_client_grants,
+            client_grants::delete_client_grants
+        ))
+        .routes(routes!(client_grants::client_access))
         .routes(routes!(
             grants_schema::get_grants_schema,
             grants_schema::put_grants_schema

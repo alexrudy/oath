@@ -118,6 +118,39 @@ A minted token carries the `authorization_details` claim and also the scope stri
 today, derived from the grants. An app moves to grants when it is ready, and the scopes stay as the
 fallback until none read them.
 
+### A client which acts as itself
+
+A service which is not a person or a CI job, such as a program on a server, gets its token with the
+client credentials grant. That token says which client it is (`sub` is `client:<id>`) and carries no
+grants. The client it calls holds a record of what each such client may do there, checked against
+its grants schema, and asks Bastion:
+
+```
+GET /api/clients/{client}/clients/{subject}/grants
+```
+
+It asks as it does about a person (see [PEOPLE_GRANTS.md](PEOPLE_GRANTS.md)): only as itself, with
+its secret or service secret, and it may keep the answer for a short time
+(`PeopleClient::client_access`). A subject which is unknown, disabled or public is not active. The
+grants are not put in the token, so that withdrawing one reaches a long-running service on its
+next question.
+
+The records are set with `PUT /api/clients/{client}/client-grants/{subject}` by an administrator,
+or by a registrar which has both clients in its namespace, under a schema that a registrar set. A
+declaration lists them on the client they are in:
+
+```toml
+[[clients]]
+id = ".registry"
+# ...
+
+[[clients.client_grants]]
+client = ".agent"
+grants = [{ type = "repository", identifier = "me/*", actions = ["read"] }]
+```
+
+Deleting either client deletes the record. There are no web pages for these.
+
 ## Where it lives
 
 A new module in `oath-resource` is the obvious home: it already holds `ClaimMatch`, and the apps
