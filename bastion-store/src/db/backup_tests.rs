@@ -97,8 +97,8 @@ async fn a_restored_database_keeps_accounts_and_drops_what_was_issued() {
 
     // The server can use it, and reads the entry which records the restore.
     let restored = migrated(&config_b).await;
-    let (events, total) = restored.audit().recent(10).await.expect("audit log");
-    assert_eq!(total, 1);
+    let events = restored.audit().recent(10).await.expect("audit log");
+    assert_eq!(events.len(), 1);
     assert_eq!(events[0].action, "database.restore");
     assert_eq!(events[0].target, name);
 
@@ -146,4 +146,39 @@ async fn the_marker_changes_with_what_cannot_be_made_again() {
         .execute("UPDATE accounts SET display_name = 'A'", [])
         .expect("rename");
     assert_ne!(marker(&connection).expect("marker"), first);
+}
+
+#[tokio::test]
+async fn entries_from_services_change_the_marker_once_an_hour() {
+    let directory = tempfile::tempdir().expect("directory");
+    let config = config(directory.path(), "a.db");
+    let _database = migrated(&config).await;
+    let connection = Connection::open(&config.path).expect("open");
+    insert_account(&connection, "a@example.com");
+    let marker = |now| marker_at(&connection, now).expect("marker");
+    let insert = |client: Option<&str>, received: Option<i64>| {
+        connection
+            .execute(
+                "INSERT INTO audit_log (id, at, actor, action, target, client_id, entry_id, received_at) \
+                 VALUES (?1, 0, 'a', 'b', 'c', ?2, ?1, ?3)",
+                rusqlite::params![Uuid::now_v7().as_bytes(), client, received],
+            )
+            .expect("insert");
+    };
+    let hour = 500_000 * HOUR_MS;
+    let next = hour + HOUR_MS;
+
+    let quiet = marker(hour);
+    insert(Some("app"), Some(hour));
+    insert(Some("app"), Some(next - 1));
+    assert_eq!(marker(next - 1), quiet, "the hour is not over");
+
+    let counted = marker(next);
+    assert_ne!(counted, quiet, "the hour is over");
+    insert(Some("app"), Some(next));
+    assert_eq!(marker(next + 1), counted);
+    assert_ne!(marker(next + HOUR_MS), counted);
+
+    insert(None, None);
+    assert_ne!(marker(next + 1), counted, "Bastion's own count at once");
 }

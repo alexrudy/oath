@@ -1,5 +1,8 @@
 //! The audit log: a record of administrative actions.
 
+use std::fmt;
+use std::str::FromStr;
+
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -156,4 +159,47 @@ pub struct AuditEvent {
     pub target: String,
     /// Anything more worth knowing about it.
     pub detail: Option<String>,
+}
+
+/// Some of the log, newest first.
+#[derive(Debug, Clone)]
+pub struct AuditPage {
+    /// The entries.
+    pub events: Vec<AuditEvent>,
+    /// Where the older ones begin, if there are any.
+    pub older: Option<AuditCursor>,
+}
+
+/// A place in the log, just after an entry. It still works once that entry has expired.
+///
+/// As text it is fit for a URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditCursor {
+    /// When the entry happened, in Unix milliseconds.
+    pub(crate) at: i64,
+    /// The entry.
+    pub(crate) id: Uuid,
+}
+
+impl fmt::Display for AuditCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.at, self.id)
+    }
+}
+
+/// The text is not an [`AuditCursor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not a place in the audit log")]
+pub struct InvalidAuditCursor;
+
+impl FromStr for AuditCursor {
+    type Err = InvalidAuditCursor;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (at, id) = text.split_once('_').ok_or(InvalidAuditCursor)?;
+        Ok(Self {
+            at: at.parse().map_err(|_| InvalidAuditCursor)?,
+            id: id.parse().map_err(|_| InvalidAuditCursor)?,
+        })
+    }
 }

@@ -16,7 +16,9 @@ use crate::ceilings::CeilingFiles;
 use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, Result};
-use crate::models::{AuditAction, Ceiling, NewAuditEvent, Operation, Registrar, is_namespace};
+use crate::models::{
+    AuditAction, AuditEvent, Ceiling, NewAuditEvent, Operation, Registrar, is_namespace,
+};
 use crate::scope::BastionScope as _;
 
 /// Registrar subcommands
@@ -524,17 +526,32 @@ async fn revoke(db: &Database, name: &str, dry_run: bool, reason: &str) -> Resul
     Ok(())
 }
 
+/// How many entries of the audit log [`activity`] reads at a time.
+const ACTIVITY_PAGE: usize = 1000;
+
 async fn activity(db: &Database, name: &str, since: Option<Timestamp>) -> Result<()> {
     let registrar = find(db, name).await?;
-    let (events, _) = db.audit().recent(10_000).await?;
     let mine = format!("registrar {} (", registrar.name);
     let theirs = format!("registrar {}", registrar.name);
-    for event in events.into_iter().rev() {
-        let by = event.actor.starts_with(&mine);
-        let about = event.target == theirs;
-        if !(by || about) || since.is_some_and(|since| event.at < since) {
-            continue;
+
+    let too_old = |event: &AuditEvent| since.is_some_and(|since| event.at < since);
+
+    let mut events = Vec::new();
+    let mut before = None;
+    loop {
+        let page = db.audit().page(before, ACTIVITY_PAGE).await?;
+        // Entries are in order of time, so after one which is too old the rest are too.
+        let done = page.older.is_none() || page.events.last().is_some_and(too_old);
+        before = page.older;
+        events.extend(page.events.into_iter().filter(|event| {
+            !too_old(event) && (event.actor.starts_with(&mine) || event.target == theirs)
+        }));
+        if done {
+            break;
         }
+    }
+
+    for event in events.into_iter().rev() {
         println!(
             "{}  {}  {}  {}  {}",
             event.at,

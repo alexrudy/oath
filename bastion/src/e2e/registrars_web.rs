@@ -69,7 +69,7 @@ async fn make_client(app: &TestApp, registrar: &Registrar, namespace: &str, id: 
 }
 
 async fn audit(app: &TestApp) -> Vec<(String, String, String)> {
-    let (events, _) = app.state.db.audit().recent(100).await.unwrap();
+    let events = app.state.db.audit().recent(100).await.unwrap();
     events
         .into_iter()
         .rev()
