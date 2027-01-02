@@ -43,7 +43,8 @@ is compressed, **not encrypted** by Bastion.
 Run these as the server's user, with its configuration and environment (the storage
 credentials).
 
-1. Stop the server.
+1. Stop the server, and whatever would start it again, such as its systemd socket. A server
+   started without a database makes an empty one.
 2. Move the database, with its `-wal` and `-shm` files, out of the way. Keep them: their
    `audit_log` table shows what changed after the snapshot.
 3. `bastion --config config.toml db list`, and choose by date. Names are UTC times. After a
