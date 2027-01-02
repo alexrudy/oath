@@ -132,6 +132,7 @@ tailscale-whois = { path = "tailscale-whois", default-features = false }
 
 # Emporium dependencies
 api-client = { git = "https://github.com/alexrudy/emporium.git" }
+db-backup = { git = "https://github.com/alexrudy/emporium.git" }
 secret = { git = "https://github.com/alexrudy/emporium.git" }
 service-config = { git = "https://github.com/alexrudy/emporium.git" }
 storage = { git = "https://github.com/alexrudy/emporium.git" }

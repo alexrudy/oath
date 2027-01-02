@@ -13,6 +13,18 @@ origin = "http://localhost:3000"
 [database]
 path = "bastion.db"
 
+# Compressed snapshots of the database in object storage, made soon after accounts, clients
+# or keys change, and at least every `interval`. A snapshot holds the signing and cookie
+# keys, so whoever can read one can sign tokens as this server: use a private bucket. See
+# reference/BACKUPS.md.
+# [database.backup]
+# storage = "b2-env"        # B2_KEY_ID and B2_KEY from the environment
+# bucket = "my-backups"
+# prefix = ".db-backups/bastion"
+# interval = "1d"
+# keep_for = "90d"          # keep every snapshot younger than this
+# keep_at_least = 30        # and this many of the newest, however old
+
 # Signing and cookie keys. Keys already in the database are always used. Missing
 # keys are generated in process by default; uncomment to download them from a
 # storage backend first (anything absent there is still generated). Either way

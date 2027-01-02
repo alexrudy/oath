@@ -12,7 +12,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
-use tokio_util::task::TaskTracker;
+use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 
 use crate::error::{CommonError, Error};
 use crate::oauth::trust::TrustedPublisherManager;
@@ -34,6 +34,7 @@ use crate::clients::ClientRegistry;
 use crate::config::Config;
 use crate::csrf::CsrfManager;
 use crate::db::Database;
+use crate::db::backup::Backups;
 use crate::error::Result;
 use crate::guesses::GuessLimiter;
 use crate::handlers::create_general_router;
@@ -551,6 +552,26 @@ async fn launch_cleanup_task(config: &Config, db: &Database) -> CleanupTask {
     }
 }
 
+/// How long to wait before trying again to reach the backup storage.
+const BACKUP_RETRY: Duration = Duration::from_mins(5);
+
+/// Back up the database for as long as the returned task is kept, if the configuration asks
+/// for it. Storage which can't be reached doesn't stop the server.
+fn launch_backup_task(config: &Config) -> Option<AbortOnDropHandle<()>> {
+    config.database.backup.as_ref()?;
+    let database = config.database.clone();
+    Some(AbortOnDropHandle::new(tokio::spawn(async move {
+        loop {
+            match Backups::open(&database).await {
+                Ok(Some(backups)) => return backups.run().await,
+                Ok(None) => return,
+                Err(error) => tracing::error!(%error, "Database backups are not running"),
+            }
+            tokio::time::sleep(BACKUP_RETRY).await;
+        }
+    })))
+}
+
 /// Warn when a token lives longer than the rotation interval. The server still starts:
 /// existing deployments may have such a configuration.
 fn warn_if_rotation_outlasted_by_a_token(config: &Config) {
@@ -578,6 +599,8 @@ pub async fn start_server(config: Config, db: Database) -> Result<()> {
         .is_some_and(crate::metrics::serve);
 
     let _cleanup = launch_cleanup_task(&config, &db).await;
+
+    let _backups = launch_backup_task(&config);
 
     crate::passwords::init();
     let state = AppState::new(config, db).await?;

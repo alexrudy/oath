@@ -479,6 +479,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let config = crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
+            backup: None,
         };
         let database = Database::connect(&config).await.unwrap();
         database.migrate().await.unwrap();

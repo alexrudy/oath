@@ -73,6 +73,8 @@ pub enum AuditAction {
     CredentialCreate,
     /// A registrar's credential was revoked.
     CredentialRevoke,
+    /// The database was restored from a backup.
+    DatabaseRestore,
     /// A client was disabled.
     ClientDisable,
     /// A disabled client was enabled.
@@ -115,6 +117,7 @@ impl AuditAction {
             Self::RegistrarRejected => "registrar.rejected",
             Self::CredentialCreate => "registrar.credential_create",
             Self::CredentialRevoke => "registrar.credential_revoke",
+            Self::DatabaseRestore => "database.restore",
             Self::ClientDisable => "client.disable",
             Self::ClientEnable => "client.enable",
         }
