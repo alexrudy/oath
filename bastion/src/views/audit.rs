@@ -8,10 +8,12 @@ use crate::templates::View;
 /// The audit log (`audit.html`).
 #[derive(Debug, Serialize)]
 pub struct AuditView<'a> {
-    /// The newest entries, newest first.
+    /// Some entries, newest first.
     pub events: Vec<crate::models::AuditEvent>,
-    /// How many entries are on record, which may be more than are listed.
-    pub total: usize,
+    /// What to ask for to see the entries before these, if there are any.
+    pub older: Option<String>,
+    /// Whether these are the newest entries.
+    pub newest: bool,
     pub user: &'a AdminUser,
     pub page: &'static str,
 }

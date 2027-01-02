@@ -18,6 +18,7 @@ keep_at_least = 30
 
 A snapshot is made when the server starts, within about a minute of a change to accounts,
 passkeys, clients or signing keys or of an audited action, and at least every `interval`.
+Audit entries sent by other services cause at most one snapshot an hour.
 Failures are logged as errors. Nothing watches for them otherwise, so check `bastion db list`
 after turning backups on. No snapshot is made while there are no accounts, so that an empty
 replacement for a lost database doesn't push the good snapshots out.
