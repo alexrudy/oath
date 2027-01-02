@@ -48,6 +48,9 @@
                                     {% if "bastion:admin:device" in client.capabilities %}
                                     <span class="badge text-bg-success">device flow</span>
                                     {% endif %}
+                                    {% if "bastion:admin:audit:append" in client.capabilities %}
+                                    <span class="badge text-bg-success" title="Its service may add to the audit log">audit</span>
+                                    {% endif %}
                                 </td>
                                 <td class="text-nowrap"><span title="{{ client.created_at }}">{{ client.created_at[:10] }}</span></td>
                                 <td class="text-end">

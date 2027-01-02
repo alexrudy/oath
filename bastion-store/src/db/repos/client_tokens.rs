@@ -84,6 +84,16 @@ impl<'a> ClientTokens<'a> {
         row.map(from_row).transpose()
     }
 
+    /// The token `id`, whether or not it still works.
+    pub async fn get(&self, id: TokenId) -> Result<Option<ClientTokenInfo>> {
+        let mut db = self.database.handle();
+        let row = ClientTokenRow::filter_by_id(id.uuid())
+            .first()
+            .exec(&mut db)
+            .await?;
+        row.map(from_row).transpose()
+    }
+
     /// Every token on record, oldest first.
     pub async fn list(&self) -> Result<Vec<ClientTokenInfo>> {
         let mut db = self.database.handle();

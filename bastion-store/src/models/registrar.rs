@@ -6,7 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use jiff::Timestamp;
-use oath_types::{Scope, ScopeSet};
+use oath_types::ScopeSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -281,11 +281,7 @@ impl Ceiling {
                 "a ceiling cannot hold the reserved scope {reserved}"
             ));
         }
-        if let Some(other) = self
-            .capabilities
-            .iter()
-            .find(|c| **c != Scope::BASTION_DEVICE)
-        {
+        if let Some(other) = self.capabilities.iter().find(|c| !c.is_capability()) {
             return Err(format!("{other} is not a capability of a client"));
         }
         crate::models::resource::check_list(&self.resources)

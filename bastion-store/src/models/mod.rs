@@ -19,6 +19,7 @@ pub mod trust;
 pub use account::{Account, AccountStatus};
 pub use audit::{
     AuditAction, AuditCursor, AuditEvent, AuditPage, InvalidAuditCursor, NewAuditEvent,
+    ReceivedAuditEntry,
 };
 pub use authorization::{Authorization, AuthorizationGrant, OAuthClient, RegisteredVia};
 pub use bastion_api::{AccountId, ApiTokenInfo, ClientTokenInfo, PublisherId, TokenId};

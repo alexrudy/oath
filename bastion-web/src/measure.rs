@@ -30,6 +30,7 @@ const ISSUER_KEY_FETCHES: &str = "bastion_issuer_key_fetches_total";
 const EXPIRATION: &str = "bastion_expiration_timestamp_seconds";
 const KEY_ROTATION: &str = "bastion_signing_key_rotation_timestamp_seconds";
 const CEILING_FILE_ERRORS: &str = "bastion_ceiling_file_errors";
+const AUDIT_ENTRIES: &str = "bastion_audit_entries_total";
 
 /// Say what each metric means, to whatever exporter is installed.
 pub fn describe() {
@@ -50,6 +51,7 @@ pub fn describe() {
         ISSUER_KEY_FETCHES,
         "Times the keys of a trusted issuer were fetched"
     );
+    describe_counter!(AUDIT_ENTRIES, "Audit entries which services sent");
     describe_gauge!(
         EXPIRATION,
         Unit::Seconds,
@@ -101,6 +103,34 @@ pub async fn requests(request: Request, next: Next) -> Response {
     let status = response.status().as_u16().to_string();
     counter!(HTTP_REQUESTS, "method" => method, "route" => route, "status" => status).increment(1);
     response
+}
+
+/// What became of audit entries which a service sent.
+#[derive(Debug, Clone, Copy)]
+pub enum AuditEntries {
+    /// They are new in the log.
+    Recorded,
+    /// They were in the log already.
+    Repeated,
+    /// They can't be recorded.
+    Refused,
+    /// The client has sent too many, and is to send them later.
+    Limited,
+}
+
+/// The service of `client`, which an administrator lets add to the log, sent entries.
+pub fn audit_entries(client: &str, result: AuditEntries, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let result = match result {
+        AuditEntries::Recorded => "recorded",
+        AuditEntries::Repeated => "repeated",
+        AuditEntries::Refused => "refused",
+        AuditEntries::Limited => "limited",
+    };
+    counter!(AUDIT_ENTRIES, "client" => client.to_owned(), "result" => result)
+        .increment(count as u64);
 }
 
 /// How a person signs in.

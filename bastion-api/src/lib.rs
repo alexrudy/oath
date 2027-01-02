@@ -9,6 +9,7 @@
 mod account_grants;
 mod accounts;
 mod api_tokens;
+mod audit;
 #[cfg(feature = "client")]
 pub mod client;
 mod client_grants;
@@ -32,6 +33,10 @@ pub use self::accounts::{
     RegistrationLinkInfo, RegistrationRequest, RegistrationResponse, ResetAccountRequest,
 };
 pub use self::api_tokens::{ApiTokenInfo, CreateApiTokenRequest, CreateApiTokenResponse};
+pub use self::audit::{
+    AuditActor, AuditEntry, AuditResult, AuditVia, InvalidAuditEntry, MAX_AUDIT_ENTRIES,
+    MAX_AUDIT_ENTRY_BYTES, RecordAuditRequest, RecordAuditResponse,
+};
 pub use self::client_grants::{ClientGrants, ClientGrantsRecord, SubjectAccess};
 pub use self::client_tokens::{
     ActiveToken, CLIENT_TOKEN_PREFIX, CheckClientTokenRequest, ClientTokenInfo,

@@ -39,6 +39,7 @@ mod registrars;
 mod registrars_web;
 mod resources;
 mod serve;
+mod service_audit;
 mod service_secret;
 mod tailscale;
 mod telemetry;

@@ -6,22 +6,23 @@
 <div class="card shadow">
     <div class="card-body">
         <h2 class="card-title mb-2">Audit Log</h2>
-        <p class="text-muted">Administrative actions, newest first.</p>
+        <p class="text-muted">Administrative actions in Bastion, and what other services report, newest first.</p>
 
         {% if events %}
         <div class="table-responsive">
             <table class="table table-sm align-middle">
                 <thead>
-                    <tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr>
+                    <tr><th>Time</th><th>Service</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr>
                 </thead>
                 <tbody>
                     {% for event in events %}
                     <tr>
-                        <td class="text-nowrap">{{ event.at }}</td>
-                        <td class="text-break">{{ event.actor }}</td>
+                        <td class="text-nowrap">{{ event.at }}{% if event.arrived_late %}<div class="small text-muted">arrived {{ event.received_at }}</div>{% endif %}</td>
+                        <td>{% if event.client_id %}<code>{{ event.client_id }}</code>{% else %}Bastion{% endif %}</td>
+                        <td class="text-break">{{ event.actor }}{% if event.actor_claimed %}<div class="small text-muted">as the service put it</div>{% endif %}{% if event.via %}<div class="small text-muted">{{ event.via }}</div>{% endif %}</td>
                         <td><code>{{ event.action }}</code></td>
                         <td class="text-break">{{ event.target }}</td>
-                        <td class="text-break">{{ event.detail or "" }}</td>
+                        <td class="text-break">{{ event.detail or "" }}{% if event.before %}<div>before: <code>{{ event.before }}</code></div>{% endif %}{% if event.after %}<div>after: <code>{{ event.after }}</code></div>{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

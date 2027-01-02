@@ -32,6 +32,10 @@ pub struct AuditRow {
     /// Anything else worth knowing.
     pub detail: Option<String>,
 
+    /// The `sub` which a service gave for the actor, if it gave one. `actor` is then who
+    /// Bastion found it to be, and otherwise the service's own words.
+    pub actor_subject: Option<String>,
+
     /// The client whose service sent this entry. `None` for Bastion's own.
     pub client_id: Option<String>,
 

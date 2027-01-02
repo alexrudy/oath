@@ -51,6 +51,7 @@ pub fn create_oauth_api_router() -> OpenApiRouter<AppState> {
             api::clients::set_service_secret,
             api::clients::delete_service_secret
         ))
+        .routes(routes!(api::audit::record_audit))
         .routes(routes!(api::registrar::get_registrar))
         .routes(routes!(api::registrar::list_registrars))
         .routes(routes!(api::registrar::get_registrar_details))

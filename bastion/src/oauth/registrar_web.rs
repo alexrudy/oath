@@ -167,6 +167,7 @@ impl NewRegistrarForm {
                     fields.service_scopes.push(value.trim().to_owned());
                 }
                 "device" => fields.device = checked,
+                "audit" => fields.audit = checked,
                 "resource" if !value.trim().is_empty() => {
                     fields.resources.push(value.trim().to_owned());
                 }
@@ -223,6 +224,9 @@ impl NewRegistrarForm {
         let mut capabilities = ScopeSet::default();
         if fields.device {
             capabilities.push(oath_types::Scope::BASTION_DEVICE);
+        }
+        if fields.audit {
+            capabilities.push(oath_types::Scope::BASTION_AUDIT_APPEND);
         }
         Ok(Ceiling {
             service_scopes,
@@ -505,6 +509,10 @@ fn ceiling_fields(ceiling: &Ceiling) -> RegistrarFields {
             .capabilities
             .iter()
             .any(|c| *c == oath_types::Scope::BASTION_DEVICE),
+        audit: ceiling
+            .capabilities
+            .iter()
+            .any(|c| *c == oath_types::Scope::BASTION_AUDIT_APPEND),
         resources: ceiling.resources.clone(),
         redirect_hosts: ceiling.redirect_hosts.clone(),
         confidential: ceiling.confidential,

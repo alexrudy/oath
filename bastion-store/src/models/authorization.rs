@@ -221,7 +221,7 @@ pub struct OAuthClient {
     pub resources: Vec<String>,
 
     /// What an administrator allowed the client to do besides the authorization code
-    /// flow. Only [`Scope::BASTION_DEVICE`] (the device flow) exists. Never in a token.
+    /// flow: [`Scope::BASTION_DEVICE`] and [`Scope::BASTION_AUDIT_APPEND`]. Never in a token.
     #[serde(default)]
     pub capabilities: ScopeSet,
 
@@ -405,6 +405,11 @@ impl OAuthClient {
     /// Whether an administrator allowed this client to issue device codes (RFC 8628).
     pub fn may_use_device_flow(&self) -> bool {
         self.capabilities.has(&Scope::BASTION_DEVICE)
+    }
+
+    /// Whether this client's service may add to Bastion's audit log.
+    pub fn may_append_audit(&self) -> bool {
+        self.capabilities.has(&Scope::BASTION_AUDIT_APPEND)
     }
 
     /// Whether this client authenticates with a secret.

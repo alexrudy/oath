@@ -186,6 +186,10 @@ pub struct CreateCommand {
     #[arg(long)]
     device: bool,
 
+    /// Let its clients' services add to Bastion's audit log
+    #[arg(long)]
+    audit: bool,
+
     /// A resource server its clients may ask for tokens for (RFC 8707): an exact absolute URI
     /// (repeatable)
     #[arg(long = "resource")]
@@ -276,11 +280,13 @@ impl CreateCommand {
                 .iter()
                 .flat_map(|set| set.iter().cloned())
                 .collect(),
-            capabilities: if self.device {
-                ScopeSet::from_iter([Scope::BASTION_DEVICE])
-            } else {
-                ScopeSet::new()
-            },
+            capabilities: [
+                (self.device, Scope::BASTION_DEVICE),
+                (self.audit, Scope::BASTION_AUDIT_APPEND),
+            ]
+            .into_iter()
+            .filter_map(|(allowed, capability)| allowed.then_some(capability))
+            .collect(),
             resources: self.resources,
             redirect_hosts: self.redirect_hosts,
             confidential: self.confidential,
@@ -544,7 +550,10 @@ async fn activity(db: &Database, name: &str, since: Option<Timestamp>) -> Result
         let done = page.older.is_none() || page.events.last().is_some_and(too_old);
         before = page.older;
         events.extend(page.events.into_iter().filter(|event| {
-            !too_old(event) && (event.actor.starts_with(&mine) || event.target == theirs)
+            // A service's entry may use the same words.
+            event.client_id.is_none()
+                && !too_old(event)
+                && (event.actor.starts_with(&mine) || event.target == theirs)
         }));
         if done {
             break;

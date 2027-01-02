@@ -346,7 +346,7 @@ impl ClientRegistry {
         // one.
         if let Some(unknown) = capabilities
             .iter()
-            .find(|capability| **capability != Scope::BASTION_DEVICE)
+            .find(|capability| !capability.is_capability())
         {
             return Err(Error::invalid_request(format!(
                 "'{unknown}' is not a capability of a client"
@@ -619,7 +619,7 @@ impl ClientRegistry {
     pub async fn set_capabilities(&self, client_id: &str, capabilities: &ScopeSet) -> Result<bool> {
         if let Some(unknown) = capabilities
             .iter()
-            .find(|capability| **capability != Scope::BASTION_DEVICE)
+            .find(|capability| !capability.is_capability())
         {
             return Err(Error::invalid_request(format!(
                 "'{unknown}' is not a capability of a client"
@@ -669,7 +669,7 @@ impl ClientRegistry {
         if let Some(capabilities) = &capabilities
             && let Some(unknown) = capabilities
                 .iter()
-                .find(|capability| **capability != Scope::BASTION_DEVICE)
+                .find(|capability| !capability.is_capability())
         {
             return Err(Error::invalid_request(format!(
                 "'{unknown}' is not a capability of a client"

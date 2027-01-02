@@ -1,15 +1,19 @@
 use std::time::Duration;
 
+use bastion_api::AuditActor;
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::db::entities::AuditRow;
 use crate::db::{Database, time};
 use crate::error::Result;
-use crate::models::{AuditCursor, AuditEvent, AuditPage, NewAuditEvent};
+use crate::models::{AuditCursor, AuditEvent, AuditPage, NewAuditEvent, ReceivedAuditEntry};
 
 /// How long an entry is kept.
 const RETENTION: Duration = Duration::from_hours(24 * 365);
+
+/// How long after it happened an entry is late, in milliseconds.
+const LATE_MS: i64 = 60 * 1000;
 
 /// The audit log of administrative actions. Append-only.
 #[derive(Debug, Clone, Copy)]
@@ -36,6 +40,65 @@ impl<'a> Audit<'a> {
             .exec(&mut db)
             .await?;
         Ok(())
+    }
+
+    /// How many entries `client_id` has had recorded since `since`.
+    pub async fn received_since(&self, client_id: &str, since: Timestamp) -> Result<u64> {
+        let mut db = self.database.handle();
+        let fields = AuditRow::fields;
+        let query = fields()
+            .received_at()
+            .gt(time::to_db(since))
+            .and(fields().client_id().eq(client_id.to_owned()));
+        Ok(AuditRow::filter(query).count().exec(&mut db).await?)
+    }
+
+    /// Append entries which the service of `client_id` sent, leaving out those which it sent
+    /// before. Returns how many are new. Either all of them are recorded or none is.
+    pub async fn receive(&self, client_id: &str, entries: &[ReceivedAuditEntry]) -> Result<usize> {
+        let mut db = self.database.handle();
+        let mut tx = Database::write_transaction(&mut db).await?;
+        let now = time::to_db(self.database.clock().now());
+        let fields = AuditRow::fields;
+        let mut new = 0;
+        for received in entries {
+            let entry = &received.entry;
+            let sent_before = AuditRow::filter(
+                fields()
+                    .client_id()
+                    .eq(client_id.to_owned())
+                    .and(fields().entry_id().eq(entry.id)),
+            )
+            .first()
+            .exec(&mut tx)
+            .await?;
+            if sent_before.is_some() {
+                continue;
+            }
+            AuditRow::create()
+                .id(Uuid::now_v7())
+                .at(time::to_db(entry.at))
+                .actor_account(received.actor_account.map(|account| account.uuid()))
+                .actor(&received.actor)
+                .actor_subject(match &entry.actor {
+                    AuditActor::Subject(subject) => Some(subject.clone()),
+                    AuditActor::Name(_) => None,
+                })
+                .action(&entry.action)
+                .target(&entry.target)
+                .detail(entry.detail.clone())
+                .client_id(client_id.to_owned())
+                .entry_id(entry.id)
+                .received_at(now)
+                .via(entry.via.as_str().to_owned())
+                .before(entry.before.as_ref().map(ToString::to_string))
+                .after(entry.after.as_ref().map(ToString::to_string))
+                .exec(&mut tx)
+                .await?;
+            new += 1;
+        }
+        tx.commit().await?;
+        Ok(new)
     }
 
     /// The newest `limit` entries, newest first.
@@ -107,10 +170,19 @@ fn from_row(row: AuditRow) -> Result<AuditEvent> {
         id: row.id,
         at: time::from_db(row.at)?,
         actor_account: row.actor_account,
+        actor_claimed: row.client_id.is_some() && row.actor_subject.is_none(),
         actor: row.actor,
         action: row.action,
         target: row.target,
         detail: row.detail,
+        client_id: row.client_id,
+        received_at: row.received_at.map(time::from_db).transpose()?,
+        arrived_late: row
+            .received_at
+            .is_some_and(|received| received - row.at > LATE_MS),
+        via: row.via,
+        before: row.before,
+        after: row.after,
     })
 }
 
