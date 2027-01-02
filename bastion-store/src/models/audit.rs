@@ -142,6 +142,17 @@ pub struct NewAuditEvent {
     pub detail: Option<String>,
 }
 
+/// An entry from a service, ready to record.
+#[derive(Debug, Clone)]
+pub struct ReceivedAuditEntry {
+    /// What the service sent.
+    pub entry: bastion_api::AuditEntry,
+    /// The account which acted, if Bastion knows it.
+    pub actor_account: Option<AccountId>,
+    /// Who acted, in words which will still make sense after they are gone.
+    pub actor: String,
+}
+
 /// A recorded action.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AuditEvent {
@@ -153,12 +164,26 @@ pub struct AuditEvent {
     pub actor_account: Option<Uuid>,
     /// Who acted, in words.
     pub actor: String,
-    /// The stored name of the action: see [`AuditAction::as_str`].
+    /// Whether `actor` is only what a service said, and not someone Bastion identified.
+    pub actor_claimed: bool,
+    /// The stored name of the action: see [`AuditAction::as_str`]. A service has its own.
     pub action: String,
     /// What it was done to, in words.
     pub target: String,
     /// Anything more worth knowing about it.
     pub detail: Option<String>,
+    /// The client whose service sent the entry. `None` for Bastion's own.
+    pub client_id: Option<String>,
+    /// When it arrived, if a service sent it. `at` is then by the service's clock.
+    pub received_at: Option<Timestamp>,
+    /// Whether it arrived more than a minute after it happened.
+    pub arrived_late: bool,
+    /// How the actor had authenticated to the service.
+    pub via: Option<String>,
+    /// The value before, as JSON.
+    pub before: Option<String>,
+    /// The value after, as JSON.
+    pub after: Option<String>,
 }
 
 /// Some of the log, newest first.

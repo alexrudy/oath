@@ -261,6 +261,7 @@ mod tests {
         "POST /api/auth/tailscale",
         "POST /api/client/register",
         "POST /api/clients",
+        "POST /api/clients/{id}/audit",
         "POST /api/clients/{id}/secret",
         "POST /api/clients/{id}/service-secret",
         "POST /api/clients/{id}/tokens",

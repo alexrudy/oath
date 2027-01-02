@@ -1,7 +1,8 @@
 # One audit log for every service
 
-**Status: Proposed.** Nothing here is built. Today Bastion's audit log holds only Bastion's own
-administrative actions.
+**Status: Partly built.** The store, the endpoint and the client in `bastion-api` exist (steps 1 and 2
+of the [order of work](#order-of-work)), and the audit page says which service sent an entry. Filters,
+links and `GET /api/audit` do not exist yet, and no service sends entries.
 
 A service sends its audit entries to Bastion, which keeps them beside its own. The service writes
 each entry to a small **outbox** in its own database, in the transaction that makes the change, and
@@ -118,7 +119,7 @@ without it.
 - `AuditEntry` and its parts, in the crate which both ends already share.
 - `PeopleClient::record_audit(&[AuditEntry])`, which sends one batch. It is the direct call for a
   service with no database.
-- `audit::deliver(client, outbox)`, a task which sends what is waiting, oldest first. It runs when
+- `client::audit::deliver(client, outbox, added)`, a task which sends what is waiting, oldest first. It runs when
   the service signals a new entry, and every 30 seconds for entries made by other processes. It waits
   longer after each failure.
 
@@ -127,12 +128,14 @@ refused ones. The services use different database libraries, so each implements 
 outbox with its own transaction type. That is a table and a few statements for each service, and it
 keeps every database library out of `bastion-api`.
 
-The crate also logs each entry when it is made, with the subject and never an email address. The
-journal then has a second copy.
+`record_audit` also logs each entry once it is recorded, without its `detail`, `before` and `after`.
+The journal then has a second copy. It has the target, so a service names a person there by their
+account id and not their email address.
 
 ### Bastion keeps them in the table it has
 
-`audit_log` gains `client_id`, `entry_id`, `received_at`, `via`, `before` and `after`. Bastion's own
+`audit_log` gains `client_id`, `entry_id`, `received_at`, `actor_subject`, `via`, `before` and
+`after`. Bastion's own
 entries have no `client_id`, so a service's `client.delete` can't pass for Bastion's. The pair
 `(client_id, entry_id)` is unique. A client can't use up another's ids, which a unique `entry_id`
 alone would allow.
@@ -146,7 +149,7 @@ Three things were fine for a small log and must change first:
   newest entry *from a service* should count at most once an hour.
 - **Nothing limits the size.** This database also signs people in, so a service in a loop must not
   fill the disk. An entry is at most 8 KiB and a request at most 100 entries. A client may record
-  2,000 entries a day, then gets `429` with `Retry-After`, and the rest wait in its outbox. At worst
+  about 2,000 entries in 24 hours, then gets `429` with `Retry-After`, and the rest wait in its outbox. At worst
   that is 16 MB a day, which leaves time to notice. `bastion_audit_entries_total{client,result}`
   is what to alert on.
 

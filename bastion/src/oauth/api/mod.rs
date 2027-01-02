@@ -1,5 +1,6 @@
 //! The client administration endpoints, held to `reference/API.md`.
 
+pub mod audit;
 pub mod clients;
 pub mod registrar;
 

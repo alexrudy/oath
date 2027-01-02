@@ -88,6 +88,9 @@ that client issue device codes (RFC 8628), in the client's `capabilities`. It li
 reserved namespace so that the rules below keep it out of every token and every request: asking
 for it as a `scope` is refused with `invalid_scope`. It is never advertised.
 
+`bastion:admin:audit:append` is the other capability. It lets the client's own service add entries
+to Bastion's [audit log](AUDIT.md), and read nothing.
+
 ### What keeps them reserved
 
 A single predicate (`BastionScope::is_reserved` in Bastion's `scope` module, an extension trait on `oath_types::Scope`: every scope in `bastion:admin:*`, and
