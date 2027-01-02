@@ -186,3 +186,15 @@ main {
 .publisher-actions {
     min-height: 2rem;
 }
+
+/* An entry of the audit log: its time in a narrow column, and everything else beside it. */
+.audit-entry {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    column-gap: .75rem;
+    align-items: baseline;
+}
+
+.audit-notes > span + span::before {
+    content: " · ";
+}
