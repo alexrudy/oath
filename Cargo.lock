@@ -177,7 +177,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "api-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -493,7 +493,7 @@ dependencies = [
 [[package]]
 name = "b2-client"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "api-client",
  "arc-swap",
@@ -1614,7 +1614,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 [[package]]
 name = "db-backup"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "async-compression",
  "camino",
@@ -1800,7 +1800,7 @@ dependencies = [
 [[package]]
 name = "echocache"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "futures",
  "parking_lot 0.13.0",
@@ -4764,7 +4764,7 @@ dependencies = [
 [[package]]
 name = "secret"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "http",
  "serde",
@@ -4987,7 +4987,7 @@ dependencies = [
 [[package]]
 name = "service-config"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "clap",
  "serde",
@@ -5221,7 +5221,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "storage"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "async-trait",
  "b2-client",
@@ -5237,7 +5237,7 @@ dependencies = [
 [[package]]
 name = "storage-driver"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "async-trait",
  "camino",
@@ -5361,7 +5361,7 @@ dependencies = [
 [[package]]
 name = "telemetry"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "axum",
  "bytes",
@@ -5818,7 +5818,7 @@ dependencies = [
 [[package]]
 name = "tower-embed"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "axum",
  "camino",
@@ -6365,7 +6365,7 @@ dependencies = [
 [[package]]
 name = "web-server"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "axum",
  "http",
@@ -6391,7 +6391,7 @@ dependencies = [
 [[package]]
 name = "web-templates"
 version = "0.11.0"
-source = "git+https://github.com/alexrudy/emporium.git#55985c9b082a4838393e318981bb06e984b4139b"
+source = "git+https://github.com/alexrudy/emporium.git#220154290042a5ff082e4fbdf20e32966e10c631"
 dependencies = [
  "axum",
  "flate2",
