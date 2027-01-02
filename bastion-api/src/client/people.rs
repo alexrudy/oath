@@ -290,7 +290,7 @@ where
     }
 
     /// The address of what is at `path` under this client in Bastion's API.
-    fn uri(&self, path: &str) -> String {
+    pub(super) fn uri(&self, path: &str) -> String {
         format!(
             "{}/api/clients/{}/{path}",
             self.base.to_string().trim_end_matches('/'),
@@ -299,7 +299,7 @@ where
     }
 
     /// Send a request as this client, and read the answer.
-    async fn send<T: serde::de::DeserializeOwned>(
+    pub(super) async fn send<T: serde::de::DeserializeOwned>(
         &self,
         request: http::request::Builder,
         body: Body,

@@ -17,12 +17,12 @@ client = [
     "dep:hyperdriver",
     "dep:moka",
     "dep:percent-encoding",
-    "dep:serde_json",
     "dep:tokio",
     "dep:tower",
+    "dep:tracing",
 ]
 # The key with which a service acts as a registrar, and the token it signs.
-registrar-key = ["dep:jaws", "dep:serde_json", "dep:sha2"]
+registrar-key = ["dep:jaws", "dep:sha2"]
 # `utoipa::ToSchema` for the types, for the server's OpenAPI document.
 utoipa = ["dep:utoipa", "oath-types/utoipa", "oath-grants/utoipa"]
 
@@ -42,17 +42,15 @@ oath-types.workspace = true
 percent-encoding = { workspace = true, optional = true }
 secret.workspace = true
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time"], optional = true }
+tokio = { workspace = true, features = ["sync", "time"], optional = true }
 tower = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 utoipa = { workspace = true, features = ["uuid"], optional = true }
 uuid = { workspace = true, features = ["v7", "serde"] }
 zeroize.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

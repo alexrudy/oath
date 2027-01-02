@@ -147,7 +147,7 @@ async fn a_client_on_the_network_registers_a_public_client() {
     assert_eq!(client.redirect_uris, ["https://app.example.com/callback"]);
     assert!(client.service_scopes.is_empty() && !client.may_use_device_flow());
 
-    let (events, _) = app.state.db.audit().recent(10).await.unwrap();
+    let events = app.state.db.audit().recent(10).await.unwrap();
     let event = events
         .iter()
         .find(|event| event.action == "client.register")
@@ -280,7 +280,7 @@ async fn token_mode_wants_an_administrator() {
     let reply = register(&app, Some(TAILNET), &[("cookie", &cookie)], metadata()).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
 
-    let (events, _) = app.state.db.audit().recent(10).await.unwrap();
+    let events = app.state.db.audit().recent(10).await.unwrap();
     assert!(events.iter().any(|e| e.action == "client.register"));
 }
 

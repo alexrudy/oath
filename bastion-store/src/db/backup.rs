@@ -22,6 +22,9 @@ use crate::models::AuditAction;
 
 const DAY: Duration = Duration::from_hours(24);
 
+/// An hour, in the milliseconds the database keeps time in.
+const HOUR_MS: i64 = 60 * 60 * 1000;
+
 /// The `[database.backup]` section. Without it there are no backups.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupConfig {
@@ -140,7 +143,15 @@ fn failed(error: db_backup::Error) -> Error {
 ///
 /// Not every such change is audited (people change their own passkeys and passwords), so this
 /// reads the rows as well as the audit log.
+///
+/// Entries which services sent count only once the hour they arrived in is over. However many
+/// there are, they cause at most one snapshot an hour, and none waits much longer than that.
 fn marker(connection: &Connection) -> rusqlite::Result<Option<i64>> {
+    marker_at(connection, time::now())
+}
+
+/// The [`marker`] at `now`.
+fn marker_at(connection: &Connection, now: i64) -> rusqlite::Result<Option<i64>> {
     if !connection.query_row("SELECT EXISTS (SELECT 1 FROM accounts)", [], |row| {
         row.get::<_, bool>(0)
     })? {
@@ -148,8 +159,16 @@ fn marker(connection: &Connection) -> rusqlite::Result<Option<i64>> {
     }
 
     let mut hasher = DefaultHasher::new();
+    let this_hour = now - now.rem_euclid(HOUR_MS);
+    connection
+        .query_row(
+            "SELECT max(received_at) FROM audit_log WHERE received_at < ?1",
+            [this_hour],
+            |row| row.get::<_, Option<i64>>(0),
+        )?
+        .hash(&mut hasher);
     for query in [
-        "SELECT max(id) FROM audit_log",
+        "SELECT max(id) FROM audit_log WHERE client_id IS NULL",
         "SELECT id, email, status, admin, display_name, password FROM accounts ORDER BY id",
         // Not the credential itself, whose counter changes at every sign-in.
         "SELECT credential_id, account_id, name FROM passkeys ORDER BY credential_id",

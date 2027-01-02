@@ -68,6 +68,14 @@ pub trait BastionScope {
     /// can carry it.
     const BASTION_DEVICE: Scope;
 
+    /// `bastion:admin:audit:append`: a **capability of a client**, as
+    /// [`BASTION_DEVICE`](BastionScope::BASTION_DEVICE) is. It lets the client's service add
+    /// entries to Bastion's audit log.
+    const BASTION_AUDIT_APPEND: Scope;
+
+    /// Whether this is something a client can be given, and not a scope of a token.
+    fn is_capability(&self) -> bool;
+
     /// Whether only Bastion itself may put this scope in a token.
     ///
     /// Every scope in the [`bastion:admin:`](ADMIN_NAMESPACE) namespace is reserved, and so is
@@ -93,6 +101,11 @@ impl BastionScope for Scope {
     const BASTION_CLIENTS_READ: Scope = Scope::from_static("bastion:admin:clients:read");
     const BASTION_ACCOUNTS_READ: Scope = Scope::from_static("bastion:admin:accounts:read");
     const BASTION_DEVICE: Scope = Scope::from_static("bastion:admin:device");
+    const BASTION_AUDIT_APPEND: Scope = Scope::from_static("bastion:admin:audit:append");
+
+    fn is_capability(&self) -> bool {
+        [Self::BASTION_DEVICE, Self::BASTION_AUDIT_APPEND].contains(self)
+    }
 
     fn is_reserved(&self) -> bool {
         let admin = ADMIN_NAMESPACE.trim_end_matches(':');
@@ -136,6 +149,7 @@ mod tests {
             Scope::BASTION_CLIENTS_READ,
             Scope::BASTION_ACCOUNTS_READ,
             Scope::BASTION_DEVICE,
+            Scope::BASTION_AUDIT_APPEND,
         ] {
             assert_eq!(Scope::new(scope.as_str().to_owned()).unwrap(), scope);
             assert!(scope.as_str().starts_with(NAMESPACE));
@@ -149,6 +163,7 @@ mod tests {
         assert!(Scope::BASTION_CLIENTS_READ.is_reserved());
         assert!(Scope::BASTION_ACCOUNTS_READ.is_reserved());
         assert!(Scope::BASTION_DEVICE.is_reserved());
+        assert!(Scope::BASTION_AUDIT_APPEND.is_reserved());
         assert!(!Scope::BASTION_ACCOUNT.is_reserved(), "self-service");
         assert!(
             !Scope::BASTION_CLIENT_PUBLISHERS.is_reserved(),

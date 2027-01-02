@@ -179,7 +179,7 @@ mod tests {
         publishers.delete(&caller, &first).await.unwrap();
         assert!(publishers.find("app", first.id).await.unwrap().is_none());
 
-        let (events, _) = db.audit().recent(10).await.unwrap();
+        let events = db.audit().recent(10).await.unwrap();
         let mut actions: Vec<_> = events.iter().map(|event| event.action.as_str()).collect();
         actions.sort_unstable();
         assert_eq!(

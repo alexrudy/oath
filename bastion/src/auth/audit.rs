@@ -1,16 +1,17 @@
 //! The audit log, as the application's state writes it, and the page which shows it.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::Html;
+use serde::Deserialize;
 
 use super::access::Caller;
 use super::middleware::AdminUser;
-use crate::error::Result;
-use crate::models::{AccountId, AuditAction};
+use crate::error::{Error, Result};
+use crate::models::{AccountId, AuditAction, AuditCursor};
 use crate::server::AppState;
 use crate::views::audit::AuditView;
 
-/// The most entries the audit page lists.
+/// The most entries the audit page lists at a time.
 const AUDIT_LIMIT: usize = 200;
 
 impl AppState {
@@ -34,12 +35,29 @@ impl AppState {
     }
 }
 
-/// The audit page: the newest entries of the log.
-pub async fn audit_page(State(state): State<AppState>, user: AdminUser) -> Result<Html<String>> {
-    let (events, total) = state.db.audit().recent(AUDIT_LIMIT).await?;
+/// Which part of the log to show.
+#[derive(Debug, Deserialize)]
+pub struct AuditParams {
+    /// Show the entries older than this, an [`AuditCursor`], and not the newest.
+    before: Option<String>,
+}
+
+/// The audit page: the newest entries of the log, and links back through the rest.
+pub async fn audit_page(
+    State(state): State<AppState>,
+    user: AdminUser,
+    Query(params): Query<AuditParams>,
+) -> Result<Html<String>> {
+    let before = params
+        .before
+        .map(|text| text.parse::<AuditCursor>())
+        .transpose()
+        .map_err(|error| Error::invalid_request(error.to_string()))?;
+    let page = state.db.audit().page(before, AUDIT_LIMIT).await?;
     state.templates.view(&AuditView {
-        events,
-        total,
+        events: page.events,
+        older: page.older.map(|cursor| cursor.to_string()),
+        newest: before.is_none(),
         user: &user,
         page: "audit",
     })

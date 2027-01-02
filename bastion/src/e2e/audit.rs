@@ -4,12 +4,13 @@ use axum::http::StatusCode;
 use serde_json::json;
 
 use super::support::TestApp;
+use crate::models::{AuditAction, NewAuditEvent};
 
 const PASSWORD: &str = "pw-12345678";
 
 /// What the log holds, oldest first, as (actor, action, target).
 async fn actions(app: &TestApp) -> Vec<(String, String, String)> {
-    let (events, _) = app.state.db.audit().recent(100).await.unwrap();
+    let events = app.state.db.audit().recent(100).await.unwrap();
     events
         .into_iter()
         .rev()
@@ -92,4 +93,44 @@ async fn the_audit_log_is_for_administrators() {
 
     let page = app.server.get("/audit").await;
     assert_eq!(page.status_code(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_page_links_back_through_older_entries() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+    for number in 0..201 {
+        app.state
+            .db
+            .audit()
+            .record(&NewAuditEvent {
+                actor_account: None,
+                actor: "someone".into(),
+                action: AuditAction::ClientUpdate,
+                target: format!("client number-{number}."),
+                detail: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let newest = app.server.get("/audit").await.text();
+    assert!(newest.contains("number-200."), "{newest}");
+    assert!(!newest.contains("number-0."), "{newest}");
+    let (_, rest) = newest.split_once("/audit?before=").expect("a link");
+    let (before, _) = rest.split_once('"').unwrap();
+
+    let older = app
+        .server
+        .get("/audit")
+        .add_query_param("before", before)
+        .await
+        .text();
+    assert!(older.contains("number-0."), "{older}");
+    assert!(!older.contains("number-1."), "{older}");
+    assert!(!older.contains("/audit?before="), "{older}");
+
+    let wrong = app.server.get("/audit?before=yesterday").await;
+    assert_eq!(wrong.status_code(), StatusCode::BAD_REQUEST);
 }

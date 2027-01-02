@@ -1,5 +1,8 @@
 //! The audit log: a record of administrative actions.
 
+use std::fmt;
+use std::str::FromStr;
+
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -139,6 +142,17 @@ pub struct NewAuditEvent {
     pub detail: Option<String>,
 }
 
+/// An entry from a service, ready to record.
+#[derive(Debug, Clone)]
+pub struct ReceivedAuditEntry {
+    /// What the service sent.
+    pub entry: bastion_api::AuditEntry,
+    /// The account which acted, if Bastion knows it.
+    pub actor_account: Option<AccountId>,
+    /// Who acted, in words which will still make sense after they are gone.
+    pub actor: String,
+}
+
 /// A recorded action.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AuditEvent {
@@ -150,10 +164,67 @@ pub struct AuditEvent {
     pub actor_account: Option<Uuid>,
     /// Who acted, in words.
     pub actor: String,
-    /// The stored name of the action: see [`AuditAction::as_str`].
+    /// Whether `actor` is only what a service said, and not someone Bastion identified.
+    pub actor_claimed: bool,
+    /// The stored name of the action: see [`AuditAction::as_str`]. A service has its own.
     pub action: String,
     /// What it was done to, in words.
     pub target: String,
     /// Anything more worth knowing about it.
     pub detail: Option<String>,
+    /// The client whose service sent the entry. `None` for Bastion's own.
+    pub client_id: Option<String>,
+    /// When it arrived, if a service sent it. `at` is then by the service's clock.
+    pub received_at: Option<Timestamp>,
+    /// Whether it arrived more than a minute after it happened.
+    pub arrived_late: bool,
+    /// How the actor had authenticated to the service.
+    pub via: Option<String>,
+    /// The value before, as JSON.
+    pub before: Option<String>,
+    /// The value after, as JSON.
+    pub after: Option<String>,
+}
+
+/// Some of the log, newest first.
+#[derive(Debug, Clone)]
+pub struct AuditPage {
+    /// The entries.
+    pub events: Vec<AuditEvent>,
+    /// Where the older ones begin, if there are any.
+    pub older: Option<AuditCursor>,
+}
+
+/// A place in the log, just after an entry. It still works once that entry has expired.
+///
+/// As text it is fit for a URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditCursor {
+    /// When the entry happened, in Unix milliseconds.
+    pub(crate) at: i64,
+    /// The entry.
+    pub(crate) id: Uuid,
+}
+
+impl fmt::Display for AuditCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.at, self.id)
+    }
+}
+
+/// The text is not an [`AuditCursor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not a place in the audit log")]
+pub struct InvalidAuditCursor;
+
+impl FromStr for AuditCursor {
+    type Err = InvalidAuditCursor;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (at, id) = text.split_once('_').ok_or(InvalidAuditCursor)?;
+        Ok(Self {
+            at: at.parse().map_err(|_| InvalidAuditCursor)?,
+            id: id.parse().map_err(|_| InvalidAuditCursor)?,
+        })
+    }
 }

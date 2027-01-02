@@ -69,7 +69,7 @@ async fn make_client(app: &TestApp, registrar: &Registrar, namespace: &str, id: 
 }
 
 async fn audit(app: &TestApp) -> Vec<(String, String, String)> {
-    let (events, _) = app.state.db.audit().recent(100).await.unwrap();
+    let events = app.state.db.audit().recent(100).await.unwrap();
     events
         .into_iter()
         .rev()
@@ -465,6 +465,7 @@ async fn an_administrator_edits_operations_and_ceiling_even_to_raise_them() {
             ("service_scope", "read"),
             ("service_scope", "write"),
             ("device", "on"),
+            ("audit", "on"),
             ("csrf", &app.csrf()),
         ])
         .await;
@@ -475,7 +476,16 @@ async fn an_administrator_edits_operations_and_ceiling_even_to_raise_them() {
     assert_eq!(now.ceiling.redirect_hosts.len(), 2);
     assert!(now.ceiling.public && now.ceiling.confidential);
     assert_eq!(now.ceiling.service_scopes.iter().count(), 2);
-    assert_eq!(now.ceiling.capabilities.iter().count(), 1);
+    assert_eq!(
+        now.ceiling.capabilities.to_string(),
+        "bastion:admin:device bastion:admin:audit:append"
+    );
+    // Both boxes are ticked when the form is next opened, so saving it keeps them.
+    let form = app.server.get(&url).await.text();
+    for name in ["device", "audit"] {
+        let ticked = format!("name=\"{name}\" id=\"{name}\" checked");
+        assert!(form.contains(&ticked), "{form}");
+    }
     assert_eq!(now.name, "host-a");
     assert_eq!(now.namespaces.to_string(), "bintainer");
 

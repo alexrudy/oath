@@ -40,6 +40,7 @@
 //! # }
 //! ```
 
+pub mod audit;
 mod declare;
 mod people;
 
