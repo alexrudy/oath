@@ -14,6 +14,7 @@ use toasty_core::driver::operation::TransactionMode;
 use crate::clock::Clock;
 use crate::error::{Error, Result};
 
+pub mod backup;
 mod entities;
 pub use entities::{COOKIE_KEY, JWT_PRIVATE_KEY};
 pub mod repos;
@@ -31,12 +32,17 @@ mod tests;
 pub struct DatabaseConfig {
     /// Path of the SQLite database file. Created if it does not exist.
     pub path: PathBuf,
+
+    /// Snapshots of the database in object storage. Without it there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<backup::BackupConfig>,
 }
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
             path: PathBuf::from("bastion.db"),
+            backup: None,
         }
     }
 }

@@ -665,6 +665,34 @@ mod tests {
     }
 
     #[test]
+    fn backups_name_their_storage() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bastion.toml");
+        let load = |storage: &str| {
+            let text = format!(
+                "[database]\npath = \"a.db\"\n[database.backup]\n{storage}\n\
+                 bucket = \"b\"\ninterval = \"6h\"\n"
+            );
+            std::fs::write(&path, text).unwrap();
+            let loaded = Config::from_file(&path).unwrap();
+            assert!(loaded.unknown.is_empty(), "{:?}", loaded.unknown);
+            loaded.config.database.backup.expect("configured")
+        };
+
+        let backup = load("storage = \"b2-env\"");
+        assert!(matches!(backup.storage, storage::StorageConfig::B2Env));
+        assert_eq!(backup.interval, Duration::from_hours(6));
+        assert_eq!(backup.prefix, ".db-backups/bastion");
+        assert_eq!(backup.keep_at_least, 30);
+
+        let backup = load("storage = { local = { path = \"/backups\" } }");
+        assert!(matches!(
+            backup.storage,
+            storage::StorageConfig::Local { .. }
+        ));
+    }
+
+    #[test]
     fn unknown_settings_are_named() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("bastion.toml");

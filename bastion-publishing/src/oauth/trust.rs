@@ -2254,6 +2254,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let db = Database::connect(&crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
+            backup: None,
         })
         .await
         .unwrap();
@@ -2283,6 +2284,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let db = Database::connect(&crate::db::DatabaseConfig {
             path: directory.path().join("bastion.db"),
+            backup: None,
         })
         .await
         .unwrap();
