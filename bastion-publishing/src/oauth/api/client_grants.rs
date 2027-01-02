@@ -13,7 +13,7 @@ use http::StatusCode;
 use oath_grants::{Detail, Grants, Schema};
 use oath_types::token::OAuthErrorResponse;
 
-use super::common::{answered, visible_client};
+use super::common::{answered, get_client_or_not_found, visible_client};
 use super::policy::may_grant;
 use crate::auth::access::Caller;
 use crate::auth::registrar::{ClientAccess, ClientRead};
@@ -53,6 +53,33 @@ pub(crate) fn may_hold_grants(subject: &OAuthClient) -> Result<(), &'static str>
     } else {
         Err("Only a confidential client can act as itself, so only one can hold grants")
     }
+}
+
+/// The longest id which grants are kept for without a client to go with it.
+const MAX_SUBJECT: usize = 255;
+
+/// Whether the caller may give `subject` grants, or the response if not.
+///
+/// A client which the caller sees must be confidential, and one it answers for must exist, so
+/// that a mistake in an id is found. Any other id is taken as it is: what may be done in a
+/// client is for whoever controls that client to say, whoever controls the subject. The answer is
+/// then the same whether or not there is such a client, as it is on every other route.
+async fn check_subject(
+    state: &PublishingState,
+    access: &ClientAccess,
+    subject: &str,
+) -> Result<std::result::Result<(), Response>> {
+    match get_client_or_not_found(&state.clients, subject).await? {
+        Ok(client) if access.sees(&client) => {
+            may_hold_grants(&client).map_err(Error::invalid_request)?;
+        }
+        Err(not_found) if access.answers_for(subject) => return Ok(Err(not_found)),
+        _ if subject.len() > MAX_SUBJECT || subject.contains(char::is_control) => {
+            return Err(Error::invalid_request("The subject is not a client id"));
+        }
+        _ => {}
+    }
+    Ok(Ok(()))
 }
 
 /// Whether `grants` fit the schema of the client they are in, or why not, in words for a person.
@@ -147,8 +174,10 @@ pub async fn list_client_subject_grants(
 ///
 /// Replaces the record of `subject` in the client. The subject must be a confidential client,
 /// since only one can use the client credentials grant, and the grants must fit the client's
-/// grants schema. A registrar needs both clients in its namespace, and a schema that a
-/// registrar set.
+/// grants schema. A registrar needs the client in its namespace, and a schema that a registrar
+/// set. The subject may be in any namespace: for one outside the registrar's own, the answer
+/// does not say whether it exists, and the grants have no effect unless it does and is
+/// confidential.
 #[utoipa::path(
     put,
     path = "/clients/{id}/client-grants/{subject}",
@@ -185,11 +214,9 @@ pub async fn put_client_grants(
     if let Err(response) = admin.writable(&client) {
         return Ok(response);
     }
-    let subject = match visible_client(&state.clients, &admin, &subject_id).await? {
-        Ok(subject) => subject,
-        Err(response) => return Ok(response),
-    };
-    may_hold_grants(&subject).map_err(Error::invalid_request)?;
+    if let Err(response) = check_subject(&state, &admin, &subject_id).await? {
+        return Ok(response);
+    }
     if !may_grant(&state.db, &admin, &client_id).await? {
         admin
             .rejected(

@@ -244,3 +244,35 @@ async fn the_pages_are_for_administrators_and_need_a_csrf_token() {
     }
     assert_eq!(stored(&app).await, Some(vec![grant("acme/*", "read")]));
 }
+
+/// A registrar may give grants to an id which is not registered. They are listed, since they
+/// take effect if it ever is, and can be removed.
+#[tokio::test]
+async fn grants_which_have_no_effect_are_listed_with_the_reason() {
+    let app = app_with_schema().await;
+    for subject in ["app.browser", "other.later"] {
+        app.state
+            .db
+            .client_grants()
+            .set("app.api", subject, &vec![grant("acme/*", "read")], "a test")
+            .await
+            .unwrap();
+    }
+
+    let page = app.server.get("/clients/app.api/").await.text();
+    for (subject, reason) in [("app.browser", "public"), ("other.later", "not registered")] {
+        let path = format!("/clients/app.api/client-grants/{subject}");
+        assert!(page.contains(subject), "{page}");
+        assert!(page.contains(&format!(">{reason}</span>")), "{page}");
+        // The editor refuses both, so only removing them is offered.
+        assert!(!page.contains(&format!("{path}\"")), "{page}");
+        assert!(page.contains(&format!("{path}/delete\"")), "{page}");
+    }
+
+    let form = format!("csrf={}", app.csrf());
+    let path = "/clients/app.api/client-grants/other.later/delete";
+    let removed = post(&app, path, form).await;
+    assert_eq!(removed.status_code(), StatusCode::SEE_OTHER);
+    let page = app.server.get("/clients/app.api/").await.text();
+    assert!(!page.contains("other.later"), "{page}");
+}

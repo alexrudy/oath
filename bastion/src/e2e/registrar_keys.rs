@@ -527,3 +527,41 @@ async fn an_administrator_sees_the_keys_of_a_registrar() {
     assert!(found.get("keys").is_none(), "{found}");
     assert_eq!(found["file_errors"].as_array().map(Vec::len), Some(2));
 }
+
+/// A key says what any client may do in its service's own, including those beside it which it
+/// can't reach. It is not told which of them exist, and can't do this to their clients.
+#[tokio::test]
+async fn a_key_gives_grants_in_its_own_client_only() {
+    let fx = Fixture::new().await;
+    fx.write_key("\"publishers\"");
+    fx.given("prd", "prd.app").await;
+    fx.given("prd", "prd.other").await;
+    let schema = json!({
+        "kinds": { "repository": { "pattern": "repository", "actions": ["read"] } },
+    });
+    let grants = json!({
+        "grants": [{ "type": "repository", "identifier": "me/*", "actions": ["read"] }],
+    });
+    let (status, answer) = fx
+        .call(
+            "prd",
+            Method::PUT,
+            "/api/clients/prd.app/grants-schema",
+            Some(schema),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    for (client, subject, expected) in [
+        ("prd.app", "prd.other", StatusCode::OK),
+        ("prd.app", "prd.nobody", StatusCode::OK),
+        ("prd.app", "stg.app", StatusCode::OK),
+        ("prd.other", "prd.app", StatusCode::NOT_FOUND),
+    ] {
+        let path = format!("/api/clients/{client}/client-grants/{subject}");
+        let (status, answer) = fx
+            .call("prd", Method::PUT, &path, Some(grants.clone()))
+            .await;
+        assert_eq!(status, expected, "{path}: {answer}");
+    }
+}

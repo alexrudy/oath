@@ -237,7 +237,7 @@
                 <li class="list-group-item d-flex justify-content-between align-items-center gap-3">
                     <div class="text-break">
                         <div class="fw-semibold">{{ record.client_name }} <span class="small fw-normal font-monospace text-body-secondary">{{ record.client_id }}</span>
-                            {% if record.disabled %}<span class="badge text-bg-danger" title="Its grants have no effect while it is disabled.">disabled</span>{% endif %}
+                            {% if record.inactive %}<span class="badge text-bg-danger" title="Its grants have no effect while this is so.">{{ record.inactive }}</span>{% endif %}
                         </div>
                         <div class="small">
                             {% for grant in record.grants %}
@@ -248,7 +248,9 @@
                         </div>
                     </div>
                     <div class="d-flex align-items-center flex-shrink-0">
+                        {% if record.editable %}
                         <a href="/clients/{{ client.client_id }}/client-grants/{{ record.client_id }}" class="btn btn-icon btn-icon-link" aria-label="Edit grants of {{ record.client_name }}" title="Edit grants"><i class="bi bi-pencil" aria-hidden="true"></i></a>
+                        {% endif %}
                         <form method="post" action="/clients/{{ client.client_id }}/client-grants/{{ record.client_id }}/delete"
                               onsubmit="return confirm('Remove all grants of this client?')">
                             <input type="hidden" name="csrf" value="{{ csrf }}" />
