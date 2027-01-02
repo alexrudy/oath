@@ -243,7 +243,7 @@ jobs:
     name: Publish
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    needs: [versions, build, artifact, test, check, lints, deny]
+    needs: [versions, build, artifact, test, browser, check, lints, deny]
     strategy:
       matrix:
           binary:
