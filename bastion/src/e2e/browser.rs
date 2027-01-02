@@ -470,6 +470,10 @@ async fn the_audit_log_is_in_local_time_with_details_folded() {
     )
     .await;
 
+    // The filter's dates are days in the same zone.
+    tab.wait_until("document.querySelector('#audit-tz').value === 'Pacific/Kiritimati'")
+        .await;
+
     let height = "document.querySelector('.audit-details').offsetHeight";
     tab.wait_until(&format!("{height} < 30")).await;
     tab.click(".audit-details > summary").await;

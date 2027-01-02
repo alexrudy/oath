@@ -17,7 +17,8 @@ use crate::config::Config;
 use crate::db::Database;
 use crate::error::{Error, Result};
 use crate::models::{
-    AuditAction, AuditEvent, Ceiling, NewAuditEvent, Operation, Registrar, is_namespace,
+    AuditAction, AuditEvent, AuditFilter, Ceiling, NewAuditEvent, Operation, Registrar,
+    is_namespace,
 };
 use crate::scope::BastionScope as _;
 
@@ -545,7 +546,10 @@ async fn activity(db: &Database, name: &str, since: Option<Timestamp>) -> Result
     let mut events = Vec::new();
     let mut before = None;
     loop {
-        let page = db.audit().page(before, ACTIVITY_PAGE).await?;
+        let page = db
+            .audit()
+            .page(&AuditFilter::default(), before, ACTIVITY_PAGE)
+            .await?;
         // Entries are in order of time, so after one which is too old the rest are too.
         let done = page.older.is_none() || page.events.last().is_some_and(too_old);
         before = page.older;

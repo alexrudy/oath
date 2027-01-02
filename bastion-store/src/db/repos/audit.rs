@@ -2,12 +2,15 @@ use std::time::Duration;
 
 use bastion_api::AuditActor;
 use jiff::Timestamp;
+use toasty::stmt::Expr;
 use uuid::Uuid;
 
 use crate::db::entities::AuditRow;
 use crate::db::{Database, time};
 use crate::error::Result;
-use crate::models::{AuditCursor, AuditEvent, AuditPage, NewAuditEvent, ReceivedAuditEntry};
+use crate::models::{
+    AuditCursor, AuditEvent, AuditFilter, AuditPage, AuditSource, NewAuditEvent, ReceivedAuditEntry,
+};
 
 /// How long an entry is kept.
 const RETENTION: Duration = Duration::from_hours(24 * 365);
@@ -103,12 +106,40 @@ impl<'a> Audit<'a> {
 
     /// The newest `limit` entries, newest first.
     pub async fn recent(&self, limit: usize) -> Result<Vec<AuditEvent>> {
-        Ok(self.page(None, limit).await?.events)
+        Ok(self
+            .page(&AuditFilter::default(), None, limit)
+            .await?
+            .events)
     }
 
-    /// Up to `limit` entries older than `before`, or the newest if there is none, newest
-    /// first. Only these are read from the database.
-    pub async fn page(&self, before: Option<AuditCursor>, limit: usize) -> Result<AuditPage> {
+    /// The ids of the clients whose services have entries in the log, in order.
+    pub async fn services(&self) -> Result<Vec<String>> {
+        let mut db = self.database.handle();
+        let fields = AuditRow::fields;
+        // One read of the index for each service, whatever the number of its entries.
+        let mut services: Vec<String> = Vec::new();
+        loop {
+            let after = services.last().cloned().unwrap_or_default();
+            let next = AuditRow::filter(fields().client_id().gt(after))
+                .order_by(fields().client_id().asc())
+                .first()
+                .exec(&mut db)
+                .await?;
+            match next.and_then(|row| row.client_id) {
+                Some(client_id) => services.push(client_id),
+                None => return Ok(services),
+            }
+        }
+    }
+
+    /// Up to `limit` entries which match `filter` and are older than `before`, or the newest
+    /// of them if there is none, newest first.
+    pub async fn page(
+        &self,
+        filter: &AuditFilter,
+        before: Option<AuditCursor>,
+        limit: usize,
+    ) -> Result<AuditPage> {
         let mut db = self.database.handle();
         let fields = AuditRow::fields;
         let query = match before {
@@ -124,6 +155,9 @@ impl<'a> Audit<'a> {
             ),
             None => AuditRow::all(),
         };
+        let query = matching(filter)
+            .into_iter()
+            .fold(query, |query, condition| query.filter(condition));
         // One more than is wanted, to see whether there are older ones.
         let mut rows = query
             .order_by((fields().at().desc(), fields().id().desc()))
@@ -163,6 +197,43 @@ impl<'a> Audit<'a> {
             .await?;
         Ok(())
     }
+}
+
+/// The conditions which an entry has to meet to match `filter`.
+fn matching(filter: &AuditFilter) -> Vec<Expr<bool>> {
+    let fields = AuditRow::fields;
+    let service = filter.service.as_ref().map(|source| match source {
+        AuditSource::Bastion => fields().client_id().is_none(),
+        AuditSource::Client(id) => fields().client_id().eq(id.clone()),
+    });
+    let actor = filter.actor.as_deref().map(|text| {
+        fields()
+            .actor()
+            .like_with_escape(format!("%{}%", literal(text)), '\\')
+    });
+    let action = filter.action.as_deref().map(|text| {
+        fields()
+            .action()
+            .like_with_escape(format!("{}%", literal(text)), '\\')
+    });
+    let target = filter.target.as_deref().map(|text| {
+        fields()
+            .target()
+            .like_with_escape(format!("%{}%", literal(text)), '\\')
+    });
+    let since = filter.since.map(|at| fields().at().ge(time::to_db(at)));
+    let until = filter.until.map(|at| fields().at().lt(time::to_db(at)));
+    [service, actor, action, target, since, until]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// `text` as a `LIKE` pattern which matches only itself.
+fn literal(text: &str) -> String {
+    text.replace('\\', r"\\")
+        .replace('%', r"\%")
+        .replace('_', r"\_")
 }
 
 fn from_row(row: AuditRow) -> Result<AuditEvent> {
@@ -227,7 +298,11 @@ mod tests {
         let mut seen = Vec::new();
         let mut before = None;
         loop {
-            let page = database.audit().page(before, 2).await.unwrap();
+            let page = database
+                .audit()
+                .page(&AuditFilter::default(), before, 2)
+                .await
+                .unwrap();
             assert_eq!(page.events.len(), 2);
             seen.extend(page.events);
             // As it is when it comes back from a link.
@@ -239,6 +314,52 @@ mod tests {
             }
         }
         assert_eq!(targets(&seen), ["f", "e", "d", "c", "b", "a"]);
+    }
+
+    #[tokio::test]
+    async fn a_filter_keeps_what_meets_every_condition() {
+        let database = database().await;
+        for (at, target, received_at) in [
+            (1, "web_1", None),
+            (2, "web-1", Some(2)),
+            (3, "WEB_1 again", Some(3)),
+        ] {
+            add(&database, at, target, received_at).await;
+        }
+        let matched = async |filter: AuditFilter| {
+            let page = database.audit().page(&filter, None, 10).await.unwrap();
+            page.events
+                .into_iter()
+                .map(|event| event.target)
+                .collect::<Vec<_>>()
+        };
+
+        let target = AuditFilter {
+            target: Some("web_".into()),
+            ..Default::default()
+        };
+        assert_eq!(matched(target.clone()).await, ["WEB_1 again", "web_1"]);
+        let bastion = AuditFilter {
+            service: Some(AuditSource::Bastion),
+            ..target
+        };
+        assert_eq!(matched(bastion).await, ["web_1"]);
+        let service = AuditFilter {
+            service: Some(AuditSource::Client("app".into())),
+            actor: Some("Some".into()),
+            action: Some("host.".into()),
+            since: Some(Timestamp::from_millisecond(2).unwrap()),
+            until: Some(Timestamp::from_millisecond(3).unwrap()),
+            ..Default::default()
+        };
+        assert_eq!(matched(service).await, ["web-1"]);
+        let elsewhere = AuditFilter {
+            action: Some("edit".into()),
+            ..Default::default()
+        };
+        assert!(matched(elsewhere).await.is_empty());
+
+        assert_eq!(database.audit().services().await.unwrap(), ["app"]);
     }
 
     #[tokio::test]

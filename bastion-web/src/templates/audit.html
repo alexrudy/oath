@@ -8,6 +8,36 @@
         <h2 class="card-title mb-2">Audit Log</h2>
         <p class="text-muted">Administrative actions in Bastion, and what other services report, newest first.</p>
 
+        <form class="row g-2 align-items-end mb-3" method="get" action="/audit" role="search" aria-label="Filter the audit log">
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label small mb-1" for="audit-service">Service</label>
+                <select class="form-select form-select-sm" id="audit-service" name="service">
+                    <option value="">Any</option>
+                    <option value="-"{% if filter.service == "-" %} selected{% endif %}>Bastion</option>
+                    {% for service in services %}
+                    <option value="{{ service }}"{% if filter.service == service %} selected{% endif %}>{{ service }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% for name, label, hint in [("actor", "Actor", "part of a name"), ("action", "Action", "starts with, e.g. client."), ("target", "Target", "part of a target")] %}
+            <div class="col-sm-6 col-lg-3">
+                <label class="form-label small mb-1" for="audit-{{ name }}">{{ label }}</label>
+                <input class="form-control form-control-sm" id="audit-{{ name }}" name="{{ name }}" value="{{ filter[name] }}" placeholder="{{ hint }}">
+            </div>
+            {% endfor %}
+            {% for name, label in [("from", "From"), ("to", "To")] %}
+            <div class="col-6 col-lg-3">
+                <label class="form-label small mb-1" for="audit-{{ name }}">{{ label }}</label>
+                <input type="date" class="form-control form-control-sm" id="audit-{{ name }}" name="{{ name }}" value="{{ filter[name] }}">
+            </div>
+            {% endfor %}
+            <input type="hidden" id="audit-tz" name="tz" value="{{ filter.tz }}">
+            <div class="col-auto">
+                <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                {% if query %}<a class="btn btn-link btn-sm" href="/audit">Clear</a>{% endif %}
+            </div>
+        </form>
+
         {% if days %}
         <p class="small text-muted">Times are in <span id="audit-zone">UTC</span>.</p>
         <div id="audit-log">
@@ -52,12 +82,12 @@
         {% endfor %}
         </div>
         {% else %}
-        <p class="text-muted">{% if newest %}Nothing has been recorded.{% else %}There are no older entries.{% endif %}</p>
+        <p class="text-muted">{% if not newest %}There are no older entries.{% elif query %}Nothing matches.{% else %}Nothing has been recorded.{% endif %}</p>
         {% endif %}
         {% if older or not newest %}
         <nav class="d-flex gap-3" aria-label="Pages of the audit log">
-            {% if not newest %}<a href="/audit">Newest</a>{% endif %}
-            {% if older %}<a href="/audit?before={{ older }}">Older</a>{% endif %}
+            {% if not newest %}<a href="/audit{% if query %}?{{ query }}{% endif %}">Newest</a>{% endif %}
+            {% if older %}<a href="/audit?{% if query %}{{ query }}&amp;{% endif %}before={{ older }}">Older</a>{% endif %}
         </nav>
         {% endif %}
     </div>

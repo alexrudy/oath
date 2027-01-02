@@ -1,6 +1,11 @@
 // The audit log is rendered in UTC. Show it in the reader's time zone, which moves some
 // entries to another day, so the days are grouped again here.
 (() => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // The dates of the filter are days where the reader is.
+    const field = document.getElementById('audit-tz');
+    if (field) field.value = zone;
+
     const log = document.getElementById('audit-log');
     if (!log) return;
 
@@ -38,5 +43,5 @@
         items.append(...entries);
         return [title, items];
     }));
-    document.getElementById('audit-zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    document.getElementById('audit-zone').textContent = zone;
 })();

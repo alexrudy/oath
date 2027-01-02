@@ -134,3 +134,46 @@ async fn the_page_links_back_through_older_entries() {
     let wrong = app.server.get("/audit?before=yesterday").await;
     assert_eq!(wrong.status_code(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn the_page_can_be_filtered() {
+    let app = TestApp::spawn().await;
+    app.seed_account("admin@example.com", PASSWORD, true).await;
+    app.login("admin@example.com", PASSWORD).await;
+    for (actor, target) in [
+        ("alice@example.com", "client one."),
+        ("bob@example.com", "client two."),
+    ] {
+        app.state
+            .db
+            .audit()
+            .record(&NewAuditEvent {
+                actor_account: None,
+                actor: actor.into(),
+                action: AuditAction::ClientUpdate,
+                target: target.into(),
+                detail: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    // As the form sends it, with the fields which were left alone.
+    let page = app
+        .server
+        .get("/audit?service=-&actor=alice&action=&target=&from=&to=&tz=")
+        .await
+        .text();
+    assert!(page.contains("client one."), "{page}");
+    assert!(!page.contains("client two."), "{page}");
+
+    let later = app
+        .server
+        .get("/audit?from=2999-01-01&tz=Pacific%2FAuckland")
+        .await
+        .text();
+    assert!(later.contains("Nothing matches."), "{later}");
+
+    let wrong = app.server.get("/audit?from=yesterday").await;
+    assert_eq!(wrong.status_code(), StatusCode::BAD_REQUEST);
+}
