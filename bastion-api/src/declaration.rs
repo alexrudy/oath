@@ -134,7 +134,9 @@ impl ClientDeclaration {
 #[serde(deny_unknown_fields)]
 pub struct ClientGrantsDeclaration {
     /// The id of the client which holds the grants. A leading dot stands for the namespace,
-    /// as in [`ClientDeclaration::id`]. It must be confidential, and in the namespace.
+    /// as in [`ClientDeclaration::id`]. It may be in any namespace, and must be confidential for
+    /// the grants to have an effect. In this namespace it must exist. In another the server does
+    /// not say whether it does, so check the id.
     pub client: String,
 
     /// What it may do.

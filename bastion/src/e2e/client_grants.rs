@@ -181,3 +181,32 @@ async fn deleting_the_subject_deletes_what_it_held() {
         .await;
     assert!(fx.ask("agent").await.grants.is_empty());
 }
+
+/// Grants which were given to an id before there was such a client are its own once there is, and
+/// do nothing until then.
+#[tokio::test]
+async fn grants_wait_for_a_client_which_is_made_later() {
+    let fx = Fixture::new().await;
+    assert_eq!(
+        fx.put("later", &grants()).await,
+        StatusCode::NOT_FOUND,
+        "an administrator sees every client, so this is a mistake"
+    );
+    let waiting = serde_json::from_value(grants()["grants"].clone()).unwrap();
+    fx.app
+        .state
+        .db
+        .client_grants()
+        .set("registry", "later", &waiting, "a test")
+        .await
+        .unwrap();
+    assert_eq!(fx.ask("later").await, SubjectAccess::inactive());
+
+    fx.app
+        .register_client("later", "later.example.com", "Later", true)
+        .await
+        .expect("a secret");
+    let access = fx.ask("later").await;
+    assert!(access.active);
+    assert_eq!(access.grants, waiting);
+}

@@ -15,10 +15,12 @@ use crate::templates::View;
 pub struct ClientGrantsRow {
     /// The client which holds the grants.
     pub client_id: String,
-    /// Its display name.
+    /// Its display name, or its id if it is not registered.
     pub client_name: String,
-    /// Whether it is disabled, so that its grants have no effect.
-    pub disabled: bool,
+    /// Why its grants have no effect, in a word or two, if they have none.
+    pub inactive: Option<&'static str>,
+    /// Whether the editor can show it: a client which exists and can hold grants.
+    pub editable: bool,
     /// The grants the record holds.
     pub grants: Vec<GrantFields>,
 }

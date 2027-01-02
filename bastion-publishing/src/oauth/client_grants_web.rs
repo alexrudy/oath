@@ -26,6 +26,9 @@ use crate::views::grants::GrantFields;
 
 /// The clients which hold grants in `client`, for its page, sorted by name. They are read one at
 /// a time, as a client has few of them.
+///
+/// A registrar may give grants to an id which is not registered, and they take effect if it ever
+/// is, so those are listed too.
 pub async fn rows_for_client(
     state: &PublishingState,
     client: &OAuthClient,
@@ -37,15 +40,22 @@ pub async fn rows_for_client(
         .for_client(&client.client_id)
         .await?
     {
-        // A record whose subject is gone is a leftover, since deleting a client deletes them.
-        if let Some(subject) = state.db.clients().get(&record.subject).await? {
-            rows.push(ClientGrantsRow {
-                disabled: subject.is_disabled(),
-                client_id: subject.client_id,
-                client_name: subject.name,
-                grants: fields(&record),
-            });
-        }
+        let subject = state.db.clients().get(&record.subject).await?;
+        let inactive = match &subject {
+            None => Some("not registered"),
+            Some(subject) if may_hold_grants(subject).is_err() => Some("public"),
+            Some(subject) if subject.is_disabled() => Some("disabled"),
+            Some(_) => None,
+        };
+        rows.push(ClientGrantsRow {
+            editable: subject
+                .as_ref()
+                .is_some_and(|subject| may_hold_grants(subject).is_ok()),
+            inactive,
+            grants: fields(&record),
+            client_name: subject.map_or_else(|| record.subject.clone(), |subject| subject.name),
+            client_id: record.subject,
+        });
     }
     rows.sort_by(|a, b| a.client_name.cmp(&b.client_name));
     Ok(rows)

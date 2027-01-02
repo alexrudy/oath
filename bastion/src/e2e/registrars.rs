@@ -901,10 +901,11 @@ async fn a_registrar_sets_client_grants_only_under_its_own_schema() {
         .await;
     assert_eq!(body[0]["subject"], "bintainer.agent", "{body}");
 
-    // Neither end may be outside its namespace.
+    // The client they are in must be one of its own, and so must exist one of its own which
+    // would hold them.
     for path in [
-        "/api/clients/bintainer.pub/client-grants/other.theirs",
         "/api/clients/other.theirs/client-grants/bintainer.agent",
+        "/api/clients/bintainer.pub/client-grants/bintainer.nobody",
     ] {
         let (status, _) = fx.call(Method::PUT, path, Some(grants.clone())).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -925,6 +926,58 @@ async fn a_registrar_sets_client_grants_only_under_its_own_schema() {
     assert_eq!(status, StatusCode::FORBIDDEN, "setting");
     let (status, _) = fx.call(Method::DELETE, path, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "removing");
+}
+
+/// A registrar says what any client may do in its own, and is not told which others exist. The
+/// grants wait for a client which is made later.
+#[tokio::test]
+async fn a_registrar_gives_grants_to_clients_outside_its_namespace() {
+    let fx = Fixture::new().await;
+    let schema = json!({
+        "kinds": { "repository": { "pattern": "repository", "actions": ["read"] } },
+    });
+    let grants = json!({
+        "grants": [{ "type": "repository", "identifier": "me/*", "actions": ["read"] }],
+    });
+    fx.call(
+        Method::POST,
+        "/api/clients",
+        Some(client_body("bintainer.pub")),
+    )
+    .await;
+    fx.call(
+        Method::PUT,
+        "/api/clients/bintainer.pub/grants-schema",
+        Some(schema),
+    )
+    .await;
+    fx.app
+        .register_client("other.agent", DOMAIN, "Theirs", true)
+        .await;
+    fx.app
+        .register_client("other.browser", DOMAIN, "Public", false)
+        .await;
+
+    // One which can hold grants, one which can't, and one which is not there.
+    for subject in ["other.agent", "other.browser", "other.later"] {
+        let path = format!("/api/clients/bintainer.pub/client-grants/{subject}");
+        let (status, body) = fx.call(Method::PUT, &path, Some(grants.clone())).await;
+        assert_eq!((status, &body), (StatusCode::OK, &grants), "{subject}");
+    }
+    let long = format!(
+        "/api/clients/bintainer.pub/client-grants/other.{}",
+        "a".repeat(300)
+    );
+    let (status, _) = fx.call(Method::PUT, &long, Some(grants.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // It may still do nothing to the client it gave them to.
+    let (status, _) = fx.call(Method::GET, "/api/clients/other.agent", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let path = "/api/clients/bintainer.pub/client-grants/other.later";
+    let (status, _) = fx.call(Method::DELETE, path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 /// A registrar defines the grants schema of its own clients, and no one else's.

@@ -136,7 +136,7 @@ grants are not put in the token, so that withdrawing one reaches a long-running 
 next question.
 
 The records are set with `PUT /api/clients/{client}/client-grants/{subject}` by an administrator,
-or by a registrar which has both clients in its namespace, under a schema that a registrar set. A
+or by a registrar which has `{client}` in its namespace, under a schema that a registrar set. A
 declaration lists them on the client they are in:
 
 ```toml
@@ -149,12 +149,27 @@ client = ".agent"
 grants = [{ type = "repository", identifier = "me/*", actions = ["read"] }]
 ```
 
+`{subject}` may be in any namespace, as `client = "stg.agent"` would be here. Whoever controls a
+client decides what may be done in it, and being given grants lets a client do nothing anywhere
+else. Nobody has to hold both namespaces, so a service on one host can give access to those on
+another.
+
+- **In the registrar's own namespace, the subject must exist** and be confidential, so that a
+  mistake in an id is refused. A registrar key which reaches only one client there answers only for
+  that one, and any other id is treated as outside.
+- **Outside it, the grants are kept whatever the id,** and the answer does not say whether there is
+  such a client. So the two may be declared in either order, but a mistake in an id is not reported.
+  The grants have no effect until there is a confidential client with that id, and it then has them.
+- **The client's page shows the records which have no effect,** and why: the subject is not
+  registered, is public or is disabled.
+
 An administrator can also set them on web pages. A client's page lists the other clients which have
 grants in it, `/clients/{client}/client-grants` offers the clients to add, and
 `/clients/{client}/client-grants/{subject}` edits one record. They use the same checks and audit as
 the API. A record made by someone else while the form to add one was open is shown, not replaced.
 
-Deleting either client deletes the record.
+Deleting either client deletes the record. One made again with the same id has no grants until they
+are set again.
 
 ## Where it lives
 

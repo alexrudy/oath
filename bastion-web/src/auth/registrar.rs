@@ -365,6 +365,17 @@ impl ClientAccess {
         }
     }
 
+    /// Whether a client with this id is one the caller answers for: it could make it, or would
+    /// see it if it had. To the caller such an id which is not there is a mistake, and any other
+    /// is not its business.
+    pub fn answers_for(&self, client_id: &str) -> bool {
+        match &self.scope {
+            ClientScope::All => true,
+            ClientScope::Namespace { .. } => self.check_id(client_id).is_ok(),
+            ClientScope::Manager { client: managed } => client_id == managed,
+        }
+    }
+
     /// Refuse a registrar which may not do `operation`. An administrator may do all.
     pub fn require(&self, operation: Operation) -> std::result::Result<(), Response> {
         match &self.scope {
