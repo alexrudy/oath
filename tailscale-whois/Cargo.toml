@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["tls-ring"]
+default = ["tls-aws-lc"]
 tls-ring = ["oath-tls/tls-ring", "hyperdriver/tls-ring"]
 tls-aws-lc = ["oath-tls/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 

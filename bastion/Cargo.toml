@@ -10,7 +10,7 @@ publish.workspace = true
 systemd-connector.workspace = true
 
 [features]
-default = ["tls-ring"]
+default = ["tls-aws-lc"]
 testing = ["dep:oath-testing", "bastion-store/testing", "bastion-publishing/testing"]
 
 # Developer-only schema tooling: `bastion db migration generate|snapshot|drop|reset`.

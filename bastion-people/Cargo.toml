@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["tls-ring"]
+default = ["tls-aws-lc"]
 tls-ring = ["bastion-web/tls-ring"]
 tls-aws-lc = ["bastion-web/tls-aws-lc"]
 
