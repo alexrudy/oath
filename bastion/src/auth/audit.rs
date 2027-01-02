@@ -9,7 +9,7 @@ use super::middleware::AdminUser;
 use crate::error::{Error, Result};
 use crate::models::{AccountId, AuditAction, AuditCursor};
 use crate::server::AppState;
-use crate::views::audit::AuditView;
+use crate::views::audit::{AuditDay, AuditView};
 
 /// The most entries the audit page lists at a time.
 const AUDIT_LIMIT: usize = 200;
@@ -55,7 +55,7 @@ pub async fn audit_page(
         .map_err(|error| Error::invalid_request(error.to_string()))?;
     let page = state.db.audit().page(before, AUDIT_LIMIT).await?;
     state.templates.view(&AuditView {
-        events: page.events,
+        days: AuditDay::group(page.events),
         older: page.older.map(|cursor| cursor.to_string()),
         newest: before.is_none(),
         user: &user,

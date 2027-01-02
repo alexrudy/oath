@@ -8,25 +8,48 @@
         <h2 class="card-title mb-2">Audit Log</h2>
         <p class="text-muted">Administrative actions in Bastion, and what other services report, newest first.</p>
 
-        {% if events %}
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
-                <thead>
-                    <tr><th>Time</th><th>Service</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th></tr>
-                </thead>
-                <tbody>
-                    {% for event in events %}
-                    <tr>
-                        <td class="text-nowrap">{{ event.at }}{% if event.arrived_late %}<div class="small text-muted">arrived {{ event.received_at }}</div>{% endif %}</td>
-                        <td>{% if event.client_id %}<code>{{ event.client_id }}</code>{% else %}Bastion{% endif %}</td>
-                        <td class="text-break">{{ event.actor }}{% if event.actor_claimed %}<div class="small text-muted">as the service put it</div>{% endif %}{% if event.via %}<div class="small text-muted">{{ event.via }}</div>{% endif %}</td>
-                        <td><code>{{ event.action }}</code></td>
-                        <td class="text-break">{{ event.target }}</td>
-                        <td class="text-break">{{ event.detail or "" }}{% if event.before %}<div>before: <code>{{ event.before }}</code></div>{% endif %}{% if event.after %}<div>after: <code>{{ event.after }}</code></div>{% endif %}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        {% if days %}
+        <p class="small text-muted">Times are in <span id="audit-zone">UTC</span>.</p>
+        <div id="audit-log">
+        {% for day in days %}
+        <h3 class="h6 mt-4 mb-0 pb-2 border-bottom">{{ day.date }}</h3>
+        <ul class="list-group list-group-flush mb-2">
+            {% for event in day.entries %}
+            <li class="list-group-item audit-entry px-0">
+                <time class="text-body-secondary font-monospace small" datetime="{{ event.at }}" title="{{ event.at }}">{{ event.time }}</time>
+                <div class="text-break">
+                    <div class="d-flex flex-wrap align-items-baseline column-gap-2 row-gap-1">
+                        <span class="fw-semibold">{{ event.actor_name }}</span>
+                        <span class="token small">{{ event.action }}</span>
+                        <span>{{ event.target }}</span>
+                        {% if event.client_id %}<span class="small text-body-secondary ms-sm-auto" title="The service which reported this">from <code>{{ event.client_id }}</code></span>{% endif %}
+                    </div>
+                    {% if event.actor_note or event.via or event.actor_claimed or event.arrived %}
+                    <div class="audit-notes small text-body-secondary">
+                        {% if event.actor_note %}<span>{{ event.actor_note }}</span>{% endif %}
+                        {% if event.via %}<span>{{ event.via }}</span>{% endif %}
+                        {% if event.actor_claimed %}<span>actor as the service put it</span>{% endif %}
+                        {% if event.arrived %}<span>arrived <time class="audit-arrived" datetime="{{ event.received_at }}">{{ event.arrived }}</time></span>{% endif %}
+                    </div>
+                    {% endif %}
+                    {% if event.detail or event.before or event.after %}
+                    <details class="audit-details small mt-1">
+                        <summary>
+                            <span class="audit-preview{% if not event.detail %} audit-preview-change{% endif %}">{% if event.detail %}{{ event.detail }}{% else %}{% if event.before %}before: {{ event.before }} {% endif %}{% if event.after %}after: {{ event.after }}{% endif %}{% endif %}</span>
+                        </summary>
+                        {% if event.before or event.after %}
+                        <dl class="detail-grid mt-1">
+                            {% if event.before %}<dt>before</dt><dd><code>{{ event.before }}</code></dd>{% endif %}
+                            {% if event.after %}<dt>after</dt><dd><code>{{ event.after }}</code></dd>{% endif %}
+                        </dl>
+                        {% endif %}
+                    </details>
+                    {% endif %}
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+        {% endfor %}
         </div>
         {% else %}
         <p class="text-muted">{% if newest %}Nothing has been recorded.{% else %}There are no older entries.{% endif %}</p>
@@ -39,4 +62,8 @@
         {% endif %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/audit.js"></script>
 {% endblock %}

@@ -186,3 +186,57 @@ main {
 .publisher-actions {
     min-height: 2rem;
 }
+
+/* An entry of the audit log: its time in a narrow column, and everything else beside it. */
+.audit-entry {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    column-gap: .75rem;
+    align-items: baseline;
+}
+
+.audit-notes > span + span::before {
+    content: " · ";
+}
+
+/* An entry's details: their first line, which opens to show all of them. */
+.audit-details > summary {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    cursor: pointer;
+}
+
+.audit-details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.audit-details > summary::before {
+    content: "▸";
+    color: var(--bs-secondary-color);
+}
+
+.audit-details[open] > summary::before {
+    content: "▾";
+}
+
+.audit-preview {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.audit-details[open] .audit-preview {
+    white-space: pre-wrap;
+}
+
+/* Without a detail the preview is of the values, which an open entry shows in full below. */
+.audit-details[open] .audit-preview-change {
+    display: none;
+}
+
+.audit-details[open] > summary:has(.audit-preview-change)::after {
+    content: "change";
+    color: var(--bs-secondary-color);
+}

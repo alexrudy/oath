@@ -7,6 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chromiumoxide::cdp::browser_protocol::emulation::SetTimezoneOverrideParams;
 use chromiumoxide::cdp::browser_protocol::network::ClearBrowserCookiesParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     AddScriptToEvaluateOnNewDocumentParams, DialogType, EventJavascriptDialogOpening,
@@ -20,7 +21,7 @@ use chromiumoxide::{Browser, BrowserConfig, Page};
 use futures::StreamExt as _;
 use tokio::task::JoinHandle;
 
-use crate::models::Account;
+use crate::models::{Account, AuditAction, NewAuditEvent};
 use crate::testing::{Server, TestApp};
 
 const EMAIL: &str = "alice@example.com";
@@ -426,4 +427,51 @@ async fn lost_passkey_recovery_sends_a_reset_without_passwords() {
     fixture.tab.arrive_at("/login").await;
 
     assert_eq!(fixture.request_reset().await, 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium: just test-browser"]
+async fn the_audit_log_is_in_local_time_with_details_folded() {
+    let (app, _server) = TestApp::builder().serve_localhost().await;
+    app.seed_account(EMAIL, "a-long-password", true).await;
+    app.state
+        .db
+        .audit()
+        .record(&NewAuditEvent {
+            actor_account: None,
+            actor: "someone".into(),
+            action: AuditAction::ClientUpdate,
+            target: "client app".into(),
+            detail: Some(format!("first\n{}", "and much more ".repeat(40))),
+        })
+        .await
+        .expect("record");
+    let tab = Tab::open(Autofill::Off).await;
+    // Fourteen hours ahead of UTC, so that the day often differs too.
+    tab.page
+        .execute(SetTimezoneOverrideParams::new("Pacific/Kiritimati"))
+        .await
+        .expect("set time zone");
+    tab.goto(app.url("/login")).await;
+    tab.fill("#email", EMAIL).await;
+    tab.fill("#password", "a-long-password").await;
+    tab.click("button[value=password]").await;
+    tab.arrive_at("/account/@me").await;
+    tab.goto(app.url("/audit")).await;
+
+    tab.wait_until("document.querySelector('#audit-zone').textContent === 'Pacific/Kiritimati'")
+        .await;
+    tab.wait_until(
+        "(() => { const time = document.querySelector('.audit-entry > time'); \
+         const local = new Date(Date.parse(time.dateTime) + 14 * 3600e3); \
+         return time.textContent === local.toISOString().slice(11, 16) \
+             && document.querySelector('#audit-log h3').textContent \
+                 .includes(`${local.getUTCDate()} `); })()",
+    )
+    .await;
+
+    let height = "document.querySelector('.audit-details').offsetHeight";
+    tab.wait_until(&format!("{height} < 30")).await;
+    tab.click(".audit-details > summary").await;
+    tab.wait_until(&format!("{height} > 30")).await;
 }
