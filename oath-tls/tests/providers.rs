@@ -165,10 +165,10 @@ fn tls_aws_lc_brings_only_aws_lc() {
 }
 
 #[test]
-fn default_features_bring_at_most_ring() {
+fn default_features_bring_at_most_aws_lc() {
     check(true, None, |package| {
-        let uses_ring =
+        let uses_aws_lc =
             package.has_tls_features() && !NO_DEFAULT_PROVIDER.contains(&package.name.as_str());
-        Some(uses_ring.then_some("ring"))
+        Some(uses_aws_lc.then_some("aws-lc-rs"))
     });
 }

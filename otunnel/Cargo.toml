@@ -7,7 +7,7 @@ license.workspace = true
 description = "A reverse proxy that requires an OAuth2 / OIDC sign-in before forwarding requests upstream"
 
 [features]
-default = ["tls-ring"]
+default = ["tls-aws-lc"]
 sqlite = ["otool/sqlite"]
 valkey = ["otool/valkey"]
 tls-ring = [
@@ -51,7 +51,7 @@ web-server.workspace = true
 vergen-gitcl.workspace = true
 
 [dev-dependencies]
-hyperdriver = { workspace = true, features = ["tls-ring"] }
+hyperdriver = { workspace = true, features = ["tls-aws-lc"] }
 oath-testing.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "net", "time", "io-util"] }
 

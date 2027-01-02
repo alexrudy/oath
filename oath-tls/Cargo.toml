@@ -10,7 +10,7 @@ publish = false
 tls-ring = ["hyperdriver/tls-ring", "rustls/ring"]
 # Preferred over `ring` when both are enabled, since dependents may enable `ring`
 # without being asked.
-tls-aws-lc = ["hyperdriver/tls-aws-lc", "rustls/aws_lc_rs"]
+tls-aws-lc = ["hyperdriver/tls-aws-lc", "rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 
 [dependencies]
 hyperdriver.workspace = true

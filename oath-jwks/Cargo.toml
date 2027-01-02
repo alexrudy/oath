@@ -22,8 +22,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
-hyperdriver = { workspace = true, features = ["tls-ring"] }
-oath-tls = { workspace = true, features = ["tls-ring"] }
+hyperdriver = { workspace = true, features = ["tls-aws-lc"] }
+oath-tls = { workspace = true, features = ["tls-aws-lc"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

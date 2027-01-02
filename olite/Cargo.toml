@@ -7,7 +7,7 @@ license.workspace = true
 description = "SQLite-backed session and user stores for oath's server"
 
 [features]
-default = ["bundled", "tls-ring"]
+default = ["bundled", "tls-aws-lc"]
 # Compile SQLite from source rather than linking the system library.
 bundled = ["rusqlite/bundled"]
 tls-ring = ["oath/tls-ring"]
@@ -25,7 +25,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
-oath = { workspace = true, features = ["server", "tls-ring"] }
+oath = { workspace = true, features = ["server", "tls-aws-lc"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 

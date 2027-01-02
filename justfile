@@ -5,7 +5,7 @@ rust := env("RUSTUP_TOOLCHAIN", pinned-stable)
 
 # Features for test runs: the optional `oath` features that gate its server tests
 # (`server_login` has `required-features`, so it is silently skipped without them).
-# TLS needs no selection: `ring` is on by default.
+# TLS needs no selection: `aws-lc-rs` is on by default.
 
 features := "oath/server,oath/json-file-user-store"
 
@@ -28,29 +28,29 @@ check-all: check-crates
 
 # Check each crate on its own, since a workspace build unifies features and hides
 # what a crate is missing. Crates with TLS features are checked with their
-# defaults, then with `aws-lc-rs` in place of them. Each crate is also checked
+# defaults, then with `ring` in place of them. Each crate is also checked
 # with all its features, so an optional feature missing a dependency is caught.
 check-crates:
     #!/usr/bin/env bash
     set -euo pipefail
     # One line per crate: its name, then if it has TLS features, the features to
-    # use with `aws-lc-rs`: that backend and everything unrelated to TLS.
+    # use with `ring`: that backend and everything unrelated to TLS.
     crates=$(cargo +{{ rust }} metadata --no-deps --format-version=1 | jq -r '
         .packages[]
         | [.name] + (
-            if .features["tls-aws-lc"] then
-                [[.features | keys[] | select(. != "default" and . != "tls-ring")] | join(",")]
+            if .features["tls-ring"] then
+                [[.features | keys[] | select(. != "default" and . != "tls-aws-lc")] | join(",")]
             else [] end)
         | join(" ")')
-    while read -r crate aws_lc; do
+    while read -r crate ring; do
         defaults=()
         # `oath-tls` has no default backend, so one has to be picked.
-        if [ "$crate" = oath-tls ]; then defaults=(--features tls-ring); fi
+        if [ "$crate" = oath-tls ]; then defaults=(--features tls-aws-lc); fi
         echo "==> $crate"
         cargo +{{ rust }} check -p "$crate" ${defaults[@]+"${defaults[@]}"}
-        if [ -n "$aws_lc" ]; then
-            echo "==> $crate (aws-lc-rs)"
-            cargo +{{ rust }} check -p "$crate" --no-default-features --features "$aws_lc"
+        if [ -n "$ring" ]; then
+            echo "==> $crate (ring)"
+            cargo +{{ rust }} check -p "$crate" --no-default-features --features "$ring"
         fi
         echo "==> $crate (all features)"
         cargo +{{ rust }} check -p "$crate" --all-features
@@ -122,8 +122,8 @@ test-build *args:
     cargo +{{ rust }} nextest run --workspace --features {{ features }} --no-run {{ args }}
 
 # Run the tests with both TLS backends compiled in, which uses `aws-lc-rs`.
-test-aws-lc *args:
-    just test-run --features oath-tls/tls-aws-lc {{ args }}
+test-both-tls *args:
+    just test-run --features oath-tls/tls-ring {{ args }}
 
 test-doc:
     cargo +{{ rust }} test --doc --workspace --features {{ features }}

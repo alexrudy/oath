@@ -7,7 +7,7 @@ license.workspace = true
 description = "An OAuth2 client for consuming OAuth2-protected APIs, with optional axum server support"
 
 [features]
-default = ["tls-ring"]
+default = ["tls-aws-lc"]
 tls-ring = ["oath-tls/tls-ring", "api-client/tls-ring", "hyperdriver/tls-ring"]
 tls-aws-lc = ["oath-tls/tls-aws-lc", "api-client/tls-aws-lc", "hyperdriver/tls-aws-lc"]
 server = [
@@ -59,7 +59,7 @@ storage-driver = { workspace = true, optional = true }
 
 [dev-dependencies]
 bytes.workspace = true
-hyperdriver = { workspace = true, features = ["tls-ring"] }
+hyperdriver = { workspace = true, features = ["tls-aws-lc"] }
 oath-testing.workspace = true
 storage.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
