@@ -10,7 +10,7 @@
 //! let mut browser = TestBrowser::new();
 //! // Requests for `localhost:3100` go to the server listening on 127.0.0.1:3100.
 //! browser.mount_remote("localhost:3100", "127.0.0.1:3100".parse().unwrap());
-//! let visit = browser.get("http://localhost:3100/health").await.unwrap();
+//! let visit = browser.get("http://localhost:3100/healthz").await.unwrap();
 //! # }
 //! ```
 

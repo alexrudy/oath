@@ -20,7 +20,7 @@ pub async fn index_page(
 /// Liveness check
 #[utoipa::path(
     get,
-    path = "/health",
+    path = "/healthz",
     tag = "health",
     responses(
         (status = 200, description = "The server is up", body = str),
