@@ -151,7 +151,8 @@ Three things were fine for a small log and must change first:
   is what to alert on.
 
 Entries are kept for a year from when they were *received*, as Bastion's own are today. A late entry,
-or a wrong clock, can't then shorten or extend that.
+or a wrong clock, can't then shorten or extend that. Bintainer never deletes its entries today, so
+this shortens its history.
 
 ### Reading it
 
@@ -163,7 +164,8 @@ or a wrong clock, can't then shorten or extend that.
   existing `:read` scopes don't include it, as the log says what people did in every service.
 
 Only Bastion's administrators can read it. A service's own audit page is replaced by a link, so
-someone who is an administrator of the service and not of Bastion loses that view.
+someone who is an administrator of the service and not of Bastion loses that view. Nobody needs it
+now. If someone does, a client could be allowed to read back its own entries.
 
 ## What it does and doesn't prove
 
@@ -202,10 +204,3 @@ someone who is an administrator of the service and not of Bastion loses that vie
 6. **Services with no log today**, as each needs one.
 
 Old entries are not imported. A service keeps its old table until nobody needs it.
-
-## Open questions
-
-- **Is a year long enough?** Bintainer's log is never deleted today, so this shortens it.
-- **Does a service's administrator need to read its entries?** If so, a client could read back its own
-  with the credential it writes with, and the service could show them. That is an addition, and
-  changes nothing above.
