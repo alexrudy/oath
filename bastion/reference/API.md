@@ -636,8 +636,8 @@ sure it adds one before relying on `require_local`.
 | Method and path | Status | Auth | Notes |
 |---|---|---|---|
 | `GET /docs/` | Exists | Session, of any account | Swagger UI for the API |
-| `GET /api/openapi.json` | Exists | Session, of any account | The OpenAPI description of the OAuth protocol and JSON API endpoints, and of `/health` |
-| `GET /health` | Exists | none | Liveness. `200` |
+| `GET /api/openapi.json` | Exists | Session, of any account | The OpenAPI description of the OAuth protocol and JSON API endpoints, and of `/healthz` |
+| `GET /healthz` | Exists | none | Liveness. `200` |
 | `GET /` | Exists | none | Landing page |
 | `GET /static/{*path}` | Exists | none | Embedded assets |
 
@@ -649,7 +649,7 @@ disagree, one of them is wrong.
 
 | Caller | May use |
 |---|---|
-| Anyone | Discovery, JWKS, `/health`, `GET /api/trusted-publishing/audience`, `/login`, registration pages, the token-exchange grant |
+| Anyone | Discovery, JWKS, `/healthz`, `GET /api/trusted-publishing/audience`, `/login`, registration pages, the token-exchange grant |
 | API token | Administration, as far as its scopes and the limits in section 4 allow, and revoking itself |
 | Browser session | The web UI, the API documentation, WebAuthn ceremonies, `/authorize`, self-service and (as an administrator) administration |
 | OAuth client (confidential) | `/api/oauth/token`, `introspect`, `revoke` |

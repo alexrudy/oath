@@ -159,7 +159,7 @@ impl Stack {
 
         step(&format!("Starting Bastion on {}", self.idp.origin()));
         self.spawn_bastion()?;
-        self.wait_ready("bastion", self.idp.url("/health")).await?;
+        self.wait_ready("bastion", self.idp.url("/healthz")).await?;
         self.wait_for_file(TOKEN_FILE).await?;
 
         let secret = self.seed().await?;
@@ -419,7 +419,7 @@ impl Stack {
             let _ = old.child.wait().await;
         }
         self.spawn_bastion()?;
-        self.wait_ready("bastion", self.idp.url("/health")).await
+        self.wait_ready("bastion", self.idp.url("/healthz")).await
     }
 
     /// Wait for the server called `name` to answer `url` with a 200.
