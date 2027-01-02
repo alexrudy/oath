@@ -1,8 +1,9 @@
 # One audit log for every service
 
 **Status: Partly built.** The store, the endpoint and the client in `bastion-api` exist (steps 1 and 2
-of the [order of work](#order-of-work)), and the audit page says which service sent an entry. Filters,
-links and `GET /api/audit` do not exist yet, and no service sends entries.
+of the [order of work](#order-of-work)), the audit page says which service sent an entry and can be filtered.
+Filtering by account, links to the page and `GET /api/audit` do not exist yet, and no service sends
+entries.
 
 A service sends its audit entries to Bastion, which keeps them beside its own. The service writes
 each entry to a small **outbox** in its own database, in the transaction that makes the change, and
@@ -159,11 +160,12 @@ this shortens its history.
 
 ### Reading it
 
-- **The audit page** shows every client's entries, ordered by `at`, with filters for client, account,
-  action and time. It says when an entry arrived long after it happened. An actor given in words is
+- **The audit page** shows every client's entries, ordered by `at`, with filters for service, actor,
+  action, target and time. Actor and target match part of the words, which also finds those with no
+  account. It says when an entry arrived long after it happened. An actor given in words is
   shown as the service's claim, apart from one Bastion looked up.
 - **An account's page and a client's page** link to the log with that filter set.
-- **`GET /api/audit`** has the same filters. It needs a new scope, `bastion:admin:audit:read`. The
+- **`GET /api/audit`** has the same filters, and one for an account. It needs a new scope, `bastion:admin:audit:read`. The
   existing `:read` scopes don't include it, as the log says what people did in every service.
 
 Only Bastion's administrators can read it. A service's own audit page is replaced by a link, so

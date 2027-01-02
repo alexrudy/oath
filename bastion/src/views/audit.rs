@@ -3,6 +3,7 @@
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
+use crate::auth::audit::AuditParams;
 use crate::auth::middleware::AdminUser;
 use crate::models::AuditEvent;
 use crate::templates::View;
@@ -16,6 +17,12 @@ pub struct AuditView<'a> {
     pub older: Option<String>,
     /// Whether these are the newest entries.
     pub newest: bool,
+    /// The filter as a query string, empty if nothing is filtered.
+    pub query: String,
+    /// The filter as the form shows it.
+    pub filter: AuditParams,
+    /// The clients whose services can be chosen.
+    pub services: Vec<String>,
     pub user: &'a AdminUser,
     pub page: &'static str,
 }

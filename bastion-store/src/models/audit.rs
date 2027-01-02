@@ -186,6 +186,32 @@ pub struct AuditEvent {
     pub after: Option<String>,
 }
 
+/// Which entries of the log to read. Every condition which is set has to hold.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    /// Who the entries came from.
+    pub service: Option<AuditSource>,
+    /// Part of who acted, ignoring ASCII case.
+    pub actor: Option<String>,
+    /// The start of the action's name, such as `client.`.
+    pub action: Option<String>,
+    /// Part of what it was done to, ignoring ASCII case.
+    pub target: Option<String>,
+    /// Only what happened at this time or later.
+    pub since: Option<Timestamp>,
+    /// Only what happened before this time.
+    pub until: Option<Timestamp>,
+}
+
+/// Where an entry came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditSource {
+    /// Bastion itself.
+    Bastion,
+    /// The service of the client with this id.
+    Client(String),
+}
+
 /// Some of the log, newest first.
 #[derive(Debug, Clone)]
 pub struct AuditPage {
